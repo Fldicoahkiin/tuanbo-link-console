@@ -1,5 +1,6 @@
+import { TitlebarSave } from './TitlebarSave';
 import { IconButton } from '../ui';
-import { Redo2, Save, TriangleAlert, Undo2 } from 'lucide-react';
+import { Redo2, TriangleAlert, Undo2 } from 'lucide-react';
 import { useDocumentStore } from '../stores/document-store';
 import { useRecoveryCopyStore } from '../recovery-copy-writer';
 
@@ -41,6 +42,6 @@ export function DocumentActions({ canUndo, canRedo, disabled, historyDisabled = 
     <IconButton label="重做" {...redoWait ? { title: redoWait } : {}} icon={Redo2} disabled={!canRedo || historyDisabled} onClick={onRedo} />
     <span className="titlebar-save-state" role="status" data-dirty={dirty} aria-hidden={!dirty}>未保存</span>
     {recoveryError ? <span className="titlebar-recovery-error" role="alert" title={recoveryError} aria-label={recoveryError}><TriangleAlert aria-hidden="true" /></span> : null}
-    <IconButton label="保存工程" title={path ? '保存工程（Ctrl+S）' : '选择位置并保存工程（Ctrl+S）'} icon={Save} className="titlebar-save" data-dirty={dirty} disabled={disabled} onClick={onSave} />
+    <TitlebarSave label="保存工程" title={path ? '保存工程（Ctrl+S）' : '选择位置并保存工程（Ctrl+S）'} dirty={dirty} disabled={disabled} onSave={onSave} />
   </div>;
 }

@@ -3556,15 +3556,51 @@ test('一键连接仅保留顶部入口，连接中禁止重复点击', async ({
 
 
 test('顶部连接状态跨主菜单显示，详细面板在标题栏下方且不遮挡标题栏', async ({}, testInfo) => {
-  await beginNewProject(); await page.getByLabel('工程名称').fill('顶部固定位置');
+  await beginNewProject(); await page.getByLabel('工程名称').fill('顶部固定位置 · 周末团播节目联排与正式演出工程');
   await page.getByRole('button', { name: '创建工程' }).click(); await addEmptyProgram();
   const main = page.getByRole('navigation', { name: '主要工作区' });
+  await main.getByRole('button', { name: '编辑器', exact: true }).click();
+  await page.getByRole('button', { name: /^修改节目名称/ }).click();
+  const title = page.getByRole('textbox', { name: '当前节目名称' });
+  await title.fill('周末团播节目联排 · 灯光和画面切换位置核对 · 开场曲');
+  await title.press('Enter');
   const details = page.getByRole('button', { name: '详细', exact: true });
   const panel = page.getByRole('dialog', { name: '全部连接状态' });
-  for (const [width, height] of [[1920, 1080], [1440, 900], [1180, 720]] as const) {
+  for (const [width, height] of [[1920, 1080], [1280, 720], [1180, 720]] as const) {
     await application.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setSize(size.width, size.height), { width, height });
+    let anchors: number[][] | undefined;
+    let editButtons: number[] | undefined;
     for (const name of ['节目单', '编辑器', '灯光工作台', '设置']) {
       await main.getByRole('button', { name, exact: true }).click();
+      await expect(main.getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+      const positions = await page.locator('.titlebar-overview button, .titlebar-details, .titlebar-connect button, .titlebar-window button').evaluateAll(buttons =>
+        buttons.map(button => { const { x, y, width, height } = button.getBoundingClientRect(); return [x, y, width, height]; }));
+      expect(positions).toHaveLength(9);
+      const clippedNames = await page.locator('.titlebar-overview .ui-status-name').evaluateAll(labels =>
+        labels.filter(label => label.scrollWidth > label.clientWidth).map(label => label.textContent));
+      expect(clippedNames, name).toEqual([]);
+      anchors ??= positions;
+      expect(positions, name).toEqual(anchors);
+      if (name === '节目单' || name === '编辑器' || name === '灯光工作台') {
+        const actions = page.getByRole('group', { name: '工程编辑操作' });
+        await expect(actions).toBeVisible();
+        const offsets = await Promise.all(['撤销', '重做'].map(label =>
+          actions.getByRole('button', { name: label, exact: true }).evaluate(button => button.getBoundingClientRect().x)));
+        const save = page.locator('.titlebar-save-host').getByRole('button', { name: '保存工程', exact: true });
+        const saveBox = (await save.boundingBox())!;
+        const connectBox = (await page.getByRole('button', { name: '顶部一键连接' }).boundingBox())!;
+        expect(connectBox.x - saveBox.x - saveBox.width).toBeCloseTo(8);
+        offsets.push(saveBox.x);
+        editButtons ??= offsets;
+        expect(offsets, name).toEqual(editButtons);
+      }
+      const overlap = await page.locator('.titlebar').evaluate(bar => {
+        const buttons = [...bar.querySelectorAll('button, input, .titlebar-save-state')].filter(element => element.checkVisibility({ visibilityProperty: true }));
+        const boxes = buttons.map(button => button.getBoundingClientRect());
+        return boxes.some((box, i) => boxes.slice(i + 1).some(other =>
+          Math.min(box.right, other.right) - Math.max(box.left, other.left) > 1 && Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 1));
+      });
+      expect(overlap, name).toBe(false);
       const bar = (await page.locator('.titlebar').boundingBox())!;
       expect(bar.height).toBe(54);
       const overview = (await page.getByRole('group', { name: '连接状态概览' }).boundingBox())!;
@@ -3574,6 +3610,7 @@ test('顶部连接状态跨主菜单显示，详细面板在标题栏下方且�
       expect(drag.width).toBeGreaterThanOrEqual(60);
       expect(drag.x).toBeGreaterThanOrEqual(overview.x + overview.width);
       expect(drag.x + drag.width).toBeLessThanOrEqual(connect.x);
+      if (width === 1280 && name === '灯光工作台') await page.locator('.titlebar').screenshot({ path: testInfo.outputPath('标题栏.png') });
       await details.click();
       await expect(panel).toBeVisible();
       const box = (await panel.boundingBox())!;

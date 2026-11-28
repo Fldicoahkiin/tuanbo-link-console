@@ -9,7 +9,9 @@
     grid-row: 1;
     position: relative;
     z-index: var(--z-sticky);
-    display: flex;
+    --titlebar-edit-width: 13.5rem;
+    display: grid;
+    grid-template-columns: clamp(24rem, 34vw, 32rem) minmax(0, 1fr) 4.5rem 8rem auto;
     align-items: center;
     min-width: 0;
     box-sizing: border-box;
@@ -26,18 +28,17 @@
   .titlebar :is(button, input, select, a) { -webkit-app-region: no-drag; }
 
   /* The page's document controls ------------------------------------------------------------- */
-  .titlebar-document-host { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; height: 100%; }
-  .titlebar-document-host:empty { display: none; }
-  .titlebar-document { display: flex; align-items: center; gap: var(--space-1); min-width: 0; height: 100%; }
-  .titlebar-document-name { overflow: hidden; max-width: 220px; color: var(--color-text-strong); font: 500 var(--type-body)/1.4 var(--font-ui); white-space: nowrap; text-overflow: ellipsis; }
-  .titlebar-program { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+  .titlebar-document-host { grid-area: 1 / 1; display: flex; align-items: center; min-width: 0; height: 100%; }
+  .titlebar-document { display: flex; width: 100%; align-items: center; gap: var(--space-1); min-width: 0; height: 100%; }
+  .titlebar-document-name { flex: 1; min-width: 0; overflow: hidden; color: var(--color-text-strong); font: 500 var(--type-body)/1.4 var(--font-ui); white-space: nowrap; text-overflow: ellipsis; }
+  .titlebar-program { display: flex; flex: 1; align-items: center; gap: var(--space-1); min-width: 0; }
   .titlebar-program > span { flex: none; color: var(--color-text-secondary); font-size: var(--type-caption); white-space: nowrap; }
-  .titlebar-program-name.ui-button { gap: 8px; min-width: 0; max-width: 240px; padding: 0 var(--space-1); color: var(--color-text-strong); cursor: text; }
+  .titlebar-program-name.ui-button { flex: 0 1 auto; gap: 8px; min-width: 0; max-width: 240px; padding: 0 var(--space-1); color: var(--color-text-strong); cursor: text; }
   .titlebar-program-name strong { overflow: hidden; font: 500 var(--type-body)/1.4 var(--font-ui); text-overflow: ellipsis; }
   .titlebar-program-name svg { color: var(--color-text-tertiary); }
-  .titlebar-program .ui-input { width: 240px; height: 32px; }
+  .titlebar-program .ui-input { flex: 1; min-width: 0; width: 100%; height: 32px; }
   .titlebar-program-empty { color: var(--color-text-secondary); white-space: nowrap; }
-  .titlebar-actions { display: flex; flex: none; align-items: center; gap: 2px; margin-left: var(--space-1); padding-left: var(--space-1); border-left: 1px solid var(--color-separator); }
+  .titlebar-actions { display: flex; flex: 0 0 var(--titlebar-edit-width); box-sizing: border-box; min-width: 0; align-items: center; gap: 2px; margin-left: auto; padding-left: var(--space-1); border-left: 1px solid var(--color-separator); }
   .titlebar-save-state { padding: 0 var(--space-1); color: var(--color-text-secondary); font-size: var(--type-caption); white-space: nowrap; }
   .titlebar-save-state[data-dirty='false'] { visibility: hidden; }
   .titlebar-save[data-dirty='true'] { color: var(--color-accent); background: var(--color-accent-soft-strong); }
@@ -45,10 +46,10 @@
   .titlebar-recovery-error svg { width: 16px; height: 16px; }
 
   /* Connection status ------------------------------------------------------------------------ */
-  .titlebar-middle { display: flex; flex: 1 1 0; align-items: center; gap: var(--space-1); min-width: 0; height: 100%; padding-left: var(--space-2); container: titlebar-middle / inline-size; }
-  .titlebar-status { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-width: 0; }
-  .titlebar-overview { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .titlebar-overview .ui-status { height: 28px; padding: 0 12px; border-radius: var(--radius-md); }
+  .titlebar-middle { grid-area: 1 / 2; display: flex; align-items: center; gap: var(--space-1); min-width: 0; height: 100%; padding-left: var(--space-2); container: titlebar-middle / inline-size; }
+  .titlebar-status { display: grid; grid-template-columns: minmax(0, 1fr) auto; flex: 0 1 35rem; align-items: center; gap: var(--space-1); min-width: 0; }
+  .titlebar-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) repeat(2, minmax(0, 1.18fr)); align-items: center; gap: var(--space-1); min-width: 0; }
+  .titlebar-overview .ui-status { min-width: 0; height: 28px; padding: 0 12px; border-radius: var(--radius-md); }
   .titlebar-details.ui-button { gap: var(--space-half); padding: 0 12px; }
   .titlebar-details svg { width: 16px; height: 16px; transition: transform var(--dur-fast) var(--ease-out); }
   .titlebar-details[aria-expanded='true'] { color: var(--color-text-strong); background: var(--color-input-hover); }
@@ -56,6 +57,8 @@
   .titlebar-drag { flex: 1 1 60px; align-self: stretch; min-width: 60px; -webkit-app-region: drag; }
   /* Narrow windows keep each status's name and colour; the word is in the tooltip and in 详细. */
   @container titlebar-middle (max-width: 590px) {
+    .titlebar-status { flex-basis: 25rem; }
+    .titlebar-overview .ui-status { padding-inline: var(--space-1); gap: var(--space-half); }
     .titlebar-overview .ui-status-value { display: none; }
   }
   @container titlebar-middle (max-width: 380px) {
@@ -63,11 +66,12 @@
     .titlebar-overview .ui-status { padding: 0 var(--space-1); }
   }
 
-  .titlebar-connect { display: flex; flex: none; align-items: center; padding: 0 var(--space-1); }
-  .titlebar-connect:empty { display: none; }
+  .titlebar-save-host { grid-area: 1 / 3; display: flex; justify-content: flex-end; align-items: center; }
+  .titlebar-connect { grid-area: 1 / 4; display: flex; min-width: 0; align-items: center; padding: 0 var(--space-1); }
+  .titlebar-connect > button { width: 100%; }
 
   /* Window buttons, flush with the window's top right corner, as Windows draws them. */
-  .titlebar-window { display: flex; flex: none; align-self: stretch; }
+  .titlebar-window { grid-area: 1 / 5; display: flex; flex: none; align-self: stretch; }
   .titlebar-window .ui-icon-button { width: 44px; height: 100%; border: 0; border-radius: 0; color: var(--color-text-secondary); }
   .titlebar-window .ui-icon-button svg { width: 14px; height: 14px; }
   @media (hover: hover) and (pointer: fine) {

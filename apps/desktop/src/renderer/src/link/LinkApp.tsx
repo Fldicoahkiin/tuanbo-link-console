@@ -1,5 +1,6 @@
-import { Button, Dialog, IconButton } from './ui';
-import './components/titlebar.css';
+import { Button, Dialog } from './ui';
+import { AppTopbar } from './components/AppTopbar';
+import { TitlebarSaveHost } from './components/TitlebarSave';
 import { useSettingsExit } from './useSettingsExit';
 import { toUserErrorMessage } from '@tb/core/link';
 import { useMa2ReadStore } from './stores/ma2-read-store';
@@ -10,12 +11,10 @@ import { subscribeObsSceneSync } from './obs-scene-sync';
 import { TitlebarStatus } from './components/TitlebarStatus';
 import { RendererErrorBoundary } from './components/RendererErrorBoundary';
 import { ProjectDialog } from './components/ProjectDialog';
-import { startTransition, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Lightbulb,
   ListMusic,
-  Maximize2,
-  Minus,
   Settings,
   SlidersHorizontal,
   X
@@ -67,6 +66,7 @@ const NAVIGATION: NavigationItem[] = [
 export function LinkApp(): JSX.Element {
   useAppearanceTheme();
   const [syncHost, setSyncHost] = useState<HTMLDivElement | null>(null); const [connectHost, setConnectHost] = useState<HTMLDivElement | null>(null); const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
+  const [saveHost, setSaveHost] = useState<HTMLDivElement | null>(null);
   const [editorSidebarHost, setEditorSidebarHost] = useState<HTMLDivElement | null>(null);
   const [playlistHost, setPlaylistHost] = useState<HTMLDivElement | null>(null);
   const [page, setPage] = useState<Page>('project');
@@ -220,10 +220,10 @@ export function LinkApp(): JSX.Element {
   const fileCommands = { replaceDisabled: locks.replaceLocked || !project, openDisabled: locks.replaceLocked, onSaveAs: () => void saveProjectAs(), onRevert: () => void revertProject() };
   const pageContent = <><div className="workspace-page" hidden={page !== 'project' || connectionsOpen}><ProjectWorkspace toolbarHost={page === 'project' && !connectionsOpen ? toolbarHost : null} playlistHost={playlistHost} onCreate={beginCreateProject} onOpen={() => void openProject()} onImportSongs={() => { setSettingsCategory('songs'); setSettingsLocation({ category: 'songs' }); openSettings(); }} player={internalPlayer} editingLocked={editingLocked} coordinator={coordinator} notify={notify} onOpenCueEditor={() => setPage('cues')} documentActions={documentActions} fileCommands={fileCommands} /></div>{(page === 'cues' || page === 'lighting') && !connectionsOpen ? <CueWorkspace syncHost={syncHost} key={page} workspace={page === 'lighting' ? 'lighting' : 'visual'} player={internalPlayer} playbackProject={internalPlayer.pictureProject} sidebarHost={editorSidebarHost} toolbarHost={toolbarHost} coordinator={coordinator} notify={notify} documentActions={documentActions} /> : null}</>;
 
-  return <RendererErrorBoundary>
+  return <RendererErrorBoundary><TitlebarSaveHost.Provider value={saveHost}>
     <div className="app-shell" data-workspace={connectionsOpen ? 'settings' : page}>
       <a className="skip-link" href="#workspace-content">跳到工作区</a>
-      <AppTopbar status={<TitlebarStatus player={internalPlayer} onSettings={(category, focus) => { setSettingsCategory(category); setSettingsLocation({ category, ...(focus ? { focus } : {}) }); openSettings(); }} />} connectHostRef={setConnectHost} toolbarHostRef={setToolbarHost} onWindowAction={controlWindow} />
+      <AppTopbar saveHostRef={setSaveHost} status={<TitlebarStatus player={internalPlayer} onSettings={(category, focus) => { setSettingsCategory(category); setSettingsLocation({ category, ...(focus ? { focus } : {}) }); openSettings(); }} />} connectHostRef={setConnectHost} toolbarHostRef={setToolbarHost} onWindowAction={controlWindow} />
       <AppSidebar editorHostRef={setEditorSidebarHost} syncHostRef={setSyncHost} playlistHostRef={setPlaylistHost} settingsCategory={settingsCategory} onSettingsCategoryChange={category => { setSettingsLocation(null); setSettingsCategory(category); }}
         page={page} internal={project?.playbackSource === 'internal'} editingLocked={editingLocked}
         obsState={obs.status} p1State={processes.p1.status} runtimeState={runtimeState} settingsOpen={connectionsOpen} onPageChange={(next) => { leaveSettings(() => startTransition(() => setPage(next))); }} onSettings={openSettings}
@@ -247,7 +247,7 @@ export function LinkApp(): JSX.Element {
       </>}><p>连接或启动设置还没保存，离开后这部分修改会丢失。其他已保存的设置和工程修改不受影响。</p></Dialog> : null}
       {newProjectOpen ? <ProjectDialog name={newProjectName} error={newProjectError} onNameChange={setNewProjectName} onClose={() => setNewProjectOpen(false)} onCreate={() => void createProject()} /> : null}
     </div>
-  </RendererErrorBoundary>;
+  </TitlebarSaveHost.Provider></RendererErrorBoundary>;
 }
 
 function AppSidebar({ editorHostRef, syncHostRef, settingsCategory, onSettingsCategoryChange, playlistHostRef, page, internal, editingLocked, settingsOpen, onPageChange, onSettings, notify }: {
@@ -284,32 +284,6 @@ function AppSidebar({ editorHostRef, syncHostRef, settingsCategory, onSettingsCa
       <TaskSidebarProgress notify={notify}/>
     </div>
   </aside>;
-}
-
-/**
- * The window's title bar (2026-10-30 rework): the page's document controls, the connection status,
- * free space to drag the window, one-click connect and the window buttons. It holds nothing that only
- * one page needs beyond its document controls.
- */
-function AppTopbar({ status, connectHostRef, toolbarHostRef, onWindowAction }: {
-  status: ReactNode;
-  connectHostRef: (element: HTMLDivElement | null) => void;
-  toolbarHostRef: (element: HTMLDivElement | null) => void;
-  onWindowAction: (action: 'minimize' | 'toggleMaximize' | 'close') => void;
-}): JSX.Element {
-  return <header className="titlebar" aria-label="窗口标题栏">
-    <div className="titlebar-document-host" ref={toolbarHostRef} />
-    <div className="titlebar-middle">
-      {status}
-      <div className="titlebar-drag" title="拖动窗口，双击最大化或还原" aria-hidden="true" />
-    </div>
-    <div className="titlebar-connect" ref={connectHostRef} />
-    <div className="titlebar-window" role="group" aria-label="窗口控制">
-      <IconButton label="最小化窗口" icon={Minus} onClick={() => onWindowAction('minimize')} />
-      <IconButton label="最大化或还原窗口" icon={Maximize2} onClick={() => onWindowAction('toggleMaximize')} />
-      <IconButton label="关闭窗口" icon={X} className="titlebar-close" onClick={() => onWindowAction('close')} />
-    </div>
-  </header>;
 }
 
 function useRuntimeCloseProtection(
