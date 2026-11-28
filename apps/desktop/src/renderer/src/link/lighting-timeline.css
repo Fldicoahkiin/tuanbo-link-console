@@ -5,8 +5,6 @@
 .reference-timeline[data-lighting-timeline=true] .timeline-toolbar button:is(:hover,:focus-visible) { background: var(--surface-raised); }
 .reference-timeline[data-lighting-timeline=true] .timeline-toolbar button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
 .reference-timeline[data-lighting-timeline=true] .timeline-content { background-image: none; }
-.reference-timeline[data-lighting-timeline=true] .timeline-ruler { background: var(--surface-raised); border-bottom: 1px solid var(--separator); }
-.reference-timeline[data-lighting-timeline=true] .timeline-ruler > span { color: var(--text-secondary); font-size: 11px; font-weight: 400; }
 .reference-timeline[data-lighting-timeline=true] .audio-segment-name { padding: 4px 12px; height: 24px; font-size: 12px; color: var(--text-secondary); top: auto; bottom: 0; }
 .reference-timeline[data-lighting-timeline=true] .audio-segment-waveform { top: 50px; height: calc(100% - 72px); }
 .reference-timeline[data-lighting-timeline=true] .waveform-cue-points { overflow: visible; pointer-events: none; border: 0; background: transparent; }
@@ -63,7 +61,6 @@
 .analysis-result-row button.analysis-delete-marker { flex: 0 0 28px; width: 28px; min-width: 28px; padding: 4px; justify-content: center; }
 .music-beat-markers button.music-tempo-segment { height: 20px; padding: 1px 8px; transform: none; border-inline-start: 1px solid var(--color-beat); border-bottom: 1px solid color-mix(in srgb, var(--color-beat) 33%, transparent); color: var(--color-beat); background: color-mix(in srgb, var(--color-beat) 8%, transparent); text-align: start; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .music-beat-markers button[aria-pressed=true] { outline: 1px solid var(--color-beat); background: color-mix(in srgb, var(--color-beat) 13%, transparent); }
-.reference-timeline[data-lighting-timeline=true] .timeline-ruler:has(.music-beat-markers button) > span { line-height: 14px; bottom: 9px; }
 .reference-timeline .timeline-ruler[data-music=true] .timeline-markers { top: 24px; }
 .reference-timeline .timeline-ruler[data-music=true][data-sections=true] .timeline-markers { top: 48px; }
 .music-beat-markers button.music-detected-beat { width: 8px; height: 9px; border-radius: 0; transform: translateX(-4px); background: transparent; }

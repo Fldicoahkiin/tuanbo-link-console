@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
-import { musicStructureSegments } from '@tb/core/link';
+import { acceptMusicStructure, musicStructureSegments } from '@tb/core/link';
 import { createEmptyLinkProject, createLightingDocument, parseLinkProject, type MusicStructure } from '@tb/schema';
 import { answerOlderFormatQuestion, closeDiscarding, savedValue } from './save-questions';
 
@@ -23,9 +23,54 @@ function headingAtStart(analysis: MusicStructure): string {
   return segment.bpm === null ? '无可测 BPM' : `约 ${segment.bpm}${segment.endBpm === null ? '' : ` → ${segment.endBpm}`} BPM`;
 }
 
-for (const device of ['cuda', 'cpu'] as const) test(`自动识别 ${device}：静音识别并保存、清除、重新分析`, async ({}, info) => {
-  const wav = Buffer.alloc(44 + 48000 * 3 * 2);
+function silentWave(seconds: number): Buffer {
+  const wav = Buffer.alloc(44 + 48000 * seconds * 2);
   wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(48000, 24); wav.writeUInt32LE(96000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+  return wav;
+}
+
+test('编辑器和灯光工作台共用音乐分段和时间标尺', async ({}, info) => {
+  const wav = silentWave(8);
+  const relativePath = 'assets/reference-audio/song.wav';
+  await mkdir(info.outputPath('assets/reference-audio'), { recursive: true });
+  await writeFile(info.outputPath(relativePath), wav);
+  const audio = { assetId: 'audio', relativePath, durationMs: 8000, sha256: createHash('sha256').update(wav).digest('hex') };
+  const music = acceptMusicStructure({}, audio, { sourceSha256: audio.sha256, durationMs: audio.durationMs, bpm: 120, items: [
+    ...Array.from({ length: 16 }, (_, i) => ({ id: 'beat' + i, kind: 'beat' as const, name: '拍点', startMs: i * 500, endMs: null })),
+    ...[0, 4000].map(startMs => ({ id: 'section' + startMs, kind: 'section' as const, name: '段落', startMs, endMs: startMs + 4000 }))
+  ] }, 'ruler');
+  const project = parseLinkProject({ ...createEmptyLinkProject('音乐标尺'), schemaVersion: 3,
+    rundown: [{ id: 'song', title: '测试歌曲', referenceAudio: audio, music }] });
+  const file = info.outputPath('ruler.tblink');
+  await writeFile(file, JSON.stringify(project));
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
+  try {
+    const page = await openProject(app, file, true);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const ruler = page.locator('.timeline-ruler');
+    const segments = ruler.locator('.music-tempo-segment');
+    await expect(segments).toHaveText(['段落 1 · 约 120 BPM', '段落 2 · 约 120 BPM']);
+    const segmentStyle = () => segments.first().evaluate(button => {
+      const style = getComputedStyle(button);
+      return [style.font, style.color, style.backgroundColor, style.borderInlineStart, style.height];
+    });
+    const lightingStyle = await segmentStyle();
+    const height = await ruler.evaluate(element => getComputedStyle(element).height);
+    await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '编辑器', exact: true }).click();
+    await expect(segments).toHaveText(['段落 1 · 约 120 BPM', '段落 2 · 约 120 BPM']);
+    await expect(page.locator('[data-lighting-timeline=false] .timeline-ruler')).toBeVisible();
+    await expect(ruler).toHaveCSS('height', height);
+    expect(await segmentStyle()).toEqual(lightingStyle);
+    await expect(ruler.locator(':scope > span').first()).toHaveText('00:00');
+    await expect(ruler.locator('.music-detected-beat').first()).toBeVisible();
+    await segments.nth(1).click();
+    await expect(ruler.locator('.timeline-current-time')).toHaveText('04:00');
+    await expect(segments.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  } finally { await closeDiscarding(app); }
+});
+
+for (const device of ['cuda', 'cpu'] as const) test(`自动识别 ${device}：静音识别并保存、清除、重新分析`, async ({}, info) => {
+  const wav = silentWave(3);
   await mkdir(info.outputPath('assets/reference-audio'), { recursive: true });
   await writeFile(info.outputPath('assets/reference-audio/静音.wav'), wav);
   const lighting = createLightingDocument();

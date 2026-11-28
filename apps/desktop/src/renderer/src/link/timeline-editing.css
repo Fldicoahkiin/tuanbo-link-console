@@ -1,3 +1,32 @@
+@layer components {
+  .reference-timeline .timeline-ruler > span {
+    bottom: var(--fs-md);
+    color: var(--color-text-secondary);
+    font: 400 var(--fs-xs)/var(--sp-5) Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .reference-timeline .timeline-ruler:has(.music-beat-markers button) > span {
+    bottom: calc(var(--space-1) + 1px);
+    line-height: var(--type-body);
+  }
+  .reference-timeline .timeline-ruler::after { height: calc(var(--sp-5) / 2); }
+  .reference-timeline .timeline-current-time {
+    display: none;
+    position: absolute;
+    bottom: calc(var(--space-1) - 1px);
+    z-index: 10;
+    transform: translateX(-50%);
+    padding: var(--space-half) var(--space-1);
+    border-radius: var(--radius-sm);
+    background: var(--color-playhead);
+    color: var(--color-on-playhead);
+    font: 600 var(--type-body)/var(--sp-5) Consolas, monospace;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .reference-timeline[data-playhead-time=true] .timeline-current-time { display: block; }
+}
+
 @layer legacy {
 /* Point cues and duration clips keep distinct geometry. Selection never changes their size. */
 .reference-timeline { --timeline-selection: #91d9ee; --timeline-grip: #d5f4ff; }
@@ -7,7 +36,6 @@
 .reference-timeline .timeline-playhead { width: 1px; box-shadow: none; }
 .reference-timeline .timeline-playhead::before { left: -5.5px; }
 .reference-timeline .timeline-snap-guide { box-shadow: none; }
-.reference-timeline .timeline-current-time { position: absolute; bottom: 3px; z-index: 10; transform: translateX(-50%); padding: 4px 4px; border-radius: 4px; background: var(--color-playhead); color: var(--color-on-playhead); font: 600 11px/15px Consolas, monospace; white-space: nowrap; pointer-events: none; }
 .reference-timeline :is(.timeline-clip, .timeline-cue).is-selected { z-index: 5; box-shadow: inset 0 0 0 1px var(--timeline-selection); outline: 1px solid var(--timeline-selection); outline-offset: -1px; }
 /* All visual tracks share one card layout and type scale. */
 .reference-timeline :is(.timeline-clip, .timeline-cue) { top: 2px; height: calc(100% - 4px); min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; justify-content: center; padding: 8px 12px; border-width: 1px; text-align: left; font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif; }

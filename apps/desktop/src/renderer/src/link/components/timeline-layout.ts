@@ -19,7 +19,7 @@ export function timelineMusicLayout(props: { lightingWorkspace?: boolean; musicR
 }
 
 export function timelineRulerHeight(props: Pick<LayoutInput, 'lightingWorkspace' | 'lighting' | 'sectionRow' | 'musicRow'>): number {
-  return (props.lightingWorkspace ? 44 : 28) + (props.lighting?.document.markers.some(marker => !props.lightingWorkspace || !/^(analysis:|music-beat:)/.test(marker.id)) ? 16 : 0) + (props.sectionRow ? 24 : 0) + (props.musicRow ? 24 : 0);
+  return 44 + (props.lighting?.document.markers.some(marker => !props.lightingWorkspace || !/^(analysis:|music-beat:)/.test(marker.id)) ? 16 : 0) + (props.sectionRow ? 24 : 0) + (props.musicRow ? 24 : 0);
 }
 
 export function timelineLayout(props: LayoutInput, contentWidth: number, pixelsPerSecond: number, gridSize: number) {

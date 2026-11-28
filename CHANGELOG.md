@@ -2,6 +2,10 @@
 
 本文件由 `pnpm changelog` 根据 [release-notes/](release-notes/) 生成，不要直接修改。写法和发版时的用法见 [release-notes/README.md](release-notes/README.md)。
 
+## 0.5.20（未发布）
+
+- 内容编辑器和灯光工作台共用时间标尺。识别过的歌曲会显示段落名称、BPM 和拍点，点段落即可定位到开头。
+
 ## 0.5.19
 
 - 在已关联节目的原时间线上加 Cue，空 Cue 和从其他执行器选的素材都放进第一轨的序列。后面的 Cue 在同一执行器上接着播放，原素材保留。 同一个点里同时亮的素材合成一个 Cue，原素材保留。
