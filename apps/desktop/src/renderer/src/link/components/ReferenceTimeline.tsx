@@ -6,7 +6,7 @@ import { usePlayheadTimeLabel } from './usePlayheadTimeLabel';
 import { useAudioRowHeight } from './useAudioRowHeight';
 import { useTimelineStamp } from './useTimelineStamp';
 import { TimelinePanelButton } from './TimelinePanelButton';
-import { Field, IconButton, MenuButton, MenuItem, Select } from '../ui';
+import { Field, IconButton, Select } from '../ui';
 import { useTimelineWheelSeek } from './useTimelineWheelSeek';
 import { AudioRowResizeHandle } from './AudioRowResizeHandle';
 import { LightingTimelineControls, MusicAnalysisPanelPortal, type LightingTimelineDisplay } from './LightingTimelineControls';
@@ -31,8 +31,7 @@ import {
   type ResolvedTimelineState
 } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, MtcFrameRate, ReferenceMediaClip, RundownItem, VisualLayer } from '@tb/schema';
-import { Music2, Trash2, MousePointer2, SquareDashedMousePointer, AudioLines, ArrowLeftRight, FolderInput, Gauge, X, type LucideIcon } from 'lucide-react';
-import type { LightingTool } from './LightingTimelineTools';
+import { Music2, Trash2, MousePointer2, SquareDashedMousePointer, AudioLines, X, type LucideIcon } from 'lucide-react';
 import type { ObsResource } from './ResourceLibrary';
 import { useSongWaveform, type ReferenceWaveformSource } from './ReferenceWaveform';
 import { useScrollPaint } from './timeline-scroll';
@@ -40,7 +39,7 @@ import { waveformDisplay } from '../view-models/waveform-draw';
 import { formatTimelineTimecode, timelineInteractionTime } from './timeline-geometry';
 import { TimelineContextMenu, type TimelineClipboard, type TimelineContext } from './TimelineContextMenu';
 import { TimelineToolbar } from './TimelineToolbar';
-import { TimelineLightingRecording } from './LightingRecordingControls';
+import { LightingWorkbenchTools } from './LightingRecordingControls';
 import { TimelineLayerHeading } from './TimelineLayerHeading';
 import { ContentTracks, type ContentEditRules } from './ContentTracks';
 import type { Airtime } from './timeline-air';
@@ -77,9 +76,6 @@ function seekTimelineAudio(audio: HTMLAudioElement, milliseconds: number): void 
   // Reassigning the same end position queues another seek/ended cycle.
   if (Math.abs(audio.currentTime - seconds) > 0.001) audio.currentTime = seconds;
 }
-
-/** The 灯光 menu on the toolbar; the lighting workbench shows tempo in its own panel. */
-const lightingTools: ReadonlyArray<readonly [LightingTool, string, LucideIcon]> = [['tempo', '节拍与循环', Gauge], ['files', '导入与导出', FolderInput], ['sync', '节目同步', ArrowLeftRight]];
 
 type Props = {
   analysisPanel?: import('./LightingTimelineControls').MusicAnalysisHost | undefined;
@@ -320,7 +316,7 @@ export function ReferenceTimeline(input: Props): JSX.Element {
     ref={timelineRef} data-playhead-time={showPlayheadTime}
     tabIndex={0}
   >
-    <div><TimelineToolbar displayControl={props.lightingWorkspace ? <LightingTimelineControls {...musicPanel} onSeek={ms => { viewport.revealTime(ms); seekTo(ms, true, false); }} display={musicDisplay} onDisplayChange={setMusicDisplay} /> : <><MusicAnalysisButton compact beats={beatSegments} analysis={analysis} playhead={props.playhead} open={props.analysisPanel?.open ?? false} onOpen={() => props.analysisPanel?.onOpen()} /><MusicAnalysisPanelPortal {...musicPanel} onSeek={ms => { viewport.revealTime(ms); seekTo(ms, true, false); }} /></>} outputControl={props.outputControl} stampControls={stamping.controls} wheelSeek={props.lightingWorkspace ? wheelSeek : undefined} compact={props.lightingWorkspace === true} tools={props.lightingWorkspace ? <><div className="cue-mouse-modes" role="group" aria-label="鼠标模式"><IconButton label="定位" title="定位：点击或拖动波形、标尺" icon={MousePointer2} aria-pressed={cueMouseMode === 'seek'} onClick={() => setCueMouseMode('seek')} /><IconButton label="框选 Cue" title="框选 Cue：拖动框选，Delete 删除" icon={SquareDashedMousePointer} aria-pressed={cueMouseMode === 'select'} onClick={() => setCueMouseMode('select')} /></div><TimelinePanelButton label="波形显示方式" icon={AudioLines}><Field stacked label="波形显示方式">{(field) => <Select {...field} value={waveformMode} onChange={event => setWaveformMode(event.currentTarget.value)}><option value="rhythm">节奏波形</option><option value="waveform">原始波形</option><option value="spectrum">频谱</option></Select>}</Field></TimelinePanelButton></> : undefined} editPoints={seekSnapPointsMs} snapDistance={snapDistance} onSnapDistanceChange={setSnapDistance} externalTransport={props.externalTransport} onStop={props.onStop ? stopPlayback : undefined} recordingControl={props.lighting ? <><MenuButton label="灯光" menuLabel="灯光工具" className="timeline-lighting-tools">{(close) => lightingTools.filter(([tool]) => !props.lightingWorkspace || tool === 'files').map(([tool, label, icon]) => <MenuItem key={tool} icon={icon} onSelect={() => { close(); props.lighting?.onOpenTools?.(tool); }}>{label}</MenuItem>)}</MenuButton>{!props.lightingWorkspace ? <TimelineLightingRecording audioAvailable={Boolean(props.referenceAudio)} document={props.lighting.document} clipId={props.lighting.selectedClipId} clock={clock} onChange={props.lighting.onChange} onError={props.onPlaybackError} /> : null}</> : null} onAudioStatus={props.onAudioStatus} playbackReady={lightingPlayback.ready} frameRate={props.frameRate} durationMs={props.durationMs} playhead={props.playhead} playing={props.playing} referenceAudio={props.referenceAudio} snapEnabled={snapEnabled} audioRef={audioRef} onPlayheadChange={ms => { if (props.playing) props.onPlayheadChange(ms); else seekTo(ms, true, false); }} onPlayPause={playPause} onPlayingChange={props.onPlayingChange} onPlaybackError={props.onPlaybackError} onSnapEnabledChange={setSnapEnabled} onZoomOut={viewport.zoomOut} onFit={viewport.fit} onZoomIn={viewport.zoomIn} />
+    <div><TimelineToolbar displayControl={props.lightingWorkspace ? <LightingTimelineControls {...musicPanel} onSeek={ms => { viewport.revealTime(ms); seekTo(ms, true, false); }} display={musicDisplay} onDisplayChange={setMusicDisplay} /> : <><MusicAnalysisButton compact beats={beatSegments} analysis={analysis} playhead={props.playhead} open={props.analysisPanel?.open ?? false} onOpen={() => props.analysisPanel?.onOpen()} /><MusicAnalysisPanelPortal {...musicPanel} onSeek={ms => { viewport.revealTime(ms); seekTo(ms, true, false); }} /></>} outputControl={props.outputControl} stampControls={stamping.controls} wheelSeek={props.lightingWorkspace ? wheelSeek : undefined} compact={props.lightingWorkspace === true} tools={props.lightingWorkspace ? <><div className="cue-mouse-modes" role="group" aria-label="鼠标模式"><IconButton label="定位" title="定位：点击或拖动波形、标尺" icon={MousePointer2} aria-pressed={cueMouseMode === 'seek'} onClick={() => setCueMouseMode('seek')} /><IconButton label="框选 Cue" title="框选 Cue：拖动框选，Delete 删除" icon={SquareDashedMousePointer} aria-pressed={cueMouseMode === 'select'} onClick={() => setCueMouseMode('select')} /></div><TimelinePanelButton label="波形显示方式" icon={AudioLines}><Field stacked label="波形显示方式">{(field) => <Select {...field} value={waveformMode} onChange={event => setWaveformMode(event.currentTarget.value)}><option value="rhythm">节奏波形</option><option value="waveform">原始波形</option><option value="spectrum">频谱</option></Select>}</Field></TimelinePanelButton></> : undefined} editPoints={seekSnapPointsMs} snapDistance={snapDistance} onSnapDistanceChange={setSnapDistance} externalTransport={props.externalTransport} onStop={props.onStop ? stopPlayback : undefined} lightingControls={props.lightingWorkspace && props.lighting ? <LightingWorkbenchTools lighting={props.lighting} audioAvailable={Boolean(props.referenceAudio)} clock={clock} onError={props.onPlaybackError} /> : null} onAudioStatus={props.onAudioStatus} playbackReady={lightingPlayback.ready} frameRate={props.frameRate} durationMs={props.durationMs} playhead={props.playhead} playing={props.playing} referenceAudio={props.referenceAudio} snapEnabled={snapEnabled} audioRef={audioRef} onPlayheadChange={ms => { if (props.playing) props.onPlayheadChange(ms); else seekTo(ms, true, false); }} onPlayPause={playPause} onPlayingChange={props.onPlayingChange} onPlaybackError={props.onPlaybackError} onSnapEnabledChange={setSnapEnabled} onZoomOut={viewport.zoomOut} onFit={viewport.fit} onZoomIn={viewport.zoomIn} />
 
     {cuePoints.hint && <FirstCueHint key={props.timelineState.itemId} message={cuePoints.hint} />}
     {props.transportStatus}</div><div className="timeline-shell">

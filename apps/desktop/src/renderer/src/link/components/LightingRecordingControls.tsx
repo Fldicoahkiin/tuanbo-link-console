@@ -2,12 +2,13 @@ import { requestMidiAccess, type MidiMessage } from '../../registry/midi-access'
 import { useEffect, useRef, useState } from 'react';
 import type { PlaybackClock } from '../../registry/playback-clock';
 import { LightingRecorder, LightingTempoMap } from '@tb/core/link';
-import type { LightingClip, LightingDocument, LightingTempo, LightingTrack } from '@tb/schema';
+import type { LightingClip, LightingTempo, LightingTrack } from '@tb/schema';
 import { useIntegrationStore } from '../stores/integration-store';
-import { Button } from '../ui';
+import { FolderInput } from 'lucide-react';
+import type { LightingTimelineProps } from './LightingTimeline';
+import { Button, MenuButton, MenuItem } from '../ui';
 
-export function LightingRecordingControls(props: { audioAvailable?: boolean; clip: LightingClip; track: LightingTrack; tempos: LightingTempo[]; clock: PlaybackClock; onRecorded: (take: LightingClip) => void; notify: (message: string, tone?: 'info' | 'error') => void }): JSX.Element {
-  const ports = useIntegrationStore((state) => state.profile?.midiPortProfiles);
+function LightingRecordingControls(props: { inputName: string; audioAvailable?: boolean; clip: LightingClip; track: LightingTrack; tempos: LightingTempo[]; clock: PlaybackClock; onRecorded: (take: LightingClip) => void; notify: (message: string, tone?: 'info' | 'error') => void }): JSX.Element {
   const initialized = useIntegrationStore((state) => state.initialized);
   const [recording, setRecording] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -37,15 +38,13 @@ export function LightingRecordingControls(props: { audioAvailable?: boolean; cli
     }
   }, [props.clock]);
   const start = async (): Promise<void> => {
-    const mapping = ports?.find((port) => port.id === 'lighting-record-input' && port.direction === 'input');
-    if (!mapping) { props.notify('请先在“设置 → 设备连接”里选择“操作录制输入”端口', 'error'); return; }
     if (!props.audioAvailable || !props.clock.read().ready) { props.notify('请先准备好歌曲音频，再录制灯光', 'error'); return; }
     const token = ++generation.current; setConnecting(true);
     /** Closes the input when recording did not start after it opened. */
     let abandon = (): void => undefined;
     try {
       const access = await requestMidiAccess();
-      const matching = [...access.inputs.values()].filter((port) => port.name === mapping.portName && port.state === 'connected');
+      const matching = [...access.inputs.values()].filter((port) => port.name === props.inputName && port.state === 'connected');
       const input = matching[0]; if (matching.length !== 1 || !input) throw new Error('录制输入端口没有连接，或有多个同名端口');
       const closeInput = (): void => { void input.close().catch((error: unknown) => console.error(`MIDI 接口「${input.name}」关闭失败`, error)); };
       abandon = closeInput;
@@ -93,10 +92,22 @@ export function LightingRecordingControls(props: { audioAvailable?: boolean; cli
   return <Button variant="ghost" className="timeline-record-button" data-recording={recording || undefined} disabled={!initialized || connecting || (!recording && props.track.locked)} aria-pressed={recording} title="记录播放时收到的 MIDI 操作，输入端口在设置里选择" onClick={() => { if (recording) stop(); else void start(); }}>{connecting ? '连接中…' : recording ? '结束录制' : '录制灯光'}</Button>;
 }
 
-export function TimelineLightingRecording(props: { audioAvailable?: boolean; document: LightingDocument; clipId: string | null; clock: PlaybackClock; onChange: (document: LightingDocument, label: string) => void; onError: (message: string) => void }): JSX.Element | null {
-  const track = props.document.tracks.find((entry) => entry.clips.some((clip) => clip.id === props.clipId)) ?? props.document.tracks[0];
-  const clip = track?.clips.find((entry) => entry.id === props.clipId) ?? track?.clips[0];
-  if (!track || !clip) return null;
-  return <LightingRecordingControls audioAvailable={props.audioAvailable === true} key={track.id + clip.id} clip={clip} track={track} tempos={props.document.tempos} clock={props.clock} notify={props.onError} onRecorded={(take) => props.onChange({ ...props.document, tracks: props.document.tracks.map((entry) => entry.id === track.id ? { ...entry, clips: [...entry.clips, take] } : entry) }, '录制灯光片段')} />;
+export function LightingWorkbenchTools({ lighting, audioAvailable, clock, onError }: {
+  lighting: Pick<LightingTimelineProps, 'document' | 'selectedClipId' | 'onChange' | 'onOpenTools'>;
+  audioAvailable: boolean;
+  clock: PlaybackClock;
+  onError: (message: string) => void;
+}): JSX.Element {
+  const inputName = useIntegrationStore(state => state.profile?.midiPortProfiles.find(port => port.id === 'lighting-record-input' && port.direction === 'input')?.portName);
+  const { document, selectedClipId } = lighting;
+  const track = document.tracks.find(entry => entry.clips.some(clip => clip.id === selectedClipId)) ?? document.tracks[0];
+  const clip = track?.clips.find(entry => entry.id === selectedClipId) ?? track?.clips[0];
+  return <>
+    <MenuButton label="灯光" menuLabel="灯光工具" className="timeline-lighting-tools">{close =>
+      <MenuItem icon={FolderInput} onSelect={() => { close(); lighting.onOpenTools?.('files'); }}>导入与导出</MenuItem>
+    }</MenuButton>
+    {inputName && track && clip ? <LightingRecordingControls key={track.id + clip.id} inputName={inputName} audioAvailable={audioAvailable}
+      clip={clip} track={track} tempos={document.tempos} clock={clock} notify={onError}
+      onRecorded={take => lighting.onChange({ ...document, tracks: document.tracks.map(entry => entry.id === track.id ? { ...entry, clips: [...entry.clips, take] } : entry) }, '录制灯光片段')} /> : null}
+  </>;
 }
-

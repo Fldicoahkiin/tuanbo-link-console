@@ -78,16 +78,58 @@ async function chooseMa2DataDirectory(directory: string): Promise<void> {
 }
 async function openLightingTools(name: '节目同步' | '节拍与循环' | '导入与导出'): Promise<void> {
   await closeLightingTools();
-  await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '编辑器', exact: true }).click();
-  await page.getByRole('group', { name: '时间线剪辑工具' }).getByRole('button', { name: '灯光', exact: true }).click();
-  await page.getByRole('menu', { name: '灯光工具' }).getByRole('menuitem', { name, exact: true }).click();
-  await expect(page.getByRole(name === '节拍与循环' ? 'region' : 'dialog', { name, exact: true })).toBeVisible();
+  const navigation = page.getByRole('navigation', { name: '主要工作区' });
+  if (name === '导入与导出') {
+    await navigation.getByRole('button', { name: '灯光工作台', exact: true }).click();
+    await page.getByRole('group', { name: '时间线剪辑工具' }).getByRole('button', { name: '灯光', exact: true }).click();
+    await page.getByRole('menu', { name: '灯光工具' }).getByRole('menuitem', { name, exact: true }).click();
+  } else {
+    await navigation.getByRole('button', { name: '编辑器', exact: true }).click();
+    if (name === '节目同步') {
+      await page.locator('.lighting-track-name').first().click();
+      await page.getByRole('button', { name: '节目同步 / 绑定执行器', exact: true }).click();
+    } else {
+      const back = page.getByRole('button', { name: '返回歌曲设置', exact: true });
+      if (await back.isVisible()) await back.click();
+      await page.getByRole('button', { name, exact: true }).click();
+    }
+  }
+  await expect(page.getByRole(name === '节目同步' ? 'dialog' : 'region', { name, exact: true })).toBeVisible();
 }
 async function openLightingTrack(): Promise<void> {
   await closeLightingTools();
   await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '编辑器', exact: true }).click();
   await page.locator('.lighting-track-name').first().click();
 }
+
+test('编辑器保留剪辑点定位，灯光工具和已配置的 MIDI 录制在灯光工作台', async ({}, info) => {
+  const path = info.outputPath('toolbar.tblink');
+  const project = createEmptyLinkProject('工具栏验收');
+  const lighting = createLightingDocument();
+  lighting.tracks.push({ id: 'track', name: '灯光', kind: 'ma2', color: '#abcdef', group: '', muted: false, solo: false, locked: false, channel: 1, portProfileId: '', controller: 7, noteNames: {},
+    clips: [{ id: 'clip', name: '灯光片段', start: 0, duration: 1000, timeLock: 'time', muted: false, events: [] }] });
+  project.rundown.push({ id: 'song', title: '测试歌曲', enabled: true, notes: '', cues: [], visualLayers: [], referenceMediaClips: [], lighting });
+  project.schemaVersion = 2;
+  await writeFile(path, JSON.stringify(project));
+  await application.evaluate(({ dialog }, file) => { dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [file] }); }, path);
+  const profile = createDefaultIntegrationProfile();
+  profile.midiPortProfiles.push({ id: 'lighting-record-input', direction: 'input', portName: '测试录制输入' });
+  await page.evaluate(value => window.tbLink.saveIntegrationProfile({ profile: value }), profile);
+  await page.reload();
+  await page.getByRole('button', { name: '打开工程', exact: true }).click();
+  const navigation = page.getByRole('navigation', { name: '主要工作区' });
+  await navigation.getByRole('button', { name: '编辑器', exact: true }).click();
+  const tools = page.getByRole('group', { name: '时间线剪辑工具' });
+  await tools.getByRole('button', { name: '定位', exact: true }).click();
+  await page.getByRole('menuitem', { name: /下一剪辑点/ }).click();
+  await expect(tools.getByRole('button', { name: '灯光', exact: true })).toHaveCount(0);
+  await expect(tools.getByRole('button', { name: '录制灯光', exact: true })).toHaveCount(0);
+  await navigation.getByRole('button', { name: '灯光工作台', exact: true }).click();
+  await expect(tools.getByRole('button', { name: '录制灯光', exact: true })).toBeVisible();
+  await tools.getByRole('button', { name: '灯光', exact: true }).click();
+  await page.getByRole('menuitem', { name: '导入与导出', exact: true }).click();
+  await expect(page.getByRole('region', { name: '导入与导出', exact: true })).toBeVisible();
+});
 
 test('32 轨十万事件只渲染可见灯光点，滚动后可选中远处 Cue', async () => {
   await beginNewProject();
@@ -1564,7 +1606,6 @@ test('编辑器共用正式播放器，打点和菜单切换不中断，暂停�
   const profile = createDefaultIntegrationProfile();
   profile.midiPortProfiles.push({ id: 'lighting-record-input', direction: 'input', portName: 'Transport Input' });
   await page.evaluate((value) => window.tbLink.saveIntegrationProfile({ profile: value }), profile);
-  const transportMidi = await stubMidiPorts(application, { inputs: ['Transport Input'] });
   await page.reload();
   await application.evaluate(({ ipcMain, BrowserWindow, dialog }, path) => {
     Reflect.set(globalThis, '__transportActions', []);
@@ -1597,15 +1638,14 @@ test('编辑器共用正式播放器，打点和菜单切换不中断，暂停�
   await page.getByRole('button', { name: '播放时间线', exact: true }).click();
   await expect(page.getByRole('button', { name: '暂停时间线', exact: true })).toBeVisible();
   await expect.poll(() => application.evaluate(() => (Reflect.get(globalThis, '__transportActions') as unknown[]).length)).toBe(1);
-  await page.getByRole('button', { name: '录制灯光', exact: true }).click();
-  await expect(page.getByRole('button', { name: '结束录制', exact: true })).toBeVisible();
-  await transportMidi.deliver('Transport Input', [0xb0, 7, 96]);
-  await page.getByRole('button', { name: '结束录制', exact: true }).click();
-  await expect(page.locator('.lighting-clip')).toHaveCount(2);
+  const tools = page.getByRole('group', { name: '时间线剪辑工具' });
+  await expect(tools.getByRole('button', { name: '定位', exact: true })).toBeVisible();
+  await expect(tools.getByRole('button', { name: '灯光', exact: true })).toHaveCount(0);
+  await expect(tools.getByRole('button', { name: '录制灯光', exact: true })).toHaveCount(0);
   await page.locator('.lighting-track-name').click();
   await page.locator('.reference-timeline').press('KeyM');
   await saveWithShortcut();
-  await expect.poll(async () => parseLinkProject(JSON.parse(await readFile(projectPath, 'utf8'))).rundown[0]?.lighting?.tracks.flatMap(track => track.clips.flatMap(clip => clip.events)).length).toBe(2);
+  await expect.poll(async () => parseLinkProject(JSON.parse(await readFile(projectPath, 'utf8'))).rundown[0]?.lighting?.markers.length).toBe(1);
   await expect(page.locator('.lighting-combined-lane')).toHaveCount(1);
   await expect(page.getByRole('button', { name: '暂停时间线', exact: true })).toBeVisible();
   await navigation.getByRole('button', { name: '节目单', exact: true }).click();
@@ -3040,6 +3080,7 @@ test('灯光录制按实际音乐位置保存输入事件', async ({}, testInfo)
   await page.getByLabel('序列', { exact: true }).fill('23');
   await page.getByLabel('序列', { exact: true }).press('Tab');
   await page.locator('.reference-timeline').press('Home');
+  await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '灯光工作台', exact: true }).click();
   await page.getByRole('button', { name: '录制灯光', exact: true }).click();
   await page.screenshot({ path: testInfo.outputPath('recording-start.png') });
   await expect(page.getByRole('button', { name: '结束录制', exact: true })).toBeVisible();
@@ -3083,6 +3124,7 @@ test('灯光录制按实际音乐位置保存输入事件', async ({}, testInfo)
     const project = JSON.parse(await readFile(linkPath, 'utf8')) as { rundown: Array<{ lighting?: { tracks: Array<{ clips: Array<{ events: Array<{ kind: string; duration?: number }> }> }> } }> };
     return project.rundown[0]?.lighting?.tracks[0]?.clips.flatMap((clip) => clip.events).find((event) => event.kind === 'note')?.duration ?? 0;
   }).toBeGreaterThan(150);
+  await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '编辑器', exact: true }).click();
   const notePoint = page.getByRole('button', { name: '灯光点 note', exact: true }).filter({ hasText: '60' });
   if (await notePoint.isVisible()) await notePoint.click();
   else {

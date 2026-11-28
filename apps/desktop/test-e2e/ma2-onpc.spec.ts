@@ -8,8 +8,8 @@ import { showStopped } from '../src/main/link/fixtures/show-gates';
 
 async function openSync(page: Page): Promise<void> {
   await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '编辑器', exact: true }).click();
-  await page.locator('.timeline-lighting-tools > summary').click();
-  await page.locator('.timeline-lighting-tools').getByRole('button', { name: '节目同步', exact: true }).click();
+  await page.locator('.lighting-track-name').first().click();
+  await page.getByRole('button', { name: '节目同步 / 绑定执行器', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '节目同步', exact: true })).toBeVisible();
 }
 
