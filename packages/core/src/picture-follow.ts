@@ -35,7 +35,7 @@ export type DecoderReading = { sourceName: string; state: 'playing' | 'paused' |
 export type MusicReading = { kind: 'carried' | 'missing' | 'not-used' } | { kind: 'unknown'; reason: string };
 export type PictureReading =
   | { kind: 'unreadable'; reason: string }
-  | { kind: 'read'; programScene: string; transitioning: boolean; decoders: readonly DecoderReading[]; music: MusicReading };
+  | { kind: 'read'; programScene: string; transitioning: boolean; decoders: readonly DecoderReading[]; music: MusicReading; outputLayersMatch?: boolean };
 
 export type PictureFollowVerdict =
   | { kind: 'wait'; reason: string }
@@ -74,6 +74,7 @@ export function pictureFollowVerdict(target: PictureFollowTarget, reading: Pictu
   if (target.takenOver !== null) return { kind: 'taken-over', detail: `有人在 OBS 里切到了「${reading.transitioning ? target.takenOver : reading.programScene}」，联动台不切回去；到下一段画面按时间线照常切换` };
   if (reading.transitioning) return { kind: 'wait', reason: 'OBS 正在转场，转场完了再核对' };
   const misses: string[] = [];
+  if (target.programScene !== null && reading.outputLayersMatch === false) misses.push('OBS 输出里正在显示的素材或图层顺序和时间线不一致');
   if (target.programScene !== null && reading.programScene !== target.programScene)
     misses.push(`OBS 现在播的是「${reading.programScene}」，按时间线这时应该是「${target.programScene}」`);
   for (const wanted of target.decoders) {

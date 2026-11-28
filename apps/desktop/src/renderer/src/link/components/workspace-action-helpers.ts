@@ -49,7 +49,7 @@ export async function importWorkspaceMedia(input: {
         const inventory = await linkDesktopViewModel.readObsInventory();
         assertDocumentSession(input.documentId);
         useIntegrationStore.getState().setInventory(inventory);
-      } else input.notify(`${asset.name} 已导入。停止播放并连接 OBS 后，点“同步素材场景”完成准备。`);
+      } else input.notify(`${asset.name} 已导入。停止播放并连接 OBS 后，点“同步素材到 OBS”完成准备。`);
       input.onImported(asset.id, asset.name);
     } catch (error) {
       input.notify(`${file.name}：${toMessage(error)}`, 'error');

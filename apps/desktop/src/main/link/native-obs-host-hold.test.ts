@@ -41,17 +41,24 @@ function fakeObs() {
   /** `主` and `预备`: the two decoders of 视频; another material's are named after it. */
   const short = (name: string): string => `${name.includes('另一个') ? '另一个·' : ''}${name.endsWith('·预备') ? '预备' : '主'}`;
   const cursor = (target: Input): number => target.state === 'OBS_MEDIA_STATE_PLAYING' ? target.base + performance.now() - target.since : target.base;
+  const order: number[] = [];
   const handle = (type: string, data: Record<string, unknown>): unknown => {
     if (refuse.has(type)) throw new Error(`OBS 拒绝了 ${type}`);
     switch (type) {
+      case 'SetSceneItemIndex': {
+        const id = Number(data.sceneItemId);
+        order.splice(order.indexOf(id), 1); order.splice(Number(data.sceneItemIndex), 0, id);
+        return {};
+      }
       case 'GetSceneList': return { scenes: [...scenes].map(sceneName => ({ sceneName })) };
       case 'CreateScene': scenes.add(String(data.sceneName)); return {};
       case 'CreateInput': {
+        order.push(item);
         inputs.set(String(data.inputName), { scene: String(data.sceneName), kind: String(data.inputKind), item: item++, enabled: data.sceneItemEnabled === true, look: {}, created: null, state: 'OBS_MEDIA_STATE_STOPPED', base: 0, since: 0,
           settings: { ...data.inputSettings as Record<string, unknown> } });
         return { sceneItemId: item - 1 };
       }
-      case 'GetSceneItemList': return { sceneItems: [...inputs].filter(([, entry]) => entry.scene === data.sceneName).map(([sourceName, entry]) => ({ sourceName, sceneItemId: entry.item })) };
+      case 'GetSceneItemList': return { sceneItems: [...inputs].filter(([, entry]) => entry.scene === data.sceneName).map(([sourceName, entry]) => ({ sourceName, sceneItemId: entry.item, sceneItemIndex: order.indexOf(entry.item), sceneItemEnabled: entry.enabled })) };
       case 'GetInputSettings': { const target = input(data.inputName); return { inputKind: target.kind, inputSettings: target.settings }; }
       case 'SetInputSettings': Object.assign(input(data.inputName).settings, data.inputSettings); return {};
       case 'GetVideoSettings': return { baseWidth: 1080, baseHeight: 1920 };
@@ -241,7 +248,7 @@ it('下一首用别的素材：它的画面上了以后才停掉上一首那一�
   test.obs.log.length = 0;
   await test.play('b'); await until(() => count(test.obs.log, '隐藏 主') === 1);
   // b's own decoder is of another material: it plays first, then a's goes.
-  expect(test.obs.log).toEqual(['节目 素材', 'PLAY 另一个·主', 'STOP 主', '隐藏 主']);
+  expect(test.obs.log).toEqual(['显示 另一个·主', '节目 素材', 'PLAY 另一个·主', 'STOP 主', '隐藏 主']);
   expect(test.obs.blank).toEqual([]);
   expect(test.failures).toEqual([]);
   await test.host.close();
@@ -313,8 +320,9 @@ it('下一首的画面准备失败：上一首那一帧照旧撤下，和以前�
   test.obs.log.length = 0; test.refused.add('b');
   await expect(test.play('b')).rejects.toThrow('OBS 拒绝了画面准备');
   await until(() => test.host.heldDecoders().size === 0);
-  // a's last frame, and b's own decoder it had prepared.
-  expect([...test.obs.log].sort()).toEqual(['STOP 主', '隐藏 主', 'STOP 另一个·主', '隐藏 另一个·主'].sort());
+  // a's last frame comes down. b's input was created hidden and never shown.
+  expect([...test.obs.inputs.values()].every(input => !input.enabled)).toBe(true);
+  expect([...test.obs.log].sort()).toEqual(['STOP 主', '隐藏 主', 'STOP 另一个·主'].sort());
   await test.host.close();
 });
 

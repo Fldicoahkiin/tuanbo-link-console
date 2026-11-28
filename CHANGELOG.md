@@ -2,6 +2,10 @@
 
 本文件由 `pnpm changelog` 根据 [release-notes/](release-notes/) 生成，不要直接修改。写法和发版时的用法见 [release-notes/README.md](release-notes/README.md)。
 
+## 0.5.23（未发布）
+
+- OBS 里的素材和叠加收进一个「团播联动台输出」场景。整理旧集合的副本后，联动台的音乐也只在混音器里出现一次。
+
 ## 0.5.22
 
 - 编辑器移除了 OBS 实时画布底部的说明栏，腾出的空间用于预览。

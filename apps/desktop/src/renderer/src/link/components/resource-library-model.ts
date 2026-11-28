@@ -1,4 +1,4 @@
-import type { LinkObsInventory } from '@tb/core/link';
+import { MANAGED_OBS_SCENE_NAME, type LinkObsInventory } from '@tb/core/link';
 
 export const MEDIA_DRAG_TYPE = 'application/x-tblink-media-asset';
 export const OBS_DRAG_TYPE = 'application/x-tblink-obs-resource';
@@ -13,7 +13,7 @@ export function parseObsResource(value: string): ObsResource {
 }
 
 export function buildObsVisualResources(inventory: LinkObsInventory | null): ObsResource[] {
-  return inventory?.scenes.map(obsSceneResource) ?? [];
+  return inventory?.scenes.filter(name => name !== MANAGED_OBS_SCENE_NAME).map(obsSceneResource) ?? [];
 }
 
 function obsSceneResource(name: string): ObsResource {

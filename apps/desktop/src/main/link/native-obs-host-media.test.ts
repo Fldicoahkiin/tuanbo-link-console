@@ -34,6 +34,8 @@ function fakeObs() {
   const handle = (type: string, data: Record<string, unknown>): unknown => {
     switch (type) {
       case 'GetSceneList': return { scenes: [...scenes].map(sceneName => ({ sceneName })) };
+      case 'GetSceneItemList': return { sceneItems: [...inputs].filter(([, value]) => value.scene === data.sceneName)
+        .map(([sourceName, value]) => ({ sourceName, sceneItemId: value.item, sceneItemIndex: value.item - 1, sceneItemEnabled: false })) };
       case 'CreateScene': scenes.add(String(data.sceneName)); return {};
       case 'CreateInput': inputs.set(String(data.inputName), { scene: String(data.sceneName), item: item++, state: 'OBS_MEDIA_STATE_STOPPED', base: 0, since: 0 }); return { sceneItemId: item - 1 };
       case 'GetVideoSettings': return { baseWidth: 1080, baseHeight: 1920 };

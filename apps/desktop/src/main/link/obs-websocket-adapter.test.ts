@@ -666,6 +666,21 @@ describe('ObsWebSocketAdapter', () => {
     expect(created.filter(([, data]) => typeof data === 'object' && data !== null && 'sceneName' in data && data.sceneName === '近景拉腿')).toHaveLength(1);
     expect(client.calls.some(([method]) => ['SetSceneItemTransform', 'SetSourceFilterSettings', 'SetSourceFilterEnabled', 'SetCurrentProgramScene'].includes(method))).toBe(false);
   });
+  it('正式音频在全局辅助音频上时，切机位无需添加音频项，读回能发现全局静音', async () => {
+    const client = fakeObsClient(), name = '团播联动台·内部正式音频';
+    client.responses.set('GetInputList', { inputs: [{ inputName: name, inputKind: 'wasapi_process_output_capture' }] });
+    client.responses.set('GetSpecialInputs', { mic4: name });
+    client.responses.set('GetInputPropertiesListPropertyItems', { propertyItems: [{ itemValue: 'app:Chrome_WidgetWin_1:app.exe' }] });
+    client.responses.set('GetInputMute', { inputMuted: false });
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://127.0.0.1:4455', 'password');
+    await adapter.setInternalAudioCapture(true, 'app.exe', 'app', 'default', ['机位']);
+    expect(await adapter.addMusicToScene('新机位', 'program')).toBe(false);
+    expect(await adapter.readPicture([])).toMatchObject({ music: { kind: 'carried' } });
+    client.responses.set('GetInputMute', { inputMuted: true });
+    expect(await adapter.readPicture([])).toMatchObject({ music: { kind: 'unknown' } });
+    expect(client.calls.some(([method]) => ['CreateSceneItem', 'SetSceneItemEnabled', 'CreateInput'].includes(method))).toBe(false);
+  });
   it('0.5.9 R9：播放中改了画面用到新场景，只往那个场景里加联动台的音频项（没有就建，关着就打开，开着不动）；音乐走桌面音频时一个请求都不发', async () => {
     const client = fakeObsClient();
     client.responses.set('GetInputList', { inputs: [{ inputName: '团播联动台·内部正式音频', inputKind: 'wasapi_process_output_capture' }] });
@@ -1172,6 +1187,8 @@ async function stickerSongOnAir(adapter: ObsWebSocketAdapter) {
 function responseFor(request: string): unknown {
   const responses: Record<string, unknown> = {
     GetSpecialInputs: { desktop1: null, desktop2: null },
+    CreateScene: { sceneUuid: 'test-output' },
+    GetCurrentProgramScene: { currentProgramSceneName: 'Program' },
     CreateSceneItem: { sceneItemId: 7 },
     GetVersion: { obsVersion: '32.2.2', obsWebSocketVersion: '5.6.3', availableRequests: Object.values(obsFeatureRequests).flat() },
     GetInputKindList: { inputKinds: ['wasapi_process_output_capture', ...Object.values(obsSourceKinds).map(kind => kind.inputKind)] },

@@ -134,14 +134,20 @@ function fakeObs() {
   const freeze = (target: FakeInput): void => { target.base = cursor(target); target.since = performance.now(); };
   /** Every request OBS got, by type, in order. */
   const requests: string[] = [];
+  const order: number[] = [];
   const handle = (type: string, data: Record<string, unknown>): unknown => {
     requests.push(type);
     if (failures.some(failure => failure(type, data))) throw new Error(`OBS 没能执行 ${type}`);
     switch (type) {
+      case 'SetSceneItemIndex': {
+        const id = Number(data.sceneItemId);
+        order.splice(order.indexOf(id), 1); order.splice(Number(data.sceneItemIndex), 0, id);
+        return {};
+      }
       case 'GetSceneList': return { scenes: [...sceneNames].map(sceneName => ({ sceneName })) };
       case 'CreateScene': sceneNames.add(String(data.sceneName)); return {};
       case 'CreateInput': {
-        const item = nextItem++;
+        const item = nextItem++; order.push(item);
         inputs.set(String(data.inputName), { scene: String(data.sceneName), item, state: 'OBS_MEDIA_STATE_STOPPED', base: 0, since: 0, muted: false, enabled: data.sceneItemEnabled === true });
         if (data.inputKind === 'image_source') images.set(String(data.inputName), String((data.inputSettings as { file?: unknown }).file));
         return { sceneItemId: item };
@@ -149,7 +155,7 @@ function fakeObs() {
       case 'GetVideoSettings': return { baseWidth: 1080, baseHeight: 1920 };
       case 'GetInputSettings': if (images.has(String(data.inputName))) return { inputKind: 'image_source', inputSettings: { file: images.get(String(data.inputName)), unload: false } };
         return { inputKind: 'ffmpeg_source', inputSettings: { local_file: path, hw_decode: true, restart_on_activate: false, close_when_inactive: false, looping: false } };
-      case 'GetSceneItemList': return { sceneItems: [...inputs].filter(([, entry]) => entry.scene === data.sceneName).map(([sourceName, entry]) => ({ sourceName, sceneItemId: entry.item })) };
+      case 'GetSceneItemList': return { sceneItems: [...inputs].filter(([, entry]) => entry.scene === data.sceneName).map(([sourceName, entry]) => ({ sourceName, sceneItemId: entry.item, sceneItemIndex: order.indexOf(entry.item), sceneItemEnabled: entry.enabled })) };
       case 'GetSceneItemTransform': return { sceneItemTransform: { ...itemDefaults, sourceWidth: 1080, sourceHeight: 1920, ...itemOf(data)?.[1].look } };
       case 'GetCurrentProgramScene': return { sceneName: program };
       case 'GetSceneItemLocked': return { sceneItemLocked: false };
@@ -457,6 +463,7 @@ async function othersPlaying(t: Awaited<ReturnType<typeof handover>>, count: num
     expect(await outcome(t.scenes.execute(other, path))).toBe('完成');
     inputs.push(names.sourceName);
   }
+  await t.scenes.switchScene(t.events[0]!.sceneName);
   t.obs.sent.length = 0;
   return inputs;
 }
@@ -550,7 +557,7 @@ it('相邻三片段交替使用主、预备、主解码器；边界只切换已�
   const standby = `${first!.sourceName}·预备`;
   await t.preload.execute(second!, t.path);
   expect(t.preload.resolveSource(first!.sourceName)).toBe(standby);
-  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...second!, sourceName: standby }, t.path, first!.sourceName, 'pause');
+  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...second!, sourceName: standby }, t.path, first!.sourceName, 'pause', undefined);
   await t.preload.upcoming(420, current); await t.preload.execute(third!, t.path);
   expect(t.scenes.copyPresentation).toHaveBeenCalledWith(standby, first!.sourceName);
   expect(t.native.prime).toHaveBeenCalledTimes(3);
@@ -729,7 +736,7 @@ it('被机位盖住的片段等机位结束还要露出：真正结束前一直�
   for (const frame of [360, 390, 419]) expect(await t.preload.upcoming(frame, current)).toBeNull();
   await t.preload.execute(second!, path);
   expect(t.scenes.prime.mock.calls.map(([event]) => event.clipId)).toEqual(['clip-0', 'clip-1']);
-  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...second!, sourceName: standby }, path, undefined, 'pause');
+  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...second!, sourceName: standby }, path, undefined, 'pause', undefined);
   expect(t.preload.resolveSource(first!.sourceName)).toBe(standby);
 });
 
@@ -971,11 +978,12 @@ it.each([['晚到 600 ms', 600], ['按时', 0]])('交接时先静音其他素材
   vi.useFakeTimers();
   try {
     const t = await handover(), [, second] = t.events;
-    // A second video still running in its own scene.
+    // A second video continues decoding under the foreground clip.
     const asset = { ...t.project.mediaAssets[0]!, id: 'video-2', name: '视频二' }, names = materialSceneNames(t.project.projectId, asset);
     await t.scenes.prepare(t.project.projectId, asset, path);
     const other = { ...second!, ...names, clipId: 'other', assetId: asset.id, assetName: asset.name, frameNumber: 0, sourceOffsetMs: 0 };
     expect(await outcome(t.scenes.execute(other, path))).toBe('完成');
+    await t.scenes.switchScene(t.events[0]!.sceneName);
     t.obs.sent.length = 0;
     t.obs.failOnce((type, data) => type === 'SetInputMute' && data.inputName === names.sourceName && data.inputMuted === true);
     expect(await outcome(t.preload.execute({ ...second!, sourceOffsetMs: second!.sourceOffsetMs + lateMs }, path))).toBe('SetInputMute：OBS 没能执行 SetInputMute');
@@ -1200,12 +1208,12 @@ it('剪切点上的点 Cue OBS 过 0.6 s 才回应，同一视频切成首尾相
 it('剪切点上排在前面的台标停止 OBS 过 0.7 s 才回应，同一视频首尾相接的下一段轮到时已经结束：上一段在这一段的开始被拒绝时退下，后面的片段照常开播（2026-11-09）', async () => {
   // Top track: a logo [0,2) s. Video track: clip-0 [0,2) s and clip-1 [2,2.5) s back to back, clip-2 [8,10) s.
   const project = withLogo(song([[0, 2000], [2, 500], [8, 2000]], undefined, 5000), [0, 2000]), obs = fakeObs();
-  const logoScene = materialSceneNames(project.projectId, project.mediaAssets[1]!).sceneName;
+  const logoSource = materialSceneNames(project.projectId, project.mediaAssets[1]!).sourceName;
   const t = await live(project, obs);
   const primary = new SceneOutputTimeline(project, 'song').preloadEntries().find(event => event.assetKind === 'video')!.sourceName;
   await t.play(0, 1900, true);
   const release = obs.holdNextBatch(batch => batch.some(entry => entry.requestType === 'SetSceneItemEnabled'
-    && entry.requestData?.sceneName === logoScene && entry.requestData.sceneItemEnabled === false));
+    && entry.requestData?.sceneName === '团播联动台输出' && entry.requestData.sceneItemId === obs.decoder(logoSource).item && entry.requestData.sceneItemEnabled === false));
   await t.play(2000, 2600, false);
   release();
   await t.play(2700, 7900, true);
@@ -1685,7 +1693,8 @@ it('接着往下播只认画面上正在播上一段的解码器：不在画面�
     const correction = t.scenes.correctDrift({ ...second!, sourceName: t.primary }, aligned);
     expect(await outcome(correction)).toBe('完成');
     expect(await correction).toBeLessThan(-300);
-    // After OBS reconnects the material is prepared again: nothing of it counts as on air until the picture is rebuilt.
+    // A reconnect clears the old pass before preparation.
+    t.scenes.clear();
     expect(await outcome(t.scenes.prepare(t.project.projectId, t.project.mediaAssets[0]!, path))).toBe('完成');
     expect(t.scenes.continueClip(t.primary, second!.clipId, third!)).toBe(false);
   } finally { vi.useRealTimers(); }
@@ -1804,7 +1813,7 @@ it.each([[7040, true], [7041, false], [6960, true], [6959, false]])('同一视�
   if (continuing) {
     await starting;
     expect(t.scenes.continueClip).toHaveBeenCalledExactlyOnceWith(primary, 'clip-0', second);
-    expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...second!, sourceName: primary }, path, undefined, 'pause');
+    expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...second!, sourceName: primary }, path, undefined, 'pause', undefined);
   } else {
     await expect(starting).rejects.toThrow(new Error('下一个素材没能在切换前准备好：视频'));
     expect(t.scenes.continueClip).not.toHaveBeenCalled();
@@ -1842,7 +1851,7 @@ it('下一段的开始被拒绝时上一段也没能退下：报错写明并说�
   expect(await t.preload.upcoming(160, current)).toMatchObject({ clipId: 'clip-2' });
   expect(t.scenes.prime).toHaveBeenLastCalledWith(expect.objectContaining({ clipId: 'clip-2', sourceName: `${primary}·预备` }), path, expect.any(Function));
   await t.preload.execute({ ...third!, sourceOffsetMs: 333 }, path);
-  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...third!, sourceOffsetMs: 333, sourceName: `${primary}·预备` }, path, primary, 'stop');
+  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...third!, sourceOffsetMs: 333, sourceName: `${primary}·预备` }, path, primary, 'stop', undefined);
 });
 
 it('上一段的停止没有单独发来（重建画面时恰好落在下一段开头被省掉），下一段的开始又被拒绝：上一段在被拒绝时退下，停歌时这个素材的解码器仍会清理', async () => {
@@ -2000,7 +2009,7 @@ it('被机位盖住、开始又被合并跳过的片段，之后再被机位盖�
   for (const frame of [450, 500, 539]) expect(await t.preload.upcoming(frame, current)).toBeNull();
   await t.preload.execute(again!, path);
   expect(t.scenes.prime.mock.calls.map(([event]) => event.clipId)).toEqual(['clip-0', 'clip-1']);
-  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...again!, sourceName: standby }, path, undefined, 'pause');
+  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...again!, sourceName: standby }, path, undefined, 'pause', undefined);
 });
 
 it('片段停止没成功、而它的解码器已经不在画面上：不再把它记成这个素材正在播的解码器，下一段不从它交接', async () => {
@@ -2018,7 +2027,7 @@ it('片段停止没成功、而它的解码器已经不在画面上：不再把�
   await expect(t.preload.execute({ ...second!, phase: 'stop', frameNumber: 390 }, path)).rejects.toThrow('OBS 没能执行 SetSceneItemEnabled');
   expect(t.preload.resolveSource(primary)).toBe(primary);
   await t.preload.execute(third!, path);
-  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...third!, sourceName: primary }, path, undefined, 'stop');
+  expect(t.scenes.execute).toHaveBeenLastCalledWith({ ...third!, sourceName: primary }, path, undefined, 'stop', undefined);
 });
 
 /* 0.5.9 E16: how each clip looks in OBS. A clip edited in the editor has its look set on its decoder's scene item
@@ -2039,7 +2048,7 @@ const inObs = (look: ReferenceCanvasTransform) => obsMaterialPresentation(look, 
 /** The look a material scene item is created with: fitted to the canvas, OBS's own look from then on. */
 const createdLook = { positionX: 540, positionY: 960, alignment: 0, boundsType: 'OBS_BOUNDS_SCALE_INNER', boundsWidth: 1080, boundsHeight: 1920 };
 /** Only scenes of ours, and only material pictures in them, get a look written. */
-const ownMaterial = (write: LookWrite): boolean => write.sceneName.startsWith('团播联动台·素材·') && /·来源(·预备)?$/u.test(write.input);
+const ownMaterial = (write: LookWrite): boolean => write.sceneName === '团播联动台输出' && write.input.startsWith('团播联动台·素材·') && /·来源(·预备)?$/u.test(write.input);
 
 it('E16 规则：准备素材时，主解码器和预备解码器各按自己那一段在工程里的样子设好；交接时各用各的，播出中不改样子', async () => {
   const project = withLooks(song([[0, 12000, 100], [12, 12000, 12100]]), { 'clip-0': leftLook, 'clip-1': rightLook }), obs = fakeObs();
@@ -2230,7 +2239,7 @@ it('E16 规则：复制到预备解码器的是素材原来的样子：本机记
   const project = song([[0, 12000, 100]]), obs = fakeObs(), store = new MemoryMaterialOwnLooks();
   const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), store);
   await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
-  const { sceneName, sourceName: primary } = materialSceneNames(project.projectId, project.mediaAssets[0]!), sceneItemId = obs.decoder(primary).item;
+  const sceneName = '团播联动台输出', { sourceName: primary } = materialSceneNames(project.projectId, project.mediaAssets[0]!), sceneItemId = obs.decoder(primary).item;
   await obs.client.call('SetSceneItemTransform', { sceneName, sceneItemId, sceneItemTransform: { positionX: 300 } });
   const standby = await scenes.prepareStandby(primary);
   expect(obs.decoder(standby).look).toMatchObject({ ...createdLook, positionX: 300 });
@@ -2265,7 +2274,7 @@ it('E16 规则：复制到预备解码器时本机记录读不了：照样准备
   const project = song([[0, 12000, 100]]), obs = fakeObs();
   const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), new BrokenOwnLooks(new Set(['read'])));
   await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
-  const { sceneName, sourceName: primary } = materialSceneNames(project.projectId, project.mediaAssets[0]!);
+  const sceneName = '团播联动台输出', { sourceName: primary } = materialSceneNames(project.projectId, project.mediaAssets[0]!);
   await obs.client.call('SetSceneItemTransform', { sceneName, sceneItemId: obs.decoder(primary).item, sceneItemTransform: { positionX: 300 } });
   const standby = await scenes.prepareStandby(primary);
   expect(obs.decoder(standby).look).toMatchObject({ ...createdLook, positionX: 300 });

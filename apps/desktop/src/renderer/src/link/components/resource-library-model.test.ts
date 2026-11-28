@@ -5,7 +5,7 @@ import { buildObsVisualResources, parseObsResource } from './resource-library-mo
 describe('OBS 场景资源', () => {
   it('资源库只列 OBS 场景，拖放时只认场景', () => {
     const inventory: LinkObsInventory = {
-      scenes: ['主场景', '备用场景'],
+      scenes: ['主场景', '团播联动台输出', '备用场景'],
       inputs: ['主摄像头'],
       inputKinds: { 主摄像头: 'dshow_input' },
       inputAudioStates: {},

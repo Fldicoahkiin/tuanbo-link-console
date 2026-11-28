@@ -4,7 +4,7 @@ import { CueRuntime, type DueCue, type RuntimeUpdate } from './cue-runtime';
 import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, type MtcSample } from './mtc-timecode';
 import { alignManagedMediaEvent, ManagedOutputRuntime, MEDIA_NOT_STARTED, mediaTransportActions, type ManagedMediaExecutionReport, type ManagedMediaOutcome,
   type ManagedOutputRuntimeDependencies } from './managed-output-runtime';
-import { compileManagedMediaTimeline, MANAGED_OBS_SCENE_NAME, type ManagedMediaEvent } from './managed-media-timeline';
+import { compileManagedMediaTimeline, MANAGED_OBS_SCENE_NAME, obsOutputSceneName, type ManagedMediaEvent } from './managed-media-timeline';
 import { ObsPictureLedger, pictureElementKey, showKey, showMayBeOn, type DecoderState, type Known, type LedgerWrite, type PictureLedgerState as PictureLedger } from './obs-picture-ledger';
 import type { OnAirPicture } from './on-air-picture';
 import { OUTPUT_RECOVERY_RULES, OutputRecovery, pictureRepairAllowed, pictureRepairKey, recordPictureRepair, type RecoveryBudgetView, type RecoveryResult, type RecoveryRow } from './output-recovery';
@@ -75,7 +75,7 @@ export type ObsProgramSessionDependencies = ManagedOutputRuntimeDependencies & {
 };
 
 /** What a read-back asks OBS for (R8): each material by its name, with where it should be at the moment `at`. */
-export type PictureReadRequest = { decoders: { sourceName: string; positionAt: (at: number) => number }[] };
+export type PictureReadRequest = { outputLayers?: readonly string[]; decoders: { sourceName: string; positionAt: (at: number) => number }[] };
 
 /** A clip whose preparation did not succeed, from the output's lookahead: the session decides whether
  * it is prepared once more (`prepareAgain`), within the recovery limits. The message is the failure's. */
@@ -1425,7 +1425,9 @@ export class ObsProgramSession {
       if (generation !== this.generation || plans !== this.plans || !this.playing() || this.lost || this.restoring || !this.online()) return;
       this.judgeReading(reading, before, decoders);
     };
-    void read({ decoders: decoders.map(event => ({ sourceName: event.sourceName,
+    const target = this.timeline.pictureAt(frame).target;
+    const layers = target.kind === 'composition' ? target.layers.map(layer => layer.sceneName) : target.kind === 'clip' ? [target.sceneName] : null;
+    void read({ ...(layers ? { outputLayers: layers } : {}), decoders: decoders.map(event => ({ sourceName: event.sourceName,
       positionAt: at => materialPositionMs(event.sourceOffsetMs, event.frameNumber * 1000 / this.fps, clock.positionMs + at - clock.observedAt) })) })
       .then(answer, (error: unknown) => answer({ kind: 'unreadable', reason: trimReason(errorText(error)) }))
       .finally(() => { this.reading = false; });
@@ -1457,9 +1459,9 @@ export class ObsProgramSession {
     else if (program.state === 'confirmed') {
       if (program.value.sceneName !== wanted.sceneName || program.value.cueId !== wanted.cueId) programWait = '画面正要切换';
       else if (now - program.at < PICTURE_FOLLOW_SETTLE_MS) programWait = '刚切过画面，稍后核对';
-      else programScene = wanted.sceneName;
-    } else if (reading.kind === 'read' && reading.programScene === wanted.sceneName && program.target === programSignature(wanted)) {
-      this.ledger.observe({ element: 'program', value: wanted }, now); this.clearItem('program'); programScene = wanted.sceneName;
+      else programScene = obsOutputSceneName(wanted.sceneName);
+    } else if (reading.kind === 'read' && reading.programScene === obsOutputSceneName(wanted.sceneName) && program.target === programSignature(wanted)) {
+      this.ledger.observe({ element: 'program', value: wanted }, now); this.clearItem('program'); programScene = obsOutputSceneName(wanted.sceneName);
     } else programWait = program.state === 'unknown' && program.target === undefined ? '画面正要切换' : '这一项画面正在补发';
     const compared = decoders.filter(event => ledger.decoders.get(event.sourceName) === before.decoders.get(event.sourceName));
     const target: PictureFollowTarget = { programScene, programWait, takenOver: ledger.takenOver?.sceneName ?? null,
@@ -1507,14 +1509,14 @@ export class ObsProgramSession {
     const ledger = this.ledger.state(), program = ledger.program, now = this.dependencies.now();
     if (program.state === 'pending' || ledger.takenOver?.sceneName === sceneName) return;
     const wanted = pictureProgram(this.timeline.pictureAt(this.frame).target);
-    if (wanted && sceneName === wanted.sceneName) {
+    if (wanted && sceneName === obsOutputSceneName(wanted.sceneName)) {
       if (!ledger.takenOver) return;
       this.ledger.observe({ element: 'program', value: wanted }, now);
       this.setFollow({ state: 'checking', detail: `OBS 切回了「${sceneName}」，画面按时间线照常走`, misses: 0 });
       return;
     }
     const ours = program.state === 'confirmed' ? program.value.sceneName : program.state === 'unknown' ? program.last?.sceneName ?? null : null;
-    if (!wanted || !isHandSwitch(sceneName, wanted.sceneName, ours)) return;
+    if (!wanted || !isHandSwitch(sceneName, obsOutputSceneName(wanted.sceneName), ours === null ? null : obsOutputSceneName(ours))) return;
     this.ledger.takeOver(sceneName, programSignature(wanted), now);
     this.setFollow({ state: 'taken-over', detail: `有人在 OBS 里切到了「${sceneName}」，联动台不切回去；到下一段画面按时间线照常切换`, misses: 0 });
     void this.dependencies.recordLog({ level: 'warning', category: 'action', device: 'obs', projectId: this.project.projectId, itemId: this.itemId,

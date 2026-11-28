@@ -1,6 +1,6 @@
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { materialSceneNames, type ManagedMediaEvent } from '@tb/core/link';
+import { MANAGED_OBS_SCENE_NAME, materialSceneNames, type ManagedMediaEvent } from '@tb/core/link';
 import type { LinkMediaAsset } from '@tb/schema';
 import { MediaOnAirError, MediaOutOfStepError, ObsMediaScenes, failureReason } from './obs-media-scenes';
 
@@ -40,12 +40,43 @@ function fixture(resetOnSceneSwitch = false, startsNearOrigin = false, aheadOnPl
       mediaCursor = pendingCursor; pendingCursor = undefined;
     }
   };
+  const items = new Map<string, { sourceName: string; sceneItemId: number; sceneItemIndex: number; sceneItemEnabled: boolean }>();
+  const stored = new Map<string, unknown>();
+  const sceneNames = new Set<string>();
+  function inventory(type: string, data: unknown): unknown {
+    const values: Record<string, unknown> = data !== null && typeof data === 'object' ? { ...data } : {};
+    const response = responses.get(type);
+    if (type === 'GetSceneList') {
+      const given = response as { scenes: { sceneName: string }[] };
+      return { scenes: [...new Set([...sceneNames, ...given.scenes.map(scene => scene.sceneName)])].map(sceneName => ({ sceneName, sceneUuid: sceneName })) };
+    }
+    if (type === 'GetSceneItemList') {
+      const given = response as { sceneItems: { sourceName: string; sceneItemId: number; sceneItemIndex?: number; sceneItemEnabled?: boolean }[] } | undefined;
+      const rows = new Map(items);
+      for (const row of given?.sceneItems ?? []) rows.set(row.sourceName, {
+        sceneItemIndex: rows.size, sceneItemEnabled: false, ...rows.get(row.sourceName), ...row });
+      return { sceneItems: [...rows.values()].map(item => ({ ...item, sourceUuid: item.sourceName })) };
+    }
+    if (type === 'CreateScene') { sceneNames.add(String(values.sceneName)); return { sceneUuid: values.sceneName }; }
+    if (type === 'CreateInput' || type === 'CreateSceneItem') {
+      const sourceName = String(values.inputName ?? values.sourceName), sceneItemId = items.size + 1;
+      items.set(sourceName, { sourceName, sceneItemId, sceneItemIndex: items.size, sceneItemEnabled: values.sceneItemEnabled === true });
+      return { sceneItemId };
+    }
+    if (type === 'GetPersistentData') return { slotValue: stored.get(String(values.slotName)) ?? null };
+    if (type === 'SetPersistentData') stored.set(String(values.slotName), values.slotValue);
+    if (type === 'SetSceneItemEnabled') {
+      const item = [...items.values()].find(entry => entry.sceneItemId === values.sceneItemId);
+      if (item) item.sceneItemEnabled = values.sceneItemEnabled === true;
+    }
+    return response;
+  }
   const client = {
-    call: (requestType: string, requestData?: unknown) => { calls.push({ requestType, requestData }); apply(requestData); return Promise.resolve(responses.get(requestType) ?? (requestType === 'GetMediaInputStatus' ? { mediaState, mediaCursor, mediaDuration: 5000 } : {})); },
+    call: (requestType: string, requestData?: unknown) => { calls.push({ requestType, requestData }); apply(requestData); return Promise.resolve(inventory(requestType, requestData) ?? (requestType === 'GetMediaInputStatus' ? { mediaState, mediaCursor, mediaDuration: 5000 } : {})); },
     callBatch: (batch: Array<{ requestType: string; requestData?: unknown }>) => {
       if (batch.some((entry) => entry.requestType === 'SetCurrentProgramScene')) sceneSwitches += 1;
       if (resetOnSceneSwitch && sceneSwitches === 2) responses.set('GetMediaInputStatus', { mediaState: 'OBS_MEDIA_STATE_PLAYING', mediaCursor: 0 });
-      calls.push(...batch); batch.forEach((entry) => apply(entry.requestData)); return Promise.resolve(batch.map(({ requestType }) => ({ requestType, requestStatus: { result: true, code: 100 } })));
+      calls.push(...batch); batch.forEach(entry => { inventory(entry.requestType, entry.requestData); apply(entry.requestData); }); return Promise.resolve(batch.map(({ requestType }) => ({ requestType, requestStatus: { result: true, code: 100 } })));
     }
   };
   return { client, calls, responses, setMediaState, deferSeek: () => { deferSeek = true; }, deferPause: () => { deferPause = true; }, scenes: new ObsMediaScenes(client as unknown as OBSWebSocket, (operation) => operation(), (operation) => operation()) };
@@ -118,7 +149,7 @@ describe('素材独立场景播放', () => {
     expect(calls).toEqual([
       { requestType: 'TriggerMediaInputAction', requestData: { inputName: names.sourceName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PAUSE' } },
       { requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: true } },
-      { requestType: 'SetSceneItemEnabled', requestData: { sceneName: names.sceneName, sceneItemId: 1, sceneItemEnabled: false } }
+      { requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 1, sceneItemEnabled: false } }
     ]);
     calls.length = 0;
     await scenes.execute({ ...event, phase: 'stop' }, 'C:/dance.mp4');
@@ -206,11 +237,11 @@ describe('素材独立场景播放', () => {
   });
   it('准备阶段建好后续机位，正式切换不再查询目录或创建来源', async () => {
     const { scenes, calls, responses, client } = fixture();
-    responses.set('GetSceneList', { scenes: [{ sceneName: '机位1' }, { sceneName: '机位2' }, { sceneName: names.sceneName }] });
-    responses.set('GetSceneItemList', { sceneItems: [] }); responses.set('CreateSceneItem', { sceneItemId: 3 });
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    responses.set('GetSceneList', { scenes: [{ sceneName: '机位1' }, { sceneName: '机位2' }] });
     const output = '团播联动台·叠加·预备';
     await scenes.prepareComposition(output, [names.sceneName, '机位1'], ['机位1', '机位2']);
-    expect(calls.filter(call => call.requestType === 'CreateSceneItem')).toHaveLength(3);
+    expect(calls.filter(call => call.requestType === 'CreateSceneItem')).toHaveLength(2);
     calls.length = 0;
     const batches = vi.spyOn(client, 'callBatch');
     await scenes.compose(output, [names.sceneName, '机位2']);
@@ -250,6 +281,12 @@ describe('素材独立场景播放', () => {
     responses.set('GetSceneItemList', { sceneItems: order.map((sourceName, sceneItemIndex) => ({
       sourceName, sceneItemId: ids.get(sourceName), sceneItemIndex, sceneItemEnabled: layers.includes(sourceName)
     })).reverse() }); // The response array itself is not the stacking order.
+    const call = client.call;
+    vi.spyOn(client, 'call').mockImplementation((type, data) => {
+      if (type === 'GetPersistentData' && data && typeof data === 'object' && 'slotName' in data)
+        return Promise.resolve({ slotValue: ids.get(String(data.slotName).split('.').at(-1) ?? '') });
+      return call(type, data);
+    });
     const batch = client.callBatch;
     vi.spyOn(client, 'callBatch').mockImplementation(requests => {
       for (const request of requests) {
@@ -289,10 +326,10 @@ describe('素材独立场景播放', () => {
     expect(calls.filter(call => call.requestType === 'SetCurrentProgramScene')).toHaveLength(1);
     calls.length = 0;
     await scenes.compose(output, ['机位2']);
-    expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: output } }]);
+    expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }]);
     scenes.clear(); calls.length = 0;
     await scenes.switchScene(output);
-    expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: output } }]);
+    expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }]);
   });
 
   it('已经活动的同来源片段从零重用只定位，不停止或重建解码器', async () => {
@@ -317,7 +354,7 @@ describe('素材独立场景播放', () => {
     expect(calls.find(call => call.requestType === 'CreateInput')?.requestData).toMatchObject({ inputSettings: { unload: false } });
     calls.length = 0; await scenes.releaseImages([target.sourceName]);
     expect(calls).toEqual([
-      { requestType: 'SetSceneItemEnabled', requestData: { sceneName: target.sceneName, sceneItemId: 1, sceneItemEnabled: false } },
+      { requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 1, sceneItemEnabled: false } },
       { requestType: 'SetInputSettings', requestData: { inputName: target.sourceName, inputSettings: { unload: true }, overlay: true } }
     ]);
     calls.length = 0; await scenes.releaseImages(['用户图片']); expect(calls).toEqual([]);
@@ -424,25 +461,28 @@ describe('素材独立场景播放', () => {
   });
   it('开场结构在准备阶段建好但不切正式画面，正式触发不再创建图层', async () => {
     const { scenes, calls, responses } = fixture();
-    responses.set('GetSceneList', { scenes: [{ sceneName: '机位' }, { sceneName: names.sceneName }] });
+    await scenes.prepare('project', asset, 'C:/dance.mp4'); calls.length = 0;
+    responses.set('GetSceneList', { scenes: [{ sceneName: '机位' }] });
     responses.set('GetSceneItemList', { sceneItems: [] }); responses.set('CreateSceneItem', { sceneItemId: 3 });
     const output = '团播联动台·叠加·开场';
     await scenes.prepareComposition(output, [names.sceneName, '机位']);
     expect(calls.some(call => call.requestType === 'SetCurrentProgramScene')).toBe(false);
-    expect(calls.filter(call => call.requestType === 'CreateSceneItem')).toHaveLength(2);
+    expect(calls.filter(call => call.requestType === 'CreateSceneItem')).toHaveLength(1);
     calls.length = 0;
     await scenes.compose(output, [names.sceneName, '机位']);
-    expect(calls.map(call => call.requestType)).toEqual(['SetCurrentProgramScene']);
+    expect(calls.at(-1)?.requestType).toBe('SetCurrentProgramScene');
+    expect(calls.some(call => call.requestType === 'CreateSceneItem')).toBe(false);
   });
   it('叠加只在独立输出内排列嵌套场景，上轨道在上，重复布局不重新创建', async () => {
     const { scenes, calls, responses } = fixture();
-    responses.set('GetSceneList', { scenes: [{ sceneName: '机位' }, { sceneName: names.sceneName }] });
+    await scenes.prepare('project', asset, 'C:/dance.mp4'); calls.length = 0;
+    responses.set('GetSceneList', { scenes: [{ sceneName: '机位' }] });
     responses.set('GetSceneItemList', { sceneItems: [] });
     responses.set('CreateSceneItem', { sceneItemId: 3 });
     const output = '团播联动台·叠加·测试';
     await scenes.compose(output, [names.sceneName, '机位']);
     expect(calls.filter(call => call.requestType === 'SetSceneItemIndex').map(call => call.requestData)).toEqual([
-      { sceneName: output, sceneItemId: 3, sceneItemIndex: 0 }
+      { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 2, sceneItemIndex: 0 }
     ]);
     expect(calls.some(call => ['SetInputSettings', 'SetSceneItemTransform', 'RemoveScene', 'RemoveInput'].includes(call.requestType))).toBe(false);
     calls.length = 0;
@@ -687,7 +727,7 @@ describe('素材独立场景播放', () => {
     expect(calls.slice(0, 4).map((call) => call.requestType)).toEqual(['SetInputMute', 'SetSceneItemEnabled', 'SetCurrentProgramScene', 'TriggerMediaInputAction']);
     // One seek, one lead ahead of the music-aligned 2300 ms start.
     expect(seekTargets(calls)).toHaveLength(1); expect(seekTargets(calls)[0]! - 2300).toBeGreaterThanOrEqual(200); expect(seekTargets(calls)[0]! - 2300).toBeLessThan(400);
-    expect(calls[2]?.requestData).toEqual({ sceneName: names.sceneName });
+    expect(calls[2]?.requestData).toEqual({ sceneName: MANAGED_OBS_SCENE_NAME });
   });
   it('机位插入只静音底层视频，切回对应位置不发重播或重新定位', async () => {
     const { scenes, calls, responses } = fixture(); await scenes.prepare('project', asset, 'C:/dance.mp4');
@@ -708,12 +748,12 @@ describe('素材独立场景播放', () => {
       expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: '拉腿机位' } },
         { requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: true } }]);
       calls.length = 0; await scenes.switchScene(names.sceneName);
-      expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: names.sceneName } },
+      expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } },
         { requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: !embedded } }]);
       // A decoder stopped since is not touched.
       await scenes.execute({ ...event, phase: 'stop' }, 'C:/dance.mp4');
       calls.length = 0; await scenes.switchScene(names.sceneName);
-      expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: names.sceneName } }]);
+      expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }]);
     } finally { vi.useRealTimers(); }
   });
   it.each([[true, false], [false, true]])('解码器接着往下播、改算下一段（原声开着=%s 换成开着=%s）：之后机位结束切回时，声音按下一段的设置恢复，不按上一段的；不是它上面那一段时什么也不改', async (before, after) => {
@@ -728,7 +768,7 @@ describe('素材独立场景播放', () => {
       expect(calls).toEqual([]);
       await scenes.switchScene('拉腿机位');
       calls.length = 0; await scenes.switchScene(names.sceneName);
-      expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: names.sceneName } },
+      expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } },
         { requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: !after } }]);
     } finally { vi.useRealTimers(); }
   });
@@ -744,9 +784,9 @@ describe('素材独立场景播放', () => {
       calls.length = 0;
       await held(scenes.execute({ ...event, id: 'next', clipId: 'next', sourceOffsetMs: 3400, embeddedAudioEnabled: true, deferSceneSwitch: deferred }, 'C:/dance.mp4'));
       expect(calls.filter(call => call.requestType !== 'GetMediaInputStatus')).toEqual([
-        { requestType: 'SetSceneItemEnabled', requestData: { sceneName: names.sceneName, sceneItemId: 1, sceneItemEnabled: true } },
+        { requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 1, sceneItemEnabled: true } },
         { requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: false } },
-        ...(deferred ? [] : [{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: names.sceneName } }])]);
+        ...(deferred ? [] : [{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }])]);
       expect(scenes.isActive(names.sourceName)).toBe(true);
     } finally { vi.useRealTimers(); }
   });
@@ -804,7 +844,7 @@ describe('素材独立场景播放', () => {
       await scenes.switchScene('机位1');
       expect(calls.at(-1)).toEqual({ requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: true } });
       calls.length = 0; await scenes.compose(output, [names.sceneName, '机位2']);
-      expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: output } },
+      expect(calls).toEqual([{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } },
         { requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: false } }]);
       // Left out of the composition, it is muted before the switch, as before.
       calls.length = 0; await scenes.compose(output, ['机位2']);
@@ -830,7 +870,7 @@ describe('素材独立场景播放', () => {
     responses.set('GetMediaInputStatus', { mediaState: 'OBS_MEDIA_STATE_ERROR', mediaCursor: 0 });
     await expect(scenes.execute(event, 'C:/dance.mp4')).rejects.toThrow('未进入');
     await scenes.execute({ ...event, phase: 'stop' }, 'C:/dance.mp4');
-    expect(calls.at(-1)).toEqual({ requestType: 'SetSceneItemEnabled', requestData: { sceneName: names.sceneName, sceneItemId: 1, sceneItemEnabled: false } });
+    expect(calls.at(-1)).toEqual({ requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 1, sceneItemEnabled: false } });
   });
   it('同名场景没有对应素材时拒绝覆盖，普通机位只切场景', async () => {
     const { scenes, responses, calls } = fixture();
@@ -891,4 +931,23 @@ describe('0.5.9 R9：播放中改了在画面上的片段', () => {
     expect(writes()).toEqual(['SetSourceFilterEnabled']);
     expect(calls.find(call => call.requestType === 'SetSourceFilterEnabled')?.requestData).toEqual({ sourceName: names.sourceName, filterName: '联动台·画面调节', filterEnabled: false });
   });
+});
+
+it('重新连接后只撤下上次确认归属的素材，保留操作员放进输出的其他来源', async () => {
+  const { scenes, calls, client } = fixture();
+  const image: LinkMediaAsset = { ...asset, id: 'first', name: '上次画面', kind: 'image' };
+  const next = { ...image, id: 'second', name: '这次画面' };
+  const show = (item: LinkMediaAsset): ManagedMediaEvent => ({ ...event, ...materialSceneNames('project', item),
+    assetId: item.id, assetName: item.name, assetKind: 'image', sourceOffsetMs: 0 });
+  await scenes.prepare('project', image, 'first.png');
+  await scenes.execute(show(image), 'first.png');
+  await client.call('CreateSceneItem', { sourceName: '台标', sceneItemEnabled: true });
+  scenes.clear();
+  await scenes.prepare('project', next, 'second.png');
+  calls.length = 0;
+  await scenes.execute(show(next), 'second.png');
+  expect(calls.filter(call => call.requestType === 'SetSceneItemEnabled').map(call => call.requestData)).toEqual([
+    { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 1, sceneItemEnabled: false },
+    { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 3, sceneItemEnabled: true }
+  ]);
 });

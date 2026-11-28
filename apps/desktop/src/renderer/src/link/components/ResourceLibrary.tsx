@@ -88,8 +88,8 @@ export function ResourceLibrary(props: Props): JSX.Element {
     if (publishing) return;
     const document = useDocumentStore.getState();
     setPublishError('');
-    if (useRuntimeStore.getState().state !== 'idle') { setPublishError('请先停止播放，再同步素材场景。'); return; }
-    if (!document.path || !document.project || props.obsStatus !== 'connected') { setPublishError('请保存工程并连接 OBS，再同步素材场景。'); return; }
+    if (useRuntimeStore.getState().state !== 'idle') { setPublishError('请先停止播放，再同步素材到 OBS。'); return; }
+    if (!document.path || !document.project || props.obsStatus !== 'connected') { setPublishError('请保存工程并连接 OBS，再同步素材到 OBS。'); return; }
     setPublishing(true);
     await synchronizeMaterials(document.path, document.project, setPublishError);
     setPublishing(false);
@@ -230,7 +230,7 @@ async function synchronizeMaterials(path: string, project: NonNullable<ReturnTyp
     await desktop.prepareObsMediaScenes(path, project, useDisplayPreferences.getState().preciseSeeking);
     useIntegrationStore.getState().setInventory(await desktop.readObsInventory());
   } catch (error) {
-    const message = `素材场景同步失败：${String(error)}`; onError(message);
+    const message = `素材同步失败：${String(error)}`; onError(message);
     try { await desktop.recordLog({ level: 'error', category: 'device', device: 'obs', result: 'failed', message }); }
     catch (logError) { onError(`${message}（日志也没有写成功：${String(logError)}）`); }
   }

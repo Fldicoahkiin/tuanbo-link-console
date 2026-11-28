@@ -90,6 +90,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   /** The music reaches OBS through the app's own audio item in the scenes a song plays (R8): then a scene on program
    * without it means the audience does not hear the song. False when it goes through desktop audio, or is off. */
   private musicThroughItem = false;
+  private globalMusicActive = false;
   /** Per scene, whether it carries the app's audio item, directly or one nested scene or group down; emptied on any
    * change to scenes or their items, and on every connect. */
   private readonly musicCarried = new Map<string, boolean>();
@@ -132,6 +133,10 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     // Material scenes put the song's picture on air: the `program` tier (OBS 请求谁先发).
     // Prepared inside `preparePlaybackMedia` they stay in `background`.
     this.mediaScenes = new ObsMediaScenes(client, (operation, label) => this.request(operation, label), operation => this.requests.run('program', operation), ownLooks);
+    for (const event of ['SceneItemCreated', 'SceneItemRemoved', 'SceneItemEnableStateChanged', 'SceneItemListReindexed'] as const) {
+      this.client.on(event, ({ sceneName }) => { if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.invalidateLayout(); });
+    }
+    this.client.on('CurrentSceneCollectionChanged', () => this.mediaScenes.clear());
     this.client.on('CurrentProgramSceneChanged', ({ sceneName }) => {
       for (const listener of this.programListeners) listener(sceneName);
     });
@@ -430,7 +435,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   private async configureAudioCapture(enabled: boolean, executable: string, title: string, audioDeviceId: string, sceneNames?: string[], windowClass?: string): Promise<void> {
     this.assertConnected();
     // Until the scenes carry the item below, the read-back does not ask about it (R8).
-    this.musicThroughItem = false; this.musicCarried.clear(); this.musicEpoch++;
+    this.musicThroughItem = false; this.globalMusicActive = false; this.musicCarried.clear(); this.musicEpoch++;
     if (enabled && await this.hasDefaultDesktopAudio(audioDeviceId)) {
       await this.setInternalAudioCapture(false, executable, title, audioDeviceId);
       return;
@@ -440,7 +445,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     const kind = collectNameValueMap(inputs.inputs, 'inputName', 'inputKind')[name];
     if (!enabled && kind === undefined) return;
     if (kind !== undefined && kind !== 'wasapi_process_output_capture') throw new Error('联动台的音频来源名称被其他类型的来源占用了，请在 OBS 里改名');
-    await this.ensureManagedScene();
+    await this.mediaScenes.ensureOutput();
     const initialWindow = windowClass ? encodeObsAudioWindow(executable, title, windowClass) : null;
     if (kind === undefined) {
       const kinds = await this.request(() => this.client.call('GetInputKindList'), 'GetInputKindList');
@@ -448,7 +453,10 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       await this.request(() => this.client.call('CreateInput', { sceneName: MANAGED_OBS_SCENE_NAME, inputName: name,
         inputKind: 'wasapi_process_output_capture', inputSettings: initialWindow ? { window: initialWindow, priority: 0 } : {}, sceneItemEnabled: false }), 'CreateInput');
     }
-    const sceneItemId = await this.ensureManagedSceneItem(name);
+    // A collection may carry this exact process capture globally. It stays active through every camera cut.
+    const special = await this.request(() => this.client.call('GetSpecialInputs'), '读取 OBS 全局音频');
+    const globalMusic = Object.values(special).includes(name);
+    const sceneItemId = globalMusic ? null : await this.ensureManagedSceneItem(name);
     if (enabled) {
       const properties = await this.request(() => this.client.call('GetInputPropertiesListPropertyItems', {
         inputName: name, propertyName: 'window'
@@ -467,10 +475,11 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       await this.request(() => this.client.call('SetInputVolume', { inputName: name, inputVolumeMul: 1 }), 'SetInputVolume');
     }
     await this.request(() => this.client.call('SetInputMute', { inputName: name, inputMuted: !enabled }), 'SetInputMute');
-    await this.request(() => this.client.call('SetSceneItemEnabled', { sceneName: MANAGED_OBS_SCENE_NAME,
+    if (sceneItemId !== null) await this.request(() => this.client.call('SetSceneItemEnabled', { sceneName: MANAGED_OBS_SCENE_NAME,
       sceneItemId, sceneItemEnabled: enabled }), 'SetSceneItemEnabled');
     // Scene playback adds only our dedicated audio input; existing visual items and filters are untouched.
-    if (enabled && sceneNames) {
+    this.globalMusicActive = enabled && globalMusic;
+    if (enabled && sceneNames && !globalMusic) {
       const current = await this.request(() => this.client.call('GetCurrentProgramScene'), 'GetCurrentProgramScene');
       const targets = new Set([...sceneNames, current.currentProgramSceneName]);
       targets.delete(MANAGED_OBS_SCENE_NAME);
@@ -515,7 +524,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   /** The picture read back (R8, design 01 §4.8), at the `control` tier: never before a picture switch. Read requests
    * only: the scene on program, each decoder asked about, and, while the music goes through the app's own audio item,
    * whether that scene carries it (remembered per scene until scenes or items change). Changes nothing in OBS. */
-  readPicture(decoders: readonly PictureDecoderRead[]): Promise<PictureReading> {
+  readPicture(decoders: readonly PictureDecoderRead[], layers?: readonly string[]): Promise<PictureReading> {
     return this.requests.run('control', async () => {
       this.assertConnected();
       const transitioning = this.transitioning;
@@ -530,12 +539,22 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
         const driftMs = state === 'playing' && typeof status.mediaCursor === 'number' ? status.mediaCursor - decoder.positionAt(performance.now()) : null;
         read.push({ sourceName: decoder.sourceName, state, driftMs });
       }
-      const music: MusicReading = this.musicThroughItem ? await this.programMusic(programScene) : { kind: 'not-used' };
-      return { kind: 'read', programScene, transitioning: transitioning || this.transitioning, decoders: read, music };
+      const music: MusicReading = this.globalMusicActive ? await this.globalMusicReading()
+        : this.musicThroughItem ? await this.programMusic(programScene) : { kind: 'not-used' };
+      const layout = layers && programScene === MANAGED_OBS_SCENE_NAME
+        ? { outputLayersMatch: await this.mediaScenes.checkOutputLayers(layers) } : {};
+      return { kind: 'read', programScene, transitioning: transitioning || this.transitioning, decoders: read, music, ...layout };
     });
   }
 
   /** Whether `sceneName` carries the app's audio item, shown, directly or in a nested scene or group shown in it. */
+  private async globalMusicReading(): Promise<MusicReading> {
+    const routing = await this.request(() => this.client.call('GetSpecialInputs'), '核对全局音乐');
+    if (!Object.values(routing).includes(MUSIC_INPUT_NAME)) return { kind: 'unknown', reason: 'OBS 的全局音频里找不到联动台的音乐' };
+    const muted = await this.request(() => this.client.call('GetInputMute', { inputName: MUSIC_INPUT_NAME }), '核对全局音乐静音');
+    return muted.inputMuted ? { kind: 'unknown', reason: '联动台的音乐在 OBS 混音器里已静音' } : { kind: 'carried' };
+  }
+
   private async programMusic(sceneName: string): Promise<MusicReading> {
     const known = this.musicCarried.get(sceneName);
     if (known !== undefined) return { kind: known ? 'carried' : 'missing' };
@@ -812,15 +831,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     return response.sceneItemId;
   }
 
-  private async ensureManagedScene(): Promise<void> {
-    const response = await this.request(() => this.client.call('GetSceneList'), 'GetSceneList');
-    const names = collectNames(response.scenes, 'sceneName');
-    if (names.includes(MANAGED_OBS_SCENE_NAME)) return;
-    await this.request(() => this.client.call('CreateScene', { sceneName: MANAGED_OBS_SCENE_NAME }), 'CreateScene');
-  }
-
   private async ensureManagedSceneItem(sourceName: string): Promise<number> {
-    await this.ensureManagedScene();
+    await this.mediaScenes.ensureOutput();
     const response = await this.request(() => this.client.call('GetSceneItemList', { sceneName: MANAGED_OBS_SCENE_NAME }), 'GetSceneItemList');
     if (collectNames(response.sceneItems, 'sourceName').includes(sourceName)) {
       return this.getSceneItemId(MANAGED_OBS_SCENE_NAME, sourceName);

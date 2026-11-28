@@ -4,7 +4,7 @@ import {
   frameNumberToTimecode,
   lockedLayerMessage,
   millisecondsToFrameNumber,
-  materialSceneNames,
+  materialSceneTargets,
   moveContentCommand,
   placeContentCommand,
   quantizeTimelineRange,
@@ -245,8 +245,9 @@ function createCueActions(input: WorkspaceActionsInput, addAssetClip: (assetId: 
       input.notify('请先选择当前节目。', 'error');
       return false;
     }
-    const material = input.project.mediaAssets.find((asset) => materialSceneNames(input.project.projectId, asset).sceneName === resource.name);
-    if (material) return addAssetClip(material.id, milliseconds, layerId);
+    const material = materialSceneTargets(input.project).find(target => resource.name === target.sceneName
+      || resource.name === target.sourceName || resource.name === `${target.sourceName}·预备`);
+    if (material) return addAssetClip(material.asset.id, milliseconds, layerId);
     const item = input.item;
     return runMutation(input, () => {
       const actions = actionsFromObsResource(resource);

@@ -5,7 +5,7 @@ import { obsSourceKinds, type ObsSourceKind } from '@tb/schema';
 export const obsFeatureRequests = {
   '场景和转场': ['GetSceneList', 'CreateScene', 'GetCurrentProgramScene', 'SetCurrentProgramScene', 'GetSceneTransitionList',
     'GetCurrentSceneTransition', 'SetCurrentSceneTransition', 'SetCurrentSceneTransitionDuration', 'GetSceneSceneTransitionOverride', 'SetSceneSceneTransitionOverride'],
-  '场景项编辑': ['GetSceneItemList', 'GetGroupSceneItemList', 'CreateSceneItem', 'GetSceneItemId', 'GetSceneItemEnabled', 'SetSceneItemEnabled',
+  '场景项编辑': ['GetPersistentData', 'SetPersistentData', 'GetSceneItemList', 'GetGroupSceneItemList', 'CreateSceneItem', 'GetSceneItemId', 'GetSceneItemEnabled', 'SetSceneItemEnabled',
     'GetSceneItemLocked', 'SetSceneItemLocked', 'SetSceneItemIndex', 'GetSceneItemTransform', 'SetSceneItemTransform'],
   '来源和滤镜': ['GetInputKindList', 'GetInputList', 'GetInputSettings', 'SetInputSettings', 'GetInputPropertiesListPropertyItems', 'CreateInput', 'RemoveInput',
     'GetSourceFilterList', 'CreateSourceFilter', 'RemoveSourceFilter', 'SetSourceFilterSettings', 'SetSourceFilterEnabled', 'SetSourceFilterIndex'],

@@ -349,7 +349,7 @@ export class ObsMediaPreload {
 
   async execute(event: ManagedMediaEvent, path: string): Promise<void> {
     // An image a stopped song left shown is shown on as it is (R14).
-    if (event.assetKind === 'image') { const handing = this.claim(event.sourceName, true); if (handing) await handing; return this.scenes.execute(event, path); }
+    if (event.assetKind === 'image') { const handing = this.claim(event.sourceName, true); if (handing) await handing; return this.scenes.execute(event, path, undefined, 'stop', this.held?.decoders()); }
     const media = this.require(event);
     if (media.path !== path || this.closed) throw new Error('素材的播放路径或状态已改变');
     // Keep at most the existing pair of decoders. Retain an inactive input only
@@ -377,7 +377,7 @@ export class ObsMediaPreload {
       if (!expired && previous && !this.retirementSent.has(previous) && this.continues(previous.event, event)
         && this.scenes.continueClip(previous.sourceName, previous.event.clipId, event)) {
         media.current = { event, sourceName: previous.sourceName, ready: true };
-        try { await this.answered(media, () => this.scenes.execute({ ...event, sourceName: previous.sourceName }, path, undefined, retirement)); }
+        try { await this.answered(media, () => this.scenes.execute({ ...event, sourceName: previous.sourceName }, path, undefined, retirement, this.held?.decoders())); }
         catch (error) { throw new Error(continuationFailure(event, error), { cause: error }); }
         return;
       }
@@ -410,7 +410,7 @@ export class ObsMediaPreload {
     const handover = previous && previous.sourceName !== next.sourceName ? previous : null;
     media.current = next; media.pending = media.following; media.following = null;
     try {
-      await this.answered(media, () => this.scenes.execute({ ...event, sourceName: next.sourceName }, path, previous?.sourceName, retirement));
+      await this.answered(media, () => this.scenes.execute({ ...event, sourceName: next.sourceName }, path, previous?.sourceName, retirement, this.held?.decoders()));
     } catch (error) {
       if (handover) this.handedOver(media, next, handover, retain, true);
       // OBS never showed the new decoder: it stands for the clip, off air.
@@ -428,7 +428,7 @@ export class ObsMediaPreload {
   private async retire(media: Media, current: Slot, stop: ManagedMediaEvent, path: string, retain: boolean, retirement: 'pause' | 'stop'): Promise<void> {
     media.current = null; this.retirementSent.add(current);
     try {
-      await this.answered(media, () => this.scenes.execute({ ...stop, sourceName: current.sourceName }, path, undefined, retirement));
+      await this.answered(media, () => this.scenes.execute({ ...stop, sourceName: current.sourceName }, path, undefined, retirement, this.held?.decoders()));
     } catch (error) {
       if (this.scenes.isActive(current.sourceName) && media.current === null && this.media.get(stop.sourceName) === media) media.current = current;
       throw error;
@@ -475,7 +475,7 @@ export class ObsMediaPreload {
 
   /** Resolves with the red text of a look that could not be set (the clip is shown and located), or null (E16). */
   async seek(event: ManagedMediaEvent, path: string): Promise<string | null> {
-    if (event.assetKind === 'image') { const handing = this.claim(event.sourceName, true); if (handing) await handing; return this.scenes.seek(event, path, this.native.seek); }
+    if (event.assetKind === 'image') { const handing = this.claim(event.sourceName, true); if (handing) await handing; return this.scenes.seek(event, path, this.native.seek, this.held?.decoders()); }
     const media = this.require(event);
     if (media.path !== path || this.closed) throw new Error('素材的定位路径或状态已改变');
     const sourceName = media.pending?.sourceName ?? media.current?.sourceName ?? this.free(media, event.sourceName, event.sourceName);
@@ -489,7 +489,7 @@ export class ObsMediaPreload {
     media.retained.delete(sourceName);
     const slot: Slot = { event, sourceName, ready: true };
     media.current = slot;
-    try { return await this.answered(media, () => this.scenes.seek({ ...event, sourceName }, path, this.native.seek)); }
+    try { return await this.answered(media, () => this.scenes.seek({ ...event, sourceName }, path, this.native.seek, this.held?.decoders())); }
     catch (error) {
       // OBS never showed this decoder: it stands for the clip, off air, as after a
       // start that failed before its show. The program's play after the rebuild

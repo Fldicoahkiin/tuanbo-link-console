@@ -74,7 +74,7 @@ export function ResourceContextMenu(props: Props): JSX.Element {
     </> : null}
     {asset ? <>
       <MenuItem icon={Search} onSelect={() => props.onPreviewAsset(asset.id)}>参考预览</MenuItem>
-      <MenuItem icon={Monitor} onSelect={() => props.onPublishAsset(asset.id)}>同步素材独立场景</MenuItem>
+      <MenuItem icon={Monitor} onSelect={() => props.onPublishAsset(asset.id)}>同步素材到 OBS</MenuItem>
       <MenuItem icon={Pencil} onSelect={() => props.onRename({ kind: 'asset', asset })}>重命名</MenuItem>
       <MoveTargets folders={props.folders} currentFolderId={asset.folderId} onMove={(nextFolderId) => props.onMoveAsset(asset.id, nextFolderId)} />
       <MenuSeparator />

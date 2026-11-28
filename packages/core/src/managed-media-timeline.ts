@@ -13,6 +13,12 @@ import { resolveTimelineClipSpan } from './timeline-state';
 export const MANAGED_OBS_SCENE_NAME = '团播联动台输出';
 export const MANAGED_OBS_SOURCE_PREFIX = '团播联动台·';
 
+/** Material and composition keys still distinguish timeline layers and decoder ownership.
+ * OBS renders all of these keys inside one program scene. Camera names remain literal. */
+export function obsOutputSceneName(name: string): string {
+  return name.startsWith(`${MANAGED_OBS_SOURCE_PREFIX}素材·`) || name.startsWith(`${MANAGED_OBS_SOURCE_PREFIX}叠加·`) ? MANAGED_OBS_SCENE_NAME : name;
+}
+
 export type ManagedMediaEvent = {
   id: string;
   phase: 'start' | 'stop';

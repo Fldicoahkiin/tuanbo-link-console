@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { stat, statfs } from 'node:fs/promises';
-import { firstTimeWarning, millisecondsToFrameNumber, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, SceneOutputTimeline, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies } from '@tb/core/link';
+import { obsOutputSceneName, firstTimeWarning, millisecondsToFrameNumber, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, SceneOutputTimeline, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies } from '@tb/core/link';
 import type { LinkProject, NativeObsPrepare } from '@tb/schema';
 import type { ObsWebSocketAdapter } from './obs-websocket-adapter';
 import { MediaOnAirError, MediaOutOfStepError, type ObsMediaScenes } from './obs-media-scenes';
@@ -92,7 +92,7 @@ export function pictureDriftCheck(scenes: Pick<ObsMediaScenes, 'correctDrift'>, 
 export function pictureReadBack(obs: Pick<ObsWebSocketAdapter, 'readPicture'>, decoders: Pick<ObsMediaPreload, 'onAirSource'>, music = true): NonNullable<NativeObsOutputs['readPicture']> {
   return async request => {
     const reading = await obs.readPicture(request.decoders.map(decoder => ({ sourceName: decoder.sourceName,
-      inputName: decoders.onAirSource(decoder.sourceName), positionAt: decoder.positionAt })));
+      inputName: decoders.onAirSource(decoder.sourceName), positionAt: decoder.positionAt })), request.outputLayers);
     // A song whose music is not ours (P1 plays it): our music item is not looked for, whatever an earlier song left.
     return music || reading.kind !== 'read' ? reading : { ...reading, music: { kind: 'not-used' } };
   };
@@ -293,7 +293,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
   const songScenes = (): string[] => {
     const item = project.rundown.find(entry => entry.id === itemId);
     return [...new Set([...(item?.cues ?? []).filter(cue => cue.enabled).flatMap(cue => cue.actions.flatMap(action => action.kind === 'obs.setProgramScene' ? [action.sceneName] : [])),
-      ...materialTargets.map(target => target.sceneName)])];
+      ...materialTargets.map(target => obsOutputSceneName(target.sceneName))])];
   };
   const recordLog: NativeObsOutputs['recordLog'] = entry => logger.recordBuffered(entry.category === 'action' && entry.result === 'failed'
     ? { ...entry, details: { ...entry.details, obsRequests: obs.getRequestDiagnostics() } } : entry, services.logFailure);
@@ -345,7 +345,8 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     if (added.length) void prepareAdded(added, settled);
     // Only where the music capture was set up for this song.
     if (!capture) return;
-    await music(songScenes(), pictureProgramScene(new SceneOutputTimeline(next, itemId).pictureAt(frame).target));
+    const scene = pictureProgramScene(new SceneOutputTimeline(next, itemId).pictureAt(frame).target);
+    await music(songScenes(), scene === null ? null : obsOutputSceneName(scene));
   };
   const outputs: NativeObsOutputs = {
     outputNotice: () => captureNotice,
