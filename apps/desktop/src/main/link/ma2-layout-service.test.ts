@@ -50,11 +50,11 @@ it('按钮第 1000 页起连续 10 页都放满时，不导入也不改名任何
   }), exchange: vi.fn<Ma2OnpcBridge['exchange']>(op => Promise.reject(new Error(`Unexpected ${op}`))) };
   await expect(new Ma2LayoutService(`unused-${randomUUID()}.json`, showStopped, noBackups).syncSong({ command }, bridge, song)).rejects.toThrow('第 1000–1009 页的 101–190 都已放满');
   expect(command).not.toHaveBeenCalled();
-  expect(bridge.request.mock.calls.map(([op]) => op)).toEqual(['LISTSEQ', 'PAGES', ...Array<string>(10).fill('PAGE')]);
+  expect(bridge.request.mock.calls.map(([op]) => op)).toEqual(['LISTSEQ', 'PAGE', 'PAGES', ...Array<string>(9).fill('PAGE')]);
 });
 
 /** In-memory console for syncSong: emulates only the script shapes that path sends. */
-function songConsole(sequences: Map<number, string>, slowRead?: { target: number; ms: number }, nativeStepTable = false) {
+function songConsole(sequences: Map<number, string>, slowRead?: { target: number; ms: number }, nativeStepTable = false, version = source.version) {
   const files = new Map<string, Buffer>(); const lines: string[] = []; const ops: string[] = []; const slow = { started: false, done: false };
   const timecodes = new Map<number, string>();
   let fileConsole: Ma2LuaConsole | undefined;
@@ -89,6 +89,13 @@ function songConsole(sequences: Map<number, string>, slowRead?: { target: number
     if (copied) { files.set(copied[2]!, files.get(copied[1]!)!); return 'copied'; }
     // Copy /o replaces the Cue with its source, /merge adds the source's rows; names come from Label.
     const song = (target: number) => inspectMa2SequenceXml(sequences.get(target)!).sequences[0]!;
+    const stored = /gma\.cmd\('Store Sequence (\d+) Cue ([\d.]+) \/values=false \/valuetimes=false \/effects=false \/keepactive \/nc'\)/.exec(script);
+    if (stored) {
+      const target = Number(stored[1]);
+      const original = sequences.get(target) ?? editMa2SongSequence(emptyMa2SequenceXml(target, version), '', [], ['1.000']);
+      if (inspectMa2SequenceXml(original).sequences[0]!.cues.some(cue => Number(cue.number) === Number(stored[2]))) throw new Error('Cue occupied');
+      sequences.set(target, editMa2SongSequence(original, sequences.has(target) ? song(target).name ?? '' : '', [{ cue: stored[2]!, name: '', sources: [] }], []));
+    }
     if (script.includes("return 'empties'")) {
       const imported = /Import (\w+)_empty.xml At Sequence (\d+) \/nc/.exec(script)!;
       const xml = files.get(`${imported[1]}_empty`)!.toString('utf8');
@@ -120,6 +127,7 @@ function songConsole(sequences: Map<number, string>, slowRead?: { target: number
       sequences.set(Number(to), at ? editMa2SongSequence(sequences.get(Number(to))!, target.name ?? '', [{ cue: at, name: name! }], []) : editMa2SongSequence(sequences.get(Number(to))!, name!, [], []));
     }
     if (copy) return 'copied';
+    if (stored) return 'stored';
     if (script.includes("return 'labelled'")) return 'labelled';
     const assign = /gma\.cmd\('Assign Sequence (\d+) At Executor 1000\.(\d+) \/nc'\)/.exec(script);
     if (assign) {
@@ -206,7 +214,7 @@ function songConsole(sequences: Map<number, string>, slowRead?: { target: number
     const requestId = randomUUID().replaceAll('-', '');
     if (operation === 'LISTSEQ') {
       const numbers = expected ? expected.split(',').map(Number) : [...sequences.keys()];
-      return { requestId, response: JSON.stringify({ ...source, entries: numbers.filter(number => sequences.has(number)).map(number => ({ target: number, name: `S${number}` })) }) };
+      return { requestId, response: JSON.stringify({ ...source, version, entries: numbers.filter(number => sequences.has(number)).map(number => ({ target: number, name: `S${number}` })) }) };
     }
     if (operation === 'SEQUENCE') {
       const xml = sequences.get(target)!; if (expected === 'keep') files.set(`tblink_library_${requestId}`, Buffer.from(xml));
@@ -234,11 +242,24 @@ function songConsole(sequences: Map<number, string>, slowRead?: { target: number
       timecodes.set(target, _desired!); files.set(`tblink_backup_${requestId}`, Buffer.from(expected!)); return Promise.resolve({ requestId, response: _desired! });
     }
     if (operation === 'EXECUTOR') return Promise.resolve({ requestId, response: `<MA xmlns="http://schemas.malighting.de/grandma2/xml/MA" major_vers="3" minor_vers="7" stream_vers="0"><Exec offset_from_first="0" tblink_executor_name="GeQu ${target}.${expected}"><Assignment name="GeQu"><No>25</No><No>1</No><No>${executors.get(Number(expected)) ?? 9000}</No></Assignment></Exec></MA>` });
-    if (operation === 'PAGE') return Promise.resolve({ requestId, response: page() });
+    if (operation === 'PAGE') return Promise.resolve({ requestId, response: page().replace(source.version, version) });
     return Promise.reject(new Error(`Unexpected ${operation}`));
   });
   return { files, lines, ops, writers, slow, keeps, timecodes, connection: { command }, bridge: { exchange, request: async (...args: Parameters<Ma2OnpcBridge['exchange']>) => (await exchange(...args)).response } };
 }
+it('3.3.4 新歌用原生命令建步，清空最后一步时保留序列', async () => {
+  const version = '3.3.4.3';
+  const sequences = new Map<number, string>();
+  const fake = songConsole(sequences, undefined, false, version);
+  const service = new Ma2LayoutService(join(await mkdtemp(join(tmpdir(), 'tblink-song-')), 'layouts.json'), showStopped, noBackups);
+  const song = { ...songRequest(), expectedSource: { ...source, version }, points: [0, 1000].map((atMs, i) => ({ id: String(i), atMs, name: `Step ${i + 1}`, cues: [] })) };
+  const written = await service.syncSong(fake.connection, fake.bridge, song);
+  expect(written.library.sequences[0]?.cues.map(cue => cue.name)).toEqual(['Step 1', 'Step 2']);
+  expect([...fake.files.keys()].filter(name => name.startsWith('tblink_song_'))).toEqual([]);
+  const before = sequences.get(written.binding.sequence);
+  await expect(service.syncSong(fake.connection, fake.bridge, { ...song, requestId: randomUUID(), binding: written.binding, points: [] })).rejects.toThrow('删除最后一个 Cue');
+  expect(sequences.get(written.binding.sequence)).toBe(before);
+});
 function boundSong() {
   const attributes = readFileSync(new URL('./fixtures/ma2-cue-attributes-3.7.xml', import.meta.url), 'utf8');
   const sourceNumber = inspectMa2SequenceXml(attributes).sequences[0]!.number;
@@ -299,13 +320,13 @@ it('复查确认控台仍等于本地基线时，写前不再整读本曲序列�
   const baseline = 'tblink_watch_0123456789abcdef';
   fake.files.set(baseline, Buffer.from(sequences.get(9000)!));
   noBackups.record.mockClear();
-  const result = await new Ma2LayoutService(join(await mkdtemp(join(tmpdir(), 'tblink-song-')), 'layouts.json'), showStopped, noBackups).syncSong(fake.connection, fake.bridge, song, undefined, undefined, { consoleBaseline: baseline });
+  const result = await new Ma2LayoutService(join(await mkdtemp(join(tmpdir(), 'tblink-song-')), 'layouts.json'), showStopped, noBackups).syncSong(fake.connection, fake.bridge, song, undefined, undefined, { confirmBaseline: () => Promise.resolve(baseline) });
   expect(result.changed).toBe(true);
   expect(fake.ops.filter(op => op === 'SEQUENCE 9000')).toHaveLength(1);
   expect(result.backupFile).toMatch(/^tblink_library_[a-f0-9]{32}\.xml$/);
   expect(fake.files.get(result.backupFile.replace(/\.xml$/, ''))?.toString('utf8')).toBe(fake.files.get(baseline)?.toString('utf8'));
   expect(noBackups.record).toHaveBeenCalledWith(fake.bridge, expect.objectContaining({ object: 'Sequence 9000', files: [result.backupFile.replace(/\.xml$/, ''), expect.stringMatching(/^tblink_library_[a-f0-9]{32}$/)] }));
-  await expect(new Ma2LayoutService(join(await mkdtemp(join(tmpdir(), 'tblink-song-')), 'layouts.json'), showStopped, noBackups).syncSong(fake.connection, fake.bridge, { ...song, requestId: randomUUID() }, undefined, undefined, { consoleBaseline: "x');os.remove('a" })).rejects.toThrow('基线文件名无效');
+  await expect(new Ma2LayoutService(join(await mkdtemp(join(tmpdir(), 'tblink-song-')), 'layouts.json'), showStopped, noBackups).syncSong(fake.connection, fake.bridge, { ...song, requestId: randomUUID() }, undefined, undefined, { confirmBaseline: () => Promise.resolve("x');os.remove('a") })).rejects.toThrow('基线文件名无效');
 });
 it('写后回读交给复查接管时不进备份轮转；接管方拿到这次回读的控台文件和带指纹的结果', async () => {
   const { song, sequences } = boundSong();
@@ -319,7 +340,7 @@ it('写后回读交给复查接管时不进备份轮转；接管方拿到这次�
   expect(handed.remoteRevision).toBe(result.remoteRevision);
   expect(noBackups.record).toHaveBeenCalledWith(fake.bridge, expect.objectContaining({ files: [result.backupFile.replace(/\.xml$/, '')] }));
 });
-it('没有改动的同步：写前读到的控台导出直接交给复查当基线，不进备份轮转，执行器页和目录各只读一次', async () => {
+it('没有改动的同步：写前读到的控台导出交给复查当基线，不进备份轮转，只读取目标执行器页', async () => {
   const { song, sequences } = boundSong();
   const fake = songConsole(sequences);
   const service = new Ma2LayoutService(join(await mkdtemp(join(tmpdir(), 'tblink-song-')), 'layouts.json'), showStopped, noBackups);
@@ -332,7 +353,7 @@ it('没有改动的同步：写前读到的控台导出直接交给复查当基�
   const unchanged = await service.syncSong(fake.connection, fake.bridge, { ...song, requestId: randomUUID(), binding: written.binding,
     points: song.points.map((point, index) => ({ ...point, cues: [{ sequence: 9000, cue: written.binding.points[index]!.cue, delayMs: 0 }] })) }, undefined, undefined, { adoptReadback });
   expect(unchanged.changed).toBe(false);
-  expect(fake.ops).toEqual(['LISTSEQ 1', 'PAGES 1', 'PAGE 1000', 'SEQUENCE 9000']);
+  expect(fake.ops).toEqual(['LISTSEQ 1', 'PAGE 1000', 'SEQUENCE 9000']);
   const [exportFile, handed] = adoptReadback.mock.calls[0]!;
   expect(exportFile).toMatch(/^tblink_library_[a-f0-9]{32}$/);
   expect(fake.files.get(exportFile)?.toString('utf8')).toBe(sequences.get(9000));
@@ -344,7 +365,7 @@ it('没有改动的同步：写前读到的控台导出直接交给复查当基�
   fake.files.set(baseline, Buffer.from(sequences.get(9000)!));
   fake.ops.length = 0;
   const copied = await service.syncSong(fake.connection, fake.bridge, { ...song, requestId: randomUUID(), binding: unchanged.binding,
-    points: song.points.map((point, index) => ({ ...point, cues: [{ sequence: 9000, cue: unchanged.binding.points[index]!.cue, delayMs: 0 }] })) }, undefined, undefined, { consoleBaseline: baseline, adoptReadback });
+    points: song.points.map((point, index) => ({ ...point, cues: [{ sequence: 9000, cue: unchanged.binding.points[index]!.cue, delayMs: 0 }] })) }, undefined, undefined, { confirmBaseline: () => Promise.resolve(baseline), adoptReadback });
   expect(copied.changed).toBe(false);
   expect(fake.ops).toEqual(['LISTSEQ 1']);
   expect(adoptReadback).not.toHaveBeenCalled();
@@ -368,7 +389,10 @@ it('带起始码同步时在序列之后写本曲时间码节目；改时间后�
   expect(noBackups.record).toHaveBeenCalledWith(fake.bridge, expect.objectContaining({ object: 'Timecode 9000' }));
   const later = song.points.map((point, index) => ({ ...point, atMs: point.atMs + 500, cues: [{ sequence: 9000, cue: first.binding.points[index]!.cue, delayMs: 0 }] }));
   fake.ops.length = 0;
-  const second = await service.syncSong(fake.connection, fake.bridge, { ...song, requestId: randomUUID(), binding: first.binding, timecodeStartMs: 480000, points: later });
+  const previousXml = fake.timecodes.get(9000);
+  const timecodeConfirmed = vi.fn();
+  const second = await service.syncSong(fake.connection, fake.bridge, { ...song, requestId: randomUUID(), binding: first.binding, timecodeStartMs: 480000, points: later }, undefined, undefined, { timecodeConfirmed });
+  expect(timecodeConfirmed).toHaveBeenCalledWith({ number: 9000, xml: fake.timecodes.get(9000), previousXml });
   expect(fake.ops.filter(op => op === 'LIST 1')).toHaveLength(0);
   expect(fake.ops.filter(op => op === 'READ 9000')).toHaveLength(1);
   expect(second.binding.timecode!.number).toBe(9000); expect(second.binding.timecode!.revision).not.toBe(first.binding.timecode!.revision);
@@ -401,7 +425,7 @@ it('复用本次 Timecode 读回后，控台在写入前再改时间线仍拒绝
   await expect(service.syncSong(fake.connection, fake.bridge, { ...song, requestId: randomUUID(), binding: first.binding, timecodeStartMs: 480000, points })).rejects.toThrow('控台同时在改');
   expect(fake.timecodes.get(9000)).toBe(remoteEdit);
 });
-it('序列已确认而 Timecode 在写前改变，重开后在旧工程上重试沿用同一个 Cue', async () => {
+it.each([true, false])('序列已确认而 Timecode 在写前改变，旧工程重试沿用同一个 Cue（控台基线仍一致：%s）', async baselineMatches => {
   const { song, sequences } = boundSong();
   const fake = songConsole(sequences);
   const ledger = join(await mkdtemp(join(tmpdir(), 'tblink-song-')), 'layouts.json');
@@ -419,7 +443,18 @@ it('序列已确认而 Timecode 在写前改变，重开后在旧工程上重试
   const savedSequence = sequences.get(9000);
   fake.bridge.exchange.mockImplementation(exchange);
   const reopened = new Ma2LayoutService(ledger, showStopped, noBackups);
-  const actual = await reopened.syncSong(fake.connection, fake.bridge, { ...input, requestId: randomUUID() });
+  const baseline = 'tblink_watch_0123456789abcdef';
+  fake.files.set(baseline, Buffer.from(savedSequence!));
+  fake.ops.length = 0;
+  const actual = await reopened.syncSong(fake.connection, fake.bridge, { ...input, requestId: randomUUID() }, undefined, undefined, {
+    confirmBaseline: binding => {
+      expect(binding.points.some(point => point.id === 'empty-point')).toBe(true);
+      expect(inspectMa2SequenceXml(binding.baselineXml)).toEqual(inspectMa2SequenceXml(savedSequence!));
+      return Promise.resolve(baselineMatches ? baseline : null);
+    }
+  });
+  expect(fake.ops.filter(op => op === 'SEQUENCE 9000')).toHaveLength(baselineMatches ? 0 : 1);
+  expect(fake.ops).toContain('READ 9000');
   expect(sequences.get(9000)).toBe(savedSequence);
   expect(actual.binding.points.map(point => point.id)).toContain('empty-point');
   expect(inspectMa2TimecodeXml(fake.timecodes.get(9000)!).timecodes[0]!.tracks[0]!.subtracks[0]!.events).toHaveLength(points.length);

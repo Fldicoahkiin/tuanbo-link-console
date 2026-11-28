@@ -110,6 +110,23 @@ describe('OBS 实时画布的帧数上限', () => {
     expect(fetches).toBe(2);
   });
 
+  it('取帧耗时超过刷新间隔时，画完就取最新帧', async () => {
+    const display = testDisplay(60);
+    let deliver!: (value: LiveFrame) => void;
+    let fetches = 0;
+    const loop = new LiveFrameLoop<LiveFrame>({
+      fetch: () => { fetches++; return new Promise(resolve => { deliver = resolve; }); },
+      draw: () => undefined, editingCanvas: () => false, failed: () => undefined
+    }, display.clock);
+    loop.start();
+    await display.run(80);
+    expect(fetches).toBe(1);
+    deliver(frame());
+    await Promise.resolve();
+    expect(fetches).toBe(2);
+    loop.stop();
+  });
+
   it('停下后不再请求，也不画还在路上的那一帧', async () => {
     const display = testDisplay(144);
     let answer: ((value: LiveFrame) => void) | null = null;

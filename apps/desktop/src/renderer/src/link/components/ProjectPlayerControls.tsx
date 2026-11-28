@@ -140,7 +140,7 @@ function SongVolumeSlider({ controller, state, selectedItem, notify }: {
   </label>;
 }
 
-function statusLabel(status: InternalPlayerState['status']): string { return ({ stopped: '已停止', preparing: '准备中', playing: '播放中', paused: '已暂停', error: '需要处理' })[status]; }
+export function statusLabel(status: InternalPlayerState['status']): string { return ({ stopped: '已停止', preparing: '准备中', playing: '播放中', paused: '已暂停', error: '需要处理' })[status]; }
 function stateTone(status: InternalPlayerState['status']): 'idle' | 'busy' | 'live' | 'held' | 'error' {
   return ({ stopped: 'idle', preparing: 'busy', playing: 'live', paused: 'held', error: 'error' } as const)[status];
 }

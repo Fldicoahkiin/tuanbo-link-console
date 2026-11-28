@@ -1,4 +1,4 @@
-import { useSettingsDirty } from '../useSettingsDirty';
+import { useSettingsAutosave } from '../useSettingsExit';
 import { Ma2DiscoveryResults } from './Ma2DiscoveryResults';
 import { Ma2ComputerNetwork, useMa2ComputerNetwork } from './Ma2ComputerNetwork';
 import { Button, Card, Disclosure, Field, Notice, PasswordInput, Select, Switch, TextInput } from '../ui';
@@ -12,22 +12,33 @@ import { ma2NetworkStatusSchema, ma2NetworkSaveSchema, ma2DiscoverySchema, type 
 import { useMa2NetworkStatus } from './useMa2NetworkStatus';
 import { ma2CredentialsForTarget } from '../view-models/ma2-credentials';
 
-async function loadConnectedMa2(target: NetworkSettings, documentId: number, progress: (message: string) => void, notify: (message: string) => void): Promise<void> {
+async function loadConnectedMa2(target: NetworkSettings, documentId: number, progress: (message: string) => void, notify: (message: string) => void, refresh = false): Promise<void> {
   if (!useDocumentStore.getState().project) { notify('MA2 已连接，打开工程后就能读取节目 Cue。'); return; }
-  progress('控台已连接，正在载入对应节目 Cue…');
-  notify(await prepareMa2Editing({ dataDirectory: '', network: { host: target.host, port: target.port, monitorPort: target.monitorPort, username: target.username } }, documentId));
+  progress(refresh ? '正在从控台读取节目和素材 Cue…' : '控台已连接，正在载入对应节目 Cue…');
+  notify(await prepareMa2Editing({ dataDirectory: '', network: { host: target.host, port: target.port, monitorPort: target.monitorPort, username: target.username } }, documentId, refresh));
 }
 
 /** The connection as the settings heading shows it: the console these fields name, and whether it is logged in. */
 export type Ma2NetworkView = Pick<Ma2NetworkStatus, 'state' | 'error'>;
 
-export function Ma2NetworkSettings({ disabled, notify, maintenanceHost, onMaintenance, onBusy, onStatus }: { maintenanceHost: HTMLDivElement | null; onMaintenance: () => void; disabled: boolean; notify: (message: string, tone?: 'info' | 'error') => void; onBusy: (busy: boolean) => void; onStatus: (status: Ma2NetworkView) => void }): JSX.Element {
+function useMa2ConsoleSearch(reportError: (message: string) => void) {
+  const [found, setFound] = useState<Ma2Discovery | null>(null);
+  const [searching, setSearching] = useState(false);
+  const search = async (): Promise<void> => {
+    setSearching(true); setFound(null);
+    try { setFound(ma2DiscoverySchema.parse(await window.tbLink.discoverMa2())); }
+    catch (error) { reportError(error instanceof Error ? error.message : String(error)); }
+    finally { setSearching(false); }
+  };
+  return { found, setFound, searching, search };
+}
+
+export function Ma2NetworkSettings({ onInvalidDraft, disabled, notify, maintenanceHost, onMaintenance, onBusy, onStatus }: { onInvalidDraft: () => void; maintenanceHost: HTMLDivElement | null; onMaintenance: () => void; disabled: boolean; notify: (message: string, tone?: 'info' | 'error') => void; onBusy: (busy: boolean) => void; onStatus: (status: Ma2NetworkView) => void }): JSX.Element {
   const [error, setError] = useState('');
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
   const [fieldError, setFieldError] = useState('');
-  const [found, setFound] = useState<Ma2Discovery | null>(null);
-  const [searching, setSearching] = useState(false);
+  const { found, setFound, searching, search } = useMa2ConsoleSearch(message => { setError(message); notify(message, 'error'); });
   const [host, setHost] = useState('');
   const [port, setPort] = useState(30000);
   const [monitorPort, setMonitorPort] = useState(30001);
@@ -38,8 +49,12 @@ export function Ma2NetworkSettings({ disabled, notify, maintenanceHost, onMainte
   const [busy, setBusy] = useState(false);
   useEffect(() => { onBusy(busy || searching); return () => onBusy(false); }, [busy, searching, onBusy]);
   const [progress, setProgress] = useState('');
+  const [readResult, setReadResult] = useState('');
+  const openDocument = useDocumentStore(state => state.documentId);
+  const [reading, setReading] = useState(false);
   const [readRevision, setReadRevision] = useState(0);
   const { status, setStatus, loaded, pluginReady, setPluginReady } = useMa2NetworkStatus(readRevision, settings => {
+    if (touched) return;
     setHost(settings.host); setPort(settings.port); setMonitorPort(settings.monitorPort); setUsername(settings.username);
     setAutoConnect(settings.autoConnect); setPassword(''); setPasswordEdited(false);
   }, message => { setError(message); notify(message, 'error'); });
@@ -53,40 +68,28 @@ export function Ma2NetworkSettings({ disabled, notify, maintenanceHost, onMainte
     const credential = ma2CredentialsForTarget(status?.profiles ?? [], target);
     setPassword(credential.password); setPasswordEdited(credential.edited);
   };
-  const choose = (profile?: NetworkSettings, address?: { host: string; port: number }): void => {
-    setError(''); setTouched(false); setSaved(false);
+  const choose = (profile?: NetworkSettings, address?: { host: string; port: number }, edited = true): void => {
+    setError(''); setFieldError(''); setTouched(edited); setSaved(false);
     setHost(profile?.host ?? address?.host ?? ''); setPort(profile?.port ?? address?.port ?? 30000); setMonitorPort(profile?.monitorPort ?? 30001);
     setUsername(profile?.username ?? 'administrator'); setAutoConnect(profile?.autoConnect ?? false); setPassword(profile ? '' : 'admin'); setPasswordEdited(!profile);
   };
-  const automatic = async (): Promise<void> => {
+  const connectOrRead = async (refresh: boolean): Promise<void> => {
     const documentId = useDocumentStore.getState().documentId;
     let networkConnected = false;
-    setBusy(true); setError(''); setProgress('正在发现控台，准备读取素材…');
+    setBusy(true); setReading(refresh); setReadResult(''); setError(''); setProgress(refresh ? '正在读取 Cue…' : '正在发现控台，准备读取素材…');
     try {
-      if (host.trim() && dirty) {
-        const address = ma2AddressInput(host);
-        const request = ma2NetworkSaveSchema.safeParse({ settings: { host: address, port, monitorPort, username: username.trim(), autoConnect }, ...(passwordEdited ? { password } : {}) });
-        if (!request.success) throw new Error('请检查连接端口、用户名和密码；用户名和密码不能包含引号、反斜杠或换行');
-        await window.tbLink.saveMa2Network(request.data); setHost(address); setPassword(''); setPasswordEdited(false);
-      }
-      const next = await connectDiscoveredMa2(setFound, address => computerNetwork.prepare(address, setProgress), message => notify(message, 'info'));
+      const next = refresh && status ? status : await connectDiscoveredMa2(setFound, address => computerNetwork.prepare(address, setProgress), message => notify(message, 'info'));
       setStatus(next);
       networkConnected = true;
-      if (next.settings) choose(next.settings);
+      if (next.settings) choose(next.settings, undefined, false);
       if (!next.settings) throw new Error('控台连接信息不完整，请重新连接');
-      await loadConnectedMa2(next.settings, documentId, setProgress, notify);
+      await loadConnectedMa2(next.settings, documentId, setProgress, message => { if (refresh) setReadResult(message); notify(message); }, refresh);
     } catch (failure) {
       const reason = failure instanceof Error ? failure.message : '请检查网线和控台设置';
       const message = networkConnected ? `MA2 已连接，但节目 Cue 没有载入完成：${reason}` : reason;
       setError(message); notify(message, 'error');
     }
-    finally { setBusy(false); setProgress(''); }
-  };
-  const search = async (): Promise<void> => {
-    setSearching(true); setFound(null);
-    try { setFound(ma2DiscoverySchema.parse(await window.tbLink.discoverMa2())); }
-    catch (error) { const message = error instanceof Error ? error.message : String(error); setError(message); notify(message, 'error'); }
-    finally { setSearching(false); }
+    finally { setBusy(false); setReading(false); setProgress(''); }
   };
   const check = async (): Promise<void> => {
     setBusy(true); setError(''); setPluginReady(false);
@@ -98,17 +101,18 @@ export function Ma2NetworkSettings({ disabled, notify, maintenanceHost, onMainte
     catch (error) { const message = error instanceof Error ? error.message : String(error); setError(message); notify(message, 'error'); }
     finally { setBusy(false); }
   };
-  const save = async (connect: boolean): Promise<void> => {
+  const save = async (connect: boolean, silent = false): Promise<boolean> => {
+    if (disabled || busy || searching || !loaded) { setError('现在无法保存控台设置，请稍后再试。'); return false; }
     const documentId = useDocumentStore.getState().documentId;
     let networkConnected = false;
-    setBusy(true); setError(''); setFieldError(''); setSaved(false); setProgress('正在保存连接设置…');
+    setBusy(true); setError(''); setFieldError(''); setSaved(false); setProgress(silent ? '' : '正在保存连接设置…');
     try {
       let address: string;
       try { address = ma2AddressInput(host); } catch (failure) { setFieldError(String(failure)); throw failure; }
       const parsed = ma2NetworkSaveSchema.safeParse({ settings: { host: address, port, monitorPort, username: username.trim(), autoConnect }, ...(passwordEdited ? { password } : {}) });
       if (!parsed.success) throw new Error('请填写有效的控台 IPv4 地址、端口与用户名；用户名和密码不能包含引号、反斜杠或换行');
       const saved = ma2NetworkStatusSchema.parse(await window.tbLink.saveMa2Network(parsed.data));
-      setHost(address); setPassword(''); setPasswordEdited(false); setStatus(saved); setSaved(true); setTouched(false);
+      setHost(address); setPassword(''); setPasswordEdited(false); setStatus(saved); setSaved(!silent); setTouched(false);
       if (connect) {
         await computerNetwork.prepare(address, setProgress);
         setProgress(`正在连接 ${host.trim()}:${port}，并验证登录…`);
@@ -121,8 +125,9 @@ export function Ma2NetworkSettings({ disabled, notify, maintenanceHost, onMainte
           await loadConnectedMa2(parsed.data.settings, documentId, setProgress, notify);
         }
         else { const message = 'MA2 没有连上。请检查控台的远程设置和网络，然后重新连接'; setError(message); notify(message, 'error'); }
-      } else notify('MA2 连接设置已保存');
-    } catch (error) { const reason = error instanceof Error ? error.message : String(error); const message = networkConnected ? `MA2 已连接，但节目 Cue 没有载入完成：${reason}` : reason; setError(message); notify(message, 'error'); }
+      } else if (!silent) notify('MA2 连接设置已保存');
+      return true;
+    } catch (error) { const reason = error instanceof Error ? error.message : String(error); const message = networkConnected ? `MA2 已连接，但节目 Cue 没有载入完成：${reason}` : reason; setError(message); notify(message, 'error'); return false; }
     finally { setBusy(false); setProgress(''); }
   };
   const disconnect = async (): Promise<void> => {
@@ -136,33 +141,40 @@ export function Ma2NetworkSettings({ disabled, notify, maintenanceHost, onMainte
   };
   const matching = status?.settings?.host === host.trim() && status.settings.port === port && status.settings.monitorPort === monitorPort && status.settings.username === username.trim();
   const connected = matching && status?.state === 'connected';
-  const viewState: Ma2NetworkView['state'] = busy ? 'connecting' : matching && status ? status.state : 'disconnected';
+  const viewState: Ma2NetworkView['state'] = connected ? 'connected' : busy ? 'connecting' : matching && status ? status.state : 'disconnected';
   const viewError = matching ? status?.error ?? null : null;
   useEffect(() => { onStatus({ state: viewState, error: viewError }); }, [viewState, viewError, onStatus]);
-  const dirty = status?.settings ? !matching || passwordEdited || autoConnect !== status.settings.autoConnect : Boolean(host.trim() || username.trim() || passwordEdited || autoConnect || port !== 30000 || monitorPort !== 30001);
-  useSettingsDirty('ma2', loaded && dirty && (touched || Boolean(status?.settings)));
+  const dirty = status?.settings ? !matching || passwordEdited || autoConnect !== status.settings.autoConnect
+    : Boolean(host.trim() || username !== 'administrator' || password !== 'admin' || autoConnect || port !== 30000 || monitorPort !== 30001);
+  useSettingsAutosave('ma2', touched && dirty, async () => {
+    const savedDraft = await save(false, true);
+    if (!savedDraft) onInvalidDraft();
+    return savedDraft;
+  });
+  useEffect(() => { setReadResult(''); }, [host, status?.connection, connected, openDocument]);
 
   const profiles = status?.profiles ?? [];
   const selected = profiles.findIndex((profile) => profile.host === host && profile.port === port && profile.monitorPort === monitorPort && profile.username === username);
-  const connectLabel = busy ? '连接中…' : connected && !dirty ? '读取 Cue' : '连接控台';
+  const connectLabel = reading ? '正在读取 Cue…' : busy ? '连接中…' : connected && !dirty ? '读取 Cue' : '连接控台';
   return <div className="ma2-network-settings">
-    <form className="ma2-connect-form" onSubmit={event => { event.preventDefault(); if (!locked && !searching) void (host.trim() && (!connected || dirty) ? save(true) : automatic()); }}>
+    {profiles.length ? <Ma2RecentConsoles profiles={profiles} selected={selected} disabled={locked || searching} onChoose={index => choose(profiles[index])} /> : null}
+    <form className="ma2-connect-form" onSubmit={event => { event.preventDefault(); if (!locked && !searching) void (host.trim() && (!connected || dirty) ? save(true) : connectOrRead(connected && !dirty)); }}>
       <Field label="控台 IP" help="填 MA2 控台屏幕上显示的 IP，电脑的网卡和 IP 会自动匹配">{props => <div className="settings-path-control">
         <TextInput {...props} ref={hostInput} aria-label="MA2 控台 IP" aria-invalid={fieldError ? true : undefined} placeholder="例如 2.0.0.1" value={host} disabled={locked} onChange={event => { const value = event.target.value; setError(''); setTouched(true); setSaved(false); setHost(value); setFieldError(''); changeCredentialTarget({ host: value.trim(), port, monitorPort, username: username.trim() }); }} />
         <Button type="submit" variant="primary" disabled={locked || searching}>{connectLabel}</Button>
         {connected ? <Button type="button" variant="secondary" disabled={locked || searching} onClick={() => void disconnect()}>断开</Button> : null}
       </div>}</Field>
     </form>
-    <div className="settings-actions-row">
-      <Button variant="secondary" size="sm" loading={searching} disabled={locked || searching} onClick={() => void search()}>{searching ? '搜索中…' : '搜索控台'}</Button>
-      <Button variant="secondary" size="sm" disabled={locked || searching} onClick={() => { choose(status?.profiles?.find(profile => profile.host === '127.0.0.1'), { host: '127.0.0.1', port: 30000 }); setTouched(true); }}>使用本机 onPC</Button>
+    <div className="settings-actions-row ma2-address-actions">
+      <Button variant="ghost" size="sm" loading={searching} disabled={locked || searching} onClick={() => void search()}>{searching ? '搜索中…' : '搜索控台'}</Button>
+      <Button variant="ghost" size="sm" disabled={locked || searching} onClick={() => { choose(status?.profiles?.find(profile => profile.host === '127.0.0.1'), { host: '127.0.0.1', port: 30000 }); }}>使用本机 onPC</Button>
       {searching || busy && progress.startsWith('正在发现') ? <Button variant="ghost" size="sm" onClick={() => { void window.tbLink.cancelMa2Discovery().catch((failure: unknown) => notify(String(failure), 'error')); }}>取消搜索</Button> : null}
     </div>
-    {profiles.length ? <Ma2RecentConsoles profiles={profiles} selected={selected} disabled={locked || searching} onChoose={index => choose(profiles[index])} /> : null}
     {found ? <Ma2DiscoveryResults result={found} disabled={locked} selectedHost={host} onChoose={address => choose(profiles.find(profile => profile.host === address.host && profile.port === address.port), address)} /> : null}
-    <Ma2ConnectionFeedback loaded={loaded} error={error || (matching ? status?.error ?? '' : '')} progress={progress} busy={busy} connected={connected} saved={saved} host={host.trim()}
+    {readResult && <p className="settings-footnote">{readResult}</p>}
+    <Ma2ConnectionFeedback loaded={loaded} error={error || (matching ? status?.error ?? '' : '')} progress={progress} busy={busy} saved={saved}
       plan={computerNetwork.plan?.host === host.trim() ? computerNetwork.plan.message : null} onRetry={() => { setError(''); setReadRevision(value => value + 1); }} />
-    <Disclosure className="ma2-advanced-settings" title="高级设置" description="账号、网卡与端口" open={advancedOpen} onToggle={setAdvancedOpen}>
+    <Disclosure className="ma2-advanced-settings" title="账号、网卡与端口" open={advancedOpen} onToggle={setAdvancedOpen}>
       <Field label="登录用户">{props => <TextInput {...props} aria-label="MA2 登录用户" autoComplete="off" value={username} disabled={locked} onChange={event => { setError(''); setTouched(true); setSaved(false); setUsername(event.target.value); changeCredentialTarget({ host: host.trim(), port, monitorPort, username: event.target.value.trim() }); }} />}</Field>
       <Field label="登录密码" help="密码只存在这台电脑上；换控台时不会沿用上一个控台的密码">{props => <PasswordInput {...props} key={`${host}:${port}:${monitorPort}:${username}`} aria-label="MA2 登录密码" placeholder={matching && status?.passwordSaved ? '已保存，留空不修改' : '控台用户的密码'} value={password} disabled={locked} onChange={event => { setTouched(true); setSaved(false); setPassword(event.target.value); setPasswordEdited(true); }} />}</Field>
       <Switch label="启动时自动连接" aria-label="启动时自动连接 MA2" checked={autoConnect} disabled={locked} onChange={event => { setTouched(true); setAutoConnect(event.target.checked); }} />
@@ -176,37 +188,33 @@ export function Ma2NetworkSettings({ disabled, notify, maintenanceHost, onMainte
       {connected ? <div className="settings-actions-row">
         <Button variant="secondary" disabled={locked} onClick={() => void check()}>检查读写通信</Button><span role="status" className="settings-saved">{pluginReady ? '读写通信正常' : '还没检查读写通信'}</span><Button variant="ghost" onClick={onMaintenance}>更多诊断</Button>
       </div> : null}
+      <p>连接不上时，请确认电脑和控台在同一网络，并在控台的 Setup → Console → Global Settings 中打开 Telnet → Login Enabled。登录账号在 User &amp; Profiles Setup 中查看。</p>
     </Disclosure>
-    <Ma2ConnectHelp />
 
-    {maintenanceHost ? createPortal(<Ma2CompatibilityCard host={host} disabled={locked || !matching || status?.state !== 'connected'} capabilities={matching ? status?.capabilities ?? null : null} onCheck={() => void check()} />, maintenanceHost) : null}
+    {maintenanceHost ? createPortal(<Ma2CompatibilityCard host={host} disabled={locked} connected={matching && status?.state === 'connected' ? status : null} onCheck={() => void check()} />, maintenanceHost) : null}
   </div>;
 }
 
 /** What the last read, connect or save did; only one message at a time. */
-function Ma2ConnectionFeedback({ loaded, error, progress, busy, connected, saved, host, plan, onRetry }: {
-  loaded: boolean; error: string; progress: string; busy: boolean; connected: boolean; saved: boolean; host: string; plan: string | null; onRetry: () => void;
+function Ma2ConnectionFeedback({ loaded, error, progress, busy, saved, plan, onRetry }: {
+  loaded: boolean; error: string; progress: string; busy: boolean; saved: boolean; plan: string | null; onRetry: () => void;
 }): JSX.Element {
   return <div className="ma2-connection-feedback" aria-live="polite">
     {!loaded ? error ? <Button variant="secondary" onClick={onRetry}>重新读取连接设置</Button> : <p role="status">正在读取连接设置…</p> : null}
     {progress ? <p role="status">{progress}</p> : null}
     {error ? <Notice tone="error">{error}</Notice>
-      : !busy && connected ? <p>已连接 {host}，可以到灯光工作台读取 Cue。</p>
       : !busy && saved ? <p role="status">连接设置已保存。</p> : null}
     {plan ? <p role="status">{plan}</p> : null}
   </div>;
 }
 
-function Ma2ConnectHelp(): JSX.Element {
-  return <Disclosure title="连接不上？查看控台设置">
-    <p>把电脑和控台接到同一台交换机，或用网线直连。在控台上打开 Setup → Console → Global Settings → Telnet → Login Enabled；账号在 User &amp; Profiles Setup 里查看。上面的“高级设置”里可以改账号和密码。</p>
-  </Disclosure>;
-}
-
 /** On 程序维护: whether this console's version and plugin work with the program. */
-function Ma2CompatibilityCard({ host, disabled, capabilities, onCheck }: { host: string; disabled: boolean; capabilities: Ma2NetworkStatus['capabilities'] | null; onCheck: () => void }): JSX.Element {
-  return <Card level={3} title="MA2 控台" description={host || '还没选控台'} actions={<Button variant="secondary" size="sm" disabled={disabled} onClick={onCheck}>检测版本兼容性</Button>}>
-    {capabilities ? <p role="status">MA2 {capabilities.version} · {capabilities.lua} · {capabilities.message}</p> : <p>连上控台后，可以检查控台版本和插件是否兼容。</p>}
+function Ma2CompatibilityCard({ host, disabled, connected, onCheck }: { host: string; disabled: boolean; connected: Ma2NetworkStatus | null; onCheck: () => void }): JSX.Element {
+  const capabilities = connected?.capabilities;
+  return <Card level={3} title="MA2 控台" description={host || '还没选控台'} actions={<Button variant="secondary" size="sm" disabled={disabled || !connected} onClick={onCheck}>检查版本和时码槽</Button>}>
+    {capabilities ? <p role="status">MA2 {capabilities.version} · {capabilities.lua} · {capabilities.message}</p>
+      : connected ? <p role="status">已连接 · {connected.version ? `MA2 ${connected.version}` : '版本未知'}</p>
+      : <p>连上控台后，可以核对版本、插件和这台控台的 MIDI 时码槽。</p>}
   </Card>;
 }
 

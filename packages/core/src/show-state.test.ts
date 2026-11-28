@@ -64,8 +64,10 @@ describe('showGate', () => {
   it('只在停止时能做的操作，暂停时也等', () => {
     expect(showGate('document.replace', idle)).toEqual({ kind: 'allow' });
     expect(showGate('document.replace', held)).toMatchObject({ kind: 'wait', until: 'idle' });
-    expect(showGate('rundown.reorder', held)).toMatchObject({ kind: 'wait', until: 'idle' });
-    expect(showGate('rundown.reorder', idle)).toEqual({ kind: 'allow' });
+  });
+
+  it('联动台播放和暂停时都可以调整节目顺序', () => {
+    for (const state of [idle, held, running]) expect(showGate('rundown.reorder', state)).toEqual({ kind: 'allow' });
   });
 
   it('退出和主进程今天的做法一样：演出没停止时等停止，暂停也算', () => {

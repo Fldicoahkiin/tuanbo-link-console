@@ -18,6 +18,37 @@ import { readMa2NativeLibrary } from './ma2-native-library';
 import { ma2SongTimecodeXml } from './ma2-song-timecode';
 import { createMa2TimecodeXml } from './ma2-create';
 import { showStopped } from './fixtures/show-gates';
+import { ma2MtcSelectionCommand } from '@tb/core/link';
+import { ma2NativeSelectorWrite, ma2MtcSelectorCommands } from './ma2-mtc-selection';
+import { ma2LuaString, runMa2GuardedLua } from './ma2-lua-command';
+
+it.runIf(Boolean(process.env.TBLINK_SELECTOR_COPY))('本机 3.3.4 选曲序列创建、冲突与缩短后保留分配', async () => {
+  const show = process.env.TBLINK_SELECTOR_COPY!;
+  expect(show).toMatch(/^tbl_sel_check_[a-z0-9]+$/);
+  const connection = new Ma2Telnet({ host: '127.0.0.1', port: 30000, monitorPort: 30001 });
+  const prefix = `assert(gma.show.getvar('HOSTIP')=='127.0.0.1' and gma.show.getvar('SHOWFILE')==${ma2LuaString(show)},'Test copy changed');`;
+  const run = (script: string) => runMa2GuardedLua(connection, prefix + script, () => undefined);
+  const target = 9815, page = 9815;
+  const available = `assert(not gma.show.getobj.handle('Sequence ${target}'),'Sequence occupied');`;
+  try {
+    expect(await connection.connect('administrator', process.env.TBLINK_MA2_HARDWARE_PASSWORD ?? 'admin')).toBe('3.3.4.3');
+    await run(available + `assert(not gma.show.getobj.handle('Page ${page}'));return 'ready'`);
+    await ensureMa2NetworkBridge(connection, await readFile(resolve('tools/ma2/tblink_bridge.lua'), 'utf8'));
+    const bridge = new Ma2OnpcBridge(new Ma2NetworkWire(connection, true), showStopped);
+    const numbers = Array.from({ length: 69 }, (_, i) => 1100 + i);
+    const commands = [null, ...numbers].map(selected => ma2MtcSelectionCommand(numbers, selected));
+    await run(ma2NativeSelectorWrite(target, commands, available));
+    expect(ma2MtcSelectorCommands(await bridge.request('SEQUENCE', target))).toEqual(commands);
+    await run(`assert(not gma.show.getobj.handle('Page ${page}'));gma.cmd('Store Page ${page} /nc');gma.cmd('Assign Sequence ${target} At Executor ${page}.101 /nc');return 'assigned'`);
+    await expect(run(ma2NativeSelectorWrite(target, ['Off Timecode 1101'], available))).rejects.toThrow('Sequence occupied');
+    expect(ma2MtcSelectorCommands(await bridge.request('SEQUENCE', target))).toEqual(commands);
+    const single = ['Off Timecode 1100'];
+    await run(ma2NativeSelectorWrite(target, single, `assert(gma.show.property.get(gma.show.getobj.handle('Sequence ${target}'),'Info')=='TBLINK_MTC_SELECTOR_V1');`));
+    expect(ma2MtcSelectorCommands(await bridge.request('SEQUENCE', target))).toEqual(single);
+    expect(await bridge.request('EXECUTOR', page, '101')).toContain(`<No>${target}</No>`);
+    await run(`gma.cmd('Delete Page ${page} /nc');gma.cmd('Delete Sequence ${target} /nc');return 'removed'`);
+  } finally { connection.disconnect(); }
+}, 120000);
 
 it.runIf(Boolean(process.env.TBLINK_MA2_HARDWARE_LIBRARY))('实体控台素材结构只读诊断', async () => {
   const connection = new Ma2Telnet({ host: process.env.TBLINK_MA2_HARDWARE_HOST!, port: 30000, monitorPort: 30001 });
@@ -193,9 +224,11 @@ it.runIf(process.env.TBLINK_MA2_SONG_WRITE === '1' && Boolean(process.env.TBLINK
     };
     const directory = ma2ObjectDirectorySchema.parse(JSON.parse(await bridge.request('LISTSEQ', 1)));
     const pages = await listMa2ExecutorPages(bridge, { network: { host: process.env.TBLINK_MA2_HARDWARE_HOST!, port: 30000, monitorPort: 30001, username: 'administrator' }, expectedSource: { show: directory.show, generation: directory.generation, version: directory.version } });
-    const library = await readMa2NativeLibrary(connection, bridge, showStopped, undefined, 'library', undefined, directory.entries.filter(entry => entry.target < 9950).slice(0, 12).map(entry => entry.target));
+    const sourceNumber = process.env.TBLINK_MA2_SONG_SOURCE;
+    const targets = sourceNumber ? [Number(sourceNumber)] : directory.entries.filter(entry => entry.target < 9950).slice(0, 12).map(entry => entry.target);
+    const library = await readMa2NativeLibrary(connection, bridge, showStopped, undefined, 'library', undefined, targets);
     const source = library.sequences.find(value => value.cues.length >= 2);
-    if (!source) throw new Error('测试 Show 前 12 个序列中没有至少 2 个 Cue 的序列');
+    if (!source) throw new Error('测试 Show 选定的来源序列中没有读到至少 2 个 Cue');
     let sequence = 9950; while (directory.entries.some(entry => entry.target === sequence)) sequence += 1;
     let page = 9890; while (pages.pages.some(value => value.page === page)) page += 1;
     created = { sequence, page };
@@ -235,12 +268,12 @@ it.runIf(process.env.TBLINK_MA2_SONG_WRITE === '1' && Boolean(process.env.TBLINK
     const warmBaseline = await recheck(second, 'firstCheck');
     const unchanged = await step('cachedCheck', () => watch.changed(connection, bridge, checkOf(second)));
     const warm = await step('changeOneCueWarm', () => service.syncSong(connection, bridge, { ...base, requestId: randomUUID(), binding: second.binding,
-      points: second.binding.points.map((point, index) => ({ ...points[index]!, cues: index === 1 ? ref(0) : self(point) })) }, undefined, undefined, { consoleBaseline: warmBaseline, adoptReadback }));
+      points: second.binding.points.map((point, index) => ({ ...points[index]!, cues: index === 1 ? ref(0) : self(point) })) }, undefined, undefined, { confirmBaseline: () => Promise.resolve(warmBaseline), adoptReadback }));
     expect(warm.changed).toBe(true);
     // Combining two sources into that Cue keeps the console's fade instead of the first source's.
     const combineBaseline = await recheck(warm, 'checkAfterWarm');
     const combined = await step('combineExistingWarm', () => service.syncSong(connection, bridge, { ...base, requestId: randomUUID(), binding: warm.binding,
-      points: warm.binding.points.map((point, index) => ({ ...points[index]!, cues: index === 0 ? [...ref(0), ...ref(1)] : self(point) })) }, undefined, undefined, { consoleBaseline: combineBaseline, adoptReadback }));
+      points: warm.binding.points.map((point, index) => ({ ...points[index]!, cues: index === 0 ? [...ref(0), ...ref(1)] : self(point) })) }, undefined, undefined, { confirmBaseline: () => Promise.resolve(combineBaseline), adoptReadback }));
     expect(combined.changed).toBe(true);
     expect(fadeOf(await bridge.request('SEQUENCE', sequence))).toBe('7');
     // The song's own Timecode show, read back from the console: start, slot, executor track and one Goto per point.
@@ -253,6 +286,17 @@ it.runIf(process.env.TBLINK_MA2_SONG_WRITE === '1' && Boolean(process.env.TBLINK
     expect(shown.tracks.map(track => track.executorAddress.join('.'))).toEqual([`30.1.${combined.binding.executor}`]);
     expect(shown.tracks[0]!.subtracks[0]!.events.map(event => [event.attributes.time ?? '0', event.cueAddress.join('/')]))
       .toEqual(combined.binding.points.map(point => [String(Math.round(point.atMs! * 30 / 1000)), `1/${sequence}/${steps.find(cue => Number(cue.number) === Number(point.cue))!.index}`]));
+    if (directory.version.startsWith('3.3.4.')) {
+      const withEmpty = await step('insertEmptyCue', () => service.syncSong(connection, bridge, { ...base, requestId: randomUUID(), binding: combined.binding,
+        points: [...combined.binding.points.map((point, i) => ({ ...points[i]!, cues: self(point) })), { id: 'empty', name: 'Empty', atMs: 3000, cues: [] }] }));
+      expect(withEmpty.library.sequences[0]?.cues.at(-1)?.name).toBe('Empty');
+      const sequenceContents = async (): Promise<string> => (await bridge.request('SEQUENCE', sequence)).replace(/<Info\b[^>]*\/>/g, '');
+      const beforeClear = await sequenceContents();
+      await expect(service.syncSong(connection, bridge, { ...base, requestId: randomUUID(), binding: withEmpty.binding, points: [] })).rejects.toThrow('删除最后一个 Cue');
+      expect(await sequenceContents()).toBe(beforeClear);
+      await expect(service.syncSong(connection, bridge, { ...base, itemId: 'empty-song', requestId: randomUUID(), points: [],
+        destination: { name: 'Empty', sequence, timecode: sequence, executor: `${page}.102` } })).rejects.toThrow('至少一个时间点');
+    }
     console.info(JSON.stringify({ timecode: own, events: shown.tracks[0]!.subtracks[0]!.events.length }));
     await mkdir(resolve('artifacts/ma2-hardware-diagnostics'), { recursive: true });
     await writeFile(resolve('artifacts/ma2-hardware-diagnostics/song-transfer.json'), JSON.stringify({ at: new Date().toISOString(), show: directory.show, version: directory.version, source: source.sequence, sequence, page, backupFile: second.backupFile, measured }, null, 2));

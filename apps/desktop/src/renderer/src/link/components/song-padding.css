@@ -36,6 +36,6 @@
 
   /* The lead handle held: the music, the cameras, the clips and the lighting move together by the blank's change. */
   .reference-timeline .timeline-content[data-padding-drag='lead'] :is(
-    .waveform-lane > .audio-timeline-segment, .waveform-lane > .audio-beat-marker, .cue-lane > *, .lighting-lane > *
+    .waveform-lane > .audio-timeline-segment, .cue-lane > *, .lighting-lane > *
   ) { translate: var(--song-padding-shift, 0px) 0; }
 }

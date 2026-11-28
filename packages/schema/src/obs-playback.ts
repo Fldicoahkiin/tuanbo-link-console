@@ -30,6 +30,12 @@ export const nativeObsRetargetSchema = z.object({ version: z.literal(1), session
 export type NativeObsRetarget = z.infer<typeof nativeObsRetargetSchema>;
 export const nativeObsPreloadSchema = nativeObsPrepareSchema.extend({ positionMs: z.number().finite().min(0).max(86_400_000) });
 export type NativeObsPreload = z.infer<typeof nativeObsPreloadSchema>;
+export const editorPreviewPictureRequestSchema = z.discriminatedUnion('kind', [
+  nativeObsPreloadSchema.omit({ nextFiles: true, generation: true }).extend({ kind: z.literal('start') }),
+  z.object({ kind: z.literal('position'), sessionId: z.string().uuid(), positionMs: z.number().finite().min(0).max(86_400_000) }).strict(),
+  z.object({ kind: z.literal('stop'), sessionId: z.string().uuid() }).strict()
+]);
+export type EditorPreviewPictureRequest = z.infer<typeof editorPreviewPictureRequestSchema>;
 /** Generation is the original preparation generation, not the latest audio
  * transport generation. An old UI cleanup cannot stop a replacement session. */
 export const nativeObsStopSchema = z.object({ version: z.literal(1), sessionId: z.string().uuid(),

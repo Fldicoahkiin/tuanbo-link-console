@@ -1,7 +1,6 @@
-import { useSettingsDirty } from '../useSettingsDirty';
-import { useConnectionCheckStore } from '../stores/connection-check-store';
+import { useSettingsAutosave } from '../useSettingsExit';
 import { Monitor } from 'lucide-react';
-import { Button, Card, Disclosure, Field, Notice, PasswordInput, Switch, TextInput } from '../ui';
+import { Button, Card, Field, Notice, PasswordInput, Switch, TextInput } from '../ui';
 import { ObsPreviewSetup } from './ObsPreviewSetup';
 import { useEffect, useRef, useState } from 'react';
 import { useIntegrationStore } from '../stores/integration-store';
@@ -10,9 +9,9 @@ import { createDefaultIntegrationProfile } from '../view-models/local-integratio
 import { toUserErrorMessage } from '@tb/core/link';
 import { obsWebSocketUrlSchema, localObsConnectionResultSchema } from '@tb/schema';
 
-export function ObsDeviceSettings({ url, password, onUrl, onPassword, disabled, onBusy, notify }: {
+export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPassword, disabled, onBusy, notify }: {
   notify: (message: string, tone?: 'info' | 'error') => void;
-  onBusy: (busy: boolean) => void; url: string; password: string; onUrl: (value: string) => void; onPassword: (value: string) => void; disabled: boolean;
+  onBusy: (busy: boolean) => void; url: string; password: string; passwordEdited: boolean; onUrl: (value: string) => void; onPassword: (value: string) => void; disabled: boolean;
 }): JSX.Element {
   const obs = useIntegrationStore((state) => state.obs);
   const sourceSizeErrors = useIntegrationStore((state) => state.inventory?.sourceSizeErrors);
@@ -21,36 +20,33 @@ export function ObsDeviceSettings({ url, password, onUrl, onPassword, disabled, 
   savedAddress.current = profile?.obs.webSocketUrl;
   const [connectedAddress, setConnectedAddress] = useState<string | undefined>(profile?.obs.webSocketUrl);
   useEffect(() => { if (obs.status === 'connected') setConnectedAddress(savedAddress.current); }, [obs]);
-  const [operation, setOperation] = useState<'connecting' | 'saving' | 'disconnecting' | 'preference' | null>(null);
+  const [operation, setOperation] = useState<'local' | 'connecting' | 'saving' | 'disconnecting' | 'preference' | null>(null);
   const busy = operation !== null;
   const [preferenceFeedback, setPreferenceFeedback] = useState('');
   const [error, setError] = useState('');
+  const [feedbackTarget, setFeedbackTarget] = useState<'local' | 'manual'>('manual');
   const [saved, setSaved] = useState(false);
-  const [manualOpen, setManualOpen] = useState(false);
   const [addressError, setAddressError] = useState('');
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  const previewError = useConnectionCheckStore(state => state.checks.preview?.state === 'error');
-  useEffect(() => { if (previewError || Object.keys(sourceSizeErrors ?? {}).length) setDiagnosticsOpen(true); }, [previewError, sourceSizeErrors]);
   const addressInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (addressError && !busy && !disabled) addressInput.current?.focus(); }, [addressError, busy, disabled]);
-  const dirty = url !== (profile?.obs.webSocketUrl ?? createDefaultIntegrationProfile().obs.webSocketUrl) || password !== '';
-  useSettingsDirty('obs', dirty);
-  const save = async (connect: boolean, autoConnect = profile?.obs.autoConnectOnLaunch !== false): Promise<boolean> => {
-    if (disabled || busy) return false;
+  const dirty = url !== (profile?.obs.webSocketUrl ?? createDefaultIntegrationProfile().obs.webSocketUrl) || passwordEdited;
+  const save = async (connect: boolean, silent = false): Promise<boolean> => {
+    setFeedbackTarget('manual');
+    if (disabled || busy) { setError('现在无法保存 OBS 设置，请稍后再试。'); return false; }
     setOperation(connect ? 'connecting' : 'saving'); onBusy(true); setError(''); setSaved(false);
     try {
       const current = useIntegrationStore.getState().profile ?? createDefaultIntegrationProfile();
       const parsedAddress = obsWebSocketUrlSchema.safeParse(url);
       if (!parsedAddress.success) {
         const message = parsedAddress.error.issues.map(issue => issue.message).join('；');
-        setAddressError(message); setManualOpen(true);
+        setAddressError(message);
         throw new Error(message);
       }
       setAddressError('');
       onUrl(parsedAddress.data);
-      const next = { ...current, updatedAt: new Date().toISOString(), obs: { ...current.obs, connectionMethod: 'manual' as const, webSocketUrl: parsedAddress.data, autoConnectOnLaunch: autoConnect } };
-      await linkDesktopViewModel.saveIntegrationProfile({ profile: next, ...(password !== '' || !profile ? { obsPassword: password } : {}) });
-      useIntegrationStore.getState().setProfile(next); onPassword(''); setSaved(true);
+      const next = { ...current, updatedAt: new Date().toISOString(), obs: { ...current.obs, connectionMethod: 'manual' as const, webSocketUrl: parsedAddress.data } };
+      await linkDesktopViewModel.saveIntegrationProfile({ profile: next, ...(passwordEdited || !profile ? { obsPassword: password } : {}) });
+      useIntegrationStore.getState().setProfile(next); onPassword(''); setSaved(!silent);
       if (connect) {
         const result = await linkDesktopViewModel.connectObs();
         useIntegrationStore.getState().setObs(result);
@@ -62,14 +58,16 @@ export function ObsDeviceSettings({ url, password, onUrl, onPassword, disabled, 
       const raw = typeof failure === 'object' && failure !== null && 'message' in failure ? String(failure.message) : String(failure);
       const technicalError = password ? raw.replaceAll(password, '[REDACTED]') : raw;
       const reason = toUserErrorMessage(technicalError);
-      setError(reason); setManualOpen(true);
+      setError(reason);
       await linkDesktopViewModel.recordLog({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: reason,
         details: { step: connect ? 'save-and-connect' : 'save', technicalError } }).catch(console.error);
       return false;
     }
     finally { setOperation(null); onBusy(false); }
   };
+  useSettingsAutosave('obs', dirty, () => save(false, true));
   const disconnect = async (): Promise<void> => {
+    setFeedbackTarget('local'); setSaved(false);
     setOperation('disconnecting'); onBusy(true); setError('');
     try { await linkDesktopViewModel.disconnectObs(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
@@ -77,7 +75,8 @@ export function ObsDeviceSettings({ url, password, onUrl, onPassword, disabled, 
   };
   const automatic = async (): Promise<void> => {
     if (disabled || busy) return;
-    setOperation('connecting'); onBusy(true); setError(''); setSaved(false);
+    setFeedbackTarget('local');
+    setOperation('local'); onBusy(true); setError(''); setSaved(false);
     try {
       if (!useIntegrationStore.getState().profile) await linkDesktopViewModel.saveIntegrationProfile({ profile: createDefaultIntegrationProfile() });
       const result = localObsConnectionResultSchema.parse(await linkDesktopViewModel.connectLocalObs());
@@ -92,6 +91,7 @@ export function ObsDeviceSettings({ url, password, onUrl, onPassword, disabled, 
   };
   const saveAutoConnect = async (value: boolean): Promise<void> => {
     if (disabled || busy) return;
+    setFeedbackTarget('local'); setSaved(false);
     setOperation('preference'); onBusy(true); setError(''); setPreferenceFeedback('');
     try {
       const current = useIntegrationStore.getState().profile ?? createDefaultIntegrationProfile();
@@ -104,32 +104,38 @@ export function ObsDeviceSettings({ url, password, onUrl, onPassword, disabled, 
   };
   const sourceErrors = Object.entries(sourceSizeErrors ?? {});
   const connected = obs.status === 'connected';
-  return <section className="settings-stack" aria-label="OBS 连接设置" aria-busy={busy}>
-    <Card title={connected ? 'OBS 已连接' : operation === 'connecting' ? '正在连接 OBS' : 'OBS 还没连接'}
-      description={connected ? '可以用 OBS 的画面和声音了。' : 'OBS 装在这台电脑上的话，点右边的按钮就能连接。'}
-      actions={connected ? <Button variant="secondary" loading={operation === 'disconnecting'} disabled={disabled || busy} onClick={() => void disconnect()}>{operation === 'disconnecting' ? '正在断开…' : '断开 OBS'}</Button>
-        : <Button variant={manualOpen ? 'secondary' : 'primary'} icon={Monitor} loading={operation === 'connecting'} disabled={disabled || busy} onClick={() => void automatic()}>{operation === 'connecting' ? '正在连接…' : '连接本机 OBS'}</Button>}>
-      {connected ? <p className="settings-connection-address">{connectedAddress ?? '还没读到连接地址'}</p> : null}
-      {saved ? <Notice tone="success">连接配置已保存到本机。</Notice> : null}
-      {error ? <Notice tone="error" title={error}>请确认 OBS 已经打开，然后再试一次；要连接其他电脑上的 OBS，展开下面的“手动连接”。</Notice> : null}
-      <Switch label="打开联动台时，自动连接 OBS" aria-label="启动时自动连接 OBS" help={operation === 'preference' ? '正在保存…' : preferenceFeedback || '每次启动时试着连一次；没连上的话，点上面的按钮再试'}
-        checked={profile?.obs.autoConnectOnLaunch !== false} disabled={disabled || busy} onChange={event => void saveAutoConnect(event.currentTarget.checked)} />
-    </Card>
-    <Disclosure title="手动连接" description="连接另一台电脑，或自己填写地址和密码" open={manualOpen} onToggle={setManualOpen}>
-      <Field label="WebSocket 地址" help="本机可以只填 4455；连接另一台电脑时填 IP 和端口，例如 192.168.1.10:4455" error={addressError || null}>{field => <TextInput {...field} ref={addressInput} aria-label="WebSocket 地址" placeholder="127.0.0.1:4455" value={url} disabled={disabled || busy} onChange={event => { onUrl(event.currentTarget.value); setSaved(false); setAddressError(''); }} />}</Field>
-      <Field label="WebSocket 密码" help="留空就沿用已保存的密码。密码只存在这台电脑的安全存储里">{field => <PasswordInput {...field} aria-label="OBS 密码" placeholder="填写 OBS 服务器密码" value={password} disabled={disabled || busy} onChange={event => { onPassword(event.currentTarget.value); setSaved(false); }} />}</Field>
-      <div className="settings-actions-row">
-        <Button variant="primary" loading={operation === 'connecting'} disabled={disabled || busy} onClick={() => void save(true)}>{operation === 'connecting' ? '正在连接 OBS…' : '保存并连接 OBS'}</Button>
-        {dirty ? <Button variant="secondary" loading={operation === 'saving'} disabled={disabled || busy} onClick={() => void save(false)}>{operation === 'saving' ? '正在保存…' : '仅保存 OBS'}</Button> : null}
-        {dirty ? <span className="settings-unsaved">有修改还没保存</span> : null}
-      </div>
-    </Disclosure>
-    <Disclosure open={diagnosticsOpen} onToggle={setDiagnosticsOpen} description="连上了却没有预览画面时，在这里检查和修复" title={sourceErrors.length ? `预览画面检查 · ${sourceErrors.length} 项要处理` : '预览画面检查'}>
-      {sourceErrors.length ? <Notice tone="warning" title={`${sourceErrors.length} 个来源要检查，其他场景可以正常用`}><ul className="settings-list">{sourceErrors.map(([name, reason]) => <li key={name}><strong>{name}</strong>：{reason}</li>)}</ul></Notice> : null}
-      <ObsPreviewSetup disabled={disabled || busy} notify={notify} beforeRepair={() => {
-        if (dirty) { setManualOpen(true); return Promise.reject(new Error('请先保存或撤销“手动连接”里的修改，再修复预览组件')); }
-        return Promise.resolve();
-      }} />
-    </Disclosure>
+  const feedback = <>
+    {saved && <Notice tone="success">连接配置已保存到本机。</Notice>}
+    {error && <Notice tone="error">{error}</Notice>}
+  </>;
+  return <section className="settings-columns settings-device-layout" aria-label="OBS 连接设置" aria-busy={busy}>
+    <div className="settings-stack">
+      <Card className="settings-device-lead" title={connected ? 'OBS 已连接' : operation === 'connecting' || operation === 'local' ? '正在连接 OBS' : 'OBS 还没连接'}
+        description={connected ? connectedAddress ?? '还没读到连接地址' : '自动查找这台电脑上正在运行的 OBS。'}
+        actions={connected ? <Button variant="secondary" loading={operation === 'disconnecting'} disabled={disabled || busy} onClick={() => void disconnect()}>断开 OBS</Button>
+          : <Button variant={dirty ? 'secondary' : 'primary'} icon={Monitor} loading={operation === 'local'} disabled={disabled || busy} onClick={() => void automatic()}>连接本机 OBS</Button>}>
+        <Switch label="启动时自动连接 OBS" checked={profile?.obs.autoConnectOnLaunch !== false} disabled={disabled || busy} onChange={event => void saveAutoConnect(event.currentTarget.checked)} />
+        {feedbackTarget === 'local' && feedback}
+        {preferenceFeedback && <span className="settings-saved" role="status">{preferenceFeedback}</span>}
+      </Card>
+      <Card title="预览画面检查">
+        {sourceErrors.length ? <Notice tone="warning" title={`${sourceErrors.length} 个来源要检查，其他场景可以正常用`}><ul className="settings-list">{sourceErrors.map(([name, reason]) => <li key={name}><strong>{name}</strong>：{reason}</li>)}</ul></Notice> : null}
+        <ObsPreviewSetup disabled={disabled || busy} notify={notify} beforeRepair={() => dirty
+          ? Promise.reject(new Error('请先保存或撤销手动连接的修改，再修复预览组件'))
+          : Promise.resolve()} />
+      </Card>
+    </div>
+    <aside className="settings-device-aside settings-stack" aria-label="按地址连接 OBS">
+      <Card title="手动连接" description="在 OBS 的「工具 → WebSocket 服务器设置」中查看地址和密码。">
+        <Field label="WebSocket 地址" help="本机只需填端口，其他电脑填 IP 和端口" error={addressError || null}>{field => <TextInput {...field} ref={addressInput} aria-label="WebSocket 地址" placeholder="127.0.0.1:4455" value={url} disabled={disabled || busy} onChange={event => { onUrl(event.currentTarget.value); setSaved(false); setAddressError(''); }} />}</Field>
+        <Field label="WebSocket 密码" help="留空沿用已保存的密码">{field => <PasswordInput {...field} aria-label="OBS 密码" placeholder="填写 OBS 服务器密码" value={password} disabled={disabled || busy} onChange={event => { onPassword(event.currentTarget.value); setSaved(false); }} />}</Field>
+        <div className="settings-actions-row">
+          <Button variant={dirty ? 'primary' : 'secondary'} loading={operation === 'connecting'} disabled={disabled || busy} onClick={() => void save(true)}>保存并连接 OBS</Button>
+          {dirty && <Button variant="ghost" loading={operation === 'saving'} disabled={disabled || busy} onClick={() => void save(false)}>仅保存 OBS</Button>}
+          {dirty && <span className="settings-unsaved">有修改还没保存</span>}
+        </div>
+      </Card>
+      {feedbackTarget === 'manual' && feedback}
+    </aside>
   </section>;
 }

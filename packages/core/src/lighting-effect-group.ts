@@ -11,12 +11,15 @@ export function removeLightingEffects(document: LightingDocument, ids: string[])
   if (document.tracks.some(track => track.locked && track.clips.some(clip => clip.events.some(event => selected.has(event.id))))) throw new Error('组合中包含锁定轨道，不能删除');
   return { ...document, tracks: document.tracks.map(track => ({ ...track, clips: track.clips.map(clip => ({ ...clip, events: clip.events.filter(event => !selected.has(event.id)) })) })) };
 }
-export function moveLightingEffect(document: LightingDocument, id: string, ms: number, durationMs: number, cue?: string): LightingDocument {
+export function moveLightingEffect(document: LightingDocument, selection: string | { anchorId: string; ids: readonly string[] }, ms: number, durationMs: number, cue?: string): LightingDocument {
   const map = new LightingTempoMap(document.tempos);
-  const members = new Set(lightingEffectMembers(document, id));
+  const id = typeof selection === 'string' ? selection : selection.anchorId;
+  const members = new Set(typeof selection === 'string' ? [id] : [id, ...selection.ids]);
   const all = document.tracks.flatMap(track => track.clips.flatMap(clip => clip.events.map(event => ({ track, clip, event, ms: lightingEventTime(clip, event, map) }))));
   const anchor = all.find(value => value.event.id === id);
   if (!anchor) throw new Error('Cue 已不存在');
+  const groups = new Set(all.flatMap(({ event }) => members.has(event.id) && event.effectGroupId ? [event.effectGroupId] : []));
+  for (const { event } of all) if (event.effectGroupId && groups.has(event.effectGroupId)) members.add(event.id);
   const offset = ms - anchor.ms;
   for (const value of all.filter(value => members.has(value.event.id))) {
     if (value.track.locked) throw new Error('组合中包含锁定轨道，不能移动');

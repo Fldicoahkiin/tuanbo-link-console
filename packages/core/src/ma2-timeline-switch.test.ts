@@ -47,6 +47,21 @@ it('来源未确认时替换和追加都保留原编排', () => {
 });
 
 describe('首次按起始码配对就放进控台 Cue', () => {
+  it('取消自建时间线的关联保留本地 Cue 和起始码，重新读控台也不自动导入，可主动选回', () => {
+    const before = fixture();
+    const lighting = song(before);
+    delete lighting.ma2Bindings;
+    lighting.timelineDestination = { name: '节目灯光', sequence: 611, timecode: 112, executor: '1.101' };
+    const command = withMa2Pairings(detachMa2BindingCommand('A', 112));
+    const detached = command.execute(before);
+    expect(song(detached).timelineDestination).toBeUndefined();
+    expect(song(detached).tracks).toEqual(lighting.tracks);
+    expect(detached.rundown[0]!.playback).toEqual(before.rundown[0]!.playback);
+    const refreshed = edit(next => { next.ma2ReadState!.catalog.entries[0]!.preview!.readAt = '2026-11-28T01:00:00.000Z'; }).execute(detached);
+    expect(song(refreshed).ma2Bindings).toBeUndefined();
+    expect(song(pairSongWithMa2ShowCommand('A', 112).execute(refreshed)).ma2Bindings?.[0]?.timecode).toBe(112);
+    expect(command.undo(before)).toEqual(before);
+  });
   it('先读控台后改歌曲起始码：首次匹配也导入 Cue，同一步撤销，后续编辑不重复导入', () => {
     const before = fixture();
     const command = edit(next => { next.rundown[1]!.playback!.mtcOffsetMs = 70_000; });

@@ -49,7 +49,7 @@ test('编辑器和灯光工作台共用音乐分段和时间标尺', async ({}, 
     await page.setViewportSize({ width: 1280, height: 720 });
     const ruler = page.locator('.timeline-ruler');
     const segments = ruler.locator('.music-tempo-segment');
-    await expect(segments).toHaveText(['段落 1 · 约 120 BPM', '段落 2 · 约 120 BPM']);
+    await expect(segments).toHaveText(['约 120 BPM', '约 120 BPM']);
     const segmentStyle = () => segments.first().evaluate(button => {
       const style = getComputedStyle(button);
       return [style.font, style.color, style.backgroundColor, style.borderInlineStart, style.height];
@@ -57,7 +57,7 @@ test('编辑器和灯光工作台共用音乐分段和时间标尺', async ({}, 
     const lightingStyle = await segmentStyle();
     const height = await ruler.evaluate(element => getComputedStyle(element).height);
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '编辑器', exact: true }).click();
-    await expect(segments).toHaveText(['段落 1 · 约 120 BPM', '段落 2 · 约 120 BPM']);
+    await expect(segments).toHaveText(['约 120 BPM', '约 120 BPM']);
     await expect(page.locator('[data-lighting-timeline=false] .timeline-ruler')).toBeVisible();
     await expect(ruler).toHaveCSS('height', height);
     expect(await segmentStyle()).toEqual(lightingStyle);

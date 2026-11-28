@@ -37,7 +37,8 @@ try {
   $temporary=Join-Path $directory ('.'+[Guid]::NewGuid().ToString()+'.tmp')
   $stream=[IO.File]::Open($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
   try { $stream.Write($binary,0,$binary.Length) } finally { $stream.Dispose() }
-  if([IO.File]::Exists($target)) { [IO.File]::Replace($temporary,$target,$null) }
+  # Windows PowerShell converts $null to an empty path for a .NET string parameter.
+  if([IO.File]::Exists($target)) { [IO.File]::Replace($temporary,$target,[System.Management.Automation.Language.NullString]::Value) }
   else { [IO.File]::Move($temporary,$target) }
 } catch { exit 1 }
 finally { if($temporary -and [IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }

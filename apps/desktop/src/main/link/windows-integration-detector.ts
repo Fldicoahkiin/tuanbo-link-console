@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { windowsPowerShellExecutable } from './windows-powershell';
 import type { LinkDetectedApplication, LinkLocalIntegrationDetection, LinkProcessSnapshot } from '@tb/core/link';
+import { onpcFolderVersion } from '@tb/core/link';
 
 type PowerShellRunner = (script: string, timeoutMs: number) => Promise<string>;
 
@@ -40,7 +41,7 @@ function parseDetection(value: unknown): LinkLocalIntegrationDetection {
     const candidate: unknown = detectedApplications.find((item) => isRecord(item) && item.id === id);
     if (candidate === undefined) continue;
     if (!isDetectedApplication(candidate, id)) throw new Error(`Windows 本机集成检测目标无效：${id}`);
-    applications[id] = candidate;
+    applications[id] = id === 'ma2' && !candidate.version ? { ...candidate, version: onpcFolderVersion(candidate.executablePath) } : candidate;
   }
   return { detectedAt: value.detectedAt, applications };
 }

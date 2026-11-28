@@ -82,7 +82,8 @@ test('截图重建：混合事件读取中切页、缓存配对、Cue可见、�
     const exported = z.object({ context: z.object({ ma2Site: z.object({ raw: z.array(z.object({ target: z.number(), xml: z.string() })), pairings: z.record(z.string(), z.unknown()) }) }) }).parse(JSON.parse(gunzipSync(await readFile(diagnosticPath)).toString('utf8')));
     expect(exported.context.ma2Site.raw.find(entry => entry.target === 2)?.xml).toBe(meiNanXml);
     expect(await app.evaluate(() => process.env.TBLINK_CACHE_TEST_READS)).toBe('1');
-    await expect.poll(() => app.evaluate(() => Number(process.env.TBLINK_CACHE_SOURCE_READS))).toBeGreaterThan(0);
+    // 浏览已读取的工程和导出诊断，都使用已确认的数据。再次核对由同步按钮发起。
+    expect(await app.evaluate(() => Number(process.env.TBLINK_CACHE_SOURCE_READS))).toBe(0);
     await nav.getByRole('button', { name: '灯光工作台', exact: true }).click();
     const saved = parseLinkProject(JSON.parse(await readFile(file, 'utf8')));
     expect(saved.ma2ReadState?.catalog.entries.length).toBe(2);
@@ -126,7 +127,7 @@ test('截图重建：混合事件读取中切页、缓存配对、Cue可见、�
     await page.getByRole('button', { name: '查看控台时间线', exact: true }).click();
     const current = page.getByRole('option', { name: /^Timecode 2 ·/ });
     await expect(current).toContainText('00:08:00');
-    await expect(current).toContainText('当前节目');
+    await expect(current).toHaveAttribute('aria-current', 'true');
     expect(saved.rundown[0]?.lighting?.ma2Bindings?.[0]?.nativeEvents).toHaveLength(13);
     expect(await app.evaluate(() => process.env.TBLINK_CACHE_TEST_READS)).toBe('1');
     await page.screenshot({ path: info.outputPath('cached-details.png') });
@@ -140,8 +141,7 @@ test('截图重建：混合事件读取中切页、缓存配对、Cue可见、�
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
     if (!await page.getByRole('button', { name: '查看控台时间线', exact: true }).isVisible()) await page.getByText('歌曲导入与同步', { exact: true }).click();
     await page.getByRole('button', { name: '查看控台时间线', exact: true }).click();
-    await expect(page.getByRole('option', { name: /^Timecode 2 ·/ })).toContainText('当前节目');
-    await page.getByRole('button', { name: /全部时间线/ }).click();
+    await expect(page.getByRole('option', { name: /^Timecode 2 ·/ })).toHaveAttribute('aria-current', 'true');
     const failedRow = page.getByRole('option', { name: /故障时间线/ });
     await failedRow.click();
     await expect(failedRow).toContainText('读取失败');

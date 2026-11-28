@@ -32,10 +32,10 @@
 
 .lighting-lane .lighting-clip { display: block; padding: 0; cursor: crosshair; overflow: hidden; }
 .lighting-clip-caption { position: absolute; top: 2px; left: 5px; pointer-events: none; font-size: var(--text-caption); opacity: .6; }
-.lighting-timeline-point { position: absolute; top: 17px; height: 23px; padding: 1px 4px 1px 0; display: flex; align-items: center; gap: 4px; max-width: 160px; white-space: nowrap; color: var(--text-primary); background: var(--surface); border: 0; font-size: var(--text-caption); cursor: ew-resize; touch-action: none; }
-.lighting-timeline-point i { display: block; width: 3px; height: 22px; background: var(--lighting-color); flex-shrink: 0; }
-.lighting-timeline-point.selected { background: var(--accent); color: var(--page-background); z-index: 2; }
-.lighting-timeline-point.selected i { background: var(--text-primary); }
+.lighting-flag { position: absolute; top: 17px; height: 23px; padding: 1px 4px 1px 0; display: flex; align-items: center; gap: 4px; max-width: 160px; white-space: nowrap; color: var(--text-primary); background: var(--surface); border: 0; font-size: var(--text-caption); cursor: ew-resize; touch-action: none; }
+.lighting-flag i { display: block; width: 3px; height: 22px; background: var(--lighting-color); flex-shrink: 0; }
+.lighting-flag.selected { background: var(--accent); color: var(--page-background); z-index: 2; }
+.lighting-flag.selected i { background: var(--text-primary); }
 
 .editor-preview-row .lighting-inspector { padding: 12px 16px; }
 .timeline-content .lighting-lane, .timeline-track-headings .lighting-heading { background-color: color-mix(in srgb, var(--surface) 88%, var(--text-secondary)); }
@@ -46,37 +46,37 @@
 .lighting-combined-lane .lighting-timeline-point { pointer-events: auto; }
 .lighting-combined-lane .lighting-clip.is-muted .lighting-timeline-point { opacity: .4; }
 .lighting-clip-caption { top: 12px; left: 12px; color: var(--text-secondary); }
-.lighting-timeline-point { top: 8px; height: 28px; border-radius: 4px; max-width: 150px; padding-right: 8px; background: color-mix(in srgb, var(--lighting-color) 20%, var(--surface)); }
-.lighting-timeline-point i { height: 28px; }
+.lighting-flag { top: 8px; height: 28px; border-radius: 4px; max-width: 150px; padding-right: 8px; background: color-mix(in srgb, var(--lighting-color) 20%, var(--surface)); }
+.lighting-flag i { height: 28px; }
 
-.lighting-timeline-point small { font-size: var(--text-caption); padding: 1px 4px; margin-left: 4px; border-radius: 4px; background: var(--color-input-hover); }
+.lighting-flag small { font-size: var(--text-caption); padding: 1px 4px; margin-left: 4px; border-radius: 4px; background: var(--color-input-hover); }
 
 /* Small flags retain an exact time edge even when cues are densely spaced. */
-.lighting-lane .lighting-timeline-point { --cue-ink: var(--lighting-color); position: absolute; z-index: 1; top: 8px; width: 10px; min-width: 0; max-width: 10px; height: 46px; padding: 0; overflow: visible; border: 0; border-radius: 0; background: transparent; outline: 0; display: block; }
-.lighting-timeline-point i { position: absolute; left: 0; top: 6px; width: 1px; height: 36px; background: color-mix(in srgb, var(--cue-ink) 55%, transparent); pointer-events: none; }
-.lighting-timeline-point::before { content: ''; position: absolute; left: 0; top: 0; width: 9px; height: 8px; border-radius: 4px 4px 4px 0; clip-path: polygon(0 0, 100% 0, 75% 50%, 100% 100%, 0 100%); background: var(--cue-ink); pointer-events: none; }
-.lighting-lane .lighting-timeline-point.selected { --cue-ink: color-mix(in srgb, var(--lighting-color) 72%, white); background: transparent; color: var(--text-primary); z-index: 3; }
-.lighting-timeline-point:focus-visible { z-index: 4; }
+.lighting-lane .lighting-flag { --cue-ink: var(--lighting-color); position: absolute; z-index: 1; top: 8px; width: 10px; min-width: 0; max-width: 10px; height: 46px; padding: 0; overflow: visible; border: 0; border-radius: 0; background: transparent; outline: 0; display: block; }
+.lighting-flag i { position: absolute; left: 0; top: 6px; width: 1px; height: 36px; background: color-mix(in srgb, var(--cue-ink) 55%, transparent); pointer-events: none; }
+.lighting-flag::before { content: ''; position: absolute; left: 0; top: 0; width: 9px; height: 8px; border-radius: 4px 4px 4px 0; clip-path: polygon(0 0, 100% 0, 75% 50%, 100% 100%, 0 100%); background: var(--cue-ink); pointer-events: none; }
+.lighting-lane .lighting-flag.selected { --cue-ink: color-mix(in srgb, var(--lighting-color) 72%, white); background: transparent; color: var(--text-primary); z-index: 3; }
+.lighting-flag:focus-visible { z-index: 4; }
 @media (hover: hover) and (pointer: fine) {
-.lighting-timeline-point:hover, .lighting-timeline-point:focus-visible { z-index: 4; } }
-.lighting-timeline-point.selected i, .lighting-timeline-point:focus-visible i { background: var(--cue-ink); }
+.lighting-flag:hover, .lighting-flag:focus-visible { z-index: 4; } }
+.lighting-flag.selected i, .lighting-flag:focus-visible i { background: var(--cue-ink); }
 @media (hover: hover) and (pointer: fine) {
-.lighting-timeline-point.selected i, .lighting-timeline-point:hover i, .lighting-timeline-point:focus-visible i { background: var(--cue-ink); } }
-.lighting-timeline-point .lighting-point-label { display: none; position: absolute; left: 7px; top: 22px; max-width: 160px; padding: 0; color: var(--text-secondary); background: transparent; font-size: var(--text-caption); font-weight: 400; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.lighting-timeline-point.selected .lighting-point-label, .lighting-timeline-point:focus-visible .lighting-point-label { display: block; }
+.lighting-flag.selected i, .lighting-flag:hover i, .lighting-flag:focus-visible i { background: var(--cue-ink); } }
+.lighting-flag .lighting-point-label { display: none; position: absolute; left: 7px; top: 22px; max-width: 160px; padding: 0; color: var(--text-secondary); background: transparent; font-size: var(--text-caption); font-weight: 400; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.lighting-flag.selected .lighting-point-label, .lighting-flag:focus-visible .lighting-point-label { display: block; }
 @media (hover: hover) and (pointer: fine) {
-.lighting-timeline-point:hover .lighting-point-label, .lighting-timeline-point.selected .lighting-point-label, .lighting-timeline-point:focus-visible .lighting-point-label { display: block; } }
-.lighting-timeline-point.selected .lighting-point-label { color: var(--text-primary); }
-.lighting-timeline-point small { display: none; position: absolute; top: -2px; left: 13px; margin: 0; padding: 0; background: transparent; color: var(--text-secondary); font-size: var(--text-caption); line-height: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
-.lighting-timeline-point.selected small, .lighting-timeline-point:focus-visible small { display: block; }
+.lighting-flag:hover .lighting-point-label, .lighting-flag.selected .lighting-point-label, .lighting-flag:focus-visible .lighting-point-label { display: block; } }
+.lighting-flag.selected .lighting-point-label { color: var(--text-primary); }
+.lighting-flag small { display: none; position: absolute; top: -2px; left: 13px; margin: 0; padding: 0; background: transparent; color: var(--text-secondary); font-size: var(--text-caption); line-height: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.lighting-flag.selected small, .lighting-flag:focus-visible small { display: block; }
 @media (hover: hover) and (pointer: fine) {
-.lighting-timeline-point.selected small, .lighting-timeline-point:hover small, .lighting-timeline-point:focus-visible small { display: block; } }
-.lighting-timeline-point:focus-visible { filter: drop-shadow(0 0 2px var(--cue-ink)); }
+.lighting-flag.selected small, .lighting-flag:hover small, .lighting-flag:focus-visible small { display: block; } }
+.lighting-flag:focus-visible { filter: drop-shadow(0 0 2px var(--cue-ink)); }
 .lighting-master-curve { position: absolute; top: 0; height: 56px; pointer-events: none; overflow: hidden; }
 .lighting-master-curve line { stroke: var(--text-secondary); stroke-width: 1.5; opacity: .65; }
 .lighting-master-handle { position: absolute; left: 0; width: 6px; height: 6px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--cue-ink); pointer-events: none; }
-.lighting-timeline-point:has(.lighting-master-handle)::before { display: none; }
-.lighting-timeline-point:has(.lighting-master-handle) i { opacity: .35; }
+.lighting-flag:has(.lighting-master-handle)::before { display: none; }
+.lighting-flag:has(.lighting-master-handle) i { opacity: .35; }
 .lighting-heading .lighting-grip { cursor: ns-resize; touch-action: none; color: var(--text-secondary); }
 .timeline-audio-end { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--color-warning); z-index: 3; pointer-events: none; }
 .timeline-audio-end span { position: absolute; right: 5px; top: 4px; white-space: nowrap; color: var(--color-warning); background: var(--page-background); font-size: var(--text-caption); }

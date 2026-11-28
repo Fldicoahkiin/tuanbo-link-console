@@ -1,31 +1,44 @@
-import { createLightingUserLibrary, lightingLibraryViewSchema, lightingUserLibrarySchema, parseLinkProject, validateLinkProjectRelations, type LightingDocument, type LightingEvent, type LightingLibraryEntry, type LightingUserLibrary, type LinkProject } from '@tb/schema';
+import { createLightingUserLibrary, defaultEffectCategoryId, lightingLibraryRootName, lightingLibraryViewSchema, lightingUserLibrarySchema, parseLinkProject, validateLinkProjectRelations, type LightingDocument, type LightingEvent, type LightingLibraryEntry, type LightingUserLibrary, type LinkProject } from '@tb/schema';
 import type { LinkCommand } from './link-command';
 import { withSchemaVersion } from './project-schema-version';
 import { LightingTempoMap, lightingEventTime } from './lighting-edit';
 import { assertMusicCueConflicts } from './lighting-music';
 const completedLibraries = new WeakMap<LightingUserLibrary,LightingUserLibrary>();
-const beatCategories = createLightingUserLibrary().categories.filter(category=>category.view==='beat');
+/** Retire old folder memberships together; automatic attribute tags belong to the console browser. */
+function normalizeLibrary(current: LightingUserLibrary): LightingUserLibrary {
+  const cached = completedLibraries.get(current);
+  if (cached) return cached;
+  let library = current;
+  if (current.version === 2 || current.categories.some(category => !category.custom)
+    || (!current.navigation && current.categories.every(category => category.id.startsWith('attribute:')))) {
+    const folders = createLightingUserLibrary();
+    const tags = current.categories.filter(category => category.id.startsWith('attribute:'));
+    library = { ...current, ...folders, categories: [...folders.categories, ...tags], navigation: [],
+      entries: current.entries.map(entry => {
+        const attributes = entry.categoryIds.filter(id => id.startsWith('attribute:'));
+        return attributes.length === entry.categoryIds.length ? entry : { ...entry, categoryIds: [defaultEffectCategoryId, ...attributes] };
+      })
+    };
+  }
+  const root = library.categories.find(category => category.id === defaultEffectCategoryId);
+  if (!root || root.name !== lightingLibraryRootName) {
+    const [fixedRoot] = createLightingUserLibrary().categories;
+    library = { ...library, categories: [fixedRoot!, ...library.categories.filter(category => category.id !== defaultEffectCategoryId)] };
+  }
+  completedLibraries.set(current, library);
+  return library;
+}
 
 /** Legacy song templates remain untouched until a user explicitly changes the library. */
 export function projectLightingLibrary(project: LinkProject): LightingUserLibrary {
-  if (project.ma2MaterialLibrary?.userLibrary) {
-    const current = project.ma2MaterialLibrary.userLibrary;
-    const cached = completedLibraries.get(current); if(cached) return cached;
-    const missing = beatCategories.filter(category=>!current.categories.some(value=>value.id===category.id));
-    const completed = missing.length ? {...current,categories:[...current.categories,...missing]} : current;
-    completedLibraries.set(current,completed);return completed;
-  }
+  if (project.ma2MaterialLibrary?.userLibrary) return normalizeLibrary(project.ma2MaterialLibrary.userLibrary);
   const library = createLightingUserLibrary();
   const identities = new Set<string>();
   for (const item of project.rundown) for (const template of item.lighting?.templates ?? []) {
     const identity = JSON.stringify([template.sourceShow, template.name, template.track.cueStamp, template.members, template.track.clips]);
     if (identities.has(identity)) continue;
     identities.add(identity);
-    const categoryIds = (template.categories ?? []).map(name => {
-      let category = library.categories.find(value => value.section === 'effect' && value.view === 'shape' && value.name === name);
-      if (!category) { category = { id: `legacy:${encodeURIComponent(name)}`, name, section: 'effect', view: 'shape' }; library.categories.push(category); }
-      return category.id;
-    });
+    const categoryIds = template.categories?.length ? [defaultEffectCategoryId] : [];
     library.entries.push({ id: library.entries.some(entry => entry.id === template.id) ? `${item.id}:${template.id}` : template.id, name: template.name, originalName: template.name, revision: 1, kind: template.nativeSequence ? 'sequence' : template.members ? 'combination' : 'single', categoryIds, favorite: template.favorite ?? false, source: { endpoint: '', show: template.sourceShow ?? '', verified: false }, track: template.track, ...(template.members ? { members: template.members } : {}) });
   }
   return library;
@@ -71,10 +84,11 @@ export function updateLibraryTemplates(project: LinkProject, templates: Lighting
     const old = library.entries.find(entry => entry.id === template.id);
     const changed = old && JSON.stringify([old.track.cueStamp, old.members, old.track.clips]) !== JSON.stringify([template.track.cueStamp, template.members, template.track.clips]);
     const categoryIds = (template.categories ?? []).map(name => {
-      const category = library.categories.find(value => value.id === name || value.name === name);
+      const category = library.categories.find(value => value.id === name)
+        ?? library.categories.find(value => !value.parentId && value.name === name);
       if (category) return category.id;
       const id = `custom:${encodeURIComponent(name)}`;
-      library.categories = [...library.categories, { id, name, section: 'effect', view: 'shape' }];
+      library.categories = [...library.categories, { id, name, section: 'effect', custom: true, view: 'shape' }];
       return id;
     });
     return { id: template.id, name: template.name, originalName: old?.originalName ?? template.name, revision: (old?.revision ?? 1) + (changed ? 1 : 0), kind: template.nativeSequence ? 'sequence' : template.members ? 'combination' : 'single', categoryIds, favorite: template.favorite ?? false, source: old?.source ?? { endpoint: project.ma2MaterialLibrary?.source ?? '', show: template.sourceShow ?? project.ma2MaterialLibrary?.library?.directory.show ?? '', verified: Boolean(project.ma2MaterialLibrary?.library && !project.ma2MaterialLibrary.library.sourceUnverified) }, track: template.track, ...(template.members ? { members: template.members } : {}) };

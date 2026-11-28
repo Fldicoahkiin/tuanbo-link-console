@@ -39,7 +39,8 @@ export function useMa2ConsoleLive({ scope, shown, fader, buttonRows, channel, op
     return () => clearInterval(timer);
   }, [shown]);
   const timecode = useMemo(() => ma2TimecodeExecutors(show, itemId => project?.rundown.find(item => item.id === itemId)?.lighting ?? null, open), [show, project, open]);
-  const faderRow = ma2FaderLiveRow({ wanted: wanted && fader.page !== null, start: fader.start, snapshot: faderLive.snapshot, error: faderLive.error, session: faderLive.session });
+  const visibleFaders = faderLive.snapshot?.page === fader.page && faderLive.snapshot.start === fader.start ? faderLive.snapshot : null;
+  const faderRow = ma2FaderLiveRow({ wanted: wanted && fader.page !== null, start: fader.start, snapshot: visibleFaders, error: faderLive.error, session: faderLive.session });
   // What a Button row is without asking the console: keys on the plugin, not known yet, or slots the web remote cannot read.
   const buttonKnown = (start: number): Ma2ButtonRowInput | null => start > 176 ? { kind: 'not-asked', why: 'above-190' }
     : !channel || channel.kind === 'unknown' ? { kind: 'not-asked', why: 'unknown' }

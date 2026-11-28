@@ -1,0 +1,24 @@
+{
+  "model": "Qwen2.5 7B",
+  "runtime": {
+    "tag": "b12608-vulkan",
+    "name": "llama-b12608-bin-win-vulkan-x64.zip",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12608/llama-b12608-bin-win-vulkan-x64.zip",
+    "size": 38853774,
+    "sha": "75C1E94AF11C41781C285014209733C630C39C4A2CB6D18D9B4228F8CE24AB62"
+  },
+  "weights": [
+    {
+      "name": "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/bb5d59e06d9551d752d08b292a50eb208b07ab1f/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf",
+      "size": 3993201344,
+      "sha": "DFCE12E3862A5283CCFB88221B48480E58745165DE856439950D0F22590580DB"
+    },
+    {
+      "name": "qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/bb5d59e06d9551d752d08b292a50eb208b07ab1f/qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf",
+      "size": 689872288,
+      "sha": "539CF93F78E887EDEA1C04E2D7D8CDACA9D01DAE9C9025BCB8ACCBE29DF3D72A"
+    }
+  ]
+}

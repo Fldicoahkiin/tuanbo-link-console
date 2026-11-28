@@ -1,0 +1,43 @@
+@layer pages {
+  .independent-timeline {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    height: 100%;
+    min-width: 0;
+    overflow: auto;
+    padding: var(--space-2);
+  }
+  .independent-tools, .independent-reference {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+  .independent-timeline label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--color-text-secondary);
+  }
+  .independent-timeline input[type=number], .independent-reference input { width: 8ch; }
+  .independent-viewport {
+    min-height: 260px;
+    flex: 1 0 260px;
+    overflow: auto;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+  }
+  .independent-content {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+  .independent-content .timeline-ruler { position: relative; height: var(--space-4); }
+  .independent-content .lighting-lane { margin-top: auto; min-height: var(--space-6); }
+  .independent-cue { display: grid; gap: var(--space-1); }
+  .independent-cue .cue-composer { max-height: 35vh; overflow: auto; }
+  .independent-timeline > p { color: var(--color-text-secondary); }
+}

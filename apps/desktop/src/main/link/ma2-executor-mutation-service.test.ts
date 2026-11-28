@@ -19,11 +19,11 @@ const base = { network: { host: '192.0.2.1', port: 30000, monitorPort: 30001, us
 const connection = { command: vi.fn() };
 const invoke = vi.mocked(runMa2GuardedLua);
 const blocks = [...xml.matchAll(/<Exec\b[^>]*?(?:\/>|>[\s\S]*?<\/Exec>)/g)].map(value => value[0]);
-function moveXml(target: number): string {
+function moveXml(target: number, keepSource = false): string {
   let index = 0;
   return xml.replace(/<Exec\b[^>]*?(?:\/>|>[\s\S]*?<\/Exec>)/g, () => {
     const slot = ++index;
-    return slot === 101 ? '<Exec xsi:nil="true" />' : slot === target ? blocks[100]! : blocks[slot - 1]!;
+    return slot === 101 && !keepSource ? '<Exec xsi:nil="true" />' : slot === target ? blocks[100]! : blocks[slot - 1]!;
   });
 }
 async function service(show: ShowGateReader = showStopped) { return new Ma2ExecutorMutationService(await mkdtemp(join(tmpdir(), 'tblink-executor-')), show); }
@@ -37,6 +37,17 @@ it('moves the native executor without reconstructing its assignment and returns 
   expect(invoke.mock.calls[0]![1]).toContain('Move Executor 99.101 At Executor 99.102 /nc');
   expect(invoke.mock.calls[0]![1]).toContain('Executor changed before write');
   expect(invoke.mock.calls[0]![1]).not.toContain('Import Page');
+});
+
+it('copies the native assignment once and verifies both the original and the pasted executor', async () => {
+  const mutation = await service();
+  const action = { kind: 'copy', page: 99, slot: 102 } as const;
+  const result = await mutation.update(connection, { request: vi.fn().mockResolvedValueOnce(xml).mockResolvedValueOnce(moveXml(102, true)) }, { ...base, action });
+  expect(result.pages[0]!.items.map(item => item.slot)).toEqual([101, 102, 201]);
+  expect(invoke.mock.calls[0]![1]).toContain('Copy Executor 99.101 At Executor 99.102 /nc');
+  await expect(mutation.update(connection, { request: vi.fn().mockResolvedValue(xml) }, { ...base, action: { ...action, slot: 201 } })).rejects.toThrow('连续空位');
+  expect(invoke).toHaveBeenCalledTimes(1);
+  await expect(mutation.update(connection, { request: vi.fn().mockResolvedValueOnce(xml).mockResolvedValueOnce(moveXml(102)) }, { ...base, action })).rejects.toThrow('来源执行器');
 });
 
 it('refuses an occupied destination, stale label or changed session before issuing a write', async () => {

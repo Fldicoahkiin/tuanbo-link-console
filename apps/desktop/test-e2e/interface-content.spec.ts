@@ -29,7 +29,12 @@ test('重设计工作区的长节目单、真实波形、素材与放大布局',
     page.on('pageerror', error => errors.push(error.message));
     await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] }); }, file);
     await page.getByRole('button', { name: '打开工程', exact: true }).click();
-    await expect(page.locator('.home-card')).toHaveCount(24);
+    const grid = page.locator('.home-grid');
+    await expect(grid).toHaveAttribute('data-total-programs', '24');
+    await grid.evaluate(element => element.scrollTo(0, element.scrollHeight));
+    await expect(grid.locator('[data-program-id="song-23"]')).toBeInViewport();
+    await grid.evaluate(element => element.scrollTo(0, 0));
+    await expect(grid.locator('[data-program-id="song-0"]')).toBeInViewport();
     await expect(page.locator('.home-clock-duration')).toContainText('总时长 00:00:12');
     const nav = page.getByRole('navigation', { name: '主要工作区' });
     await page.locator('.home-player-play').click();
@@ -63,7 +68,7 @@ test('重设计工作区的长节目单、真实波形、素材与放大布局',
           if (name === '灯光工作台') {
             await expect(page.getByLabel('选中 Cue 实时播放', { exact: true })).toBeHidden();
             await expect(page.locator('.audio-segment-canvas[data-ready="true"]').first()).toBeVisible();
-            await page.getByRole('navigation', { name: '灯光素材主菜单' }).getByRole('button', { name: '效果', exact: true }).click();
+            await page.getByRole('navigation', { name: '灯光素材主菜单' }).getByRole('button', { name: '素材库', exact: true }).click();
             await page.getByLabel('分类搜索范围', { exact: true }).selectOption('all');
             for (const template of templates) await expect(page.locator('.classification-cell>button').filter({ hasText: template.name })).toBeVisible();
           }
@@ -77,7 +82,7 @@ test('重设计工作区的长节目单、真实波形、素材与放大布局',
     }
     for (const zoom of [1.25, 1.5, 2]) {
       await app.evaluate(({ BrowserWindow }, value) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(value), zoom);
-      for (const name of ['节目单', '编辑器', '灯光工作台', '设置']) {
+      for (const name of ['节目单', '编辑器', '灯光工作台', 'AI 编灯', '设置']) {
         await nav.getByRole('button', { name, exact: true }).click();
         const shell = await page.locator('.app-shell').evaluate(element => ({ width: element.clientWidth, scrollWidth: element.scrollWidth,
           overflow: [...element.querySelectorAll('*')].filter(child => child.getBoundingClientRect().right > element.getBoundingClientRect().right + 1).slice(0, 24).map(child => ({ tag: child.tagName, classes: child.className, right: child.getBoundingClientRect().right })) }));

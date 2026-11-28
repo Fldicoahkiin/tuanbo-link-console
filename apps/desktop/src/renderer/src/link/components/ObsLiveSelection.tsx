@@ -32,6 +32,7 @@ export function ObsLiveSelection(props: { scene: ObsLiveScene; selected: number 
   const move = (event: PointerEvent<HTMLElement>): void => {
     const current = gesture.current;
     if (!current || current.pointerId !== event.pointerId) return;
+    if (event.clientX === current.x && event.clientY === current.y && current.latest === current.original) return;
     const frame = event.currentTarget.closest('.obs-live-canvas')?.getBoundingClientRect();
     if (!frame) return;
     const dx = (event.clientX - current.x) / frame.width * props.scene.width;
@@ -44,8 +45,9 @@ export function ObsLiveSelection(props: { scene: ObsLiveScene; selected: number 
   const end = (event: PointerEvent<HTMLElement>, cancel: boolean): void => {
     const current = gesture.current;
     if (!current || current.pointerId !== event.pointerId) return;
-    if (cancel) current.latest = current.original;
     gesture.current = null; setDraft(null);
+    if (current.latest === current.original) return;
+    if (cancel) current.latest = current.original;
     props.onEdit(payload(current), false);
     if (!cancel && current.latest !== current.original) props.onReleased?.(current.item, current.latest);
   };

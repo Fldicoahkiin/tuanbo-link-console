@@ -64,7 +64,12 @@ export function ReferenceStage(props: Props): JSX.Element {
   const materialEdits = useMemo<ObsLiveMaterialEdits>(() => ({
     refuse: (item) => {
       draggedClip.current = null;
-      try { draggedClip.current = { sourceName: item.sourceName, clipId: latest.current.materialClipOf?.(item.sourceName, latest.current.playhead.read()) ?? null }; return null; }
+      try {
+        const clipId = latest.current.materialClipOf?.(item.sourceName, latest.current.playhead.read()) ?? null;
+        draggedClip.current = { sourceName: item.sourceName, clipId };
+        if (clipId) latest.current.onSelectClip(clipId);
+        return null;
+      }
       catch (error) { return toMessage(error); }
     },
     released: (item, transform, scene) => {
@@ -102,7 +107,6 @@ export function ReferenceStage(props: Props): JSX.Element {
 
   if (props.obsStatus === 'connected') return <section className="reference-stage panel">
     <div className="stage-canvas"><ObsLiveCanvas material={materialEdits} /></div>
-    <footer className="stage-statusbar"><span><RadioTower />OBS 实时画布</span><span>直接编辑 OBS 当前场景来源</span></footer>
   </section>;
   return <section className="reference-stage panel">
     <div

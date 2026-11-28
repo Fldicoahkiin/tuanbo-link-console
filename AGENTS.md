@@ -23,7 +23,7 @@
 | --- | --- |
 | 团播联动台 | 节目、播放或跟随 P1、时间线、Cue、设备联动和检查 |
 | OBS Studio | 正式画面的解码与合成、场景、来源、滤镜、转场和最终音视频输出 |
-| grandMA2 | Cue 内容、执行器和灯具；联动台不编辑 Cue 内部的灯具参数 |
+| grandMA2 | Cue 内容、执行器和灯具；联动台按操作员所选范围编辑单个 Cue 的灯具数值，默认只改当前节目副本 |
 | P1 | 可选的外部音乐主控和时间码源 |
 | 抖音直播伴侣 | 登录、直播间和推流；联动台只检测进程和主窗口 |
 
@@ -37,6 +37,8 @@
 - 不发任何免激活、免授权的包。测试用用户给的激活码。
 
 ### 用户授权和定下的事（新的在前，新的取代旧的）
+
+- **2026-11-28 灯光工作台可选触发模式**：工作台试听可选择 MIDI 时间码或 MA2 网络触发 Cue。「同步当前节目」附近显示播放状态和模式。没有接 MIDI 时标红提醒，顶部显示「MIDI 触发」。正式播放和 P1 继续只用时间码。见 LIGHTING_WORKFLOW.md「工作台试听与灯光输出」。
 
 - **2026-11-12 跟随 P1 时画面不能晚**（原话“我记得是完全实时同步吧，还是晚了”）：能提前知道的歌，画面和音乐一起到。手动待命时就在后台把待命的这首准备好，自动选歌时把节目单里的下一首准备好，OBS 上正在显示的不动、不加联动台的音乐；P1 放到它时直接用上。不按节目单顺序点的歌、时间码中断后从头重新待命、别的工程的节目占着画面时，开始跟时才准备，晚到不标红。提前准备不是一种状态，不标红、不等它，只记运行日志。规矩见 `docs/ONE_PLACE_PLAYBACK.md`「P1 跟随」。自动化验证通过，未实机验证。
 - **2026-11-11 快捷键照剪映，停止加 Shift+Esc**：用户 11-10 定根因报告第 7 题按推荐做，编辑器和灯光工作台的键照剪映专业版默认（Ctrl+B 分割、Q/W 修剪到播放头、↑↓ 上一个/下一个剪辑点、N 吸附、编辑器的 M 加时间线标记）；首页的键不变，灯光工作台的 M 还是打点，用户改过的 6 个键照旧生效。停止键是 Claude 按 11-11 的授权定的：Esc 照旧停止；Shift+Esc 在哪儿都能停（对话框开着、拖动中、输入框里），是“对话框开着时按键不碰节目”的唯一例外；设置里可以关掉「单按 Esc 停止」，每台电脑记住。按住 Enter 在哪儿都只算一次。见 `docs/KEYBOARD_SHORTCUTS.md`。
@@ -98,6 +100,9 @@ docs/                           设计、实施、验收和服务器安装说明
 | 开一首歌做什么 | `packages/core/src/program-start.ts`：只有没有音频的歌放不了，其余只是某一路输出参不参加 | `packages/core/src/program-start.test.ts` | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#开一首歌做什么) |
 | 时间码怎么发 | 原生播放引擎一条路径，从歌曲的 MTC 起始码发（`packages/core/src/native-program-snapshot.ts`） | `packages/core/src/lighting-workflow-rules.test.ts`、`packages/core/src/program-time-origin.test.ts` | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#时间码怎么发) |
 | MIDI 选曲隔离 | 规则 `packages/core/src/ma2-mtc-selection.ts`，安装与读回 `apps/desktop/src/main/link/ma2-mtc-selection.ts`，播放仍只发 MTC | `packages/core/src/ma2-mtc-selection.test.ts`、`apps/desktop/src/main/link/ma2-mtc-selection.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#midi-选曲隔离) |
+| 舞台灯位的草图和写回 | `packages/core/src/ma2-stage.ts` 和 `apps/desktop/src/main/link/ma2-stage-service.ts`：米制灯位只在 Show 副本里写入、重开核对 | `packages/core/src/ma2-stage.test.ts`、`apps/desktop/src/main/link/ma2-stage-inventory.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#舞台灯位的草图和写回) |
+| 按确认的灯排编排调光 | `packages/core/src/lighting-score.ts` 从已确认的空间顺序和拍长生成每步亮灯，`apps/desktop/src/main/link/ma2-dimmer-sequence.ts` 将同一编排写成 MA2 Sequence 并核对 | `packages/core/src/lighting-score.test.ts`、`apps/desktop/src/main/link/ma2-dimmer-sequence.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#按确认的灯排编排调光) |
+| 舞台画面 Cue | `packages/core/src/music-lighting.ts` 按舞台灯位和 BPM 编排八类动态效果 | `packages/core/src/music-lighting.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#舞台画面-cue) |
 | 怎么认控台 | 只按编号认（`packages/core/src/ma2-console-identity.ts`） | `packages/core/src/ma2-console-identity.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#怎么认控台) |
 | 歌和控台时间线怎么配对 | 只看时间码节目编号和 MTC 起始码（`packages/core/src/ma2-pairing-state.ts`） | `packages/core/src/ma2-pairing-state.test.ts`、`packages/core/src/lighting-workflow-rules.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#歌和控台时间线怎么配对) |
 | MA2 同步 | 同一个逐首同步、同一份状态（`apps/desktop/src/renderer/src/link/runtime/ma2-song-sync.ts`、`apps/desktop/src/renderer/src/link/stores/ma2-sync-store.ts`） | `apps/desktop/src/renderer/src/link/runtime/ma2-bound-song-sync.test.ts`、`packages/core/src/lighting-workflow-rules.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#ma2-同步) |
@@ -151,10 +156,11 @@ docs/                           设计、实施、验收和服务器安装说明
 - 样式按 `@layer base, legacy, components, pages` 分层（`styles/layers.css`），不靠导入顺序覆盖，不新加 `!important`。颜色、字号、间距、圆角只用 `styles/tokens.css` 里的变量（`--color-*`、`--type-*`、`--space-*`、`--radius-*` 等），不写死。`legacy` 层只删不加。
 - 新组件和改过的页面用 `link/ui/` 的公共组件。菜单和浮层经 portal 挂到页面根上：`.app-workspace` 有 `contain`，不 portal 会错位。
 - 视觉规则（2026-11-03 用户选“精修”，规则来自 heydamir/unslop，作者 Damir Sokolovsky，CC BY 4.0）：4px 间距网格；三种文字层级；一个强调色（蓝）；字重 400 和 500，时间码读数保留 600；圆角 4、8、12；一条缓动曲线；不用光晕、渐变和毛玻璃。保持深色底和系统字体。
+- **2026-11-28 桌面端所有页面都不要大标题**：侧栏或工具栏已标明的页面名、对象名不再配图标另占标题行。必要的栏目和对话框标题用控件字号，节目时间码仍用读数字号。
 - 现场密度：1280×720 要能正常用。编辑器时间线工具栏一行放得下，首页节目单五首不用滚动，灯光工作台时间线至少留 260px。
 - 正式界面任务应加载 `frontend-design` skill（仓库 `.agents/skills/` 里另有设计类 skill）；TypeScript 任务应加载项目要求的 TypeScript skill。不可用时明确说明并遵循现有设计系统，不得假装加载。
 - 不创建 `_v2`、`_new`、`_fixed`、`_enhanced`、`_refactored` 等后缀的文件或符号。
-- 修改 preload 或主进程后必须完整重启 `pnpm dev`，不能只刷新页面。
+- 日常开发用 `pnpm dev` 启动，让界面修改实时热更新。开发窗口支持 Ctrl+R 手动刷新，Alt+R 也可使用。修改 preload 或主进程后完整重启 `pnpm dev`。
 
 ## 6. 测试与验证
 

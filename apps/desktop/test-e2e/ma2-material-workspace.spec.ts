@@ -128,9 +128,7 @@ test('基于现场快照的 584 个 Cue 在原工作区内可查看、关闭恢�
     await first.click({ button: 'right' });
     const menu = page.getByRole('dialog', { name: 'Cue 右键菜单' });
     await menu.getByRole('menuitem', { name: '设置分类', exact: true }).click();
-    await menu.getByText('面光、轮廓和效果用途', { exact: true }).click();
-    await menu.getByRole('button', { name: '效果', exact: true }).click();
-    await menu.getByRole('button', { name: '归入 效果 重击', exact: true }).click();
+    await menu.getByRole('button', { name: '素材库', exact: true }).click();
     await menu.getByRole('button', { name: '确定', exact: true }).click();
     await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(path, 'utf8'))).ma2MaterialLibrary?.userLibrary?.entries.length)).toBe(584);
     await page.keyboard.press('Control+z');

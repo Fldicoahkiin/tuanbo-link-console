@@ -28,7 +28,7 @@
 - Windows 发布产物检查新增 `win-unpacked/resources/obs/tblink-realtime-preview.dll` 与本次构建文件逐字节一致性检查。此检查不能代替安装后的加载验收。
 - 0.4.4 已实现：首次目录创建权限处理及 Windows UAC 部署、组件损坏修复、相同实现不重复覆盖、运行中升级的确认与正常重启、并发维护互斥、实际视频帧成功门槛、设置与预览错误两个入口。已移除设置页手动导出/导入旧预览 Lua 的引导。
 - 自有 OBS 关闭前同时核验 PID、可执行路径、启动时间、推流/录像状态；节目运行中阻断维护。外部启动的 OBS 不取得关闭权限，通过软件内确认提示正常退出，再部署并由联动台启动。用户取消、进程拒绝关闭、等待超时、校验失败均保留错误，不强杀或自动重试。
-- 便携模式不扫描系统插件目录。按 [OBS 官方插件目录说明](https://obsproject.com/kb/plugins-guide) 和 [OBS 加载源码](https://github.com/obsproject/obs-studio/blob/32.0.4/frontend/widgets/OBSBasic.cpp) 使用仅作用于所启动 OBS 的 `OBS_PLUGINS_PATH`/`OBS_PLUGINS_DATA_PATH`，不修改系统环境变量。正常安装版使用标准 ProgramData 路径。
+- 正常安装版使用标准 ProgramData 插件目录。便携模式的插件搜索随版本而异，28.1.2 也扫描系统目录。联动台只给它启动的便携进程指定插件目录。传统布局使用 `OBS_PLUGINS_PATH` 和 `OBS_PLUGINS_DATA_PATH`，带 core 目录的新布局用对应的 `OBS_LEGACY_PLUGINS_*` 加载同一个预览组件。
 - 启动等待采用 OS 监听端口与精确 PID 检查，服务就绪后只进行一次 WebSocket 连接，避免把“进程刚创建”误当作服务已启动。
 - 可复现验收：`node scripts/verify-obs-bridge-deployment.mjs <OBS安装目录> <安装包内DLL>` 创建独立便携 OBS 和全新配置，排除系统已有插件，验证实际加载路径及连续 3 帧。`node scripts/verify-obs-bridge-app.mjs <打包后的exe> <前项生成的隔离OBS目录>` 验证打包 preload、首次部署、凭据保存、正常连接、健康状态不重启、运行中 DLL 升级、确认重启及设置入口。
 - 本机 Windows 32.2.2 OBS 隔离部署已读取连续 3 帧 640×360 RGBA，并确认 DLL 来自安装包的隔离部署目录。自动化覆盖 UAC 取消/失败分支与脚本 PowerShell 语法、文件完整性核验；当前执行账户为管理员，未把模拟分支或隔离目录测试表述为全新 Windows 标准账户的 UAC 安全桌面实机验收。
@@ -49,6 +49,10 @@
 以上是目标架构；GPU 格式、运行时最低版本与原生插件实现仍需原型验证。
 
 ## 当前实现与实测
+
+2026-11-28 修复实时预览空闲时断开。本机运行日志多次记录 `link:obs-live-frame` 的 `read EPIPE` 或 `write EPIPE`。预览桥发送一帧后，联动台要下一帧时才会确认上一帧；旧桥等确认满 2 秒就关闭管道。现在只在真正开始传帧时计时，两次取帧之间可以停顿。客户端关闭或插件卸载会结束等待。素材定位通道继续使用原来的 2 秒超时。
+
+在 Windows 隔离实例用 `scripts/verify-obs-bridge-deployment.mjs` 验证：OBS 32.2.2 和 33.0.1 使用旧插件时，取到第一帧后暂停请求 3.5 秒均复现 `read EPIPE`。使用重编的插件，两版均通过同一条连接读到第 1、106、107 帧。现场 OBS 需加载新组件后生效。
 
 ### 插件安装误判修复（2026-09-15）
 

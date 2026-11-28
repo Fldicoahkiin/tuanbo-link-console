@@ -9,7 +9,10 @@ import { useMa2SyncStore } from '../stores/ma2-sync-store';
 import { prepareMa2Editing } from './ma2-editing-session';
 import { scanMa2Materials } from '../stores/ma2-material-read-store';
 vi.hoisted(() => { vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined }); });
-vi.mock('../stores/ma2-material-read-store', () => ({ scanMa2Materials: vi.fn() }));
+vi.mock('../stores/ma2-material-read-store', () => ({
+  scanMa2Materials: vi.fn(),
+  useMa2MaterialReadStore: {getState: () => ({message: '读取完成 · 2 个序列 · 8 个 Cue'})},
+}));
 vi.mock('../stores/ma2-mode-store', () => ({ useMa2ModeStore: vi.fn() }));
 
 vi.mock('../stores/ma2-read-store', async importOriginal => ({
@@ -34,6 +37,21 @@ beforeEach(() => {
   vi.stubGlobal('window', { tbLink: { prepareMa2Playback: vi.fn().mockResolvedValue(false), readMa2Catalog: readCatalog } });
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('连到缺少工程时间线的 Show 时保留素材，并在修改控台前结束连接准备', async () => {
+  const state = useDocumentStore.getState();
+  const project = state.project!;
+  const read = project.ma2ReadState!;
+  const entry = { target: 9902, name: '节目', eventCount: 3, frameFormat: '30 FPS', slot: 'TC Slot 2', offset: '0', events: [], error: null, warnings: [] };
+  state.setProject({ ...project, ma2ReadState: { ...read, catalog: { ...catalog, entries: [entry], directory: { ...catalog.directory, entries: [{ target: 9902, name: '节目' }] } } } }, 'test.tblink');
+  const before = useDocumentStore.getState();
+  readCatalog.mockResolvedValue({ ...catalog, directory: { ...catalog.directory, show: 'Empty' } });
+  await expect(prepareMa2Editing(connection, before.documentId)).rejects.toThrow('当前 Show「Empty」没有工程关联的 Timecode 9902');
+  expect(useDocumentStore.getState().project).toBe(before.project);
+  expect(window.tbLink.prepareMa2Playback).not.toHaveBeenCalled();
+  expect(scanMa2Materials).not.toHaveBeenCalled();
+  expect(scanMa2).not.toHaveBeenCalled();
+});
 
 it('明确连接的选曲准备期间占用读取任务，失败也释放，不开始缓存读回', async () => {
   vi.mocked(window.tbLink.prepareMa2Playback).mockImplementation(() => {
@@ -81,6 +99,13 @@ it('准备选曲期间切换工程会取消旧任务，不向新工程读取或�
   expect(useMa2ReadStore.getState()).toMatchObject({ busy: false, activeId: null });
 });
 
+it('明确重读时，即使工程有缓存也读取控台并返回素材结果', async () => {
+  const result = await prepareMa2Editing(connection, useDocumentStore.getState().documentId, true);
+  expect(scanMa2).toHaveBeenCalledWith(connection, false);
+  expect(scanMa2Materials).toHaveBeenCalledWith(connection, false);
+  expect(result).toContain('2 个序列 · 8 个 Cue');
+});
+
 it('重新连接核对目录并复用缓存，等待明确开始同步', async () => {
   const message = await prepareMa2Editing(connection, useDocumentStore.getState().documentId);
   expect(readCatalog).toHaveBeenCalledWith({ ...connection, targets: [] });
@@ -88,7 +113,7 @@ it('重新连接核对目录并复用缓存，等待明确开始同步', async (
   expect(importCachedMa2).toHaveBeenCalledOnce();
   expect(scanMa2Materials).toHaveBeenCalledWith(connection, false);
   expect(useMa2SyncStore.getState().songs).toEqual({});
-  expect(message).toContain('实时同步');
+  expect(message).toContain('同步当前节目');
   expect(message).toContain('工程里保存的控台数据');
 });
 it('首次连接依次扫描、配对，不依赖设置页面挂载', async () => {

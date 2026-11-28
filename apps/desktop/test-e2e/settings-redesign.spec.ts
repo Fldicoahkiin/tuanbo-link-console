@@ -5,6 +5,7 @@ import type { LinkUpdateStatus } from '@tb/core/link';
 import type { Ma2NetworkStatus, Ma2NetworkSave } from '@tb/schema';
 import { createEmptyLinkProject } from '@tb/schema';
 import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from '../src/renderer/src/link/components/settings-navigation';
+import { closeDiscarding } from './save-questions';
 import { createDefaultIntegrationProfile } from '../src/renderer/src/link/view-models/local-integration-profile';
 
 
@@ -34,8 +35,10 @@ async function select(page: Page, id: typeof SETTINGS_SECTIONS[number]['id']): P
   const section = SETTINGS_SECTIONS.find(entry => entry.id === id)!;
   const group = SETTINGS_GROUPS.find(entry => entry.id === section.group)!;
   await page.getByRole('navigation', { name: '设置子菜单', exact: true }).getByRole('button', { name: group.name, exact: true }).click();
-  await page.getByRole('navigation', { name: '设置子子菜单', exact: true }).getByRole('button', { name: section.name, exact: true }).click();
-  await expect(page.locator('.settings-page:visible h1')).toHaveText(section.name);
+  if (SETTINGS_SECTIONS.filter(entry => entry.group === group.id).length > 1) {
+    await page.getByRole('navigation', { name: '设置子子菜单', exact: true }).getByRole('button', { name: section.name, exact: true }).click();
+  }
+  await expect(page.getByRole('region', { name: `${section.name}设置`, exact: true })).toBeVisible();
 }
 
 async function audit(page: Page): Promise<unknown> {
@@ -47,6 +50,130 @@ async function audit(page: Page): Promise<unknown> {
     return { overflow, small, pageOverflow: root.scrollWidth > root.clientWidth + 1, viewport: [innerWidth, innerHeight] };
   });
 }
+
+test('MA2 连接与工程读取结果随内容宽度分栏', async ({}, info) => {
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
+  const page = await app.firstWindow();
+  try {
+    await installSettingsDevices(app);
+    const host = '192.0.2.10';
+    await app.evaluate(({ ipcMain }, host) => {
+      const settings = { host, port: 30000, monitorPort: 30001, username: 'operator', autoConnect: false };
+      ipcMain.removeHandler('link:ma2-network-status');
+      ipcMain.handle('link:ma2-network-status', () => ({ state: 'connected', settings, profiles: [settings], passwordSaved: true, version: null, error: null }));
+    }, host);
+    const file = info.outputPath('settings.tblink');
+    const directory = { show: '晚场排练', generation: '1', version: '3.9', entries: [{ target: 1, name: '开场' }] };
+    const readAt = '2026-11-28T12:00:00Z';
+    await writeFile(file, JSON.stringify({
+      ...createEmptyLinkProject('排练'), schemaVersion: 2,
+      ma2ReadState: {
+        source: `${host}:30000`, catalog: { directory, readAt, entries: [{ target: 1, name: '开场', eventCount: 0, events: [], offset: null, slot: null, frameFormat: null, warnings: [], error: null }] },
+        pairs: {}, pairings: {}, failures: [], selectedTarget: null, query: '', filter: 'all', message: ''
+      },
+      ma2MaterialLibrary: {
+        version: 1, source: `${host}:30000`, library: { directory, readAt, sequences: [{ sequence: 1, name: '开场', cues: [{ index: 0, number: '1.000', name: '开场' }] }], fixtureUsage: [], errors: [] }
+      }
+    }));
+    await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [file] }); }, file);
+    await page.reload();
+    await page.getByRole('button', { name: '打开工程', exact: true }).click();
+    await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
+    await select(page, 'ma2');
+    await page.getByLabel('MA2 连接方式').selectOption('network');
+    const results = page.getByRole('region', { name: '最近读取结果' });
+    await expect(results.getByText('已读完', { exact: true })).toHaveCount(2);
+    const connect = page.getByRole('region', { name: '控台连接', exact: true });
+    for (const [width, height, zoom] of [[1920, 1080, 1], [1280, 720, 1], [1280, 720, 1.5]] as const) {
+      await app.evaluate(({ BrowserWindow }, { width, height, zoom }) => {
+        const window = BrowserWindow.getAllWindows()[0]!;
+        window.setSize(width, height);
+        window.webContents.setZoomFactor(zoom);
+      }, { width, height, zoom });
+      await expect.poll(async () => {
+        const left = await connect.boundingBox(), right = await results.boundingBox();
+        if (!left || !right) return false;
+        return zoom === 1 ? right.x >= left.x + left.width && right.y < left.y + left.height : right.y >= left.y + left.height;
+      }).toBe(true);
+      expect(await audit(page)).toMatchObject({ overflow: [], pageOverflow: false });
+      await page.screenshot({ path: info.outputPath(`ma2-${width}-${zoom}.png`) });
+    }
+    await page.getByRole('button', { name: '程序与维护', exact: true }).click();
+    await expect(page.getByLabel('MA2 onPC 程序位置')).toBeVisible();
+    await expect(connect).toBeHidden();
+    await page.getByRole('button', { name: '歌曲导入与同步', exact: true }).click();
+    await expect(page.getByRole('button', { name: '更新控台读取' })).toBeVisible();
+    await page.getByRole('button', { name: '连接与试听', exact: true }).click();
+    await expect(page.getByLabel('MA2 控台 IP', { exact: true })).toHaveValue(host);
+  } finally { await closeDiscarding(app); }
+});
+
+test('声音设备与采样率同组，MIDI 接口在同一列选择', async ({}, info) => {
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
+  try {
+    const page = await app.firstWindow();
+    await installSettingsDevices(app);
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('link:native-player-devices');
+      ipcMain.handle('link:native-player-devices', () => ({
+        protocol: 4, audio: [{ id: 'studio', name: 'USB Audio', isDefault: false }],
+        midiOutputs: [{ id: 0, name: '团播联动台 P1 MTC' }], midiInputs: []
+      }));
+    });
+    await page.reload();
+    await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
+    await select(page, 'audio');
+    const sound = page.getByRole('region', { name: '声音输出', exact: true });
+    const midi = page.getByRole('region', { name: 'MIDI 接口', exact: true });
+    await sound.getByLabel('音乐监听设备').selectOption('studio');
+    await sound.getByLabel('音频采样率').selectOption('44100');
+    await midi.getByLabel('灯光 MIDI 输出').selectOption('团播联动台 P1 MTC');
+    await expect.poll(() => page.evaluate(async () => (await window.tbLink.loadIntegrationProfile())?.internalPlayer)).toMatchObject({
+      nativeAudioOutputDeviceId: 'studio', audioSampleRate: 44100
+    });
+    await expect(midi.getByRole('combobox')).toHaveCount(4);
+    for (const width of [1280, 1920]) {
+      await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setSize(w, w === 1280 ? 720 : 1080), width);
+      const controls = await midi.getByRole('combobox').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().left));
+      expect(Math.max(...controls) - Math.min(...controls)).toBeLessThanOrEqual(1);
+      expect(await audit(page)).toMatchObject({ overflow: [], pageOverflow: false });
+      await page.screenshot({ path: info.outputPath(`audio-${width}.png`) });
+    }
+    await page.getByRole('button', { name: '时间码设置', exact: true }).click();
+    await expect(page.getByRole('region', { name: '时间码设置', exact: true })).toBeVisible();
+    await select(page, 'audio');
+    await expect(midi.getByLabel('灯光 MIDI 输出')).toHaveValue('团播联动台 P1 MTC');
+  } finally { await closeDiscarding(app); }
+});
+
+test('画面直接打开预览和视频定位，两项本机设置分别保存', async ({}, info) => {
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
+  try {
+    const page = await app.firstWindow();
+    await installSettingsDevices(app);
+    await page.reload();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1280, 720));
+    const settings = page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true });
+    const lowPower = page.getByRole('radio', { name: /低功耗模式/ });
+    const cache = page.getByRole('switch', { name: '视频定位缓存' });
+    await settings.click();
+    await select(page, 'picture');
+    await expect(page.getByRole('navigation', { name: '设置子子菜单', exact: true })).toHaveCount(0);
+    await expect(cache).toBeChecked();
+    await lowPower.check();
+    await expect(cache).toBeChecked();
+    await cache.uncheck();
+    await expect(page.getByText(/部分视频可能定位不准/)).toBeVisible();
+    await expect(lowPower).toBeChecked();
+    expect(await audit(page)).toMatchObject({ overflow: [], pageOverflow: false });
+    await page.screenshot({ path: info.outputPath('picture-1280.png') });
+    await page.reload();
+    await settings.click();
+    await select(page, 'picture');
+    await expect(lowPower).toBeChecked();
+    await expect(cache).not.toBeChecked();
+  } finally { await app.close(); }
+});
 
 test('设置全部页面双主题三尺寸、展开状态与缩放视觉矩阵', async ({}, info) => {
   test.setTimeout(240_000);
@@ -109,7 +236,7 @@ test('设置全部页面双主题三尺寸、展开状态与缩放视觉矩阵',
   } finally { await page.evaluate(() => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null })); await app.close(); }
 });
 
-test('设置草稿隔离、密码显隐、退出确认、分类记忆与快捷键撤销', async ({}, info) => {
+test('设置草稿隔离、密码显隐、离开自动保存、分类记忆与快捷键恢复', async ({}, info) => {
   const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
   const page = await app.firstWindow();
   try {
@@ -123,7 +250,6 @@ test('设置草稿隔离、密码显隐、退出确认、分类记忆与快捷�
     const main = page.getByRole('navigation', { name: '主要工作区' });
     await main.getByRole('button', { name: '设置', exact: true }).click();
     await select(page, 'obs');
-    await page.getByText('手动连接', { exact: true }).click();
     await page.getByLabel('WebSocket 地址', { exact: true }).fill('127.0.0.1:4499');
     await page.getByLabel('OBS 密码', { exact: true }).fill('test-only-draft');
     await expect(page.getByLabel('OBS 密码', { exact: true })).toHaveAttribute('type', 'password');
@@ -137,30 +263,31 @@ test('设置草稿隔离、密码显隐、退出确认、分类记忆与快捷�
     await expect(page.getByLabel('WebSocket 地址', { exact: true })).toHaveValue('127.0.0.1:4499');
     await select(page, 'preferences');
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
-    await expect(page.locator('.settings-page:visible h1')).toHaveText('OBS Studio');
+    await expect(page.getByRole('region', { name: 'OBS Studio设置', exact: true })).toBeVisible();
+    await select(page, 'maintenance');
+    await page.getByText('技术参数（排查启动问题时使用）', { exact: true }).first().click();
+    await page.getByLabel('OBS Studio 启动参数').fill('--minimize-to-tray');
     await main.getByRole('button', { name: '节目单', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: '离开设置？' })).toBeVisible();
-    await page.getByRole('button', { name: '继续编辑', exact: true }).click();
-    await expect(page.getByLabel('OBS 密码', { exact: true })).toHaveValue('test-only-draft');
-    await main.getByRole('button', { name: '节目单', exact: true }).click();
-    await page.getByRole('button', { name: '放弃未保存修改', exact: true }).click();
+    await expect(page.getByRole('main', { name: '节目单' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '离开设置？' })).toHaveCount(0);
+    expect((await page.evaluate(() => window.tbLink.loadIntegrationProfile()))?.obs).toMatchObject({ webSocketUrl: 'ws://127.0.0.1:4499', arguments: ['--minimize-to-tray'] });
     await main.getByRole('button', { name: '设置', exact: true }).click();
-    await select(page, 'obs'); await page.getByText('手动连接', { exact: true }).click();
+    await select(page, 'obs');
     await expect(page.getByLabel('OBS 密码', { exact: true })).toHaveValue('');
     await expect(page.getByLabel('OBS 密码', { exact: true })).toHaveAttribute('type', 'password');
     await select(page, 'shortcuts');
-    const count = await page.locator('.settings-shortcut-key').count();
-    await page.locator('.settings-shortcut-key button').first().click();
-    await expect(page.locator('.settings-shortcut-key')).toHaveCount(count - 1);
-    await page.getByRole('button', { name: '撤销删除' }).click();
-    await expect(page.locator('.settings-shortcut-key')).toHaveCount(count);
-    await page.getByRole('button', { name: '恢复默认快捷键', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: '恢复默认快捷键？' })).toBeVisible();
+    const count = await page.locator('.settings-key-edit').count();
+    await page.locator('.settings-key-edit button').first().click();
+    await expect(page.locator('.settings-key-edit')).toHaveCount(count - 1);
+    await page.getByRole('button', { name: '恢复默认', exact: true }).click();
+    await expect(page.locator('.settings-key-edit')).toHaveCount(count);
+    await page.getByRole('button', { name: '全部恢复默认', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: '全部恢复默认快捷键？' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: '恢复默认快捷键', exact: true })).toBeFocused();
-    await page.locator('.settings-shortcut-key input').first().focus();
+    await expect(page.getByRole('button', { name: '全部恢复默认', exact: true })).toBeFocused();
+    await page.locator('.settings-key-edit input').first().focus();
     await page.keyboard.press('Tab');
-    await expect(page.locator('.settings-shortcut-key button').first()).toBeFocused();
+    await expect(page.locator('.settings-key-edit button').first()).toBeFocused();
   } finally { await page.evaluate(() => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null })); await app.close(); }
 });
 
@@ -177,7 +304,6 @@ test('OBS 保存成功与连接失败分开显示，失败后可修正并连接'
     await page.reload();
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
     await select(page, 'obs');
-    await page.getByText('手动连接', { exact: true }).click();
     await page.getByLabel('WebSocket 地址', { exact: true }).fill('http://127.0.0.1:4455');
     await page.getByRole('button', { name: '保存并连接 OBS', exact: true }).click();
     await expect(page.getByLabel('WebSocket 地址', { exact: true })).toHaveAttribute('aria-invalid', 'true');
@@ -222,7 +348,7 @@ test('更新阶段直接呈现在设置页，下载信息与动作一致', async
   } finally { await page.evaluate(() => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null })); await app.close(); }
 });
 
-test('MA2 三种连接方式、凭证隔离、手动保存与搜索取消', async ({}, info) => {
+test('MA2 三种连接方式、凭证隔离、自动保存与搜索取消', async ({}, info) => {
   const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
   const page = await app.firstWindow();
   try {
@@ -258,13 +384,25 @@ test('MA2 三种连接方式、凭证隔离、手动保存与搜索取消', asyn
     await select(page, 'audio'); await select(page, 'ma2');
     await expect(page.getByLabel('MA2 登录密码', { exact: true })).toHaveValue('second-target-password');
     await page.getByLabel('MA2 连接方式').selectOption('local');
-    await expect(page.getByLabel('MA2 onPC 数据目录')).toBeVisible();
+    await expect(page.getByRole('button', { name: '连接本机 onPC' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('ma2-local.png') });
     await page.getByLabel('MA2 连接方式').selectOption('network');
-    await expect(page.getByLabel('MA2 登录密码', { exact: true })).toHaveValue('second-target-password');
-    await page.getByRole('button', { name: '仅保存', exact: true }).click();
-    await expect(page.getByText('连接设置已保存。', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('MA2 登录密码', { exact: true })).toHaveValue('');
     expect((await page.evaluate(() => window.tbLink.getMa2NetworkStatus())).settings?.host).toBe('192.168.0.11');
+    const main = page.getByRole('navigation', { name: '主要工作区' });
+    await page.getByLabel('MA2 控台 IP').fill('192.168.');
+    await main.getByRole('button', { name: '节目单', exact: true }).click();
+    await expect(page.getByLabel('MA2 控台 IP')).toHaveValue('192.168.');
+    await expect(page.getByLabel('MA2 控台 IP')).toHaveAttribute('aria-invalid', 'true');
+    expect((await page.evaluate(() => window.tbLink.getMa2NetworkStatus())).settings?.host).toBe('192.168.0.11');
+    await page.getByLabel('MA2 控台 IP').fill('192.168.0.12');
+    await main.getByRole('button', { name: '节目单', exact: true }).click();
+    await expect(page.getByRole('main', { name: '节目单' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '离开设置？' })).toHaveCount(0);
+    expect((await page.evaluate(() => window.tbLink.getMa2NetworkStatus())).settings?.host).toBe('192.168.0.12');
+    await main.getByRole('button', { name: '设置', exact: true }).click();
+    await select(page, 'ma2');
+    await expect(page.getByLabel('MA2 控台 IP')).toHaveValue('192.168.0.12');
     await page.getByRole('button', { name: '搜索控台' }).click();
     await expect(page.getByLabel('MA2 连接方式')).toBeDisabled();
     await page.getByRole('button', { name: '取消搜索', exact: true }).click();
@@ -272,5 +410,47 @@ test('MA2 三种连接方式、凭证隔离、手动保存与搜索取消', asyn
     await expect(page.getByLabel('MA2 连接方式')).toBeEnabled();
     expect(await audit(page)).toMatchObject({ overflow: [], small: [], pageOverflow: false });
     await page.screenshot({ path: info.outputPath('ma2-network.png') });
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('link:ma2-discover');
+      ipcMain.handle('link:ma2-discover', () => ({ hosts: [{ host: '2.0.0.3', port: 30000, identity: 'ma2' }], ranges: [], warnings: [] }));
+    });
+    await page.getByRole('button', { name: '搜索控台' }).click();
+    await page.getByRole('button', { name: '选择控台 2.0.0.3:30000' }).click();
+    await main.getByRole('button', { name: '节目单', exact: true }).click();
+    await expect(page.getByRole('main', { name: '节目单' })).toBeVisible();
+    expect(await page.evaluate(() => window.tbLink.getMa2NetworkStatus())).toMatchObject({ settings: { host: '2.0.0.3' }, state: 'disconnected' });
   } finally { await page.evaluate(() => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null })); await app.close(); }
+});
+
+test('设备页常用操作直接可见，虚拟 MIDI 可以直接选择接口', async ({}, info) => {
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
+  const page = await app.firstWindow();
+  try {
+    await installSettingsDevices(app);
+    await page.reload();
+    await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
+    for (const [width, height] of [[1280, 720], [1920, 1080]] as const) {
+      await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]!.setSize(size.width, size.height), { width, height });
+      for (const id of ['obs', 'virtual', 'maintenance'] as const) {
+        await select(page, id);
+        const panel = page.locator('.settings-page:visible');
+        if (id === 'obs') {
+          await expect(panel.getByLabel('WebSocket 地址', { exact: true })).toBeInViewport();
+          await expect(panel.getByRole('button', { name: '保存并连接 OBS' })).toBeInViewport();
+        } else if (id === 'virtual') {
+          await expect(panel.getByRole('button', { name: '打开官网安装' })).toBeInViewport();
+          await expect(panel.getByRole('button', { name: '选择 MIDI 接口' })).toBeInViewport();
+        } else {
+          await expect(panel.getByRole('button', { name: '选择 OBS Studio 可执行文件' })).toBeInViewport();
+          await expect(panel.getByRole('button', { name: '启动或连接 OBS Studio' })).toBeInViewport();
+          await expect(panel.getByRole('button', { name: '重新检测程序与设备' })).toBeInViewport();
+        }
+        expect(await audit(page)).toMatchObject({ overflow: [], pageOverflow: false });
+        await page.screenshot({ path: info.outputPath(`${id}-${width}.png`) });
+      }
+    }
+    await select(page, 'virtual');
+    await page.getByRole('button', { name: '选择 MIDI 接口' }).click();
+    await expect(page.getByRole('region', { name: '音频与 MIDI设置', exact: true })).toBeVisible();
+  } finally { await closeDiscarding(app); }
 });

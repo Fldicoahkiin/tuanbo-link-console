@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { createDefaultIntegrationProfile } from './local-integration-profile';
 import { createEmptyLinkProject, type ObsPictureFollow, type ObsPictureItem, type P1FollowState } from '@tb/schema';
 import { p1FollowStatus, statusCenter, statusGroups, type StatusCenterInput } from './status-center';
 import { liveChecks, SHOW_WAIT_BASIS } from './check-basis';
@@ -15,27 +16,45 @@ function input(patch: Partial<StatusCenterInput> = {}): StatusCenterInput {
     player: { status: 'stopped', mtcSending: false, mtcConnectionFailed: false },
     follow: { state: 'unknown', detail: '播放时核对控台在不在跟', misses: 0 }, ...patch };
 }
-const lighting = (value: StatusCenterInput) => statusCenter(value).overview.find(entry => entry.name === '灯光')!.status!;
+const lighting = (value: StatusCenterInput) => statusCenter(value).overview.find(entry => entry.name === 'MIDI 触发')!.status!;
+function configuredMidi(): StatusCenterInput {
+  const profile = createDefaultIntegrationProfile();
+  profile.internalPlayer = { mtcOutputPortProfileId: 'mtc', audioOutputDeviceId: 'default' };
+  profile.midiPortProfiles.push({ id: 'mtc', portName: 'MA2 MIDI', direction: 'output' });
+  return input({ profile, nativeDevices: { midiOutputs: [{ name: 'MA2 MIDI' }] }, midiPortsObserved: true,
+    midiPorts: [{ id: 'mtc', name: 'MA2 MIDI', direction: 'output', state: 'connected' }] });
+}
+it('MIDI 触发只认所选输出的实况，拔掉时覆盖旧设备列表和旧发送状态', () => {
+  const connected = configuredMidi();
+  expect(lighting(connected)).toMatchObject({ state: 'idle', value: '待发送' });
+  const sending = { ...connected, previewMtc: { portName: 'MA2 MIDI', error: null } };
+  expect(lighting(sending)).toMatchObject({ state: 'ready', value: '时间码已发出' });
+  const unplugged = { ...sending, midiPorts: [] };
+  expect(lighting(unplugged)).toMatchObject({ state: 'error', value: '未连接' });
+  expect(statusCenter(unplugged).midiTrigger).toEqual(lighting(unplugged));
+});
 
 it('播放发时间码时，灯光一栏写控台在不在跟；没在跟标红，音乐照常', () => {
   const playing = { status: 'playing', mtcSending: true, mtcConnectionFailed: false };
   expect(lighting(input({ player: playing, follow: { state: 'following', detail: '执行器 1000.101 在 Cue 3，和时间线一致', misses: 0 } })))
-    .toEqual({ state: 'ready', value: '控台在跟', detail: '时间码已发出，控台在跟着跑：执行器 1000.101 在 Cue 3，和时间线一致' });
+    .toEqual({ state: 'ready', value: '控台在跟', detail: '时间码已发出。最近一次控台读回：执行器 1000.101 在 Cue 3，和时间线一致' });
   const missing = lighting(input({ player: playing, follow: { state: 'not-following', detail: '执行器 1000.101 没在跑', misses: 2 } }));
   expect(missing).toMatchObject({ state: 'error', value: '控台没在跟' });
   expect(missing.detail).toContain('音乐照常播放');
+    expect(lighting(input({ player: playing, follow: { state: 'past-end', detail: '音乐已播过控台时间线的结尾', misses: 0 } })))
+      .toEqual({ state: 'ready', value: '已过灯光结尾', detail: '音乐已播过控台时间线的结尾' });
   expect(lighting(input({ player: playing, follow: { state: 'unknown', detail: '只接了 MIDI 线', misses: 0 } })))
     .toMatchObject({ state: 'ready', value: '时间码已发出', detail: '控台有没有跟着跑无法确认：只接了 MIDI 线' });
 });
 
 it('时间码没发出时写没发出；停着时看时间码接口', () => {
   expect(lighting(input({ player: { status: 'playing', mtcSending: false, mtcConnectionFailed: true } }))).toMatchObject({ state: 'error', value: '没发出' });
-  expect(lighting(input())).toMatchObject({ state: 'skipped', value: '未启用' });
+  expect(lighting(input())).toMatchObject({ state: 'error', value: '未连接' });
 });
 
 it('顶栏和详细用同一份状态：每一栏都能找到去哪里设置', () => {
   const center = statusCenter(input({ method: 'midi' }));
-  expect(center.overview.map(entry => [entry.name, entry.destination.category])).toEqual([['音频', 'audio'], ['视频', 'obs'], ['灯光', 'audio'], ['编辑灯光', 'ma2']]);
+  expect(center.overview.map(entry => [entry.name, entry.destination.category])).toEqual([['音频', 'audio'], ['视频', 'obs'], ['MIDI 触发', 'audio'], ['编辑灯光', 'ma2']]);
   expect(center.overview.find(entry => entry.name === '编辑灯光')!.status).toMatchObject({ state: 'skipped', value: '未启用' });
   expect(center.rows.find(row => row.id === 'ma2')).toMatchObject({ state: 'skipped', value: '未启用', detail: '当前使用 MIDI' });
   expect(center.rows.find(row => row.id === 'p1')).toMatchObject({ state: 'skipped' });
@@ -102,7 +121,7 @@ it('M8 关灯读回：还在运行的标黄（详情一行，停着时灯光一�
   const offRow = (value: StatusCenterInput) => statusCenter(value).rows.find(entry => entry.id === 'lighting-off');
   expect(offRow(input())).toBeUndefined();
   expect(offRow(input({ lightingOff: { running: [], unconfirmed: [] } }))).toBeUndefined();
-  const running = input({ lightingOff: { running: [{ executor: '1000.101', song: { itemId: 'a', title: '开场' } }], unconfirmed: [] } });
+  const running = { ...configuredMidi(), lightingOff: { running: [{ executor: '1000.101', song: { itemId: 'a', title: '开场' } }], unconfirmed: [] } };
   expect(offRow(running)).toMatchObject({ state: 'warning', value: '还在运行', name: '关灯读回',
     detail: '关灯已发出，但控台读回「开场」的执行器 1000.101 还在运行（也可能是关灯的渐变还没走完）。再按一次停止会重发。' });
   expect(lighting(running)).toMatchObject({ state: 'warning', value: '还在运行' });

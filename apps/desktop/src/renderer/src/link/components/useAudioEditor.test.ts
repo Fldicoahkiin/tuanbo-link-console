@@ -64,8 +64,10 @@ it('打开旧工程后，编辑器的节拍来自歌上的那一份；暂停时�
     return result[0]!;
   };
   const beats = songBeats(song());
-  expect(beats.state === 'ready' ? songBeatsAtDensity(beats.beats, 'standard').map(beat => beat.atMs) : []).toEqual(editor().points);
-  expect(editor().points).toEqual([500, 1500]);
+  const opened = editor();
+  expect(opened.level).toBe('dense');
+  expect(beats.state === 'ready' ? songBeatsAtDensity(beats.beats, opened.level).map(beat => beat.atMs) : []).toEqual(opened.points);
+  expect(opened.points).toEqual([500, 1000, 1500, 2000]);
   // The editor has no beat detection of its own any more (0.5.9 E11): beats are recognised and cleared in the
   // 音乐识别 panel, the same as the lighting workbench's.
   expect(Object.keys(editor()).filter(key => ['analyze', 'mark', 'clearMarks', 'pendingBeats'].includes(key))).toEqual([]);

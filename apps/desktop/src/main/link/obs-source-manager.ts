@@ -1,4 +1,5 @@
 import type { ObsOperationRunner } from './obs-request-scheduler';
+import { obsSourceKindId } from './obs-compatibility';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import type { OBSWebSocket } from 'obs-websocket-js';
@@ -22,9 +23,9 @@ export class ObsSourceManager {
   }
 
   private async createInput(payload: CreatePayload): Promise<ObsSourceDraft> {
-    const inputKind = obsSourceKinds[payload.kind].inputKind;
     const kinds = await this.request(() => this.client.call('GetInputKindList'), 'GetInputKindList');
-    if (!kinds.inputKinds.includes(inputKind)) throw new Error(`当前 OBS 不支持${obsSourceKinds[payload.kind].label}（${inputKind}）`);
+    const inputKind = obsSourceKindId(payload.kind, kinds.inputKinds);
+    if (!inputKind) throw new Error('当前 OBS 缺少' + obsSourceKinds[payload.kind].label + '来源');
     const inputName = `团播·${payload.name}·${randomUUID().slice(0, 8)}`;
     const result = await this.request(() => this.client.call('CreateInput', {
       sceneName: payload.sceneName, inputName, inputKind, sceneItemEnabled: false,

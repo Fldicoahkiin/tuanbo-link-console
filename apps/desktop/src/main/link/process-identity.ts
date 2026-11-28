@@ -15,6 +15,17 @@ export function processIdentityExecutable(resourcesPath?: string): string {
     : resolve(__dirname, '../../../../tools/process-identity/bin/tblink-process-identity.exe');
 }
 
+const port = z.number().int().min(1).max(65535);
+const connectionsSchema = z.array(z.object({ localAddress: z.string(), localPort: port,
+  remoteAddress: z.string(), remotePort: z.number().int().min(0).max(65535), pid: z.number().int().positive() }));
+export type TcpOwner = z.infer<typeof connectionsSchema>[number];
+
+export async function readTcpOwners(helper: string, ports: readonly number[]): Promise<TcpOwner[]> {
+  const requested = z.array(port).min(1).max(2).parse(ports);
+  const { stdout } = await run(helper, ['--tcp', ...requested.map(String)], { windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' });
+  return connectionsSchema.parse(JSON.parse(stdout)).filter(row => requested.includes(row.localPort));
+}
+
 const pidSchema = z.number().int().positive();
 const identitySchema = z.union([
   z.object({ pid: pidSchema, path: z.string().min(1), creationTime: z.string().regex(/^\d{1,20}$/), commandLine: z.string().nullable(),

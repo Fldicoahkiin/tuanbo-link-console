@@ -7,7 +7,7 @@ export function placeEmptyLightingCue(document: LightingDocument, id: string, ms
   const map = new LightingTempoMap(document.tempos);
   const previous = document.tracks.flatMap(track => track.clips.flatMap(clip => clip.events.filter(event => event.id === id).map(event => ({ clip, event })) ))[0];
   if (previous) ms = lightingEventTime(previous.clip, previous.event, map);
-  if (!Number.isFinite(ms) || ms < 0 || ms >= durationMs) throw new Error('请在音频范围内添加 Cue');
+  if (!Number.isFinite(ms) || ms < 0 || ms >= durationMs) throw new Error('请在时间线范围内添加 Cue');
   const base = previous ? removeLightingEffects(document, [id]) : document;
   // Keep empty locations outside native console bindings and material tracks.
   const track = base.tracks.find(entry => entry.group === 'empty-cues' && !entry.locked) ?? lightingTrackSchema.parse({

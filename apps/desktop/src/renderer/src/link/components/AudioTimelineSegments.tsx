@@ -10,12 +10,12 @@ import { useFramedDrag } from './useDragSession';
 import { ownKeys } from '../keys/key-owner';
 import type { EditorPlayhead } from './editor-playhead';
 import { trimAudioToPlayhead } from './timeline-commands';
-import { beatMarksInView, timeToX } from './timeline-geometry';
+import { timeToX } from './timeline-geometry';
 import { segmentNameLeft, useScrollPaint, type ScrollPosition, type TimelineScroll } from './timeline-scroll';
 
 /** A segment held: what it was at the press, the segment's left edge on screen then (seeking), and how far it moved. */
 type Drag = { id: string; edge: 'seek' | 'move' | 'start' | 'end'; clientX: number; left: number; segment: AudioSegment; deltaMs: number };
-export function AudioTimelineSegments({ waveform, display, editor, pixelsPerSecond, onSelect, onSeek, view, scroll, sourceWaveform = false, snapTime, playhead, readOnly = false }: { waveform: LinkWaveform | null; display: WaveformDisplay; editor: Pick<AudioEditor, 'audio' | 'title' | 'segments' | 'selectedId' | 'disabled' | 'busy' | 'points' | 'select' | 'update' | 'remove' | 'split'>; sourceWaveform?: boolean; snapTime?: (ms: number) => number; pixelsPerSecond: number; onSelect: (id: string) => void; onSeek: (ms: number) => void;
+export function AudioTimelineSegments({ waveform, display, editor, pixelsPerSecond, onSelect, onSeek, view, scroll, sourceWaveform = false, snapTime, playhead, readOnly = false }: { waveform: LinkWaveform | null; display: WaveformDisplay; editor: Pick<AudioEditor, 'audio' | 'title' | 'segments' | 'selectedId' | 'disabled' | 'busy' | 'select' | 'update' | 'remove' | 'split'>; sourceWaveform?: boolean; snapTime?: (ms: number) => number; pixelsPerSecond: number; onSelect: (id: string) => void; onSeek: (ms: number) => void;
   /** What is drawn: the scroll block's window (useTimelineViewport `view`). */
   view: { left: number; width: number };
   /** The exact scroll, which the names follow straight into the DOM (0.5.9 E5). */
@@ -103,6 +103,5 @@ export function AudioTimelineSegments({ waveform, display, editor, pixelsPerSeco
     })}
     {!readOnly&&context&&contextSegment?<AudioSegmentMenu {...context} segment={contextSegment} playhead={playhead} disabled={editor.disabled} onClose={()=>setContext(null)} onEdit={()=>setEditing(contextSegment.id)} onSplit={()=>{void editor.split(playhead.read());}} onRemove={()=>{void editor.remove();}} onTrim={edge=>{void editor.update(contextSegment.id,trimAudioToPlayhead(contextSegment,playhead.read(),edge));}}/>:null}
     {!readOnly&&editingSegment?<ModalSurface label="编辑音频片段" className="cue-point-dialog" onClose={()=>setEditing(null)}><form className="effect-binding-form" onSubmit={event=>{event.preventDefault();const values=new FormData(event.currentTarget);void editor.update(editingSegment.id,{startMs:Math.round(Number(values.get('start'))*1000),sourceOffsetMs:Math.round(Number(values.get('offset'))*1000),durationMs:Math.round(Number(values.get('duration'))*1000)});setEditing(null);}}><h3>编辑音频片段</h3><label>位置（秒）<input name="start" type="number" min="0" step="0.001" defaultValue={editingSegment.startMs/1000} required/></label><label>素材入点（秒）<input name="offset" type="number" min="0" step="0.001" defaultValue={editingSegment.sourceOffsetMs/1000} required/></label><label>时长（秒）<input name="duration" type="number" min="0.001" step="0.001" defaultValue={editingSegment.durationMs/1000} required/></label><footer><button type="button" onClick={()=>setEditing(null)}>取消</button><button disabled={editor.disabled}>应用</button></footer></form></ModalSurface>:null}
-    {beatMarksInView(editor.points, time => time, pixelsPerSecond, view).map((time) => <button className="audio-beat-marker" key={time} aria-label={`节拍 ${(time / 1000).toFixed(3)} 秒`} title={`节拍 ${(time / 1000).toFixed(3)} 秒 · 点击定位`} style={{ left: time / 1000 * pixelsPerSecond }} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onSeek(time); }} />)}
   </>;
 }

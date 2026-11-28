@@ -12,6 +12,8 @@ export type IntegrationStoreState = {
   inventory: LinkObsInventory | null;
   processes: Record<LinkProcessSnapshot['id'], LinkProcessSnapshot>;
   midiPorts: MidiPortSnapshot[];
+  midiPortsObserved: boolean;
+  previewMtc: { portName: string; error: string | null } | null;
   nativeDevices: NativePlaybackDevices | null;
   nativeDeviceError: string | null;
   error: string | null;
@@ -54,6 +56,8 @@ export const useIntegrationStore = create<IntegrationStoreState>((set) => ({
     ma3d: emptyProcess('ma3d')
   },
   midiPorts: [],
+  midiPortsObserved: false,
+  previewMtc: null,
   nativeDevices: null,
   nativeDeviceError: null,
   error: null,
@@ -66,7 +70,7 @@ export const useIntegrationStore = create<IntegrationStoreState>((set) => ({
   setProcess: (snapshot) => set((state) => ({
     processes: { ...state.processes, [snapshot.id]: snapshot }
   })),
-  setMidiPorts: (midiPorts) => set({ midiPorts }),
+  setMidiPorts: (midiPorts) => set({ midiPorts, midiPortsObserved: true }),
   setNativeDevices: (nativeDevices, nativeDeviceError) => set({ nativeDevices, nativeDeviceError }),
   setError: (error) => set({ error })
 }));

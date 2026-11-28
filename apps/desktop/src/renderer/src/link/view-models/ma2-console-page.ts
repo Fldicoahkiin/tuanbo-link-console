@@ -46,7 +46,7 @@ export const MA2_CONSOLE_CONNECT_NOTE = '连接网页遥控后显示控台实时
 
 /** One executor as the web remote reads it. */
 export type Ma2ConsoleLiveItem = { slot: number; width: number; name: string; objectNumber: string; running: boolean; cue: string };
-export type Ma2ConsoleFader = { slot: number; value: number; min: number; max: number; text: string };
+export type Ma2ConsoleFader = { name?: string; slot: number; value: number; min: number; max: number; text: string };
 /** What is known of one row of 15 now. `off`: no live state for it, and the one sentence that says why and how to get it. */
 export type Ma2ConsoleLiveRow =
   | { kind: 'off'; note: string; tone?: 'normal' | 'warning' }
@@ -61,7 +61,7 @@ export type Ma2ConsoleCellLive =
   | { kind: 'changed'; message: string }
   | { kind: 'live'; running: boolean; cue: string; stale: boolean };
 export type Ma2ConsoleKey = { kind: 'idle' } | { kind: 'sending' } | { kind: 'failed'; message: string };
-export type Ma2ConsoleFaderCell = { value: number; min: number; max: number; text: string; state: 'shown' | 'waiting' | 'late'; note: string | null };
+export type Ma2ConsoleFaderCell = { name?: string; value: number; min: number; max: number; text: string; state: 'shown' | 'waiting' | 'late'; note: string | null };
 export type Ma2ConsoleCell = {
   slot: number; address: string; item: PageItem | undefined; span: number;
   live: Ma2ConsoleCellLive; timecode: boolean; key: Ma2ConsoleKey; fader: Ma2ConsoleFaderCell | null;
@@ -175,7 +175,7 @@ function faderRead(snapshot: Ma2LiveSnapshot): Extract<Ma2ConsoleLiveRow, { kind
   return {
     kind: 'read', readAt: snapshot.readAt,
     items: snapshot.items.map(item => ({ slot: item.slot, width: item.width, name: item.name, objectNumber: item.objectNumber, running: item.running, cue: item.cue })),
-    faders: snapshot.items.flatMap(item => item.blocks.flatMap(block => block.fader ? [{ slot: block.slot, value: block.fader.value, min: block.fader.min, max: block.fader.max, text: block.fader.text }] : []))
+    faders: snapshot.items.flatMap(item => item.blocks.flatMap(block => block.fader ? [{ slot: block.slot, name: block.fader.name, value: block.fader.value, min: block.fader.min, max: block.fader.max, text: block.fader.text }] : []))
   };
 }
 

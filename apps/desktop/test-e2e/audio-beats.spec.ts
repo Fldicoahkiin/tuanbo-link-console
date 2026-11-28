@@ -48,6 +48,15 @@ test('灯光工作台识别过的节拍，编辑器直接显示、按间隔切�
     await page.getByRole('button', { name: '编辑器', exact: true }).click();
     const load = async () => parseLinkProject(JSON.parse(await readFile(path, 'utf8')));
     const song = (await load()).rundown[0]!;
+    const rulerBeats = page.locator('.music-detected-beat');
+    await expect(rulerBeats).toHaveCount(12);
+    const strongBeats = page.locator('.music-detected-beat[data-strong=true]');
+    await expect(strongBeats).toHaveCount(3);
+    const beatLabels = () => rulerBeats.evaluateAll(nodes => nodes.map(node => [node.getAttribute('aria-label'), node.getAttribute('data-strong')]));
+    const editorLabels = await beatLabels();
+    await page.getByRole('button', { name: '灯光工作台', exact: true }).click();
+    await expect.poll(beatLabels).toEqual(editorLabels);
+    await page.getByRole('button', { name: '编辑器', exact: true }).click();
     // The toolbar shows the song's BPM, and it stays one row at 1280×720.
     await expect(page.getByRole('button', { name: '音乐分析', exact: true })).toContainText('BPM');
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 720));
@@ -55,31 +64,45 @@ test('灯光工作台识别过的节拍，编辑器直接显示、按间隔切�
     await page.screenshot({ path: testInfo.outputPath('editor-1280x720.png') });
     await page.locator('.audio-track-edit').first().click();
     await expect(page.getByRole('button', { name: '检测节拍', exact: true })).toHaveCount(0);
+    const cueLabels = page.locator('.lighting-lane .waveform-cue-point');
+    await expect(page.locator('.audio-beat-marker')).toHaveCount(0);
+    await expect(cueLabels).toHaveCount(0);
+    await page.getByText('节拍识别与切分', { exact: true }).click();
     const counts: number[] = [];
     for (const name of ['每小节', '每两拍', '每拍']) {
       await page.getByRole('button', { name, exact: true }).click();
-      counts.push(await page.locator('.audio-beat-marker').count());
+      counts.push(await page.locator('.music-detected-beat').count());
     }
     expect(counts[0]).toBeGreaterThan(0); expect(counts[1]).toBeGreaterThanOrEqual(counts[0]!); expect(counts[2]).toBeGreaterThanOrEqual(counts[1]!);
     await page.getByRole('button', { name: '每两拍', exact: true }).click();
     const saved = shownBeats(song);
-    await expect(page.locator('.audio-beat-marker')).toHaveCount(saved.length);
+    await expect(page.locator('.music-detected-beat')).toHaveCount(saved.length);
     // The inspector's 音乐识别 opens the same panel as the toolbar button, with the song's sections.
     await page.getByRole('button', { name: '音乐识别', exact: true }).click();
     await expect(page.locator('.cue-inspector .music-analysis-panel')).toBeVisible();
     await page.getByRole('button', { name: '关闭节拍分段', exact: true }).click();
-    const markers = await page.locator('.audio-beat-marker').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().x));
+    const markers = await page.locator('.music-detected-beat').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().x));
     const clip = page.locator('.lighting-clip').first(); const bounds = await clip.boundingBox();
     if (!bounds || markers.length < 3) throw new Error('测试节拍点或灯光轨道缺失');
     await page.mouse.dblclick(markers[1]! + 3, bounds.y + 28);
     await expect(page.locator('.lighting-timeline-point')).toHaveCount(1);
+    await expect(cueLabels).toHaveText(['1']);
+    const audioBounds = await page.locator('.waveform-lane').first().boundingBox();
+    const cueBounds = await cueLabels.first().boundingBox();
+    expect(cueBounds!.y).toBeGreaterThanOrEqual(audioBounds!.y + audioBounds!.height);
     await saveProject(page);
     await expect.poll(async () => (await load()).rundown[0]!.lighting!.tracks[0]!.clips[0]!.events[0]?.at ?? -1).toBe(saved[1]);
-    const cue = await page.locator('.lighting-timeline-point').boundingBox(); if (!cue) throw new Error('灯光点未显示');
+    const cue = await cueLabels.first().boundingBox(); if (!cue) throw new Error('灯光点未显示');
     await page.mouse.move(cue.x + 3, cue.y + 8); await page.mouse.down();
     await page.mouse.move(cue.x + 3 + markers[2]! - markers[1]! + 2, cue.y + 8, { steps: 6 }); await page.mouse.up();
     await saveProject(page);
     await expect.poll(async () => (await load()).rundown[0]!.lighting!.tracks[0]!.clips[0]!.events[0]?.at ?? -1).toBe(saved[2]);
+    await page.getByRole('button', { name: '撤销', exact: true }).click();
+    await saveProject(page);
+    expect((await load()).rundown[0]!.lighting!.tracks[0]!.clips[0]!.events[0]?.at).toBe(saved[1]);
+    await page.getByRole('button', { name: '重做', exact: true }).click();
+    await saveProject(page);
+    expect((await load()).rundown[0]!.lighting!.tracks[0]!.clips[0]!.events[0]?.at).toBe(saved[2]);
     await page.getByRole('button', { name: '关闭吸附', exact: true }).click();
     const currentBounds = await clip.boundingBox(); if (!currentBounds) throw new Error('灯光轨道未显示');
     await page.mouse.dblclick(markers[1]! + 8, currentBounds.y + currentBounds.height - 6);
@@ -89,9 +112,18 @@ test('灯光工作台识别过的节拍，编辑器直接显示、按间隔切�
     // The beats were never recognised again and are the same on the song as before.
     expect((await load()).rundown[0]!.music).toEqual(song.music);
     expect(await starts()).toBe(0);
+    await expect(page.locator('.timeline-track-headings').getByText('Cue', { exact: true })).toHaveCount(0);
+    await expect(cueLabels).toHaveCount(2);
+    const secondCue = cueLabels.filter({ hasText: /^2$/ });
+    await secondCue.click();
+    await expect(secondCue).toHaveAttribute('aria-pressed', 'true');
+    const cueX = await secondCue.evaluate(label => label.getBoundingClientRect().left);
+    await expect.poll(() => page.locator('.timeline-playhead').evaluate(line => line.getBoundingClientRect().left)).toBeCloseTo(cueX, 0);
     await page.screenshot({ path: testInfo.outputPath('audio-beat-lighting.png') });
     await page.reload(); await page.getByRole('button', { name: '编辑器', exact: true }).click();
-    await expect(page.locator('.audio-beat-marker')).toHaveCount(saved.length);
+    await expect(rulerBeats).toHaveCount(12);
+    await expect(cueLabels).toHaveCount(2);
+    await expect(page.locator('.lighting-timeline-point')).toHaveCount(2);
   } finally { await page.evaluate(() => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null })); await application.close(); }
 });
 

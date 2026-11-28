@@ -128,7 +128,7 @@ function clamp(value: number, minimum: number, maximum: number): number {
 
 function resizeLimits(target: ResizeTarget, element: HTMLButtonElement): [number, number] {
   const bounds = element.parentElement!.getBoundingClientRect();
-  const minimum = target === 'timeline' ? 140 : target === 'inspector' ? 180 : 160;
+  const minimum = target === 'timeline' ? (element.closest('.lighting-workbench') ? 260 : 140) : target === 'inspector' ? 180 : 160;
   const maximum = target === 'timeline' ? bounds.height - 108 : bounds.width - 168;
   return [minimum, Math.max(minimum, maximum)];
 }

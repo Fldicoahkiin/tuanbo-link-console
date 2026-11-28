@@ -1,4 +1,5 @@
 import { ObsLiveEditor } from './obs-live-editor';
+import { checkObsRequests, checkObsSourceKinds, obsConnectFailure } from './obs-compatibility';
 import { ObsRequestScheduler } from './obs-request-scheduler';
 import { encodeObsAudioWindow, selectObsAudioWindow } from './obs-audio-window';
 import { ObsSourceManager } from './obs-source-manager';
@@ -103,6 +104,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   private readonly shownInProgram = new Map<string, ShownSource>();
   /** Bumped by every connect, so a record from an earlier connection is checked first. */
   private connection = 0;
+  private checkingReadiness = false;
   private snapshot: ObsConnectionSnapshot = {
     status: 'disconnected',
     obsVersion: null,
@@ -158,12 +160,14 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       if (!sceneItemEnabled) this.recheckShown(shown => shown.sceneName === sceneName && shown.sceneItemId === sceneItemId);
     });
     this.client.on('ConnectionClosed', (error) => {
+      if (this.checkingReadiness) { this.connection++; this.checkingReadiness = false; }
       this.requests.invalidate(new Error(`OBS 连接已关闭：${error.message}`));
       this.mediaScenes.clear();
       this.editorPreview?.clear();
       this.updateSnapshot({ status: 'disconnected', error: error.message });
     });
     this.client.on('ConnectionError', (error) => {
+      if (this.checkingReadiness) { this.connection++; this.checkingReadiness = false; }
       this.requests.invalidate(new Error(`OBS 连接出错：${error.message}`));
       this.editorPreview?.clear();
       this.updateSnapshot({ status: 'error', error: error.message });
@@ -225,7 +229,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   async connect(url: string, password: string, timeoutMs = 10_000): Promise<ObsConnectionSnapshot> {
     this.requests.invalidate(new Error('OBS 正在更换连接，旧请求已取消'));
-    this.connection++;
+    const connection = ++this.connection;
+    const deadline = performance.now() + timeoutMs;
+    this.checkingReadiness = false;
     this.musicCarried.clear(); this.musicEpoch++; this.transitioning = false;
     this.updateSnapshot({
       status: this.snapshot.status === 'disconnected' ? 'connecting' : 'reconnecting',
@@ -233,7 +239,15 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     });
     try {
       await withTimeout(this.client.connect(url, password, { rpcVersion: 1, eventSubscriptions: EventSubscription.All | EventSubscription.SceneItemTransformChanged }), timeoutMs, 'OBS WebSocket 连接');
-      const version = await withTimeout(this.client.call('GetVersion'), this.requestTimeoutMs, 'OBS GetVersion 请求');
+      this.requireCurrentConnection(connection);
+      this.checkingReadiness = true;
+      const version = await this.readWhenReady(connection, deadline, () => this.client.call('GetVersion'), 'OBS GetVersion 请求');
+      this.requireCurrentConnection(connection);
+      checkObsRequests(version.obsVersion, version.availableRequests);
+      const kinds = await this.readWhenReady(connection, deadline, () => this.client.call('GetInputKindList'), 'OBS 来源类型检查');
+      this.requireCurrentConnection(connection);
+      checkObsSourceKinds(version.obsVersion, kinds.inputKinds);
+      this.checkingReadiness = false;
       this.editorPreview?.configure(url);
       this.requests.connect();
       this.updateSnapshot({
@@ -244,13 +258,38 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       });
       return this.getSnapshot();
     } catch (error) {
-      const message = toErrorMessage(error);
+      this.requireCurrentConnection(connection);
+      this.checkingReadiness = false;
+      await this.client.disconnect();
+      this.requireCurrentConnection(connection);
+      const message = obsConnectFailure(error);
       this.updateSnapshot({ status: 'error', error: message });
       throw new Error(`OBS WebSocket 连接失败：${message}`, { cause: error });
     }
   }
 
+  private requireCurrentConnection(connection: number): void {
+    if (connection !== this.connection) throw new Error('这次 OBS 连接已结束');
+  }
+
+  private async readWhenReady<T>(connection: number, deadline: number, read: () => Promise<T>, label: string): Promise<T> {
+    for (;;) {
+      this.requireCurrentConnection(connection);
+      const remaining = Math.ceil(deadline - performance.now());
+      if (remaining <= 0) throw new Error('等待 OBS 启动超时，OBS 仍未就绪。请查看 OBS 窗口是否有提示。');
+      try {
+        return await withTimeout(read(), Math.min(remaining, this.requestTimeoutMs), label);
+      } catch (error) {
+        // obs-websocket 5.x NotReady. Only poll this read on the authenticated connection.
+        if (!(error instanceof Error && 'code' in error && error.code === 207)) throw error;
+        await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, deadline - performance.now()))));
+      }
+    }
+  }
+
   async disconnect(): Promise<void> {
+    this.connection++;
+    this.checkingReadiness = false;
     this.requests.invalidate(new Error('OBS 已断开，旧请求已取消'));
     this.editorPreview?.clear();
     await this.client.disconnect();

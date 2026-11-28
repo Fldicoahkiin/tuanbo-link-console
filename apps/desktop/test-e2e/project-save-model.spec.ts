@@ -57,8 +57,6 @@ async function openFile(app: ElectronApplication, page: Page, path: string): Pro
 }
 
 async function renameProgram(page: Page, title: string): Promise<void> {
-  const button = page.getByRole('button', { name: '节目属性', exact: true });
-  if (await button.getAttribute('aria-expanded') !== 'true') await button.click();
   const name = page.locator('.home-inspector').getByLabel('节目名称', { exact: true });
   await name.fill(title); await name.press('Tab');
 }
@@ -70,6 +68,105 @@ async function closeWithoutSaving(app: ElectronApplication, page: Page): Promise
   if (!page.isClosed()) await page.evaluate(() => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null }));
   await app.close();
 }
+
+test('空节目单与独立灯光文件分别创建、保存和打开', async ({}, info) => {
+  const { app, page } = await launch(info.outputPath('profile'));
+  const lights = info.outputPath('开场.tblight.json'), show = info.outputPath('空节目单.tblink');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    await button('灯光工作台').click();
+    await expect(button('打开工程')).toBeVisible();
+    await expect(button('添加 Cue')).toHaveCount(0);
+    await button('节目单').click();
+    await button('单独编灯').click();
+    await button('添加 Cue').click();
+    const name = page.getByRole('textbox', { name: 'Cue 名称', exact: true });
+    await name.fill('开场灯');
+    await name.press('Tab');
+    await page.getByLabel('MA2 序列', { exact: true }).fill('17');
+    await button('加入 Cue 内容').click();
+    await expect(page.locator('.cue-ingredient')).toHaveCount(1);
+    await answerDialogs(app, {}, lights);
+    await button('保存灯光时间线').click();
+    await expect.poll(async () => (await readdir(info.outputDir)).includes('开场.tblight.json')).toBe(true);
+    await expect.poll(async () => readFile(lights, 'utf8')).toContain('"sequence": 17');
+    await page.screenshot({ path: info.outputPath('单独编灯.png') });
+    await button('新建灯光时间线').click();
+    await expect(page.locator('.waveform-cue-point')).toHaveCount(0);
+    await app.evaluate(({ dialog }, path) => { Reflect.set(dialog, 'showOpenDialog', () => Promise.resolve({ canceled: false, filePaths: [path] })); }, lights);
+    await button('打开灯光时间线').click();
+    await expect(page.locator('.waveform-cue-point')).toHaveCount(1);
+    await button('节目单').click();
+    await button('新建工程').click();
+    await page.getByLabel('工程名称').fill('空节目单');
+    await button('创建工程').click();
+    await button('新建播放列表').click();
+    await page.getByLabel('列表名称').fill('暖场');
+    await button('保存列表').click();
+    await answerDialogs(app, {}, show);
+    await button('保存工程').click();
+    await expect.poll(async () => (await readdir(info.outputDir)).includes('空节目单.tblink')).toBe(true);
+    await expect.poll(async () => parseLinkProject(JSON.parse(await readFile(show, 'utf8'))).rundown).toEqual([]);
+    await button('灯光工作台').click();
+    await button('去节目单添加节目').click();
+    await button('新建节目').click();
+    await button('灯光工作台').click();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 720));
+    const mode = page.locator('.titlebar').getByRole('button', { name: '为节目编灯', exact: true });
+    await expect(mode).toHaveCount(0);
+    await button('节目单').click();
+    await button('工程菜单').click();
+    await page.getByRole('menuitem', { name: '单独编灯', exact: true }).click();
+    await expect(page.locator('.waveform-cue-point')).toHaveCount(1);
+    await button('添加 Cue').click();
+    await page.locator('body').click({ position: { x: 1, y: 1 } });
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('.waveform-cue-point')).toHaveCount(1);
+    await button('灯光工作台').click();
+    await expect(page.getByRole('button', { name: /^修改节目名称/ })).toBeVisible();
+    await button('节目单').click();
+    await expect(page.locator('.home-card')).toHaveCount(1);
+  } finally { await closeWithoutSaving(app, page); }
+});
+
+test('设置左上角可选节目、修改两个名称并保存到工程', async ({}, info) => {
+  const { app, page } = await launch(info.outputPath('profile'));
+  const file = info.outputPath('设置编辑.tblink');
+  await showFile(file, '开场');
+  const main = page.getByRole('navigation', { name: '主要工作区' });
+  const context = page.getByRole('group', { name: '节目与工程' });
+  try {
+    await main.getByRole('button', { name: '设置', exact: true }).click();
+    await expect(context).toContainText('未选择节目');
+    await expect(context).toContainText('未打开工程');
+    await app.evaluate(({ dialog }, path) => { Reflect.set(dialog, 'showOpenDialog', () => Promise.resolve({ canceled: false, filePaths: [path] })); }, file);
+    await context.getByRole('button', { name: '工程', exact: true }).click();
+    await page.getByRole('menuitem', { name: '打开工程', exact: true }).click();
+    await main.getByRole('button', { name: '节目单', exact: true }).click();
+    await page.getByRole('button', { name: '新建节目', exact: true }).click();
+    await main.getByRole('button', { name: '设置', exact: true }).click();
+    await context.getByRole('button', { name: '节目', exact: true }).click();
+    await page.getByRole('menuitemradio', { name: '开场', exact: true }).click();
+    for (const [subject, before, after] of [['节目', '开场', '暖场曲'], ['工程', '保存模型', '周末场']] as const) {
+      const edit = context.getByRole('button', { name: '修改' + subject + '名称：' + before });
+      await edit.click();
+      const input = context.getByRole('textbox', { name: '当前' + subject + '名称' });
+      expect(await input.evaluate((field: HTMLInputElement) => field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0))).toBe(before);
+      await input.fill('取消这次修改');
+      await input.press('Escape');
+      await edit.click();
+      await input.fill(after);
+      await input.press('Enter');
+      await expect(context.getByRole('button', { name: '修改' + subject + '名称：' + after })).toBeVisible();
+    }
+    expect((await page.locator('.titlebar').boundingBox())!.height).toBe(54);
+    await page.locator('.titlebar').screenshot({ path: info.outputPath('设置节目与工程.png') });
+    await main.getByRole('button', { name: '节目单', exact: true }).click();
+    await page.getByRole('button', { name: '保存工程', exact: true }).click();
+    await expect.poll(async () => savedTitle(file)).toBe('暖场曲');
+    expect(parseLinkProject(JSON.parse(await readFile(file, 'utf8'))).name).toBe('周末场');
+  } finally { await closeWithoutSaving(app, page); }
+});
 
 test('编辑只写恢复副本、不写工程文件；Ctrl+S 写入工程文件并清除副本，撤销回到保存点不再算改动', async ({}, info) => {
   const userData = info.outputPath('profile'); const path = info.outputPath('show.tblink');
@@ -102,7 +199,7 @@ test('关闭时询问：保存失败留在对话框并说明原因，取消后�
     await renameProgram(page, '关闭前修改');
     await expect(unsaved(page)).toBeVisible();
     await chmod(path, 0o444);
-    await answerDialogs(app, { 工程尚未保存: [0, 2] });
+    await answerDialogs(app, { 工程还没保存: [0, 2] });
     await page.getByRole('button', { name: '关闭窗口', exact: true }).click();
     await expect.poll(async () => (await shownDialogs(app)).length).toBe(2);
     const shown = await shownDialogs(app);
@@ -114,7 +211,7 @@ test('关闭时询问：保存失败留在对话框并说明原因，取消后�
     expect(await savedTitle(path)).toBe('原节目');
 
     await chmod(path, 0o666);
-    await answerDialogs(app, { 工程尚未保存: [0] });
+    await answerDialogs(app, { 工程还没保存: [0] });
     const closed = app.waitForEvent('close');
     await app.evaluate(({ app: electronApp }) => { electronApp.quit(); });
     await closed;
@@ -138,7 +235,9 @@ test('不保存后退出流程被取消（灯光试听未停止，返回软件�
         const end = buffer.indexOf('\r\n'), line = buffer.slice(0, end); buffer = buffer.slice(end + 2);
         if (line.startsWith('Login ')) { socket.write('\r\n [Channel]>'); continue; }
         const auth = /TBLINK_AUTH_[a-f0-9]{32}/.exec(line)?.[0], boot = /TBLINK_BOOT_[a-f0-9]{32}/.exec(line)?.[0];
-        if (auth) { socket.write(`\r\n${auth}:3.9.60.74\r\n`); continue; }
+        if (auth) { socket.write(`\r\n${auth}:3.9.60.74:Console\r\n`); continue; }
+        const show = /TBLINK_SHOWCHECK_[a-f0-9]{32}/.exec(line)?.[0];
+        if (show) { socket.write(`\r\n${show}:${['project', '1', '3.9.60.74'].map(value => 'H' + Buffer.from(value).toString('hex')).join(',')}\r\n`); continue; }
         if (boot) { socket.write(`\r\n${boot}:ready\r\n`); continue; }
         const play = /TBLINK_PLAY_[a-f0-9]{32}/.exec(line)?.[0];
         // Goto is confirmed; Off never is, so the quit flow stops at the audition question.
@@ -170,7 +269,7 @@ test('不保存后退出流程被取消（灯光试听未停止，返回软件�
         deadlineAt: Date.now() + 5000, action: { target: 'sequence', sequence: 168, cue: '1.000', action: 'goto' } });
     }, network);
     // 不保存, then 返回软件 at the audition question: the quit is cancelled.
-    await answerDialogs(app, { 工程尚未保存: [1, 1], 灯光试听未能停止: [0, 1] });
+    await answerDialogs(app, { 工程还没保存: [1, 1], 灯光试听没能停止: [0, 1] });
     await page.getByRole('button', { name: '关闭窗口', exact: true }).click();
     await expect.poll(async () => (await shownDialogs(app)).map(value => value.title)).toEqual(['工程还没保存', '灯光试听没能停止']);
     await page.waitForTimeout(500);
@@ -367,6 +466,7 @@ test('播放中按 Ctrl+S 写入工程文件，播放不中断', async ({}, info
     await page.evaluate(path => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: path, projectId: null }), path);
     await page.evaluate(({ path, sha256 }) => window.tbLink.saveWaveformCache({ projectPath: path, sha256, peaks: Array.from({ length: 1200 }, () => 0) }), { path, sha256 });
     await openFile(app, page, path);
+    await renameProgram(page, '播放中保存的节目');
     await expect(unsaved(page)).toBeVisible();
     await page.locator('.home-player-play').click();
     await expect(page.locator('.home-player[data-status="playing"]')).toBeVisible();
@@ -375,15 +475,18 @@ test('播放中按 Ctrl+S 写入工程文件，播放不中断', async ({}, info
     await page.keyboard.press('Control+S');
     await expect(unsaved(page)).toBeHidden();
     expect(await readFile(path, 'utf8')).not.toBe(original);
-    expect(parseLinkProject(JSON.parse(await readFile(path, 'utf8'))).rundown[0]!.visualLayers.length).toBeGreaterThan(0);
+    expect(await savedTitle(path)).toBe('播放中保存的节目');
     await page.waitForTimeout(500);
     const after = await page.evaluate(() => window.tbLink.getNativePlaybackStatus());
     expect(after).toMatchObject({ status: 'playing', audioError: null, underruns: 0 });
     expect(after!.positionMs).toBeGreaterThan(before!.positionMs + 400);
   } finally {
     // Playback must stop before quitting; the quit only offers 返回软件 while it runs.
-    await page.getByRole('button', { name: '停止播放', exact: true }).click();
-    await expect.poll(async () => (await page.evaluate(() => window.tbLink.getNativePlaybackStatus()))?.status).toBe('stopped');
+    const state = await page.evaluate(() => window.tbLink.getNativePlaybackStatus());
+    if (state && ['preparing', 'playing', 'paused'].includes(state.status)) {
+      await page.getByRole('button', { name: '停止播放', exact: true }).click();
+      await expect.poll(async () => (await page.evaluate(() => window.tbLink.getNativePlaybackStatus()))?.status).toBe('stopped');
+    }
     await page.evaluate(() => window.tbLink.setRuntimeActive(false));
     await closeWithoutSaving(app, page);
   }

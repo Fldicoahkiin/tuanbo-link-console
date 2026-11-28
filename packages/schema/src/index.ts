@@ -42,3 +42,6 @@ export * from './song-music';
 export * from './ma2-song-sequence';
 export * from './ma2-song-binding';
 export * from './feedback';
+export * from './ma2-stage';
+export * from './ma2-effect-lines';
+export * from './lighting-score';

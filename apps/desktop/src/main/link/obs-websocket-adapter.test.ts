@@ -2,14 +2,40 @@ import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OBSWebSocket } from 'obs-websocket-js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { clockFromNativeStatus, createObsProgramSnapshot, type LinkDesktopApi } from '@tb/core/link';
-import { createEmptyLinkProject, parseLinkProject, type NativePlayerStatus } from '@tb/schema';
+import { createEmptyLinkProject, obsSourceKinds, parseLinkProject, type NativePlayerStatus } from '@tb/schema';
 import { ObsWebSocketAdapter } from './obs-websocket-adapter';
+import { obsFeatureRequests } from './obs-compatibility';
 import { NativeObsHost } from './native-obs-host';
 import type { ObsEditorPreview } from './obs-editor-preview';
 
 describe('ObsWebSocketAdapter', () => {
+  it('OBS 已监听但仍在启动：同一次认证只等 GetVersion 就绪，再公布已连接', async () => {
+    const client = fakeObsClient();
+    const connect = vi.spyOn(client, 'connect');
+    const read = vi.spyOn(client, 'call').mockRejectedValueOnce(Object.assign(new Error('Not ready'), { code: 207 }));
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    const states: string[] = [];
+    adapter.subscribe(snapshot => states.push(snapshot.status));
+    await expect(adapter.connect('ws://localhost:4455', '')).resolves.toMatchObject({ status: 'connected' });
+    expect(states).toEqual(['disconnected', 'connecting', 'connected']);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls).toEqual([['GetVersion'], ['GetVersion'], ['GetInputKindList']]);
+  });
+
+  it('一直没就绪时按启动时限结束，手动断开后等待中的检查不能恢复连接', async () => {
+    const client = fakeObsClient();
+    client.requestErrors.set('GetVersion', Object.assign(new Error('Not ready'), { code: 207 }));
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await expect(adapter.connect('ws://localhost:4455', '', 60)).rejects.toThrow('仍未就绪');
+    const checking = adapter.connect('ws://localhost:4455', '');
+    await new Promise(resolve => setImmediate(resolve));
+    await adapter.disconnect();
+    client.requestErrors.clear();
+    await expect(checking).rejects.toThrow();
+    expect(adapter.getSnapshot().status).toBe('disconnected');
+  });
   it('完整场景模式的显示来源作用于当前播出场景；场景中没有或有多个同名来源时明确报错（操作员决定 2026-10-19）', async () => {
     const client = fakeObsClient(); const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
     await adapter.connect('ws://127.0.0.1:4455', 'password');
@@ -737,7 +763,6 @@ describe('ObsWebSocketAdapter', () => {
   it('原生音频首次创建就带精确窗口，重复准备不重置已就绪的采集目标', async () => {
     const client = fakeObsClient(), name = '团播联动台·内部正式音频';
     const window = 'TBLINK Audio 123:Static:tblink-playback.exe';
-    client.responses.set('GetInputKindList', { inputKinds: ['wasapi_process_output_capture'] });
     client.responses.set('GetInputPropertiesListPropertyItems', { propertyItems: [{ itemValue: window, itemEnabled: true }] });
     const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
     await adapter.connect('ws://127.0.0.1:4455', 'password'); client.calls.length = 0;
@@ -866,6 +891,21 @@ describe('ObsWebSocketAdapter', () => {
     expect(adapter.getSnapshot().status).toBe('connected');
     client.pendingRequests.add('GetInputSettings');
     await expect(adapter.readInventory()).rejects.toThrow('GetInputSettings');
+  });
+
+  it('按实际接口检查，旧协议和缺少来源时说明该升级什么', async () => {
+    const client = fakeObsClient(), adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    const availableRequests = Object.values(obsFeatureRequests).flat();
+    client.responses.set('GetVersion', { obsVersion: '40.0.0', obsWebSocketVersion: '5.x', availableRequests });
+    await expect(adapter.connect('ws://localhost:4455', '')).resolves.toMatchObject({ obsVersion: '40.0.0' });
+    client.responses.set('GetVersion', { obsVersion: '28.0.0', availableRequests: availableRequests.filter(request => request !== 'GetGroupSceneItemList') });
+    await expect(adapter.connect('ws://localhost:4455', '')).rejects.toThrow(/场景项编辑.*5.x/);
+    expect(adapter.getSnapshot().status).toBe('error');
+    client.responses.delete('GetVersion');
+    client.responses.set('GetInputKindList', { inputKinds: ['ffmpeg_source'] });
+    await expect(adapter.connect('ws://localhost:4455', '')).rejects.toThrow('应用音频采集');
+    client.connectError = new Error('Server sent no subprotocol');
+    await expect(adapter.connect('ws://localhost:4444', '')).rejects.toThrow(/确认端口.*5.x/);
   });
 
   it('鉴权失败明确进入 error，不吞错', async () => {
@@ -1133,7 +1173,8 @@ function responseFor(request: string): unknown {
   const responses: Record<string, unknown> = {
     GetSpecialInputs: { desktop1: null, desktop2: null },
     CreateSceneItem: { sceneItemId: 7 },
-    GetVersion: { obsVersion: '32.2.2', obsWebSocketVersion: '5.6.3' },
+    GetVersion: { obsVersion: '32.2.2', obsWebSocketVersion: '5.6.3', availableRequests: Object.values(obsFeatureRequests).flat() },
+    GetInputKindList: { inputKinds: ['wasapi_process_output_capture', ...Object.values(obsSourceKinds).map(kind => kind.inputKind)] },
     GetSceneItemId: { sceneItemId: 7 },
     GetSceneList: { scenes: [{ sceneName: 'Program' }] },
     GetInputList: { inputs: [{ inputName: 'Camera', inputKind: 'dshow_input' }] },

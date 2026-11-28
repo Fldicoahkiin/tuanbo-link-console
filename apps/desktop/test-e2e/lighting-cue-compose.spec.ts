@@ -12,7 +12,7 @@ test('当前 Cue：分类加号与控台拖入合并同一个时间点，保存�
   await mkdir(info.outputPath('assets/reference-audio'), { recursive: true }); await writeFile(info.outputPath('assets/reference-audio/reference.wav'), wav);
   const lighting = createLightingDocument();
   const library = createLightingUserLibrary();
-  library.entries = [1,2,3].map(sequence => ({ id: `material-${sequence}`, name: `灯光素材 ${sequence}`, originalName: `灯光素材 ${sequence}`, revision: 1, kind: 'single', categoryIds: ['front:bright:3:front'], favorite: false, source: { endpoint: 'test', show: 'test', verified: true }, track: { id: `track-${sequence}`, name: '灯光', kind: 'ma2', color: '#68c9ed', group: '', muted: false, solo: false, locked: false, channel: 1, controller: 7, portProfileId: '', noteNames: {}, clips: [], cueStamp: { mode: 'fixed', sequence, cue: '1.000', executor: '' } } }));
+  library.entries = [1,2,3].map(sequence => ({ id: `material-${sequence}`, name: `灯光素材 ${sequence}`, originalName: `灯光素材 ${sequence}`, revision: 1, kind: 'single', categoryIds: ['section:effect'], favorite: false, source: { endpoint: 'test', show: 'test', verified: true }, track: { id: `track-${sequence}`, name: '灯光', kind: 'ma2', color: '#68c9ed', group: '', muted: false, solo: false, locked: false, channel: 1, controller: 7, portProfileId: '', noteNames: {}, clips: [], cueStamp: { mode: 'fixed', sequence, cue: '1.000', executor: '' } } }));
   lighting.tracks = [{ ...library.entries[0]!.track, clips: [{ id: 'clip', name: '原编排', start: 0, duration: 10000, timeLock: 'time', muted: false, events: [{ id: 'original', kind: 'ma2', at: 2000, sequence: 1, executor: '', cue: '1.000', action: 'goto', label: '开场' }] }] }];
   const project = parseLinkProject({ ...createEmptyLinkProject('组合编辑验收'), schemaVersion: 2, ma2MaterialLibrary: { version: 2, source: 'test', userLibrary: library, library: { directory: { show: 'test', version: '3.7.0.5', generation: 'test', entries: [] }, readAt: new Date().toISOString(), fixtureUsage: [], errors: [], sequences: [1,2,3].map(sequence => ({ sequence, name: `序列 ${sequence}`, cues: [{ index: 0, number: '1.000', name: `灯光素材 ${sequence}` }] })) } }, rundown: [{ id: 'song', title: '组合编辑验收', enabled: true, notes: '', cues: [], visualLayers: [], referenceMediaClips: [], lighting, referenceAudio: { assetId: 'audio', relativePath: 'assets/reference-audio/reference.wav', durationMs: 10000, sha256: createHash('sha256').update(wav).digest('hex') } }] });
   const file = info.outputPath('composition.tblink'); await writeFile(file, JSON.stringify(project));
@@ -26,7 +26,7 @@ test('当前 Cue：分类加号与控台拖入合并同一个时间点，保存�
     await page.getByRole('button', {name: '灯光工作台', exact: true}).click();
     await turnOffTimelineAudition(page);
     const navigation = page.getByRole('navigation', {name: '灯光素材主菜单'});
-    await expect(navigation.getByRole('button')).toHaveText(['控台素材', '控台时间线', '面光', '轮廓', '效果', '分类管理', '新建分类']);
+    await expect(navigation.getByRole('button')).toHaveText(['控台素材', '编辑器画面', '预设效果', '素材库']);
     await expect(page.getByRole('button', {name: '读取控台', exact: true})).toHaveCount(0);
     await expect(page.getByRole('button', {name: 'MA2 同步', exact: true})).toHaveCount(0);
     await page.locator('.waveform-cue-point').first().click();
@@ -41,7 +41,7 @@ test('当前 Cue：分类加号与控台拖入合并同一个时间点，保存�
       } finally { await page.mouse.up(); }
     };
     await expect(composer.getByLabel('Cue 名称', {exact: true})).toHaveValue('开场');
-    await navigation.getByRole('button', {name: '面光', exact: true}).click();
+    await navigation.getByRole('button', {name: '素材库', exact: true}).click();
     await page.getByRole('button', {name: '添加 灯光素材 2 到当前 Cue', exact: true}).click();
     await expect(composer.locator('.cue-ingredient')).toHaveCount(2);
     await saveProject(page);
@@ -56,7 +56,7 @@ test('当前 Cue：分类加号与控台拖入合并同一个时间点，保存�
     await page.getByRole('button', {name: '添加 灯光素材 2 到当前 Cue', exact: true}).click();
     await expect(composer.locator('.cue-ingredient')).toHaveCount(3);
     await composer.getByRole('button', {name: '移除素材 灯光素材 3', exact: true}).click();
-    await navigation.getByRole('button', {name: '面光', exact: true}).click();
+    await navigation.getByRole('button', {name: '素材库', exact: true}).click();
     await dragToComposer(page.locator('.classification-cell').filter({has: page.getByText('灯光素材 3', {exact: true})}).getByRole('button').first());
     await expect(composer.locator('.cue-ingredient')).toHaveCount(3);
     await expect(composer.getByLabel('素材 1 序列', {exact: true})).not.toBeVisible();
@@ -101,7 +101,7 @@ test('当前 Cue：分类加号与控台拖入合并同一个时间点，保存�
     expect(empty).toMatchObject({ label: '' });
     expect(empty).not.toHaveProperty('sequence');
     await expect(page.locator('.waveform-cue-point')).toHaveCount(2);
-    await navigation.getByRole('button', { name: '面光', exact: true }).click();
+    await navigation.getByRole('button', { name: '素材库', exact: true }).click();
     await page.getByRole('button', { name: '添加 灯光素材 2 到当前 Cue', exact: true }).click();
     await saveProject(page);
     await expect.poll(async () => (await events()).find(event => event.id === empty.id)).toMatchObject({ kind: 'ma2', sequence: 2, at: empty.at });

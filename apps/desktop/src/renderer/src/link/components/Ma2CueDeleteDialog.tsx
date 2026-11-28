@@ -5,13 +5,18 @@ import type { Ma2CueDeletePlan, Ma2CueDeletePrepare, Ma2CueDeleteResult, Ma2Read
 import { applyMa2CueDeletionCommand, type ConsoleCueReference } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
 import { ma2MaterialConnection, useMa2MaterialReadStore } from '../stores/ma2-material-read-store';
+import { useMa2ReadStore } from '../stores/ma2-read-store';
 import { useMa2AttributeStore } from '../stores/ma2-attribute-store';
 import { saveDocument } from '../project-document';
 import '../lighting-attributes.css';
 
-export function Ma2CueDeleteDialog({ refs, onClose }: { refs: ConsoleCueReference[]; onClose: () => void }): JSX.Element {
+export function Ma2CueDeleteDialog({ refs, onClose, onDeleted, scanPending = false }: { scanPending?: boolean; refs: ConsoleCueReference[]; onClose: () => void; onDeleted?: (refs: Ma2CueDeleteResult['deleted']) => void }): JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
+  const readingAttributes = useMa2AttributeStore(state => state.busy);
+  const readingMaterials = useMa2MaterialReadStore(state => state.busy);
+  const readingTimelines = useMa2ReadStore(state => state.busy);
+  const otherRead = !busy && (readingAttributes || readingMaterials || readingTimelines);
   const [plan, setPlan] = useState<Ma2CueDeletePlan | null>(null);
   const [request, setRequest] = useState<{ input: Ma2CueDeletePrepare; documentId: number } | null>(null);
   const [result, setResult] = useState<Ma2CueDeleteResult | null>(null);
@@ -19,7 +24,7 @@ export function Ma2CueDeleteDialog({ refs, onClose }: { refs: ConsoleCueReferenc
   useEffect(() => { dialog.current?.showModal(); }, []);
   const progress = (value: Ma2ReadProgress): void => useMa2AttributeStore.setState({ progress: value });
   const run = async (action: () => Promise<void>): Promise<void> => {
-    if (useMa2AttributeStore.getState().busy || useMa2MaterialReadStore.getState().busy) { setError('请等待当前控台读取结束'); return; }
+    if (useMa2AttributeStore.getState().busy || useMa2MaterialReadStore.getState().busy || useMa2ReadStore.getState().busy) { setError('请等待当前控台读取结束'); return; }
     setBusy(true); setError('');
     useMa2AttributeStore.setState({ busy: true, activeId: null, progress: null, failed: false, message: '正在检查要删除的空 Cue' });
     try { await action(); }
@@ -61,6 +66,7 @@ export function Ma2CueDeleteDialog({ refs, onClose }: { refs: ConsoleCueReferenc
     if (value.deleted.length || value.error) {
       useDocumentStore.getState().executeForDocument(request.documentId,applyMa2CueDeletionCommand(`${base.network.host}:${base.network.port}`,value));
       useDocumentStore.getState().markConsoleSynced(request.documentId);
+      onDeleted?.(value.deleted);
     }
     setError(value.error ?? '');
     useMa2AttributeStore.setState({message:`已删除 ${value.deleted.length} 个空 Cue（已在控台确认）${value.error ? `；${value.error}` : ''}`, failed: Boolean(value.error)});
@@ -68,10 +74,10 @@ export function Ma2CueDeleteDialog({ refs, onClose }: { refs: ConsoleCueReferenc
   return createPortal(<dialog ref={dialog} className="lighting-attribute-dialog" aria-label="删除控台空 Cue" onCancel={event=>{if(busy)event.preventDefault();else onClose();}}>
     <header><strong>删除控台空 Cue</strong><button aria-label="关闭删除清单" onClick={onClose} disabled={busy}><X/></button></header>
     <p>这会删除 MA2 控台上的 Cue，并同步更新素材列表。请先看清单，确认后才会执行。</p>
-    {!plan && !result ? <><p>已选择 {refs.length} 个候选 Cue。删除前会重新检查属性、Part、命令、是否可能被继承，以及时间线里有没有用到。</p><button disabled={busy} onClick={prepare}>{busy ? '正在检查，进度见左侧…' : '读取并生成删除清单'}</button></> : null}
+    {!plan && !result ? <><p>已选择 {refs.length} 个候选 Cue。删除前会重新检查属性、Part、命令、是否可能被继承，以及时间线里有没有用到。</p><button disabled={busy || scanPending || otherRead} onClick={prepare}>{scanPending ? '正在结束当前序列的读取…' : otherRead ? '正在等待其他控台读取结束…' : busy ? '正在检查，进度见左侧…' : '读取并生成删除清单'}</button></> : null}
     {plan ? <><div className="attribute-cue-list"><table className="cue-delete-list"><thead><tr><th>名称</th><th>序列 / Cue</th><th>检查结果</th></tr></thead><tbody>{plan.items.map(item=><tr key={`${item.sequence}:${item.cue}`}><td>{item.name}</td><td>{item.sequence} / {Number(item.cue)}</td><td>{item.eligible?'可删除：':'不删除：'}{item.reason}</td></tr>)}</tbody></table></div>
       <p>删除前会备份整个序列。删除后，后面 Cue 的 Go 步序会变；用到这些步序的控台宏、外部控制和只靠 Go 的调用，请到现场再确认。在联动台里撤销不能恢复控台上已删除的 Cue。</p>
-      <footer className="cue-delete-actions"><button onClick={onClose} disabled={busy}>取消</button><button onClick={prepare} disabled={busy}>重新检查</button><button className="danger" disabled={busy || !plan.items.some(item=>item.eligible)} onClick={commit}><Trash2/>{busy?'正在备份和删除…':`确认删除控台 ${plan.items.filter(item=>item.eligible).length} 个空 Cue`}</button></footer></> : null}
+      <footer className="cue-delete-actions"><button onClick={onClose} disabled={busy}>取消</button><button onClick={prepare} disabled={busy || otherRead}>重新检查</button><button className="danger" disabled={busy || otherRead || !plan.items.some(item=>item.eligible)} onClick={commit}><Trash2/>{busy?'正在备份和删除…':`确认删除控台 ${plan.items.filter(item=>item.eligible).length} 个空 Cue`}</button></footer></> : null}
     {result ? <><p>已在控台确认删除 {result.deleted.length} 个 Cue。</p><details><summary>查看序列备份</summary><ul>{result.backups.map(path=><li key={path}>{path}</li>)}</ul></details><button disabled={busy} onClick={onClose}>关闭</button></> : null}
     {error ? <p role="alert">{error}</p> : null}
   </dialog>,document.body);

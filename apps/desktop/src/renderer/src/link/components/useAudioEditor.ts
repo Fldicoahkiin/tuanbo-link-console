@@ -7,11 +7,13 @@ import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { songBeatSnapPoints } from './timeline-snap-points';
 import { useSongPadding } from './useSongPadding';
 
+export const DEFAULT_TIMELINE_BEAT_LEVEL = 'dense' satisfies AudioBeatLevel;
+
 export function useAudioEditor(item: RundownItem | null, projectPath: string | null, disabled: boolean, notify: (message: string, tone?: 'info' | 'error') => void, beforeEdit?: () => Promise<void>) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   // How densely the beats are shown and split at; decided here and never saved.
-  const [level, setLevel] = useState<AudioBeatLevel>('standard');
+  const [level, setLevel] = useState<AudioBeatLevel>(DEFAULT_TIMELINE_BEAT_LEVEL);
   const [busy, setBusy] = useState(false);
   const processing = useRef(false);
   // Blank time before and after the music: the handles on the audio track and the inspector's fields (0.5.9 E15).
@@ -68,7 +70,7 @@ export function useAudioEditor(item: RundownItem | null, projectPath: string | n
     audio, padding, title: activeTrack?.title ?? '歌曲音频', tracks, activeTrackId: activeTrack?.id, segments, selected, selectedId, setSelectedId, level, setLevel, points, snapPoints,
     /** The song has beats saved. */
     hasBeats: beats?.state === 'ready', simpleBeats: beats?.state === 'ready' && beats.method === 'ibt', beatsStale: beats?.state === 'stale' ? beats.reason : null, busy, disabled: disabled || busy,
-    trackEditor: (track: AudioTrack) => ({ audio: track.source, title: track.title, segments: track.segments, selectedId: activeTrack?.id === track.id ? selectedId : null, busy, disabled: disabled || busy, points: track.id === tracks[0]?.id ? points : [], select: (id: string | null) => selectTrack(track.id, id), update: (id: string, patch: Partial<Pick<AudioSegment, 'startMs' | 'durationMs' | 'sourceOffsetMs'>>) => update(track, id, patch), remove: () => remove(track, selectedId), split: (timeMs:number) => run(async()=>{ const next=splitAudioSegments(track.segments,[timeMs]);if(next.length===track.segments.length)throw new Error('播放头需要位于音频片段内部');await changeTrack(track.id,next,'分割音频片段'); }) }),
+    trackEditor: (track: AudioTrack) => ({ audio: track.source, title: track.title, segments: track.segments, selectedId: activeTrack?.id === track.id ? selectedId : null, busy, disabled: disabled || busy, select: (id: string | null) => selectTrack(track.id, id), update: (id: string, patch: Partial<Pick<AudioSegment, 'startMs' | 'durationMs' | 'sourceOffsetMs'>>) => update(track, id, patch), remove: () => remove(track, selectedId), split: (timeMs:number) => run(async()=>{ const next=splitAudioSegments(track.segments,[timeMs]);if(next.length===track.segments.length)throw new Error('播放头需要位于音频片段内部');await changeTrack(track.id,next,'分割音频片段'); }) }),
     removeTrack: (id: string) => run(() => render(tracks.filter(track => track.id !== id), '删除音轨')),
     select: (id: string | null) => { setSelectedId(id); if (id) setSelectedTrackId(tracks.find(track => track.segments.some(segment => segment.id === id))?.id ?? null); },
     splitAtBeats: () => run(async () => {

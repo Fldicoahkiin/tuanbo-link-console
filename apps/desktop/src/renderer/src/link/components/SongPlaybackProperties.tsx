@@ -81,7 +81,7 @@ export function SongVolumeField({ item, notify, disabled = false }: { item: Rund
 }
 
 /** `withVolume` false: the volume is shown apart (SongVolumeField), outside a fieldset locked while a song plays. */
-export function SongPlaybackProperties({ item, notify, collapseAdvanced = false, withVolume = true }: { collapseAdvanced?: boolean; item: RundownItem; notify: Notify; withVolume?: boolean }): JSX.Element {
+export function SongPlaybackProperties({ item, notify, fold, withVolume = true }: { fold?: 'shortcut' | 'timecode-and-shortcut'; item: RundownItem; notify: Notify; withVolume?: boolean }): JSX.Element {
   const { originError, value, commit, save } = useSongPlayback(item, notify);
   const timecode = <label className="mtc-offset-field" title={originError ?? `歌曲播放位置 + MTC 起始时间 = 输出时间码。${item.p1Media ? `P1 导入原值：${item.p1Media.midiStartTime}（秒或时:分:秒）。` : ''}修改后下次播放生效。`}><span>MTC 起始时间<small>时:分:秒 · 回车保存，Esc 取消</small></span><SongMtcStartInput item={item} notify={notify} className="ui-input" aria-label="MTC 起始时间（时:分:秒）" /></label>;
   // What the shortcut takes away or does not get (Space is also play and pause, a page's own key comes first there),
@@ -109,9 +109,9 @@ export function SongPlaybackProperties({ item, notify, collapseAdvanced = false,
       if (endAction === 'next' || endAction === 'loop' || endAction === 'pause' || endAction === 'stop') save({ endAction });
       else if (endAction === '' && value.endAction) { const { volume, startMs, endMs, mtcOffsetMs, shortcut } = value; commit({ volume, startMs, endMs, mtcOffsetMs, shortcut }); }
     }}><option value="">跟随播放方式</option><option value="next">下一首</option><option value="loop">循环</option><option value="pause">暂停在结尾</option><option value="stop">停止</option></Select></label>
-    {timecode}
+    {fold === 'timecode-and-shortcut' ? <h3>播放范围</h3> : timecode}
     <label><span>开始</span><WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="开始（秒）" min={0} step={0.001} value={value.startMs / 1000} onCommit={(seconds) => save({ startMs: Math.round(seconds * 1000) })} /></WithUnit></label>
-    <label><span title="填 0 使用音频原始结尾">结束</span><WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="结束（秒）" min={0} step={0.001} value={value.endMs / 1000} onCommit={(seconds) => save({ endMs: Math.round(seconds * 1000) })} /></WithUnit></label>
-    {collapseAdvanced ? <Disclosure className="song-advanced" title="快捷键">{advanced}</Disclosure> : advanced}
+    <label><span title="填 0 使用音频原始结尾">{fold === 'timecode-and-shortcut' ? '结束（0 为原结尾）' : '结束'}</span><WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="结束（秒）" min={0} step={0.001} value={value.endMs / 1000} onCommit={(seconds) => save({ endMs: Math.round(seconds * 1000) })} /></WithUnit></label>
+    {fold ? <Disclosure className="song-advanced" title={fold === 'shortcut' ? '快捷键' : 'MTC 起始时间与快捷键'}>{fold === 'timecode-and-shortcut' ? timecode : null}{advanced}</Disclosure> : advanced}
   </>;
 }

@@ -34,10 +34,10 @@ const LIGHTING_INDEX = 1;
 function elementTrack(project: LinkProject, clientX: number, clientY: number): string | null | undefined {
   const item = project.rundown[0]!;
   // The grid's rows: the ruler (44 px), the sound row (76), then the children by CSS `order`: tracks (50 px) at
-  // 100 + 100·i, lighting (72) at 50 + 100·laneIndex, the new-track drop (the rest) last. undefined: no track there.
+  // 100 + 100·i, lighting (50) at 50 + 100·laneIndex, the new-track drop (the rest) last. undefined: no track there.
   const children: { order: number; height: number; track: string | null | undefined }[] = [{ order: 0, height: 44, track: undefined }, { order: 0, height: 76, track: undefined },
     ...item.visualLayers.map((layer, index) => ({ order: 100 + index * 100, height: 50, track: layer.id })),
-    { order: 50 + LIGHTING_INDEX * 100, height: 72, track: undefined }, { order: 1_000_000, height: Number.POSITIVE_INFINITY, track: null }];
+    { order: 50 + LIGHTING_INDEX * 100, height: 50, track: undefined }, { order: 1_000_000, height: Number.POSITIVE_INFINITY, track: null }];
   const rows = children.map((child, index) => ({ ...child, index })).sort((a, b) => a.order - b.order || a.index - b.index);
   if (clientX < VIEWPORT.left || clientX >= VIEWPORT.left + VIEWPORT.width || clientY < VIEWPORT.top || clientY >= VIEWPORT.top + VIEWPORT.height) return undefined;
   const local = clientY - VIEWPORT.top;
@@ -87,8 +87,8 @@ describe('拖动的落点：按帧算的和以前每次移动都算的一样', (
   const project = song();
   const ref = { kind: 'cue', id: 'b' } as const;
   const originMs = timelineCueSpan(project.rundown[0]!.cues[1]!, project.timebase.frameRate)!.startMs;
-  // Camera b drawn at 8 s: x = 200 + 8·50 − 150 = 450; its track 轨道 2 below the ruler (44), the sound row (76), 轨道 1 (50) and lighting (72).
-  const grab = { x: 460, y: 300 - 40 + 44 + 76 + 50 + 72 + 20 };
+  // Camera b drawn at 8 s: x = 200 + 8·50 − 150 = 450; its track 轨道 2 below the ruler (44), the sound row (76), 轨道 1 (50) and lighting (50).
+  const grab = { x: 460, y: 300 - 40 + 44 + 76 + 50 + 50 + 20 };
 
   it('整片指针位置上：目标轨道、时间、“放到上方新轨道”都和以前一样', () => {
     const snapshot = snapshotFor(project, ref, originMs, grab);
@@ -106,7 +106,7 @@ describe('拖动的落点：按帧算的和以前每次移动都算的一样', (
 
   it('具体几处：拖到轨道 1 的字幕上要新建轨道，拖到下面的空白新建时间线，拖到灯光行和标尺上留在原轨道', () => {
     const snapshot = snapshotFor(project, ref, originMs, grab);
-    const sourcesY = 300 - 40 + 44 + 76 + 20, lightingY = sourcesY + 50, newY = 300 - 40 + 44 + 76 + 50 + 72 + 50 + 4;
+    const sourcesY = 300 - 40 + 44 + 76 + 20, lightingY = sourcesY + 50, newY = 300 - 40 + 44 + 76 + 50 + 50 + 50 + 4;
     const onCaption = dragTarget(snapshot, { clientX: grab.x, clientY: sourcesY, moved: true, playheadMs: 0 });
     expect(onCaption).toMatchObject({ layerId: 'sources', taken: true, startMs: 8_000 });
     expect(dragTarget(snapshot, { clientX: grab.x + 300, clientY: newY, moved: true, playheadMs: 0 }).layerId).toBeNull();
@@ -283,7 +283,7 @@ describe('剪映式吸附和拖动提示（E12）', () => {
   const project = song();
   const ref = { kind: 'cue', id: 'b' } as const;
   const originMs = timelineCueSpan(project.rundown[0]!.cues[1]!, project.timebase.frameRate)!.startMs;
-  const grab = { x: 460, y: 300 - 40 + 44 + 76 + 50 + 72 + 20 };
+  const grab = { x: 460, y: 300 - 40 + 44 + 76 + 50 + 50 + 20 };
   const frameRate = project.timebase.frameRate;
   /** The pointer x that puts b's start at `seconds` (the grab is 0.2 s into b). */
   const startAt = (seconds: number): number => 200 + (seconds + 0.2) * 50 - 150;

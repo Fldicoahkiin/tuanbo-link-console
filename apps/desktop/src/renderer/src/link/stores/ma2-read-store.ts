@@ -6,7 +6,7 @@ import { useDocumentStore } from './document-store';
 import { readMa2Programs, type Ma2ImportFailure } from '../view-models/read-ma2-programs';
 import { requireProjectLocation } from '../project-document';
 
-export const useMa2ReadStore = create<{ busy: boolean; progress: Ma2ReadProgress | null; activeId: string | null; message: string; openWorkspace: boolean; browserOpen: boolean }>(() => ({ busy: false, progress: null, activeId: null, message: '', openWorkspace: false, browserOpen: false }));
+export const useMa2ReadStore = create<{ documentId: number | null; busy: boolean; progress: Ma2ReadProgress | null; activeId: string | null; message: string; openWorkspace: boolean; browserOpen: boolean }>(() => ({ documentId: null, busy: false, progress: null, activeId: null, message: '', openWorkspace: false, browserOpen: false }));
 
 export function updateMa2ReadState(patch: Partial<Ma2ReadState>): void {
   const document = useDocumentStore.getState();
@@ -17,7 +17,7 @@ export function updateMa2ReadState(patch: Partial<Ma2ReadState>): void {
 /** Component unmount is not a cancellation. The document owns results, this store owns the job. */
 export async function scanMa2(source: Ma2CatalogRequest, retry = false): Promise<void> {
   if (useMa2ReadStore.getState().busy) return;
-  useMa2ReadStore.setState({ busy: true, message: '正在准备读取' });
+  useMa2ReadStore.setState({ documentId: useDocumentStore.getState().documentId, busy: true, message: '正在准备读取' });
   try { await runScan(source, retry); }
   catch (error) { useMa2ReadStore.setState({ message: `读取未完成：${error instanceof Error ? error.message : String(error)}` }); throw error; }
   finally { useMa2ReadStore.setState({ busy: false, activeId: null, progress: null }); }

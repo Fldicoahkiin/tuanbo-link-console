@@ -82,7 +82,7 @@ static DWORD WINAPI serve_seek(void *unused) {
         if (pipe == INVALID_HANDLE_VALUE) break;
         if (connect_client(pipe)) {
             uint8_t packet[1040];
-            if (transfer(pipe, packet, sizeof(packet), false)) {
+            if (transfer(pipe, packet, sizeof(packet), false, transfer_timeout_ms)) {
                 uint32_t magic, paused, result = 1; int64_t ms;
                 memcpy(&magic, packet, 4); memcpy(&paused, packet + 4, 4); memcpy(&ms, packet + 8, 8);
                 char *source_name = (char *)packet + 16;
@@ -124,8 +124,8 @@ static DWORD WINAPI serve_seek(void *unused) {
                         seek_release(source);
                     } else result = 2;
                 }
-                if (transfer(pipe, &result, sizeof(result), true)) {
-                    uint8_t ack; transfer(pipe, &ack, 1, false);
+                if (transfer(pipe, &result, sizeof(result), true, transfer_timeout_ms)) {
+                    uint8_t ack; transfer(pipe, &ack, 1, false, transfer_timeout_ms);
                 }
             }
         }

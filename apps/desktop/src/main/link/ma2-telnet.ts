@@ -81,10 +81,14 @@ export class Ma2Telnet {
       // The native banner says "guest" even before login: only an executed
       // correlated Lua response proves command access. Echoed input cannot match.
       const marker = `TBLINK_AUTH_${randomBytes(16).toString('hex')}`;
-      const version = await this.command(`Lua "gma.echo('${marker}:'..tostring(gma.show.getvar('VERSION')))"`, (text) => {
-        const value = ma2ResponseLine(text, `${marker}:`);
-        return value && /^\d+(?:\.\d+){1,3}$/.test(value) ? value : null;
-      });
+      const identity = await this.command(`Lua "gma.echo('${marker}:'..tostring(gma.show.getvar('VERSION') or '')..':'..tostring(gma.show.getvar('HOSTTYPE') or ''))"`,
+        text => ma2ResponseLine(text, `${marker}:`));
+      const [version, hostType] = identity.split(':');
+      if (!version || !/^\d+(?:\.\d+){1,3}$/.test(version)) throw new Error('没有读到控台版本，请核对 MA2 连接地址');
+      if (!/^(console|onpc)$/i.test(hostType ?? '')) {
+        if (/^(ma\s*)?3d$/i.test(hostType ?? '')) throw new Error('当前连到 MA 3D。请连接控台或 onPC。同机使用时，先打开 onPC，再打开 MA 3D');
+        throw new Error(`无法确认连接的是控台或 onPC（设备类型：${hostType || '未提供'}），请核对 MA2 连接地址`);
+      }
       this.setState('connected');
       return version;
     } catch (error) {
@@ -93,7 +97,7 @@ export class Ma2Telnet {
     } finally { this.connecting = false; }
   }
   /** `beforeSend` runs just before the line goes out and gets how long it waited for the line (`Ma2QueueWait`). */
-  async command(line: string, match: (response: string) => string | null, beforeSend?: (wait: Ma2QueueWait) => void, priority: Ma2CommandPriority = 'normal'): Promise<string> {
+  async command(line: string, match: (response: string) => string | null, beforeSend?: (wait: Ma2QueueWait) => void, priority: Ma2CommandPriority = 'normal', reply?: 'show-file'): Promise<string> {
     if (!this.socket || (this.current !== 'connected' && this.current !== 'authenticating')) throw new Error('MA2 还没连接');
     if (/[\r\n\u0000]/.test(line) || Buffer.byteLength(line) > 4096) throw new Error('MA2 网络命令格式或长度无效');
     if (this.queuedCommands >= (priority==='stop'?64:32)) throw new Error('控台请求太多，请等当前操作完成');
@@ -106,7 +110,9 @@ export class Ma2Telnet {
       beforeSend?.(wait);
       if (epoch !== this.connectionEpoch || !this.socket) throw new Error('控台连接已改变，待发送请求已取消');
       for (const stream of this.streams) stream.buffer = '';
-      const pending = this.waitFor(match);
+      const pending = reply === 'show-file'
+        ? this.waitFor(match, () => new Error('等待 onPC 处理 Show 超过 2 分钟，请在 onPC 核对当前文件'), 120000)
+        : this.waitFor(match);
       // A response parser can reject during its initial check and close both sockets.
       if (!this.socket) return pending;
       this.socket.write(`${line}\r\n`);
@@ -124,10 +130,10 @@ export class Ma2Telnet {
     if (this.waiter) { clearTimeout(this.waiter.timer); this.waiter.reject(error); this.waiter = null; }
     if (this.current !== 'disconnected') this.setState('disconnected', error);
   }
-  private waitFor(match: Waiter['match'], timeoutError?: () => Error): Promise<string> {
+  private waitFor(match: Waiter['match'], timeoutError?: () => Error, timeoutMs = this.timeoutMs): Promise<string> {
     if (this.waiter) return Promise.reject(new Error('MA2 网络请求还没完成'));
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.fail(timeoutError?.() ?? new Error(this.current === 'authenticating' ? 'MA2 网络端口已经连通，但登录没有成功。请检查登录用户、密码和 Telnet 的 Login Enabled 设置，不需要改电脑 IP' : 'MA2 响应超时，操作没有确认，不会自动重试')), this.timeoutMs);
+      const timer = setTimeout(() => this.fail(timeoutError?.() ?? new Error(this.current === 'authenticating' ? 'MA2 网络端口已经连通，但登录没有成功。请检查登录用户、密码和 Telnet 的 Login Enabled 设置，不需要改电脑 IP' : 'MA2 响应超时，操作没有确认，不会自动重试')), timeoutMs);
       this.waiter = { match, resolve, reject, timer };
       this.check();
     });

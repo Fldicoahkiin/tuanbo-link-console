@@ -38,13 +38,14 @@ export class Ma2ExecutorMutationService {
       const action = request.action.kind === 'rename' ? { ...request.action, name: toConsoleLabel(request.action.name) } : request.action;
       if (action.kind === 'move' && action.page === request.page && action.slot === request.slot) throw new Error('目标就是原来的位置，不需要移动');
       const base = { network: request.network, expectedSource: request.expectedSource };
-      const destinationPage = action.kind === 'move' ? action.page : request.page;
+      const transfer = action.kind === 'move' || action.kind === 'copy';
+      const destinationPage = transfer ? action.page : request.page;
       let destination: Ma2ExecutorPage | null = source;
       if (destinationPage !== request.page) {
         const directory = await listMa2ExecutorPages(bridge, base);
         destination = directory.pages.some(value => value.page === destinationPage) ? await readMa2ExecutorPage(bridge, { ...base, page: destinationPage }) : null;
       }
-      if (action.kind === 'move' && (action.slot + item.width - 1 > 240 || destination && occupied(destination, action.slot, item.width))) throw new Error(`目标 ${action.page}.${action.slot} 后面没有足够的连续空位，没有移动`);
+      if (transfer && (action.slot + item.width - 1 > 240 || destination && occupied(destination, action.slot, item.width))) throw new Error(`目标 ${action.page}.${action.slot} 后面没有足够的连续空位`);
       await mkdir(this.backupDirectory, { recursive: true });
       const id = randomUUID().replaceAll('-', ''); const nativeFile = `tblink_executor_${id}`;
       backupFile = join(this.backupDirectory, `${nativeFile}.json`);
@@ -53,16 +54,29 @@ export class Ma2ExecutorMutationService {
       const expectedBlocks = ma2ExecutorNativeBlocks(sourceXml, item.slot, item.width);
       // Compare the exact native source blocks in the same Lua execution as the write.
       // The export also creates a native console backup of the whole source page.
-      const capture = `gma.cmd('Export Page ${request.page} ${nativeFile} /o');local f=assert(io.open(gma.show.getvar('PATH')..'/importexport/${nativeFile}.xml','rb'));local xml=f:read('*a');f:close();local blocks={};local pos=1;while true do local a,b=xml:find('<Exec%s[^>]*>',pos);if not a then break end;if xml:sub(b-1,b)~='/>' then local c,d=xml:find('</Exec>',b+1,true);assert(d,'Executor export incomplete');b=d end;blocks[#blocks+1]=xml:sub(a,b);pos=b+1 end;`;
+      const capture = `gma.cmd('Export Page ${request.page} ${nativeFile} /o');local f=assert(io.open(gma.show.getvar('PATH')..'/importexport/${nativeFile}.xml','rb'));local xml=f:read('*a');f:close();local blocks={};local depth,start=0,0;
+        for a,closing,tag,attributes,b in xml:gmatch('()<(/?)([%w_]+)([^>]*)>()') do
+          if tag=='Ignore' and depth==0 then blocks[#blocks+1]=xml:sub(a,b-1)
+          elseif tag=='Exec' then
+            if closing=='' then
+              if depth==0 then start=a end
+              if not attributes:match('/%s*$') then depth=depth+1 end
+            else depth=depth-1;assert(depth>=0,'Executor export incomplete') end
+            if depth==0 then blocks[#blocks+1]=xml:sub(start,b-1) end
+          end
+        end;assert(depth==0,'Executor export incomplete');`;
       const compare = expectedBlocks.map((block, index) => `assert(blocks[${item.slot + index}]==${ma2LuaString(block)},'Executor changed before write');`).join('');
       const preserve = item.sequence ? `local sequence=assert(gma.show.getobj.handle('Sequence ${item.sequence}'),'Assigned Sequence missing');` : '';
       let command: string;
       switch (action.kind) {
-        case 'move': {
+        case 'move':
+        case 'copy': {
           const destinationAddress = `${action.page}.${action.slot}`;
           const pageGuard = destination ? `assert(gma.show.getobj.handle('Page ${action.page}'),'Destination page disappeared');` : `assert(not gma.show.getobj.handle('Page ${action.page}'),'Destination page appeared');gma.cmd('Store Page ${action.page} /nc');`;
           const emptyGuard = Array.from({ length: item.width }, (_, offset) => `assert(not gma.show.getobj.handle('Executor ${action.page}.${action.slot + offset}'),'Destination became occupied');`).join('');
-          command = `${pageGuard}${emptyGuard}gma.cmd('Move Executor ${sourceAddress} At Executor ${destinationAddress} /nc');assert(not gma.show.getobj.handle('Executor ${sourceAddress}'),'Source still assigned');assert(gma.show.getobj.handle('Executor ${destinationAddress}'),'Destination missing');`;
+          const verb = action.kind === 'move' ? 'Move' : 'Copy';
+          const sourceGuard = action.kind === 'move' ? `assert(not gma.show.getobj.handle('Executor ${sourceAddress}'),'Source still assigned');` : '';
+          command = `${pageGuard}${emptyGuard}gma.cmd('${verb} Executor ${sourceAddress} At Executor ${destinationAddress} /nc');${sourceGuard}assert(gma.show.getobj.handle('Executor ${destinationAddress}'),'Destination missing');`;
           break;
         }
         case 'rename':
@@ -77,9 +91,11 @@ export class Ma2ExecutorMutationService {
       if (await runMa2GuardedLua(connection, `${guard}${capture}${compare}${preserve}${guard}${command}${retained}return 'verified'`, stopped) !== 'verified') throw new Error('控台没有确认执行器修改');
       const after = await readMa2ExecutorPage(bridge, { ...base, page: request.page });
       const pages = destinationPage === request.page ? [after] : [after, await readMa2ExecutorPage(bridge, { ...base, page: destinationPage })];
-      if (action.kind === 'move') {
-        const moved = pages.find(page => page.page === action.page)?.items.find(value => value.slot === action.slot);
-        if (after.items.some(value => value.slot === request.slot) || !moved || assignment(moved) !== assignment(item) || moved.name !== item.name || JSON.stringify(moved.buttons) !== JSON.stringify(item.buttons)) throw new Error('执行器移动后，控台上的分配和原来不一致');
+      if (transfer) {
+        const original = after.items.find(value => value.slot === request.slot);
+        if (action.kind === 'move' ? original !== undefined : !original || identity(original) !== identity(item)) throw new Error('控台上的来源执行器与预期不符');
+        const placed = pages.find(page => page.page === action.page)?.items.find(value => value.slot === action.slot);
+        if (!placed || assignment(placed) !== assignment(item) || placed.name !== item.name || JSON.stringify(placed.buttons) !== JSON.stringify(item.buttons)) throw new Error('目标执行器的分配或按键与来源不同');
       } else if (action.kind === 'delete') {
         if (after.items.some(value => value.slot === request.slot)) throw new Error('删除后这一格仍有内容');
       } else {

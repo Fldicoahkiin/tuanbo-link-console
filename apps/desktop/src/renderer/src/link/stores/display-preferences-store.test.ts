@@ -9,6 +9,22 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it('记住节目卡片大小，旧设置或无效值使用原来的大小', () => {
+  const preferences = useDisplayPreferences.getState();
+  preferences.setProgramCardSize(135);
+  useDisplayPreferences.setState({ programCardSize: 100, loaded: false });
+  preferences.load();
+  expect(useDisplayPreferences.getState().programCardSize).toBe(135);
+
+  for (const value of [null, 'bad', '0', '151']) {
+    if (value === null) entries.delete('tblink.program-card-size');
+    else entries.set('tblink.program-card-size', value);
+    useDisplayPreferences.setState({ programCardSize: 135, loaded: false });
+    preferences.load();
+    expect(useDisplayPreferences.getState().programCardSize).toBe(100);
+  }
+});
+
 it('默认普通模式；旧版保存的低功耗选择升级后不沿用', () => {
   entries.set('tblink.low-power', 'true');
   useDisplayPreferences.getState().load();

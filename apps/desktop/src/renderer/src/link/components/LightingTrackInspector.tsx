@@ -15,13 +15,17 @@ export function LightingTrackInspector(props: LightingTimelineProps & { track: L
       <span className="lighting-inspector-count">{track.clips.reduce((count, clip) => count + clip.events.length, 0)} 个点</span>
     </header>
     {track.locked ? <Button variant="secondary" size="sm" icon={Unlock} onClick={() => change({ ...track, locked: false })}>解锁轨道</Button> : null}
-    <div className="lighting-inspector-grid">
-      {track.kind === 'ma2' ? <CueStampSettings document={document} track={track} changeTrack={change} notify={(message) => props.onError?.(message)} /> : null}
-      <Field stacked label="播放方式">{(field) => <Select {...field} aria-label="灯光播放方式" value={props.preview ? 'linked' : 'music'} onChange={(input) => props.onPreviewChange?.(input.target.value === 'linked')}><option value="music">仅播放音乐</option><option value="linked">播放音乐并控制灯光</option></Select>}</Field>
-      {track.kind === 'ma2' ? <div className="lighting-inspector-value"><span>执行器</span><strong>{bindings.join('；') || '未绑定'}</strong></div> : null}
-    </div>
-    <footer className="lighting-inspector-actions"><Button variant="secondary" size="sm" icon={ArrowLeftRight} onClick={() => props.onOpenTools?.('sync')}>节目同步 / 绑定执行器</Button></footer>
-    <Disclosure className="lighting-track-more" title="更多轨道设置">
+    <section className="inspector-section"><h3>轨道播放与打点</h3>
+      <div className="lighting-inspector-grid">
+        {track.kind === 'ma2' ? <CueStampSettings document={document} track={track} changeTrack={change} notify={(message) => props.onError?.(message)} /> : null}
+        <Field stacked label="播放方式">{(field) => <Select {...field} aria-label="灯光播放方式" value={props.preview ? 'linked' : 'music'} onChange={(input) => props.onPreviewChange?.(input.target.value === 'linked')}><option value="music">仅播放音乐</option><option value="linked">播放音乐并控制灯光</option></Select>}</Field>
+      </div>
+    </section>
+    <section className="inspector-section"><h3>控台同步</h3>
+        {track.kind === 'ma2' ? <div className="lighting-inspector-value"><span>执行器</span><strong>{bindings.join('；') || '未绑定'}</strong></div> : null}
+      <footer className="lighting-inspector-actions"><Button variant="secondary" size="sm" icon={ArrowLeftRight} onClick={() => props.onOpenTools?.('sync')}>节目同步 / 绑定执行器</Button></footer>
+    </section>
+    <Disclosure className="lighting-track-more" title="轨道分组、颜色与 MIDI">
       <div className="lighting-inspector-grid">
         <Field stacked label="分组">{(field) => <TextInput {...field} aria-label="灯光轨道分组" key={`${track.id}:${track.group}`} defaultValue={track.group} disabled={track.locked} onBlur={(input) => { if (input.currentTarget.value !== track.group) change({ ...track, group: input.currentTarget.value }); }} />}</Field>
         <Field stacked label="颜色">{(field) => <input {...field} className="lighting-track-color" aria-label="灯光轨道颜色" type="color" value={track.color} disabled={track.locked} onChange={(input) => change({ ...track, color: input.currentTarget.value })} />}</Field>

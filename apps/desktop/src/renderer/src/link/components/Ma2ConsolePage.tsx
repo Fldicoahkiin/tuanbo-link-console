@@ -10,7 +10,7 @@ import './ma2-console-page.css';
 export function Ma2ConsoleBanner({ banner }: { banner: { title: string; text: string } | null }): JSX.Element | null {
   if (!banner) return null;
   return <div className="ma2-console-banner" role="status" title={`${banner.title} · ${banner.text}`}>
-    <span className="ma2-console-banner-dot" aria-hidden="true"/><strong>{banner.title}</strong><span aria-hidden="true">·</span><span className="ma2-console-banner-text">{banner.text}</span>
+    <span className="ma2-console-banner-dot" aria-hidden="true"/><strong>{banner.title}</strong>
   </div>;
 }
 
@@ -35,14 +35,14 @@ export function Ma2ConsoleCellStatus({ cell, faderReady, onFader }: { cell: Ma2C
   </div>;
 }
 
-/** The page's footer: how keys and faders reach the console, the web remote's state and, when it is not connected, “连接网页遥控”. */
-export function Ma2ConsoleFooter({ footer, connecting, onConnect }: { footer: Ma2ConsoleLive['footer']; connecting: boolean; onConnect: Ma2ConsoleLive['connect'] }): JSX.Element {
+/** Connection details in page options: how keys and faders reach the console, the web remote's state and, when it is not connected, “连接网页遥控”. */
+export function Ma2ConsoleConnection({ footer, connecting, onConnect }: { footer: Ma2ConsoleLive['footer']; connecting: boolean; onConnect: Ma2ConsoleLive['connect'] }): JSX.Element {
   const [open, setOpen] = useState(false);
   useEffect(() => { if (!footer.connect) setOpen(false); }, [footer.connect]);
-  return <footer className="ma2-console-footer" aria-label="控台连接">
-    <span className="ma2-console-footer-line" data-tone={footer.keysTone} title={footer.keys}>{footer.keys}</span>
-    <span className="ma2-console-footer-line" data-tone={footer.webRemoteTone} role={footer.webRemoteTone === 'danger' ? 'alert' : 'status'} title={footer.webRemote}>{footer.webRemote}</span>
+  return <div className="ma2-console-connection" aria-label="控台连接">
+    <span className="ma2-console-connection-line" data-tone={footer.keysTone} title={footer.keys}>{footer.keys}</span>
+    <span className="ma2-console-connection-line" data-tone={footer.webRemoteTone} role={footer.webRemoteTone === 'danger' ? 'alert' : 'status'} title={footer.webRemote}>{footer.webRemote}</span>
     {footer.connect && !open ? <Button size="sm" variant="secondary" onClick={() => { wantMa2WebRemote(); setOpen(true); }}>连接网页遥控</Button> : null}
     {footer.connect && open ? <div className="ma2-console-login"><Ma2WebRemoteLogin connecting={connecting} action="连接网页遥控" onConnect={onConnect}/></div> : null}
-  </footer>;
+  </div>;
 }

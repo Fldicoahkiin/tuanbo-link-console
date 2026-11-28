@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { LightingDocument } from '@tb/schema';
+import { TRACK_HEIGHT } from './drag-preview';
 
 type LayoutInput = {
   lightingWorkspace?: boolean;
@@ -24,15 +25,16 @@ export function timelineRulerHeight(props: Pick<LayoutInput, 'lightingWorkspace'
 
 export function timelineLayout(props: LayoutInput, contentWidth: number, pixelsPerSecond: number, gridSize: number) {
   const audioRows = Math.max(1, props.audioEditor?.tracks.length ?? 0), audioHeight = props.audioRowHeight ?? 76;
-  const rows = [`${timelineRulerHeight(props)}px`, ...Array.from({ length: audioRows }, () => `${audioHeight}px`), ...props.layers.map(() => '50px')];
+  const audioTop = timelineRulerHeight(props);
+  const rows = [`${audioTop}px`, ...Array.from({ length: audioRows }, () => `${audioHeight}px`), ...props.layers.map(() => `${TRACK_HEIGHT}px`)];
   const lightingIndex = Math.min(props.layers.length, props.lighting?.document.laneIndex ?? 0);
-  const lightingRows = props.lighting && !props.lightingWorkspace ? 1 : 0;
-  rows.splice(1 + audioRows + lightingIndex, 0, ...Array.from({ length: lightingRows }, () => '72px'));
+  const lightingHeight = props.lighting && !props.lightingWorkspace ? TRACK_HEIGHT : 0;
+  if (lightingHeight) rows.splice(1 + audioRows + lightingIndex, 0, `${lightingHeight}px`);
   rows.push(props.lightingWorkspace ? 'minmax(0, 1fr)' : 'minmax(90px, 1fr)');
   const contentStyle: TimelineStyle = { width: contentWidth, gridTemplateRows: rows.join(' '), '--timeline-grid-size': `${gridSize}px` };
   return {
-    contentStyle,
+    audioTop, contentStyle,
     headingStyle: { gridTemplateRows: contentStyle.gridTemplateRows },
-    visualTracks: { start: timelineRulerHeight(props) + audioRows * audioHeight, lightingIndex, lightingHeight: lightingRows * 72, coveredTop: timelineRulerHeight(props) }
+    visualTracks: { start: audioTop + audioRows * audioHeight, lightingIndex, lightingHeight, coveredTop: audioTop }
   };
 }

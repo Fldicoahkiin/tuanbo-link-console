@@ -9,6 +9,23 @@ import {
 } from './external-process-manager';
 
 describe('ExternalProcessManager', () => {
+  it.each(['ma2', 'ma3d'] as const)('%s 已换安装位置，刷新和启动都复用实际窗口，保留原先的启动设置', async id => {
+    const live = { ...processInfo(100), executablePath: 'D:\\3.3.4\\' + (id === 'ma2' ? 'gma2onpc.exe' : 'MA3D.exe') };
+    const tools = fakeTools([]);
+    const manager = new ExternalProcessManager(tools, idleObs());
+    await manager.refresh(id, configuration());
+    tools.findByExecutable = (path, program) => Promise.resolve(program === id || path === live.executablePath ? [live] : []);
+    expect(await manager.refresh(id)).toMatchObject({ pid: 100, executablePath: live.executablePath, owned: false });
+    expect(await manager.start(id, configuration())).toMatchObject({ pid: 100, owned: false });
+    expect(tools.launchCount).toBe(0);
+  });
+
+  it('两个 onPC 版本都在运行且未选择其中之一时，不猜测也不再启动', async () => {
+    const tools = fakeTools([processInfo(100), { ...processInfo(101), executablePath: 'D:\\MA\\gma2onpc.exe', windowTitle: '' }]);
+    const manager = new ExternalProcessManager(tools, idleObs());
+    await expect(manager.start('ma2', { ...configuration(), executablePath: 'D:\\other\\gma2onpc.exe' })).rejects.toThrow('多个安装位置');
+    expect(tools.launchCount).toBe(0);
+  });
   it('以管理员身份运行的 OBS 由识别组件认出后直接连接，不取得所有权也不再启动一个', async () => {
     const tools = fakeTools([{ ...processInfo(20980), access: 'limited' }]);
     const manager = new ExternalProcessManager(tools, idleObs());

@@ -13,24 +13,24 @@ import { assertAudioOutputAvailable } from '../view-models/audio-output-route';
  * the top bar itself): the console network every second while it is the connection method, the
  * audio output whenever Windows reports a device change, and loopMIDI when its setting changes.
  */
-export function useStatusSources(): void {
+export function useStatusSources(lightingWorkbench: boolean): void {
   const method = useMa2ModeStore(state => state.method);
   const running = useConnectionCheckStore(state => state.running);
   const audioRoute = useIntegrationStore(state => state.profile?.internalPlayer);
   const loopAutoStart = useIntegrationStore(state => state.profile?.loopMidi?.autoStart);
   useEffect(() => {
-    if (method !== 'network') { useMa2NetworkStatusStore.setState({ status: null, error: null }); return; }
+    if (method !== 'network' && !lightingWorkbench) { useMa2NetworkStatusStore.setState({ status: null, error: null }); return; }
     let alive = true; let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async (): Promise<void> => {
       try {
         const status = ma2NetworkStatusSchema.parse(await desktop.getMa2NetworkStatus());
         if (!alive) return;
         useMa2NetworkStatusStore.setState({ status, error: null });
-        timer = setTimeout(() => void read(), 1000);
-      } catch (error) { if (alive) useMa2NetworkStatusStore.setState({ error: toUserErrorMessage(error) }); }
+      } catch (error) { if (alive) useMa2NetworkStatusStore.setState({ status: null, error: toUserErrorMessage(error) }); }
+      if (alive) timer = setTimeout(() => void read(), 1000);
     };
     void read(); return () => { alive = false; clearTimeout(timer); };
-  }, [method, running]);
+  }, [method, lightingWorkbench, running]);
   useEffect(() => {
     let alive = true;
     const inspect = async (): Promise<void> => {

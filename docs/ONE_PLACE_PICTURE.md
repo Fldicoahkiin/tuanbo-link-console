@@ -34,6 +34,8 @@
 
 ## OBS 断了怎么重连、回来以后怎么恢复画面
 
+首次连接时，`ObsWebSocketAdapter.connect` 在同一个已认证连接里等待 OBS 完成初始化。只有启动检查返回 207（尚未就绪）才继续查询，到启动时限就停。控制接口及来源类型均已读回后才公布连接成功。此过程只读，不再次登录，也不重放节目动作。详见 [连接记录](./OBS_CONNECTION_20261006.md)。
+
 重连只在 `apps/desktop/src/main/link/obs-reconnector.ts`（2026-11-12）：操作员手动连上过、又不是自己断开的才重连（从联动台关 OBS、修复组件、退出都算自己断开），等多久和几次照 `output-recovery.ts` 的 `obs.reconnect`，到上限标红等人点连接；手动连接和自动重连共用 `link-main.ts` 的同一个连接函数（`connectWith`，密码只读 `safeStorage`），操作员的连接和断开优先，不启动 OBS、不提权。恢复画面只在 `native-obs-host.ts` 的 `reconnected()`：先补回自有场景，再按当前位置重建（暂停时素材对好位置、保持暂停），断线时没准备好的歌不取消、照常开播，OBS 回来后重新准备再接上，一首歌最多 `obs.restore` 5 次；OBS 断着时画面算等待（`obs.connection`），不补、不花次数。别处不再自己重连 OBS，也不因为重连去定位节目（`output-rules.test.ts` 规则 5 守着）
 
 ## 停歌以后画面留在哪

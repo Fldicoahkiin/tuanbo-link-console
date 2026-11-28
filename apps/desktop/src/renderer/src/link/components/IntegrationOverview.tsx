@@ -1,5 +1,6 @@
 import { CircleStop, Play } from 'lucide-react';
-import { Button, Card, Disclosure, Notice, StatusBadge } from '../ui';
+import type { ReactNode } from 'react';
+import { Button, Card, Notice, StatusBadge } from '../ui';
 import type { ConnectionStatus } from '../view-models/connection-status';
 import type { LinkObsInventory } from '@tb/core/link';
 import type { LinkMidiAdapter } from '../../registry/link-midi-adapter';
@@ -30,15 +31,15 @@ export function IntegrationHero({ busy, securityAvailable, coordinatorAvailable,
   </Card>;
 }
 
-export function IntegrationFooter({ midiPorts, inventory }: {
+export function IntegrationFooter({ midiPorts, inventory, actions }: {
   midiPorts: ReturnType<LinkMidiAdapter['listPorts']>;
   inventory: LinkObsInventory | null;
+  actions: ReactNode;
 }): JSX.Element {
-  return <Disclosure title="电脑检测到了哪些设备？" description={`${midiPorts.length} 个 MIDI 接口 · OBS ${inventory ? '已读取' : '还没读取'}`}>
-    <section className="settings-subsection" aria-label="Windows MIDI 接口">
+  return <Card title="设备检测结果" actions={actions}>
+    <section className="settings-inventory" aria-label="Windows MIDI 接口">
       <header className="settings-subsection-header"><h3>Windows MIDI 接口</h3><span>{midiPorts.length} 个</span></header>
-      <p>这里只显示检测结果。选播放设备或时间码接口，请到“音频与 MIDI”。</p>
-      {midiPorts.length > 0 ? <ul className="settings-list">{midiPorts.map((port) => <li key={`${port.direction}-${port.id}`}>{port.direction === 'input' ? '接收' : '发送'} · {port.name}{port.state === 'connected' ? '' : '（不可用）'}</li>)}</ul>
+      {midiPorts.length > 0 ? <ul className="settings-port-list">{midiPorts.map((port) => <li key={`${port.direction}-${port.id}`}><span>{port.name}{port.state === 'connected' ? '' : '（不可用）'}</span><span>{port.direction === 'input' ? '输入' : '输出'}</span></li>)}</ul>
         : <p>没检测到 MIDI 接口，请检查设备是否接好。</p>}
     </section>
     <section className="settings-subsection" aria-label="从 OBS 读取的内容">
@@ -46,5 +47,5 @@ export function IntegrationFooter({ midiPorts, inventory }: {
       {inventory ? <dl className="settings-facts"><dt>场景</dt><dd>{inventory.scenes.length}</dd><dt>来源</dt><dd>{inventory.inputs.length}</dd><dt>滤镜</dt><dd>{Object.values(inventory.filters).flat().length}</dd><dt>转场</dt><dd>{inventory.transitions.length}</dd></dl>
         : <p>还没读取。请先到“OBS Studio”连接，再重新检测。</p>}
     </section>
-  </Disclosure>;
+  </Card>;
 }

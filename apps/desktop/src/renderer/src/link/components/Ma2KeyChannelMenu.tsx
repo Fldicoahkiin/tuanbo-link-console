@@ -1,3 +1,4 @@
+import { Cable } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { Ma2ExecutorChannelKind } from '@tb/schema';
 import { Menu, MenuItem, MenuNote } from '../ui';
@@ -15,19 +16,19 @@ export function Ma2KeyChannelMenu({ state, start, onChoose, onError }: {
   const label = ma2KeyChannelLabel(state, start);
   const anchor = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  if (start > 190 || state.kind === 'unknown') return <span className="ma2-executor-band-channel" data-tone={label.tone} title={label.title}>{label.text}</span>;
+  if (start > 190 || state.kind === 'unknown') return <span className="ma2-executor-band-channel" data-tone={label.tone} title={label.title} aria-label={label.text}><Cable size={16}/></span>;
   const { channel } = state;
   const choose = (choice: Ma2ExecutorChannelKind): void => {
     setAt(null);
     if (choice !== channel.choice) void onChoose(choice).catch((cause: unknown) => onError(cause instanceof Error ? cause.message : String(cause)));
   };
   return <>
-    <button ref={anchor} type="button" className="ma2-executor-band-channel" data-tone={label.tone} title={label.title} aria-haspopup="menu" aria-expanded={at !== null}
+    <button ref={anchor} type="button" className="ma2-executor-band-channel" data-tone={label.tone} title={label.title} aria-label={label.text} aria-haspopup="menu" aria-expanded={at !== null}
       onClick={() => {
         if (at) { setAt(null); return; }
         const box = anchor.current?.getBoundingClientRect();
         if (box) setAt({ x: box.left, y: box.bottom });
-      }}>{label.text}</button>
+      }}><Cable size={16}/></button>
     {at ? <Menu x={at.x} y={at.y} label="Button 区按键走哪条" title="Button 区按键走哪条" anchor={anchor.current} onClose={() => setAt(null)}>
       <MenuItem checked={channel.choice === 'plugin'} onSelect={() => choose('plugin')}>控台插件</MenuItem>
       <MenuItem checked={channel.choice === 'webRemote'} onSelect={() => choose('webRemote')}>网页遥控（同步时不用等）</MenuItem>

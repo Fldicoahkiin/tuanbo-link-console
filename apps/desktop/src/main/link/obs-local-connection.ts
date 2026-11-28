@@ -8,6 +8,7 @@ import type { IntegrationProfile } from '@tb/schema';
 import { writeFileAtomically } from './atomic-file';
 import { fileTimeOf, readProcessIdentities, type ProcessAccess } from './process-identity';
 import { windowsPowerShellExecutable } from './windows-powershell';
+import { obsWebSocketIni } from './obs-websocket-ini';
 
 const settingsSchema = z.object({ server_enabled: z.boolean().default(false), server_port: z.number().int().min(1).max(65535).default(4455),
   auth_required: z.boolean().default(true), server_password: z.string().max(4096).default('') }).passthrough();
@@ -39,7 +40,7 @@ async function readLimitedObsCommandLine(identity: LocalObsIdentity, identityHel
 }
 
 export async function prepareLocalObsConnection(options: {
-  obs: IntegrationProfile['obs']; roamingDirectory: string; running: boolean; commandLine: string;
+  obs: IntegrationProfile['obs']; roamingDirectory: string; running: boolean; commandLine: string; obsVersion?: string | null;
 }): Promise<{ address: string; password: string; configurationPath: string; changed: boolean }> {
   const root = resolve(dirname(options.obs.executablePath), '../..');
   const portable = /(?:^|\s)(?:--portable|-p)(?:\s|$)/.test(options.commandLine)
@@ -47,13 +48,26 @@ export async function prepareLocalObsConnection(options: {
     || await exists(join(root, 'portable_mode')) || await exists(join(root, 'obs_portable_mode'));
   if (/--websocket[_-]/.test(options.commandLine)) throw new Error('这个 OBS 用命令行参数改了连接设置，请用下方的手动连接；联动台不会猜密码，也不会改动正在运行的 OBS');
   const directory = portable ? join(root, 'config/obs-studio') : join(options.roamingDirectory, 'obs-studio');
-  const configurationPath = join(directory, 'plugin_config/obs-websocket/config.json');
-  let original: string | null = null;
-  try { original = await readFile(configurationPath, 'utf8'); }
-  catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error; }
+  let configurationPath = join(directory, 'plugin_config/obs-websocket/config.json');
+  const version = /^(\d+)\.(\d+)/.exec(options.obsVersion ?? '');
+  const major = Number(version?.[1]), minor = Number(version?.[2]);
+  const usesGlobalIni = major < 30 || (major === 30 && minor < 2);
+  let original = await readOptionalConfig(configurationPath);
+  let ini: ReturnType<typeof obsWebSocketIni> | undefined;
+  if (usesGlobalIni || (!version && original === null)) {
+    const iniPath = join(directory, 'global.ini');
+    const iniText = await readOptionalConfig(iniPath);
+    const parsed = obsWebSocketIni(iniText ?? '');
+    if (major < 28 && !parsed.present && original === null) {
+      throw new Error('这个 OBS 还没有可用的 WebSocket 5.x 配置。请安装与该版本配套的 5.x 插件并打开一次 OBS，或安装 Windows 64 位 OBS Studio 32.2.2 或 33.0.1。');
+    }
+    if (parsed.present || (usesGlobalIni && (major >= 28 || original === null))) {
+      ini = parsed; configurationPath = iniPath; original = iniText;
+    }
+  }
   if (original === null && options.running) throw new Error('当前 OBS 还没生成连接设置。请正常退出 OBS 后再点“一键连接”，联动台会自动设置并启动它');
   let settings: z.infer<typeof settingsSchema>;
-  try { settings = settingsSchema.parse(original === null ? {} : JSON.parse(original.replace(/^\uFEFF/, ''))); }
+  try { settings = settingsSchema.parse(ini ? ini.settings : original === null ? {} : JSON.parse(original.replace(/^\uFEFF/, ''))); }
   catch (error) { throw new Error('OBS 的连接设置文件损坏或格式不支持，原文件没有改动', { cause: error }); }
   const needsPreparation = !settings.server_enabled || (settings.auth_required && settings.server_password === '');
   if (needsPreparation && options.running) throw new Error('当前 OBS 还没开启连接服务。请正常退出 OBS 后再点“一键连接”，联动台会自动开启（不会关闭正在运行的 OBS）');
@@ -61,9 +75,14 @@ export async function prepareLocalObsConnection(options: {
     settings.server_enabled = true;
     if (settings.auth_required && !settings.server_password) settings.server_password = randomBytes(24).toString('hex');
     if (original !== null) await writeFileAtomically(`${configurationPath}.tblink-${randomUUID()}.bak`, original);
-    await writeFileAtomically(configurationPath, JSON.stringify(settings, null, 2));
+    await writeFileAtomically(configurationPath, ini ? ini.enable(settings.server_password) : JSON.stringify(settings, null, 2));
   }
   return { address: `ws://127.0.0.1:${settings.server_port}`, password: settings.auth_required ? settings.server_password : '', configurationPath, changed: needsPreparation };
+}
+
+async function readOptionalConfig(path: string): Promise<string | null> {
+  try { return await readFile(path, 'utf8'); }
+  catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error; }
 }
 
 async function exists(path: string): Promise<boolean> {

@@ -5,6 +5,7 @@ import type { ProcessAccess } from './process-identity';
 import { windowsPowerShellExecutable } from './windows-powershell';
 
 export type ExternalApplicationId = 'obs' | 'p1' | 'ma2' | 'ma3d';
+type MaProgram = 'ma2' | 'ma3d';
 export type ExternalProcessStatus = 'notRunning' | 'starting' | 'running' | 'reconnecting' | 'stopping' | 'error';
 
 export type ExternalProcessConfiguration = {
@@ -40,7 +41,7 @@ export type ManagedProcessSnapshot = {
 };
 
 export type ExternalProcessTools = {
-  findByExecutable(executablePath: string): Promise<DetectedProcess[]>;
+  findByExecutable(executablePath: string | null, maProgram?: MaProgram): Promise<DetectedProcess[]>;
   /** PIDs in this Windows session with the same file name that cannot be identified at all, so neither verified nor safely duplicated. */
   findUnverifiable(executablePath: string): Promise<number[]>;
   launch(configuration: ExternalProcessConfiguration): ChildProcess;
@@ -94,18 +95,14 @@ export class ExternalProcessManager {
   async start(id: ExternalApplicationId, configuration: ExternalProcessConfiguration): Promise<ManagedProcessSnapshot> {
     const current = this.getEntry(id);
     const executablePath = resolve(configuration.executablePath);
-    const matches = await this.tools.findByExecutable(executablePath);
-    const existingProcess = selectDetectedProcess(id, matches, current.snapshot.pid, '连接目标');
+    const existingProcess = await this.findCurrent(id, executablePath, '连接目标');
     if (existingProcess) {
       const process = existingProcess;
       const stillOwned = current.snapshot.owned && current.snapshot.pid === process.pid && current.snapshot.startTime === process.startTime;
       this.adopt(id, process, stillOwned, stillOwned ? current.child : null);
-      if ((id === 'ma2' || id === 'ma3d') && !process.windowTitle) {
-        const message = `${id === 'ma2' ? 'MA2 onPC' : 'MA 3D'} 已经在运行，但主窗口还没出现。请先处理它的残留进程或启动提示，再重新连接（没有再启动一个）`;
-        this.setEntry(id, { ...this.getSnapshot(id), status: 'error', error: message }, stillOwned ? current.child : null);
-        throw new Error(message);
-      }
-      return this.getSnapshot(id);
+      const snapshot = this.getSnapshot(id);
+      if (snapshot.error) throw new Error(snapshot.error);
+      return snapshot;
     }
     if (hasLiveOwnedChild(current)) {
       const message = `${id} 已由联动台启动（PID ${String(current.snapshot.pid)}），但现在无法确认它的程序路径，没有再启动一个`;
@@ -164,17 +161,17 @@ export class ExternalProcessManager {
     configuration?: ExternalProcessConfiguration
   ): Promise<ManagedProcessSnapshot> {
     const current = this.getEntry(id);
-    const executablePath = current.snapshot.executablePath
-      ?? (configuration ? resolve(configuration.executablePath) : null);
-    if (!executablePath) return this.getSnapshot(id);
-    const matches = await this.tools.findByExecutable(executablePath);
-    const match = selectDetectedProcess(id, matches, current.snapshot.pid, '监测目标');
+    const ma = id === 'ma2' || id === 'ma3d';
+    const configuredPath = configuration ? resolve(configuration.executablePath) : null;
+    const executablePath = ma ? configuredPath : current.snapshot.executablePath ?? configuredPath;
+    if (!ma && !executablePath) return this.getSnapshot(id);
+    const match = await this.findCurrent(id, executablePath, '监测目标');
     if (!match) {
       const wasRunning = current.snapshot.pid !== null || current.snapshot.status === 'running';
       if (hasLiveOwnedChild(current)) {
         this.setEntry(id, {
           ...current.snapshot,
-          executablePath,
+          executablePath: current.snapshot.executablePath,
           status: 'error',
           error: '暂时无法确认这次启动的程序路径，仍由联动台管理，可以请求正常关闭'
         }, current.child);
@@ -191,6 +188,19 @@ export class ExternalProcessManager {
     const stillOwned = current.snapshot.owned && current.snapshot.pid === match.pid && current.snapshot.startTime === match.startTime;
     this.adopt(id, match, stillOwned, stillOwned ? current.child : null);
     return this.getSnapshot(id);
+  }
+
+  private async findCurrent(id: ExternalApplicationId, path: string | null, purpose: string): Promise<DetectedProcess | null> {
+    const entry = this.getEntry(id);
+    const ma = id === 'ma2' || id === 'ma3d' ? id : undefined;
+    const target = ma && hasLiveOwnedChild(entry) ? entry.snapshot.executablePath : path;
+    let matches = await this.tools.findByExecutable(target, ma);
+    if (ma && (hasLiveOwnedChild(entry) || new Set(matches.map(item => item.executablePath.toLowerCase())).size > 1)) {
+      const selected = matches.filter(item => item.executablePath.toLowerCase() === target?.toLowerCase());
+      if (!selected.length && matches.length) throw new Error(`${applicationLabels[id]} 有多个安装位置，无法确认要连接哪一个。请在“程序与维护”选择正在使用的程序。`);
+      matches = selected;
+    }
+    return selectDetectedProcess(id, matches, entry.snapshot.pid, purpose);
   }
 
   async stop(id: ExternalApplicationId, timeoutMs: number): Promise<ManagedProcessSnapshot> {
@@ -271,7 +281,12 @@ export class ExternalProcessManager {
 
   private adopt(id: ExternalApplicationId, process: DetectedProcess, owned: boolean, child: ChildProcess | null): void {
     this.access.set(id, { pid: process.pid, startTime: process.startTime, access: process.access });
-    this.setEntry(id, processSnapshot(id, process, owned, 'running'), child);
+    const snapshot = processSnapshot(id, process, owned, 'running');
+    if ((id === 'ma2' || id === 'ma3d') && !process.windowTitle) {
+      snapshot.status = 'error';
+      snapshot.error = `${applicationLabels[id]} 已经在运行，但主窗口还没出现。请先检查程序的启动提示，再重新连接。`;
+    }
+    this.setEntry(id, snapshot, child);
   }
 
   private setEntry(id: ExternalApplicationId, snapshot: ManagedProcessSnapshot, child: ChildProcess | null): void {
@@ -313,13 +328,16 @@ export class WindowsProcessTools implements ExternalProcessTools {
    * running as administrator. Without it such processes are only reported by findUnverifiable. */
   constructor(private readonly identityHelper: string | null = null) {}
 
-  async findByExecutable(executablePath: string): Promise<DetectedProcess[]> {
+  async findByExecutable(executablePath: string | null, maProgram?: MaProgram): Promise<DetectedProcess[]> {
     const script = [
-      processCandidatesScript(executablePath, this.identityHelper),
+      processCandidatesScript(executablePath, this.identityHelper, maProgram),
+      "function Test-TbTarget([string]$path) { return $path -and ([IO.Path]::GetFullPath($path).Equals($target,[StringComparison]::OrdinalIgnoreCase) -or ($maNames -contains [IO.Path]::GetFileName($path))) }",
+      "$unidentified='Windows 没有提供 MA 程序的位置，请检查程序的运行账户'",
+      "if($maNames -and $hidden.Count -and -not $helper){ throw $unidentified }",
       "function Get-TbVersion([string]$path) { $info=(Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo; $version=if($info.FileVersion){$info.FileVersion}elseif($info.ProductVersion){$info.ProductVersion}else{''}; if(-not $version){$directory=[IO.Path]::GetDirectoryName($path).TrimEnd('\\'); $uninstallEntries=@(Get-ItemProperty -Path 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue); $match=$uninstallEntries | Where-Object { $_.InstallLocation -and [IO.Path]::GetFullPath($_.InstallLocation).TrimEnd('\\').Equals($directory,[StringComparison]::OrdinalIgnoreCase) -and $_.DisplayVersion } | Select-Object -First 1; if($match){$version=[string]$match.DisplayVersion}}; [string]$version }",
-      "$items=@($all | Where-Object { $_.ExecutablePath -and [IO.Path]::GetFullPath($_.ExecutablePath).Equals($target,[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { try { $p=Get-Process -Id $_.ProcessId -ErrorAction Stop } catch { if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){ return }; throw }; [PSCustomObject]@{ pid=[int]$_.ProcessId; processName=$_.Name; executablePath=$_.ExecutablePath; startTime=$p.StartTime.ToUniversalTime().ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $_.ExecutablePath); access='full' } })",
+      "$items=@($all | Where-Object { Test-TbTarget $_.ExecutablePath } | ForEach-Object { try { $p=Get-Process -Id $_.ProcessId -ErrorAction Stop } catch { if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){ return }; throw }; [PSCustomObject]@{ pid=[int]$_.ProcessId; processName=$_.Name; executablePath=$_.ExecutablePath; startTime=$p.StartTime.ToUniversalTime().ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $_.ExecutablePath); access='full' } })",
       // The reader gives a hidden process's real path and creation time; Windows still shares its main window title.
-      "if($helper -and $hidden.Count -gt 0){ foreach($identity in @(Read-TbIdentity)){ if(-not $identity.path -or -not [IO.Path]::GetFullPath($identity.path).Equals($target,[StringComparison]::OrdinalIgnoreCase)){ continue }; try { $p=Get-Process -Id ([int]$identity.pid) -ErrorAction Stop } catch { if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){ continue }; throw }; $items+=[PSCustomObject]@{ pid=[int]$identity.pid; processName=[IO.Path]::GetFileName($identity.path); executablePath=[string]$identity.path; startTime=[DateTime]::FromFileTimeUtc([long]$identity.creationTime).ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $identity.path); access='limited' } } }",
+      "if($helper -and $hidden.Count -gt 0){ foreach($identity in @(Read-TbIdentity)){ if($maNames -and -not $identity.path){ throw $unidentified }; if(-not (Test-TbTarget $identity.path)){ continue }; try { $p=Get-Process -Id ([int]$identity.pid) -ErrorAction Stop } catch { if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){ continue }; throw }; $items+=[PSCustomObject]@{ pid=[int]$identity.pid; processName=[IO.Path]::GetFileName($identity.path); executablePath=[string]$identity.path; startTime=[DateTime]::FromFileTimeUtc([long]$identity.creationTime).ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $identity.path); access='limited' } } }",
       '$items | ConvertTo-Json -Compress'
     ].join(';');
     const output = await runPowerShell(script, 10_000);
@@ -366,15 +384,17 @@ const utf16Base64 = (value: string): string => Buffer.from(value, 'utf16le').toS
 
 /** Shared PowerShell prelude: the target path, every process, the same-name processes in this Windows
  * session whose path is hidden from us ($hidden), and Read-TbIdentity, which asks the bundled reader about them. */
-function processCandidatesScript(executablePath: string, helper: string | null): string {
+function processCandidatesScript(executablePath: string | null, helper: string | null, maProgram?: MaProgram): string {
   return [
-    `$target=[IO.Path]::GetFullPath([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${utf16Base64(resolve(executablePath))}')))`,
+    executablePath ? `$target=[IO.Path]::GetFullPath([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${utf16Base64(resolve(executablePath))}')))` : '$target=$null',
+    maProgram === 'ma2' ? "$maNames=@('gma2onpc.exe','gma2onpc.exe.exe')" : maProgram === 'ma3d' ? "$maNames=@('MA3D.exe')" : '$maNames=@()',
     helper ? `$helper=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${utf16Base64(helper)}'))` : '$helper=$null',
     '$leaf=[IO.Path]::GetFileName($target)',
     '$session=[Diagnostics.Process]::GetCurrentProcess().SessionId',
     '$all=@(Get-CimInstance Win32_Process)',
+    'if($maNames){ $all=@($all | Where-Object { $_.SessionId -eq $session -and ($maNames -contains $_.Name -or $_.Name -eq $leaf) }) }',
     // A non-elevated caller sees elevated processes without ExecutablePath. Other sessions belong to other sign-ins.
-    '$hidden=@($all | Where-Object { -not $_.ExecutablePath -and $_.SessionId -eq $session -and [string]::Equals($_.Name,$leaf,[StringComparison]::OrdinalIgnoreCase) })',
+    '$hidden=@($all | Where-Object { -not $_.ExecutablePath -and $_.SessionId -eq $session -and ($_.Name -eq $leaf -or $maNames -contains $_.Name) })',
     "function Read-TbIdentity { if(-not (Test-Path -LiteralPath $helper -PathType Leaf)){ throw '缺少进程识别组件，请重新安装联动台' }; $raw=(& $helper @($hidden | ForEach-Object { [string][int]$_.ProcessId }) | Out-String); if($LASTEXITCODE -ne 0){ throw \"进程识别组件运行失败（$LASTEXITCODE）\" }; foreach($identity in (ConvertFrom-Json -InputObject $raw)){ $identity } }"
   ].join(';');
 }

@@ -58,6 +58,7 @@ type Props = {
   playhead: EditorPlayhead;
   playing: boolean;
   playbackReady?: boolean;
+  onAudioStatus?: ((status: import('@tb/core/link').InternalPlayerState['status']) => void) | undefined;
   referenceAudio: ReferenceWaveformSource | null;
   snapEnabled: boolean;
   snapDistance: number;
@@ -186,10 +187,17 @@ export function TimelineToolbar(props: Props): JSX.Element {
       ref={props.audioRef}
       preload="auto"
       src={props.referenceAudio.url}
-      onError={() => { props.onPlayingChange(false); props.onPlaybackError('当前音频读不出来。请检查文件是否还在、是否损坏，或格式是否支持'); }}
+      onPlaying={event => { if (!event.currentTarget.paused) props.onAudioStatus?.('playing'); }}
+      onWaiting={event => { if (!event.currentTarget.paused) props.onAudioStatus?.('preparing'); }}
+      onPause={event => {
+        const audio = event.currentTarget;
+        if (audio.paused && !audio.error) props.onAudioStatus?.(audio.ended || audio.currentTime === 0 ? 'stopped' : 'paused');
+      }}
+      onError={() => { props.onAudioStatus?.('error'); props.onPlayingChange(false); props.onPlaybackError('当前音频读不出来。请检查文件是否还在、是否损坏，或格式是否支持'); }}
       onEnded={(event) => {
         // The event may have been queued before a seek or a new playback.
         if (!event.currentTarget.ended) return;
+        props.onAudioStatus?.('stopped');
         props.onPlayheadChange(event.currentTarget.currentTime * 1000);
         props.onPlayingChange(false);
       }}

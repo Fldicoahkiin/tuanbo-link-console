@@ -1,11 +1,10 @@
-import type { LinkProcessSnapshot } from '@tb/core/link';
+import { onpcFolderVersion, type LinkProcessSnapshot } from '@tb/core/link';
 
 /** Only diagnose a known running version and a standard MA data directory.
  * Custom paths remain explicit and are verified by the plugin exchange. */
 export function ma2LocalDirectoryMismatch(directory: string, process: LinkProcessSnapshot): string | null {
   if (process.status !== 'running' || !process.executablePath) return null;
-  const version = process.fileVersion?.match(/^(\d+)\.(\d+)\.(\d+)/)
-    ?? /grandma2 onpc (\d+)\.(\d+)\.(\d+)(?:\.\d+)?[\\/]/i.exec(process.executablePath);
+  const version = (process.fileVersion || onpcFolderVersion(process.executablePath))?.match(/^(\d+)\.(\d+)\.(\d+)/);
   const data = /[\\/]gma2_V_(\d+)\.(\d+)(?:\.(\d+))?[\\/]?$/i.exec(directory);
   if (!version || !data) return null;
   const expected = version.slice(1, 4).map(Number), actual = [Number(data[1]), Number(data[2]), Number(data[3] ?? 0)];

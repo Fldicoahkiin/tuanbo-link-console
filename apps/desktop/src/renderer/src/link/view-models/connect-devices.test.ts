@@ -86,11 +86,16 @@ it('系统 MIDI 未通过即停止：后续步骤全部标为未执行，不连�
 it('OBS 超时只停止画面检查，音乐和灯光继续检查', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   api.connectObs.mockImplementation(() => new Promise(() => undefined));
-  const running = connectDevices(options());
+  const config = options();
+  config.draft.obs.startupTimeoutMs = 20_000;
+  const running = connectDevices(config);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(api.connectObs).toHaveBeenCalledOnce();
+  expect(useConnectionCheckStore.getState().checks.obs?.state).toBe('checking');
   await vi.advanceTimersByTimeAsync(60_000); await running;
   const state = useConnectionCheckStore.getState();
   expect(state.checks.obs?.state).toBe('error');
-  expect(state.checks.obs?.detail).toContain('OBS 控制超过 60 秒还没完成，可能仍在后台进行');
+  expect(state.checks.obs?.detail).toContain('OBS 控制超过 120 秒还没完成，可能仍在后台进行');
   expect(state.checks.preview?.detail).toBe('没有执行，因为“OBS 控制”没通过');
   expect(api.checkNetwork).toHaveBeenCalledOnce(); expect(state.running).toBe(false);
   expect(state.checks.audio?.state).toBe('ready');

@@ -1,5 +1,6 @@
-import { type Ma2AttributeGroup, type Ma2CueAttributes, type Ma2AttributeRole, type Ma2EffectLibrary, type LightingLibraryEntry } from '@tb/schema';
+import { defaultEffectCategoryId, presetEffectsCategoryId, type Ma2AttributeGroup, type Ma2CueAttributes, type Ma2AttributeRole, type Ma2EffectLibrary, type LightingLibraryEntry } from '@tb/schema';
 import type { LinkCommand } from './link-command';
+import { deleteLightingFoldersCommand, lightingCategoryNavigation } from './lighting-category-navigation';
 import { projectLightingLibrary, setLightingLibraryCommand } from './lighting-library';
 import { updateConsoleCueCategoriesCommand, type ConsoleCueReference } from './lighting-library-classification';
 import { saveMa2MaterialLibraryCommand } from './ma2-program-import';
@@ -120,12 +121,24 @@ export function mergeMa2AttributesCommand(source: string, result: Ma2EffectLibra
   }, undo: before => before };
 }
 
-export function editLightingCategoryCommand(id: string, name: string | null): LinkCommand {
+export function editLightingCategoryCommand(id: string, name: string | null, parentId = defaultEffectCategoryId): LinkCommand {
   return { id: crypto.randomUUID(), label: name === null ? '删除软件分类' : '编辑软件分类', scope: 'lighting', execute(project) {
-    const library = projectLightingLibrary(project); const old = library.categories.find(category => category.id === id);
-    if (old && !old.custom) throw new Error('此入口只管理自定义分类');
-    if (name !== null && (!name.trim() || name.trim().length > 64)) throw new Error('分类名称需要 1–64 个字');
-    const categories = name === null ? library.categories.filter(category => category.id !== id) : old ? library.categories.map(category => category.id === id ? { ...category, name: name.trim() } : category) : [...library.categories, { id, name: name.trim(), custom: true, section: 'effect' as const, view: 'shape' as const }];
-    return setLightingLibraryCommand({ ...library, ...(name === null && library.navigation ? { navigation: library.navigation.filter(item => item.id !== `category:${id}`) } : {}), categories, entries: library.entries.map(entry => ({ ...entry, categoryIds: entry.categoryIds.filter(value => categories.some(category => category.id === value)), ...(entry.autoCategoryIds ? { autoCategoryIds: entry.autoCategoryIds.filter(value => categories.some(category => category.id === value)) } : {}) })) }).execute(project);
+    const library = projectLightingLibrary(project);
+    const old = library.categories.find(category => category.id === id);
+    if (id === defaultEffectCategoryId) throw new Error('素材库是固定文件夹');
+    if (id === presetEffectsCategoryId) throw new Error('预设效果是固定页面');
+    if (id.startsWith('attribute:')) throw new Error('这个分类由控台的灯具属性决定');
+    if (name === null) return deleteLightingFoldersCommand([id]).execute(project);
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.length > 64) throw new Error('分类名称需要 1–64 个字');
+    const parent = old ? old.parentId ?? defaultEffectCategoryId : parentId;
+    if (!lightingCategoryNavigation(library).some(item => item.categoryId === parent)) throw new Error('目标文件夹已删除');
+    if (library.categories.some(category => category.id !== id && category.id !== defaultEffectCategoryId && !category.id.startsWith('attribute:') && (category.parentId ?? defaultEffectCategoryId) === parent && category.name === trimmed)) {
+      throw new Error('已有同名分类，请换个名称');
+    }
+    const categories = old
+      ? library.categories.map(category => category.id === id ? { ...category, name: trimmed } : category)
+      : [...library.categories, { id, name: trimmed, custom: true, section: 'effect' as const, ...(parent !== defaultEffectCategoryId && { parentId: parent }) }];
+    return setLightingLibraryCommand({ ...library, categories, version: parent !== defaultEffectCategoryId ? 3 : library.version }).execute(project);
   }, undo: before => before };
 }

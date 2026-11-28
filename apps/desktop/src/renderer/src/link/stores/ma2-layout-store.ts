@@ -78,10 +78,10 @@ export function acceptCreatedMa2Layout(scope: string, snapshot: Ma2LayoutSnapsho
   useMa2LayoutStore.setState({ scope, page: snapshot.layout, snapshot, busy: false, error: '', requestId: null });
 }
 
-export async function ma2LayoutConnection() {
+export async function ma2LayoutConnection(connectedOnly = false) {
   const pool = useDocumentStore.getState().project?.ma2MaterialLibrary;
   if (!pool?.library || pool.library.sourceUnverified) throw new Error('请先读取控台素材');
-  const connection = await ma2MaterialConnection();
+  const connection = await ma2MaterialConnection(connectedOnly);
   if (!connection.network || `${connection.network.host}:${connection.network.port}` !== pool.source) throw new Error('当前连接的控台和素材来源不是同一台');
   const { show, generation, version } = pool.library.directory;
   return { network: connection.network, expectedSource: { show, generation, version } };

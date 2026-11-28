@@ -46,7 +46,9 @@ describe('首页上移、下移按看得见的歌曲走', () => {
     expect(button(searching, '下移')).toContain('disabled');
     expect(button(searching, '下移')).toContain('搜索结果里不能调整顺序');
     expect(searching).toContain('搜索结果里不能调整顺序，清空搜索后再拖动');
-    expect(draw('a1', 'a', '', true)).toContain('正在播放或处理中，停下后才能调整顺序');
+    const locked = draw('a1', 'a', '', true);
+    expect(button(locked, '下移')).toContain('disabled');
+    expect(button(locked, '下移')).toContain('正在跟随 P1 或处理节目，暂时不能调整顺序');
     expect(draw('a1', 'a')).toContain('按住拖动可以调整顺序');
   });
 });

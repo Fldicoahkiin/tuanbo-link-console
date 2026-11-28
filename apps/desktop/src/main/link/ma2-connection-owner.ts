@@ -1,24 +1,11 @@
 import { networkInterfaces } from 'node:os';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { z } from 'zod';
+import type { TcpOwner } from './process-identity';
 import type { Ma2ConnectedPeer } from './ma2-telnet';
 
-const port = z.number().int().min(1).max(65535);
-const connectionsSchema = z.array(z.object({ localAddress: z.string(), localPort: port,
-  remoteAddress: z.string(), remotePort: z.number().int().min(0).max(65535), pid: z.number().int().positive() }));
-type Connection = z.infer<typeof connectionsSchema>[number];
 const normalize = (address: string): string => address.replace(/^::ffff:/i, '');
 
 export function isLocalMa2Address(host: string, addresses = Object.values(networkInterfaces()).flatMap(values => values?.map(value => value.address) ?? [])): boolean {
   return ['127.0.0.1', '::1', ...addresses].includes(normalize(host));
-}
-
-const run = promisify(execFile);
-export async function readMa2TcpOwners(helper: string, ports: readonly number[]): Promise<Connection[]> {
-  const requested = z.array(port).min(1).max(2).parse(ports);
-  const { stdout } = await run(helper, ['--tcp', ...requested.map(String)], { windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' });
-  return connectionsSchema.parse(JSON.parse(stdout)).filter(row => requested.includes(row.localPort));
 }
 
 /** The onPC window appears before its remote port opens. Wait for that
@@ -37,7 +24,7 @@ export async function waitForMa2Listener(pid: number, port: number, timeoutMs: n
 }
 
 /** Both accepted TCP connections must belong to the selected onPC before login. */
-export async function assertMa2ConnectionOwner(pid: number, peers: readonly Ma2ConnectedPeer[], locate: () => Promise<Connection[]>): Promise<void> {
+export async function assertMa2ConnectionOwner(pid: number, peers: readonly Ma2ConnectedPeer[], locate: () => Promise<TcpOwner[]>): Promise<void> {
   if (peers.length !== 2) throw new Error('MA2 的命令和监视连接不完整，没有发送登录');
   const active = await locate();
   for (const peer of peers) {

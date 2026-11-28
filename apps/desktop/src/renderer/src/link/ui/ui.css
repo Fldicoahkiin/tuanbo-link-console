@@ -5,6 +5,11 @@
  * stacking come from styles/tokens.css only.
  */
 @layer components {
+  :where(h1, h2, h3, h4, h5, h6) {
+    font-size: var(--type-control);
+    font-weight: 500;
+  }
+
   .toast-stack .toast.error {
     color: var(--color-text);
     background: var(--color-card);
@@ -151,7 +156,7 @@
   .ui-card { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-2) var(--space-3) var(--space-3); border: 1px solid var(--color-separator); border-radius: var(--radius-lg); background: var(--color-card); }
   .ui-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); min-width: 0; }
   .ui-card-heading { display: grid; gap: var(--space-half); min-width: 0; }
-  .ui-card-heading :is(h2, h3) { margin: 0; color: var(--color-text-strong); font: 600 var(--type-heading)/1.4 var(--font-ui); }
+  .ui-card-heading :is(h2, h3) { margin: 0; color: var(--color-text-strong); font: 500 var(--type-control)/1.4 var(--font-ui); }
   .ui-card-heading p { margin: 0; color: var(--color-text-secondary); font: 400 var(--type-caption)/1.5 var(--font-ui); }
   .ui-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1); }
   .ui-card-body { display: grid; gap: var(--space-2); min-width: 0; }
@@ -265,7 +270,7 @@
   .ui-dialog-frame[data-size='sm'] { width: min(400px, calc(100vw - 32px)); }
   .ui-dialog-frame[data-size='lg'] { width: min(720px, calc(100vw - 32px)); }
   .ui-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-1) var(--space-3); }
-  .ui-dialog-header h2 { margin: 4px 0 0; color: var(--color-text-strong); font: 600 var(--type-heading)/1.4 var(--font-ui); }
+  .ui-dialog-header h2 { margin: 4px 0 0; color: var(--color-text-strong); font: 500 var(--type-control)/1.4 var(--font-ui); }
   .ui-dialog-header p { margin: var(--space-half) 0 0; color: var(--color-text-secondary); font: 400 var(--type-body)/1.5 var(--font-ui); }
   .ui-dialog-body { display: grid; gap: var(--space-2); min-height: 0; padding: var(--space-1) var(--space-3) var(--space-2); overflow: auto; font: 400 var(--type-body)/1.5 var(--font-ui); }
   .ui-dialog-body > :is(p, ul, ol) { margin: 0; }

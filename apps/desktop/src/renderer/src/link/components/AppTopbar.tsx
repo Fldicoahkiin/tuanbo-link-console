@@ -8,15 +8,18 @@ import './titlebar.css';
  * free space to drag the window, one-click connect and the window buttons. It holds nothing that only
  * one page needs beyond its document controls.
  */
-export function AppTopbar({ saveHostRef, status, connectHostRef, toolbarHostRef, onWindowAction }: {
+export function AppTopbar({ saveHostRef, status, documentContext, connectHostRef, toolbarHostRef, onWindowAction }: {
   saveHostRef: (element: HTMLDivElement | null) => void;
+  documentContext: ReactNode;
   status: ReactNode;
   connectHostRef: (element: HTMLDivElement | null) => void;
   toolbarHostRef: (element: HTMLDivElement | null) => void;
   onWindowAction: (action: 'minimize' | 'toggleMaximize' | 'close') => void;
 }): JSX.Element {
   return <header className="titlebar" aria-label="窗口标题栏">
-    <div className="titlebar-document-host" ref={toolbarHostRef} />
+    <div className="titlebar-document-host" ref={toolbarHostRef}>
+      {documentContext}
+    </div>
     <div className="titlebar-middle">
       {status}
       <div className="titlebar-drag" title="拖动窗口，双击最大化或还原" aria-hidden="true" />

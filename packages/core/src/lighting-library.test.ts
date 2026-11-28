@@ -3,15 +3,14 @@ import { createEmptyLinkProject, createLightingDocument, createLightingUserLibra
 import { projectLightingLibrary, setLightingLibraryCommand, updateLibraryTemplates, libraryTemplates, updateLibraryPlacementsCommand, libraryReferenceIssue } from './lighting-library';
 import { saveMa2MaterialLibraryCommand } from './ma2-program-import';
 
-const entry: LightingLibraryEntry = { id: 'light', name: '三人前区', originalName: '原名', revision: 1, kind: 'single', categoryIds: ['front:bright:3:front'], favorite: false, source: { endpoint: 'console', show: 'show', verified: true }, track: { id: 'track', name: '原名', kind: 'ma2', color: '#abcdef', group: '', muted: false, solo: false, locked: false, channel: 1, controller: 7, portProfileId: '', noteNames: {}, clips: [], cueStamp: { mode: 'fixed', sequence: 36, cue: '1.100', executor: '' } } };
-it('建立 24 个面光、12 个轮廓空容器；同一效果可同时归入两种视图', () => {
+const entry: LightingLibraryEntry = { id: 'light', name: '三人前区', originalName: '原名', revision: 1, kind: 'single', categoryIds: ['section:effect'], favorite: false, source: { endpoint: 'console', show: 'show', verified: true }, track: { id: 'track', name: '原名', kind: 'ma2', color: '#abcdef', group: '', muted: false, solo: false, locked: false, channel: 1, controller: 7, portProfileId: '', noteNames: {}, clips: [], cueStamp: { mode: 'fixed', sequence: 36, cue: '1.100', executor: '' } } };
+it('新库只有素材库，可将同一素材放入多个分类', () => {
   const library = createLightingUserLibrary();
-  expect(library.categories.filter(value => value.section === 'front')).toHaveLength(24);
-  expect(library.categories.filter(value => value.section === 'rim')).toHaveLength(12);
-  const project = setLightingLibraryCommand({ ...library, categories:[...library.categories,{id:'effect:shape:1',section:'effect',view:'shape',name:'旧版频闪'}], entries: [{ ...entry, categoryIds: ['effect:music:3', 'effect:shape:1'] }] }).execute(createEmptyLinkProject('分类'));
+  expect(library.categories.map(value => value.name)).toEqual(['素材库']);
+  const project = setLightingLibraryCommand({ ...library, categories:[...library.categories,{id:'effect:shape:1',section:'effect',custom:true,name:'自选频闪'}], entries: [{ ...entry, categoryIds: ['section:effect', 'effect:shape:1'] }] }).execute(createEmptyLinkProject('分类'));
   const restored = parseLinkProject(JSON.parse(serializeLinkProject(project)));
   expect(projectLightingLibrary(restored).entries).toHaveLength(1);
-  expect(projectLightingLibrary(restored).entries[0]?.categoryIds).toEqual(['effect:music:3', 'effect:shape:1']);
+  expect(projectLightingLibrary(restored).entries[0]?.categoryIds).toEqual(['section:effect', 'effect:shape:1']);
   expect(restored.ma2MaterialLibrary?.version).toBe(2);
   expect(restored.ma2MaterialLibrary?.library).toBeUndefined();
 });
@@ -52,18 +51,21 @@ it('更换绑定只更新明确选中的歌曲，一次撤销还原；来源相�
   expect(projectLightingLibrary(otherShow).entries[0]).toEqual(revised);
 });
 
-it('adds the eight beat-lighting containers to existing libraries without changing or duplicating Cue content',()=>{
-  const project=createEmptyLinkProject('旧分类'); const old=createLightingUserLibrary();
-  old.categories=old.categories.filter(category=>category.view!=='beat');
-  project.schemaVersion=2;project.ma2MaterialLibrary={version:2,source:'test',userLibrary:old};
-  const next=projectLightingLibrary(project);
-  expect(next.categories.filter(category=>category.view==='beat').map(category=>category.beats)).toEqual([.25,.5,1,2,4,8,16,32]);
-  expect(next.categories.filter(category=>category.section==='front')).toHaveLength(24);
-  expect(next.categories.filter(category=>category.section==='rim')).toHaveLength(12);
-  expect(next.entries).toBe(old.entries);expect(old.categories.some(category=>category.view==='beat')).toBe(false);
+it('旧预设收进素材库，Cue 引用与控台属性保留，重开后不再恢复预设', () => {
+  const project = createEmptyLinkProject('旧分类');
+  project.ma2MaterialLibrary = { version: 2, source: 'test', userLibrary: {
+    version: 1, categories: [
+      { id: 'front:bright', name: '亮调', section: 'front' }, { id: 'rim:1', name: '轮廓', section: 'rim' },
+      { id: 'attribute:color', name: '颜色', section: 'effect', custom: true }
+    ], entries: [{ ...entry, categoryIds: ['front:bright', 'rim:1', 'attribute:color'] }]
+  }};
+  const next = projectLightingLibrary(project);
+  expect(next.categories.map(category => category.name)).toEqual(['素材库', '颜色']);
+  expect(next.entries).toEqual([{ ...entry, categoryIds: ['section:effect', 'attribute:color'] }]);
+  expect(project.ma2MaterialLibrary.userLibrary!.categories).toHaveLength(3);
   expect(projectLightingLibrary(project)).toBe(next);
-  const saved=setLightingLibraryCommand(next).execute(project);
-  expect(parseLinkProject(JSON.parse(JSON.stringify(saved))).ma2MaterialLibrary!.userLibrary!.categories.filter(category=>category.view==='beat')).toHaveLength(8);
+  const saved = setLightingLibraryCommand(next).execute(project);
+  expect(projectLightingLibrary(parseLinkProject(JSON.parse(serializeLinkProject(saved))))).toEqual(next);
 });
 it('更新素材位置被拒绝时，歌名放在「」里（2026-11-11）', () => {
   const build = (change: (document: ReturnType<typeof createLightingDocument>, item: { referenceAudio?: unknown; title: string }) => void) => {

@@ -6,6 +6,10 @@
 
 ## 顶栏和各处显示的状态
 
+各主页面的标题栏沿侧栏右边线划分名称和编辑操作。设置页左上角把当前节目和所在工程放在一起，点名称可改名，点左边的菜单可换节目或打开工程。四项连接状态完整显示名称和状态，空间较窄时分两行排列。
+
+2026-11-28 顶栏「MIDI 触发」和工作台时间码旁的红点共用状态中心。缺少时间码输出时显示原因，网络编辑连接和上次读取的接口清单都不能证明此刻 MIDI 正在发送。
+
 `view-models/status-center.ts`
 
 ## 内容时间线的放置、移动、修剪
@@ -20,7 +24,7 @@
 
 ## 时间线滚动到哪
 
-`apps/desktop/src/renderer/src/link/components/timeline-scroll.ts`（2026-11-11）：滚动位置在 React 外（`TimelineScroll`），只由 `useTimelineViewport` 写；React 只在滚过 512 px 时知道，按那一格的窗口（`view`）决定画哪些。要精确跟着滚动的东西（播放头上的时间、贴在左边的名字、拖着的片段）用 `useScrollPaint` 直接写到页面上；页面上的部件都按 `timeline-geometry.ts` 的 `timeToX` 定位，节拍小旗只画窗口里的、相邻至少 8 px（`beatMarksInView`）。不再把滚动位置放进 React 状态
+`apps/desktop/src/renderer/src/link/components/timeline-scroll.ts`（2026-11-11）：滚动位置在 React 外（`TimelineScroll`），只由 `useTimelineViewport` 写；React 只在滚过 512 px 时知道，按那一格的窗口（`view`）决定画哪些。要精确跟着滚动的东西（播放头上的时间、贴在左边的名字、拖着的片段）用 `useScrollPaint` 直接写到页面上；页面上的部件都按 `timeline-geometry.ts` 的 `timeToX` 定位，标尺上的节拍刻度只画窗口里的、相邻至少 8 px（`beatMarksInView`）。不再把滚动位置放进 React 状态
 
 ## 按键谁来处理
 

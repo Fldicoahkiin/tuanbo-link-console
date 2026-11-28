@@ -33,8 +33,10 @@ import {
   type RundownItemContent
 } from '@tb/schema';
 import { parseP1TimeOrigin, programTimeOrigin } from './ma2-time-origin';
+import { hasSongLightingTimeOrigin } from './song-lighting-status';
+import { readSongMtcStart } from './mtc-start';
 import { withSchemaVersion } from './project-schema-version';
-import { lightingIdMap, withNewLightingIds } from './lighting-ids';
+import { copyRundownItem } from './copy-rundown-item';
 
 export type LinkCommand = {
   readonly id: string;
@@ -197,15 +199,20 @@ export function synchronizeP1ProjectCommand(
       const exactAudioMatches = project.rundown.filter((item) => !item.p1Media
         && item.referenceAudio?.sha256 === imported.referenceAudio.sha256);
       const uniqueImportedAudio = importedItems.filter((item) => item.referenceAudio.sha256 === imported.referenceAudio.sha256).length === 1;
-      const existing = existingBySourceKey.get(imported.p1Media.sourceKey)
-        ?? (uniqueImportedAudio && exactAudioMatches.length === 1 ? exactAudioMatches[0] : undefined);
+      const importedStart = parseP1TimeOrigin(imported.p1Media.midiStartTime);
+      let candidate = uniqueImportedAudio && exactAudioMatches.length === 1 ? exactAudioMatches[0] : undefined;
+      if (candidate && hasSongLightingTimeOrigin(project, candidate)) {
+        const start = readSongMtcStart(candidate);
+        if (start.state !== 'set' || start.startMs !== importedStart) candidate = undefined;
+      }
+      const existing = existingBySourceKey.get(imported.p1Media.sourceKey) ?? candidate;
       const playback = {
         volume: imported.p1Media.muted ? 0 : imported.p1Media.volume,
         startMs: 0, endMs: 0,
         endAction: imported.p1Media.playEndAction === 'playNext' ? 'next' : imported.p1Media.playEndAction,
         shortcut: imported.p1Media.shortcut,
         ...existing?.playback,
-        mtcOffsetMs: parseP1TimeOrigin(imported.p1Media.midiStartTime)
+        mtcOffsetMs: importedStart
       };
       if (!existing) {
         return rundownItemSchema.parse({
@@ -318,22 +325,8 @@ export function duplicateRundownItemCommand(
     if (sourceIndex < 0) throw new Error(`节目不存在：${itemId}`);
     const source = project.rundown[sourceIndex];
     if (!source) throw new Error(`节目不存在：${itemId}`);
-    const copy = structuredClone(source);
-    copy.id = createId();
+    const copy = copyRundownItem(source, createId);
     copy.title = `${copy.title} 副本`;
-    for (const cue of copy.cues) {
-      cue.id = createId();
-      for (const action of cue.actions) action.id = createId();
-    }
-    if (copy.p1StartTrigger) copy.p1StartTrigger.id = createId();
-    delete copy.p1Media;
-    for (const clip of copy.referenceMediaClips) clip.id = createId();
-    const layerIds = new Map(copy.visualLayers.map((layer) => [layer.id, createId()]));
-    for (const layer of copy.visualLayers) layer.id = layerIds.get(layer.id)!;
-    for (const entry of [...copy.cues, ...copy.referenceMediaClips]) if (entry.layerId) entry.layerId = layerIds.get(entry.layerId);
-    // The copy's lighting is its own too: a point held in a drag while the show moves on to the copy must not
-    // land on the copy's point of the same id. Its pairing and sync state stay what they were (lighting-ids.ts).
-    if (copy.lighting) copy.lighting = withNewLightingIds(copy.lighting, lightingIdMap(createId));
     project.rundown.splice(sourceIndex + 1, 0, copy);
   }, now);
 }

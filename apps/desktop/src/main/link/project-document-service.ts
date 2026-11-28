@@ -24,6 +24,17 @@ export class ProjectDocumentService {
     if (response.kind !== 'opened') throw new Error('工程读取返回类型不正确');
     return { content: response.content, upgraded: response.upgraded };
   }
+  /** Only the operator's file picker offers a restart. Startup and recovery reads never retry. */
+  async openSelected(path: string, confirmRestart: (reason: string) => Promise<boolean>) {
+    try { return await this.open(path); }
+    catch (error) {
+      const failure = this.failure;
+      if (!failure || error !== failure) throw error;
+      if (!await confirmRestart(failure.message)) return null;
+      if (this.failure === failure) await this.restart();
+      return this.open(path);
+    }
+  }
   async inspect(content: string): Promise<string> {
     const response = await this.request({ kind: 'inspect', content });
     if (response.kind !== 'inspected') throw new Error('工程检查返回类型不正确');
@@ -55,12 +66,17 @@ export class ProjectDocumentService {
    * one. An atomic save the old worker had begun is either complete or absent on disk; it is not
    * repeated here, the operator saves again.
    */
-  restart(): void {
+  private restarting: Promise<void> | null = null;
+  restart(): Promise<void> {
     if (!this.failure) throw new Error('工程处理运行正常，不需要重启');
+    if (this.restarting) return this.restarting;
     const stuck = this.worker;
-    this.worker = null; this.failure = null;
-    stuck?.removeAllListeners();
-    void stuck?.terminate();
+    this.restarting = Promise.resolve(stuck?.terminate()).then(() => {
+      stuck?.removeAllListeners();
+      this.worker = null;
+      this.failure = null;
+    }).finally(() => { this.restarting = null; });
+    return this.restarting;
   }
   private request(payload: Payload): Promise<ProjectDocumentResponse> {
     if (this.failure) return Promise.reject(this.failure);
@@ -83,7 +99,12 @@ export class ProjectDocumentService {
     }
     this.worker.ref();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.fail(new Error('工程处理超过 30 秒没有响应；这次保存可能已经写入，不会自动重试。可以在提示里重启工程处理后再保存')), 30000);
+      const timer = setTimeout(() => {
+        const writing = [...this.pending.values()].some(pending => pending.kind === 'save' || pending.kind === 'copy');
+        this.fail(new Error(writing
+          ? '工程处理超过 30 秒没有响应。这次保存可能已经写入，请核对后再保存。'
+          : '读取工程或检查工程内容超过 30 秒没有响应。可以重新选择「打开工程」以重启工程处理。'));
+      }, 30000);
       this.pending.set(request.id, { kind: payload.kind, resolve, reject, timer });
       try { this.worker!.postMessage(request); }
       catch (error) { this.fail(error); }

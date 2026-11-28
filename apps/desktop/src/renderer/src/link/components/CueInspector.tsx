@@ -1,4 +1,4 @@
-import { Button, IconButton, Switch, TextArea, TextInput } from '../ui';
+import { Button, Disclosure, Field, Switch, TextArea, TextInput } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { LayoutNumber } from './LayoutNumber';
 import { addActionCommand, moveContentCommand, nominalFramesPerSecond, removeContentCommand, replaceActionCommand, replaceCueCommand, timecodeToMilliseconds, type LinkObsInventory } from '@tb/core/link';
@@ -26,14 +26,18 @@ export function CueInspector(props: {
     .filter(({ action }) => !visual || (action.id !== visual.showAction.id && action.id !== visual.transformAction?.id));
   return <div className="inspector-body cue-property-form">
     <div className="cue-detail-header">
-      <TextInput className="title-input" aria-label="Cue 名称" value={name.shown} onChange={(event) => name.type(event.currentTarget.value)} onInput={(event) => event.currentTarget.setCustomValidity('')} onBlur={(event) => { name.end(); commitCueText(event.currentTarget, cue.name, (value) => execute(replaceCueCommand(itemId, { ...cue, name: value })), true); }} />
+      <Field stacked label="Cue 名称">{field => <TextInput {...field} className="title-input" aria-label="Cue 名称" value={name.shown} onChange={(event) => name.type(event.currentTarget.value)} onInput={(event) => event.currentTarget.setCustomValidity('')} onBlur={(event) => { name.end(); commitCueText(event.currentTarget, cue.name, (value) => execute(replaceCueCommand(itemId, { ...cue, name: value })), true); }} />}</Field>
       <Switch className="cue-enabled" label="启用" checked={cue.enabled} onChange={(event) => execute(replaceCueCommand(itemId, { ...cue, enabled: event.currentTarget.checked }))} />
-      <IconButton variant="danger" label="删除 Cue" icon={Trash2} onClick={() => execute(removeContentCommand(itemId, [{ kind: 'cue', id: cue.id }]))} />
     </div>
-    <TimecodeEditor cue={cue} frameRate={frameRate} onChange={(next) => execute(moveContentCommand(itemId, { kind: 'cue', id: cue.id }, timecodeToMilliseconds(next.timecode, frameRate), cue.layerId ? { track: cue.layerId } : 'top'))} />
-    <TextArea aria-label="备注" rows={1} className="cue-notes" placeholder="备注（选填）" value={notes.shown} onChange={(event) => notes.type(event.currentTarget.value)} onInput={(event) => event.currentTarget.setCustomValidity('')} onBlur={(event) => { notes.end(); commitCueText(event.currentTarget, cue.notes, (value) => execute(replaceCueCommand(itemId, { ...cue, notes: value }))); }} />
+    <section className="inspector-section"><h3>触发时间</h3>
+      <TimecodeEditor cue={cue} frameRate={frameRate} onChange={(next) => execute(moveContentCommand(itemId, { kind: 'cue', id: cue.id }, timecodeToMilliseconds(next.timecode, frameRate), cue.layerId ? { track: cue.layerId } : 'top'))} />
+    </section>
     {visual ? <VisualCueLayoutEditor itemId={itemId} cueId={cue.id} visual={visual} testAction={testAction} /> : null}
-    <div className="action-list">{visibleActions.map(({ action, index }) => <ActionEditor key={action.id} itemId={itemId} cueId={cue.id} action={action} index={index} actionCount={cue.actions.length} onTest={testAction} />)}</div>
+    {visibleActions.length > 0 ? <section className="action-list"><h3>依次执行的动作</h3>{visibleActions.map(({ action, index }) => <ActionEditor key={action.id} itemId={itemId} cueId={cue.id} action={action} index={index} actionCount={cue.actions.length} onTest={testAction} />)}</section> : null}
+    <Disclosure title="备注" open={Boolean(cue.notes)}>
+      <TextArea aria-label="备注" rows={1} className="cue-notes" placeholder="备注（选填）" value={notes.shown} onChange={(event) => notes.type(event.currentTarget.value)} onInput={(event) => event.currentTarget.setCustomValidity('')} onBlur={(event) => { notes.end(); commitCueText(event.currentTarget, cue.notes, (value) => execute(replaceCueCommand(itemId, { ...cue, notes: value }))); }} />
+    </Disclosure>
+    <footer className="inspector-footer"><Button variant="ghost" size="sm" icon={Trash2} onClick={() => execute(removeContentCommand(itemId, [{ kind: 'cue', id: cue.id }]))}>删除 Cue</Button></footer>
   </div>;
 }
 
@@ -86,6 +90,7 @@ function VisualCueLayoutEditor(props: { itemId: string; cueId: string; visual: V
     ? Math.min(props.visual.canvasWidth / props.visual.sourceWidth, props.visual.canvasHeight / props.visual.sourceHeight)
     : null;
   return <section className="visual-layout-editor">
+    <h3>机位画面</h3>
     <div className="visual-source-summary" title={`OBS 场景：${props.visual.showAction.sceneName}；来源：${props.visual.showAction.sourceName}`}><small>{props.visual.sourceWidth !== null && props.visual.sourceHeight !== null ? `原始尺寸 ${Math.round(props.visual.sourceWidth)} × ${Math.round(props.visual.sourceHeight)}` : '还没读取来源尺寸'}</small>{props.visual.obsCanvasWidth !== null && (props.visual.obsCanvasWidth !== props.visual.canvasWidth || props.visual.obsCanvasHeight !== props.visual.canvasHeight) ? <em>OBS 画布为 {props.visual.obsCanvasWidth} × {props.visual.obsCanvasHeight}，请改为 1080 × 1920</em> : null}</div>
     <div className="layout-preset-row">
       <Button variant="secondary" size="sm" icon={RotateCcw} onClick={() => replaceTransform(originalTransform(props.visual))}>原始大小</Button>
@@ -93,18 +98,20 @@ function VisualCueLayoutEditor(props: { itemId: string; cueId: string; visual: V
       <Button variant="secondary" size="sm" icon={Maximize} disabled={fitScale === null} onClick={() => { if (fitScale !== null) replaceTransform({ ...originalTransform(props.visual), scaleX: fitScale, scaleY: fitScale }); }}>适应画布</Button>
       <Button variant="secondary" size="sm" icon={Play} title="把当前布局发送给 OBS 测试" onClick={() => void props.testAction(replaceTransform(current))}>测试画面</Button>
     </div>
-    <div className="visual-layout-grid">
+<Switch className="visual-toggle" label="画面显示" checked={props.visual.showAction.enabled} onChange={(event) => execute(replaceActionCommand(props.itemId, props.cueId, { ...props.visual.showAction, enabled: event.currentTarget.checked }))} />
+    <Disclosure title="位置、大小与旋转"><div className="visual-layout-grid">
       <LayoutNumber label="位置 X" unit="px" value={current.positionX} onCommit={(value) => patch({ positionX: value })} />
       <LayoutNumber label="位置 Y" unit="px" value={current.positionY} onCommit={(value) => patch({ positionY: value })} />
       <LayoutNumber label="宽度" unit="%" value={current.scaleX * 100} onCommit={(value) => patch({ scaleX: Math.max(0.05, value / 100) })} />
       <LayoutNumber label="高度" unit="%" value={current.scaleY * 100} onCommit={(value) => patch({ scaleY: Math.max(0.05, value / 100) })} />
       <LayoutNumber label="旋转" unit="°" value={current.rotation} onCommit={(value) => patch({ rotation: value })} />
-      <Switch className="visual-toggle" label="画面显示" checked={props.visual.showAction.enabled} onChange={(event) => execute(replaceActionCommand(props.itemId, props.cueId, { ...props.visual.showAction, enabled: event.currentTarget.checked }))} />
+    </div></Disclosure>
+    <Disclosure title="裁剪"><div className="visual-layout-grid">
       <LayoutNumber label="上裁剪" unit="px" value={current.cropTop} onCommit={(value) => patch({ cropTop: Math.max(0, Math.round(value)) })} />
       <LayoutNumber label="右裁剪" unit="px" value={current.cropRight} onCommit={(value) => patch({ cropRight: Math.max(0, Math.round(value)) })} />
       <LayoutNumber label="下裁剪" unit="px" value={current.cropBottom} onCommit={(value) => patch({ cropBottom: Math.max(0, Math.round(value)) })} />
       <LayoutNumber label="左裁剪" unit="px" value={current.cropLeft} onCommit={(value) => patch({ cropLeft: Math.max(0, Math.round(value)) })} />
-    </div>
+    </div></Disclosure>
   </section>;
 }
 

@@ -53,3 +53,8 @@
 .cue-delete-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
 .cue-delete-actions .danger { color:var(--danger); }
 }
+
+@layer pages {
+  .lighting-category-manager-row .lighting-folder-manager-name { display: grid; min-width: 0; }
+  .lighting-folder-manager-name span { overflow: hidden; text-overflow: ellipsis; color: var(--color-text-secondary); }
+}

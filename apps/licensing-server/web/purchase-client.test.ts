@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AlipayCheckout, AlipayNotifications } from '../src/alipay';
 import { LicensingService } from '../src/service';
 import { createLicensingServer } from '../src/http';
+import { listenHttpTestServer } from '../src/http-test-server';
 import { alipayGateways, purchaseCatalogSchema, purchaseRequestSchema } from '../../../packages/schema/src/purchase';
 import { WebPurchaseClient } from './purchase-client';
 
@@ -31,7 +32,7 @@ async function setup(now: () => number = Date.now) {
   const notifications = new AlipayNotifications(identity.appId, identity.sellerId, provider.publicKey.export({ type: 'spki', format: 'pem' }).toString());
   const checkout = new AlipayCheckout(identity.appId, identity.sellerId, provider.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), 'production', 'https://api.tuanbo-link.jinhefilm.com', now);
   const server = createLicensingServer(service, 'a'.repeat(48), notifications, checkout, catalog); servers.push(server);
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenHttpTestServer(server);
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('未监听');
   const send: typeof fetch = (path, init) => fetch(`http://127.0.0.1:${address.port}${(typeof path === 'string' ? path : path instanceof URL ? path.href : path.url)}`, init);
   return { service, send, checkout };

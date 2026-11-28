@@ -57,10 +57,9 @@ test('运行日志使用设置子菜单，真实导出诊断及文本，并显�
     const maintenance = page.getByRole('region', { name: '程序维护设置', exact: true });
     await expect(maintenance.getByRole('button', { name: /导出/ })).toHaveCount(0);
     await expect(maintenance.getByRole('heading', { name: '联动台预览没有画面', exact: true })).toBeVisible();
-    await expect(maintenance.getByLabel('OBS Studio 可执行文件', { exact: true })).not.toBeVisible();
+    await expect(maintenance.getByRole('button', { name: '选择 OBS Studio 可执行文件' })).toBeVisible();
     await expect(maintenance.getByLabel('最多等待启动（秒）').first()).not.toBeVisible();
     await page.screenshot({ path: info.outputPath('program-maintenance.png') });
-    await maintenance.getByText('无法自动启动 OBS Studio？设置程序位置', { exact: true }).click();
     await expect(maintenance.getByLabel('OBS Studio 可执行文件', { exact: true })).toBeVisible();
     const obsSettings = maintenance.locator('.device-program-card.obs');
     await obsSettings.getByText('技术参数（排查启动问题时使用）', { exact: true }).click();

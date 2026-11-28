@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, it, vi } from 'vitest';
-import { inspectMa2ExecutorPageXml } from './ma2-timecode-xml';
+import { inspectMa2ExecutorPageXml, ma2ExecutorNativeBlocks } from './ma2-timecode-xml';
 import { readMa2ExecutorPage } from './ma2-executor-page';
 
 const xml = await readFile(new URL('./fixtures/ma2-page-3.7.xml', import.meta.url), 'utf8');
@@ -16,6 +16,15 @@ it('一次页面请求足以读取，来源变化不能使用旧页或旧名称'
   expect((await readMa2ExecutorPage(bridge, request)).items).toHaveLength(2);
   expect(bridge.request).toHaveBeenCalledExactlyOnceWith('PAGE', 99);
   await expect(readMa2ExecutorPage(bridge, { ...request, expectedSource: { ...request.expectedSource, generation: 'another' } })).rejects.toThrow('Show 或连接变了');
+});
+it('第 110 页的 Friends 扩展键和 Ignore 占位保留实际宽度、原文和下一格地址', () => {
+  const leader = '<Exec offset_from_first="0"><Friends><Exec offset_from_first="1"></Exec><Exec offset_from_first="2" /></Friends></Exec>';
+  const next = '<Exec offset_from_first="0" tblink_label="下一格" />';
+  const page = xml.replace(/<Page[^>]*>[\s\S]*?<\/Page>/, '<Page index="109">' +
+    '<Exec xsi:nil="true" />'.repeat(100) + leader + '<Ignore /><Ignore />' + next + '</Page>');
+  expect(inspectMa2ExecutorPageXml(page, 110).items).toMatchObject([{ slot: 101, width: 3 }, { slot: 104, width: 1, name: '下一格' }]);
+  expect(ma2ExecutorNativeBlocks(page, 101, 3)).toEqual([leader, '<Ignore />', '<Ignore />']);
+  expect(() => inspectMa2ExecutorPageXml(page.replace('<Ignore />', ''), 110)).toThrow('占位不一致');
 });
 it('wide executors retain their leading slot and do not collapse following empty slots', () => {
   const extended = xml.replace(/(<Exec tblink_label="100步灯光测试"[\s\S]*?<\/Exec>)(\s*)<Exec xsi:nil="true" \/>/, '$1$2<Exec offset_from_first="1" />');

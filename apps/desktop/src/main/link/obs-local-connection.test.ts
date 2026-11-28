@@ -30,6 +30,32 @@ it('首次配置未运行 OBS，启用服务并生成密码', async () => {
   expect(JSON.parse(await readFile(options.configurationPath, 'utf8'))).toMatchObject({ server_enabled: true, server_port: 4455, auth_required: true, server_password: result.password });
 });
 
+it('旧版便携 OBS 在 global.ini 保存端口和密码，更新开关时保留其他设置', async () => {
+  const options = await fixture(true);
+  const ini = join(dirname(options.configurationPath), '../../global.ini');
+  const original = '\uFEFF[General]\r\nOther=keep\r\n[OBSWebSocket]\r\nServerPort=4568\r\nServerEnabled=false\r\nServerPassword=te=st\\\\pw\r\nAuthRequired=true\r\n[Output]\r\nKeep=1\r\n';
+  await writeFile(ini, original);
+  const result = await prepareLocalObsConnection({ ...options, obsVersion: '29.1.3' });
+  expect(result).toEqual({ address: 'ws://127.0.0.1:4568', password: 'te=st\\pw', changed: true, configurationPath: ini });
+  expect(await readFile(ini, 'utf8')).toBe(original.replace('ServerEnabled=false', 'ServerEnabled=true'));
+  await expect(readFile(options.configurationPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await prepareLocalObsConnection({ ...options, running: true })).toMatchObject({ changed: false, password: result.password });
+});
+
+it('旧版首次设置生成安全密码；没有 5.x 配置的 OBS 27 给出插件指引', async () => {
+  const options = await fixture(true);
+  await expect(prepareLocalObsConnection({ ...options, obsVersion: '27.2.4' })).rejects.toThrow('5.x 插件');
+  // A newer OBS installation may have used the same profile directory earlier.
+  const newerSettings = JSON.stringify({ server_enabled: true, server_port: 6789 });
+  await writeFile(options.configurationPath, newerSettings);
+  const result = await prepareLocalObsConnection({ ...options, obsVersion: '28.1.2' });
+  expect(await readFile(options.configurationPath, 'utf8')).toBe(newerSettings);
+  expect(result.address).toBe('ws://127.0.0.1:4455');
+  expect(result.configurationPath).toMatch(/global\.ini$/);
+  expect(result.password).toMatch(/^[a-f0-9]{48}$/);
+  expect(await prepareLocalObsConnection({ ...options, running: true, obsVersion: '28.1.2' })).toMatchObject({ changed: false, password: result.password });
+});
+
 it('启用停用服务前保留完整备份与其他字段', async () => {
   const options = await fixture();
   const original = JSON.stringify({ server_enabled: false, server_port: 4568, auth_required: false, server_password: 'unused', extra: 'retained' });

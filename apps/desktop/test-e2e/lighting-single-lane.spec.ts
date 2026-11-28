@@ -6,8 +6,8 @@ import { closeDiscarding } from './save-questions';
 
 test('40 个来源只显示一条灯光轨，跨来源选点、移动和撤销不改变绑定', async ({}, info) => {
   const lighting = createLightingDocument();
-  lighting.tracks = Array.from({ length: 40 }, (_, index) => ({ id: `track-${index}`, name: `来源 ${index}`, kind: 'ma2', color: '#68c9ed', group: 'effect-canvas', muted: false, solo: false, locked: false, channel: 1, controller: 7, portProfileId: '', noteNames: {}, clips: [{ id: `clip-${index}`, name: '灯光', start: 0, duration: 60000, timeLock: 'time', muted: false, events: [{ id: `cue-${index}`, kind: 'ma2', at: (index + 1) * 1000, sequence: index + 1, cue: '1.000', executor: '', action: 'goto', label: `灯光 ${index}` }] }] }));
-  const project = parseLinkProject({ ...createEmptyLinkProject('单条灯光轨验收'), schemaVersion: 2, rundown: [{ id: 'song', title: '40 个灯光点', cues: [], lighting }] });
+  lighting.tracks = Array.from({ length: 40 }, (_, index) => ({ id: `track-${index}`, name: `来源 ${index}`, kind: 'ma2', color: '#68c9ed', group: 'effect-canvas', muted: false, solo: false, locked: false, channel: 1, controller: 7, portProfileId: '', noteNames: {}, clips: [{ id: `clip-${index}`, name: '灯光', start: 0, duration: 60000, timeLock: 'time', muted: false, events: [{ id: `cue-${index}`, kind: 'ma2', at: [1000, 2050, 2550, 3600, 5700][index] ?? (index + 1) * 1000, sequence: index + 1, cue: '1.000', executor: '', action: 'goto', label: `灯光 ${index}` }] }] }));
+  const project = parseLinkProject({ ...createEmptyLinkProject('单条灯光轨验收'), schemaVersion: 2, rundown: [{ id: 'song', title: '40 个灯光点', cues: [{ id: 'camera', name: '机位', layerId: 'visual', durationMs: 30000, timecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 }, actions: [{ id: 'scene', kind: 'obs.setProgramScene', label: '机位', sceneName: '测试场景' }] }], visualLayers: [{ id: 'visual', name: '画面', visible: true, locked: false }], lighting }] });
   const file = info.outputPath('single-lane.tblink'); await writeFile(file, JSON.stringify(project));
   const saved = async () => parseLinkProject(JSON.parse(await readFile(file, 'utf8'))).rundown[0]!.lighting!;
   const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')], env: { ...process.env, TBLINK_LOCAL_TEST_ACCESS: '1' } });
@@ -21,7 +21,26 @@ test('40 个来源只显示一条灯光轨，跨来源选点、移动和撤销�
     const lane = page.getByLabel('灯光时间线', { exact: true });
     await expect(lane).toBeVisible(); await expect(page.locator('.lighting-lane:visible')).toHaveCount(1);
     await expect(page.locator('.lighting-heading:visible')).toHaveCount(1);
-    expect((await lane.boundingBox())!.height).toBe(72);
+    const cards = page.locator('.waveform-cue-point');
+    const heading = (await page.locator('.lighting-heading:visible').boundingBox())!;
+    const audio = (await page.locator('.waveform-lane').first().boundingBox())!;
+    const ruler = (await page.locator('.timeline-ruler').boundingBox())!;
+    expect(audio.y).toBeCloseTo(ruler.y + ruler.height, 0);
+    await expect(lane.locator('.waveform-cue-point')).toHaveCount(await cards.count());
+    const bounds = await cards.evaluateAll(elements => elements.map(element => {
+      const { top, bottom, width } = element.getBoundingClientRect();
+      const digits = element.querySelector('.cue-marker-number')!;
+      const style = getComputedStyle(element);
+      const border = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+      return { top, bottom, extraWidth: width - digits.getBoundingClientRect().width - border };
+    }));
+    expect(bounds.length).toBeGreaterThanOrEqual(5);
+    expect(bounds.every(box => Math.abs(box.extraWidth - 4) < 1)).toBe(true);
+    const pictureTrack = (await page.locator('.visual-layer-heading').first().boundingBox())!;
+    expect(heading.height).toBe(pictureTrack.height);
+    expect((await lane.boundingBox())!.height).toBe(pictureTrack.height);
+    expect(new Set(bounds.map(box => box.top)).size).toBe(1);
+    expect(bounds.every(box => box.top >= heading.y && box.bottom <= heading.y + heading.height)).toBe(true);
     const target = lane.getByRole('button', { name: '灯光点 灯光 20', exact: true });
     await target.click();
     await expect(page.getByLabel('Cue 名称', { exact: true })).toHaveValue('灯光 20');

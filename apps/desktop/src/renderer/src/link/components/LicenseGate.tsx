@@ -43,8 +43,6 @@ export function LicenseGate({ children }: { children: ReactNode }): JSX.Element 
     <main className="license-page-scroll">
       <div className="license-onboarding">
         <aside className="license-introduction">
-          <p className="license-eyebrow"><span />为团播现场而做 · WINDOWS</p>
-          <h1>一张节目单，<br /><span>联动整场演出。</span></h1>
           <p className="license-intro-copy">把音乐、画面与灯光排进同一条时间线。<br />提前编排，现场从容切换。</p>
           <div className="license-product-actions">
             <a className="license-purchase-link" href="https://tuanbo-link.jinhefilm.com/#purchase" target="_blank" rel="noreferrer">购买授权<ArrowUpRight aria-hidden="true" /></a>
@@ -57,7 +55,6 @@ export function LicenseGate({ children }: { children: ReactNode }): JSX.Element 
           </figure>
         </aside>
         <div className="license-activation-card">
-          <div className="license-card-welcome"><div className="license-card-icon"><KeyRound aria-hidden="true" /></div><p>你的下一场演出，从这里开始</p></div>
           {state === 'checking' ? <div className="license-checking" role="status"><KeyRound aria-hidden="true" /><h2>正在验证本机授权</h2><p>验证完成后进入工作区，请稍候…</p></div> : <>
             <LicenseSettings runtimeActive={false} onAuthorized={async () => {
               await window.tbLink.requireOutputLicense();

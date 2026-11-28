@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { acceptMusicStructure, ma2PendingChanges, setSongMusicCommand, songBeats, songBeatsAtDensity, songMusicSource } from '@tb/core/link';
+import { acceptMusicStructure, ma2PendingChanges, setSongMusicCommand, songBeats, songMusicSource } from '@tb/core/link';
 import { createEmptyLinkProject, createLightingDocument, parseLinkProject, type AutomaticMusicCandidates } from '@tb/schema';
 import { useAudioEditor, type AudioEditor } from './components/useAudioEditor';
 import { claimAutomaticRecognition, claimRecognitionResult, detectSimpleBeats, isSimpleBeats, musicRecognitionKey, simpleDetectionKey, simpleDetectionOffer, simpleDetectionState, simpleDetectionWrite, useMusicBeatSegments, writeSimpleBeats } from './components/useMusicBeatSegments';
@@ -60,7 +60,7 @@ describe('规则 1：编辑器和灯光工作台拿到的节拍是同一份', ()
     if (beats.state !== 'ready') throw new Error('节拍没有识别出来');
     const { editor, lighting } = bothViews();
     expect(lighting.data).toBe(beats);
-    expect(editor.points).toEqual(songBeatsAtDensity(beats.beats, 'standard').map(beat => beat.atMs));
+    expect(editor.points).toEqual(beats.beats.map(beat => beat.atMs));
     expect(lighting.snapPoints).toBe(beats.editPointsMs);
   });
 
@@ -80,7 +80,7 @@ describe('规则 2：剪过的歌，两边看到的拍点都在歌曲时间上',
     useDocumentStore.setState(state => ({ project: { ...state.project!, rundown: [{ ...song(), referenceAudio: rendered }] } }));
     const { editor, lighting } = bothViews();
     expect(lighting.data?.beats.map(beat => beat.atMs)).toEqual([0, 500, 1000, 1500, 2000, 2500, 3000, 3500]);
-    expect(editor.points).toEqual([0, 1000, 2000, 3000]);
+    expect(editor.points).toEqual(lighting.data?.beats.map(beat => beat.atMs));
     expect(lighting.stale).toBeNull();
   });
 });
@@ -178,7 +178,7 @@ describe('规则 7：编辑器里也能识别音乐，和灯光工作台共用�
     if (beats.state !== 'ready') throw new Error('节拍没有识别出来');
     const { editor, lighting } = bothViews();
     expect(editor.hasBeats).toBe(true);
-    expect(editor.points).toEqual(songBeatsAtDensity(beats.beats, 'standard').map(beat => beat.atMs));
+    expect(editor.points).toEqual(beats.beats.map(beat => beat.atMs));
     expect(lighting.data).toBe(beats);
     const key = musicRecognitionKey('C:/shows/规则.tblink', 'song', songMusicSource(song()));
     expect(claimAutomaticRecognition(key, { song: true, projectPath: 'C:/shows/规则.tblink', blocked: false, available: true, beats: Boolean(lighting.data), job: false })).toBe(false);
@@ -225,7 +225,7 @@ describe('规则 8：没装识别组件的电脑用简易检测，点了才跑�
     expect(lighting.data).toBe(beats);
     expect(isSimpleBeats(lighting)).toBe(true);
     expect(editor.simpleBeats).toBe(true);
-    expect(editor.points).toEqual(songBeatsAtDensity(lighting.data!.beats, 'standard').map(beat => beat.atMs));
+    expect(editor.points).toEqual(lighting.data!.beats.map(beat => beat.atMs));
     useDocumentStore.getState().undo();
     expect(song().music).toBeUndefined();
   });
@@ -294,10 +294,10 @@ describe('规则 9：编辑器的节拍吸附点只来自 songBeats，和灯光�
     if (beats.state !== 'ready') throw new Error('节拍没有识别出来');
     const { editor, lighting } = bothViews();
     expect(lighting.snapPoints).toBe(beats.editPointsMs);
-    expect(editor.snapPoints).toBe(songBeatSnapPoints(beats, 'standard'));
-    // Every point is one of the song's edit points: the beats drawn every two beats and the section's edges (0 and 8 s).
+    expect(editor.snapPoints).toEqual(lighting.snapPoints);
+    // An explicit 每两拍 selection still includes the section edges.
     expect(editor.snapPoints.every(at => beats.editPointsMs.includes(at))).toBe(true);
-    expect(editor.snapPoints).toEqual([0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]);
+    expect(songBeatSnapPoints(beats, 'standard')).toEqual([0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]);
     expect(editor.snapPoints).toEqual(expect.arrayContaining(editor.points));
     expect(songBeatSnapPoints(beats, 'dense')).toEqual(beats.editPointsMs);
     expect(songBeatSnapPoints({ state: 'none' }, 'standard')).toEqual([]);

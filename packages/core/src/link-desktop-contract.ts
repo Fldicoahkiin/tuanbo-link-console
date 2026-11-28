@@ -191,8 +191,10 @@ export type LinkDesktopApi = {
   onNativeProgramEvent(listener: (event: import('@tb/schema').NativeProgramEvent) => void): () => void;
   onNativeProgramClosed(listener: (event: import('@tb/schema').NativeProgramClosed) => void): () => void;
   projectArchives(request: import('@tb/schema').ProjectArchiveRequest): Promise<import('@tb/schema').ProjectArchiveResult>;
+  readProjectArchiveSettings(): Promise<import('@tb/schema').ProjectArchiveSettings>;
   projectArchiveSettings(request: import('@tb/schema').ProjectArchiveSettingsAction): Promise<import('@tb/schema').ProjectArchiveSettingsStatus>;
   prepareNativeObs(request: import('@tb/schema').NativeObsPrepare): Promise<import('@tb/schema').NativeObsStatus>;
+  editorPreviewPicture(request: import('@tb/schema').EditorPreviewPictureRequest): Promise<string | null>;
   preloadNativeObs(request: import('@tb/schema').NativeObsPreload): Promise<void>;
   cancelNativeObsPreload(request: import('@tb/schema').NativeObsStop): Promise<void>;
   stopNativeObs(request: import('@tb/schema').NativeObsStop): Promise<void>;
@@ -248,6 +250,28 @@ export type LinkDesktopApi = {
   onMa2AuditionState(listener:(state:import('@tb/schema').Ma2AuditionState)=>void):()=>void;
   getMa2NetworkStatus(): Promise<import('@tb/schema').Ma2NetworkStatus>;
   /** Show file loaded on the connected network console. */
+  pickStageShow(): Promise<string | null>;
+  readLiveRig(): Promise<import('@tb/schema').LiveRig>;
+  readSelectedLightLibrary(): Promise<import('@tb/schema').EffectRecipe[]>;
+  createPresetMaterial(input: import('@tb/schema').PresetMaterialRequest): Promise<import('@tb/schema').PresetMaterialReceipt>;
+  prepareSelectedLights(): Promise<void>;
+  selectedLightCoverage(requirements: string[][]): Promise<import('@tb/schema').EffectCoverage>;
+  previewSelectedLights(input: import('@tb/schema').SelectedLightRequest): Promise<import('@tb/schema').SelectedLightPreview>;
+  saveSelectedLightCue(request: import('@tb/schema').SelectedCueSave): Promise<import('@tb/schema').SelectedCueReceipt>;
+  previewRigEffect(input: import('@tb/schema').RigEffectRequest): Promise<import('@tb/schema').StageIdentifyReceipt>;
+  openStageShow(source: string): Promise<import('@tb/schema').StageSession>;
+  openPerastageScene(token: string): Promise<string>;
+  saveStagePlan(input: import('@tb/schema').StageSave): Promise<import('@tb/schema').StageSaveResult>;
+  readStageMaterial(token:string): Promise<import('@tb/schema').StageMaterialPlayback>;
+  getLightingModelStatus(): Promise<import('@tb/schema').LightingModelStatus>;
+  prepareLightingModel(): Promise<import('@tb/schema').LightingModelStatus>;
+  planStageLighting(input: import('@tb/schema').LightingBrief): Promise<import('@tb/schema').LightingDecision>;
+  acceptStageCalibration(input: import('@tb/schema').StageCalibration): Promise<import('@tb/schema').StageSession>;
+  identifyStageRow(input: import('@tb/schema').StageIdentify): Promise<import('@tb/schema').StageIdentifyReceipt>;
+  setMusicCueTempo(input: { id: string; bpm: number }): Promise<void>;
+  readStageIdentification(id: string): Promise<import('@tb/schema').StageIdentifyState>;
+  stopStageIdentification(id?: string): Promise<import('@tb/schema').StageStopResult>;
+  stopSelectedLightEffect(id: string): Promise<import('@tb/schema').StageStopResult>;
   getMa2CurrentShow(): Promise<string>;
   saveMa2Network(payload: import('@tb/schema').Ma2NetworkSave): Promise<import('@tb/schema').Ma2NetworkStatus>;
   connectMa2Network(): Promise<import('@tb/schema').Ma2NetworkStatus>;
@@ -258,7 +282,7 @@ export type LinkDesktopApi = {
   readMa2Catalog(payload: import('@tb/schema').Ma2CatalogRequest, onProgress?: (progress: import('@tb/schema').Ma2ReadProgress) => void): Promise<import('@tb/schema').Ma2Catalog>;
   readMa2EffectLibrary(payload: import('@tb/schema').Ma2CatalogRequest, onProgress?: (progress: import('@tb/schema').Ma2ReadProgress) => void): Promise<import('@tb/schema').Ma2EffectLibrary>;
   listMa2Layouts(payload: import('@tb/schema').Ma2LayoutDirectoryRequest): Promise<import('@tb/schema').Ma2LayoutDirectory>;
-  listMa2ExecutorPages(payload: import('@tb/schema').Ma2LayoutDirectoryRequest): Promise<import('@tb/schema').Ma2ExecutorPageDirectory>;
+  listMa2ExecutorPages(payload: import('@tb/schema').Ma2ExecutorPageDirectoryRequest): Promise<import('@tb/schema').Ma2ExecutorPageDirectory>;
   readMa2ExecutorPage(payload: import('@tb/schema').Ma2ExecutorPageRequest): Promise<import('@tb/schema').Ma2ExecutorPage>;
   updateMa2Executor(payload: import('@tb/schema').Ma2ExecutorUpdateRequest): Promise<import('@tb/schema').Ma2ExecutorUpdateResult>;
   /** Which channel Button area keys use on this console now, and why (M7). */
@@ -277,6 +301,7 @@ export type LinkDesktopApi = {
   readMa2WebRemoteState(payload: import('@tb/schema').Ma2LayoutDirectoryRequest): Promise<import('@tb/schema').Ma2WebRemoteState>;
   /** One executor's state while a song plays, on its own read-only web remote session. */
   observeMa2Executor(payload: import('@tb/schema').Ma2ExecutorObserveRequest): Promise<import('@tb/schema').Ma2ExecutorObservation>;
+  readMa2CurrentCue(payload: import('@tb/schema').Ma2CurrentCueRequest): Promise<number | null>;
   /** Ends that session and forgets its failure, before the next song is checked. */
   releaseMa2Observer(): Promise<void>;
   updateMa2Layout(payload: import('@tb/schema').Ma2LayoutUpdateRequest): Promise<import('@tb/schema').Ma2LayoutSnapshot>;
@@ -292,6 +317,8 @@ export type LinkDesktopApi = {
   createMa2(payload: import('@tb/schema').Ma2CreateRequest): Promise<import('@tb/schema').Ma2TimecodePreview>;
   readMa2Executor(payload: import('@tb/schema').Ma2ExecutorReadRequest): Promise<import('@tb/schema').Ma2ExecutorPreview>;
   assignMa2PoolSequence(payload: import('@tb/schema').Ma2PoolRouteRequest): Promise<import('@tb/schema').Ma2PoolRoute>;
+  readMa2CueValues(payload: import('@tb/schema').Ma2CueAttributesRequest): Promise<import('@tb/schema').Ma2CueValueRow[]>;
+  writeMa2CueValues(payload: import('@tb/schema').Ma2WriteCueValuesRequest): Promise<import('@tb/schema').Ma2CueValueEdit[]>;
   readMa2CueAttributeNames(payload: import('@tb/schema').Ma2CueAttributesRequest): Promise<string[]>;
   addMa2FirstTrackCues(payload: import('@tb/schema').Ma2FirstTrackRequest): Promise<import('@tb/schema').Ma2FirstTrackReceipt>;
   compareMa2(payload: import('@tb/schema').Ma2CompareRequest): Promise<import('./ma2-sync').Ma2SyncPreview>;
@@ -331,6 +358,8 @@ export type LinkDesktopApi = {
   pickExecutable(): Promise<string | null>;
   pickWorkingDirectory(): Promise<string | null>;
   createProject(name: string): Promise<LinkProject>;
+  openLightingFile(): Promise<{ path: string; document: import('@tb/schema').LightingDocument } | null>;
+  saveLightingFile(document: import('@tb/schema').LightingDocument, path: string | null, saveAs: boolean): Promise<string | null>;
   pickOpenProject(): Promise<LinkProjectFile | null>;
   openProject(path: string): Promise<LinkProjectFile>;
   /** Unsaved edits go to a recovery copy in the program's data folder, never over the project file. */

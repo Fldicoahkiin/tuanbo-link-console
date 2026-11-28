@@ -99,31 +99,28 @@ function ProgramProfileCard({ kind, title, process, busy, settings, acceptedVers
     if (folder) onSettingsChange({ ...settings, workingDirectory: folder });
   };
   return <Card className={`device-program-card ${kind}`} title={title} description={description} actions={<StatusBadge name={title} status={processStatus(process, title)} />}>
+    <Field label="程序位置" help="选择已安装的 .exe 文件后，保存启动设置">{props => <div className="settings-path-control">
+      <TextInput {...props} aria-label={`${title} 可执行文件`} value={settings.executablePath} readOnly />
+      <Button variant="secondary" icon={FolderOpen} disabled={busy} onClick={onPick} aria-label={`选择 ${title} 可执行文件`}>浏览</Button>
+    </div>}</Field>
+    <div className="settings-actions-row">
+      {maintenanceActions}
+      <Button variant="secondary" icon={Power} disabled={busy} onClick={onStart}>启动或连接 {title}</Button>
+      <Button variant="secondary" icon={Square} disabled={busy || !process.owned} onClick={onStop}>关闭 {title}</Button>
+    </div>
     <section className="settings-subsection" aria-label={task}>
       <header className="settings-subsection-header"><h3>{task}</h3></header>
       {children}
     </section>
-    <Disclosure className="device-process-settings" title={`无法自动启动 ${title}？设置程序位置`}>
-      <Field label="程序位置">{props => <div className="settings-path-control">
-        <TextInput {...props} aria-label={`${title} 可执行文件`} value={settings.executablePath} readOnly />
-        <Button variant="secondary" icon={FolderOpen} disabled={busy} onClick={onPick} aria-label={`选择 ${title} 可执行文件`}>浏览</Button>
+    <Disclosure className="device-advanced" title="技术参数（排查启动问题时使用）">
+      <Field label="启动文件夹">{props => <div className="settings-path-control">
+        <TextInput {...props} aria-label="启动文件夹" value={settings.workingDirectory} readOnly />
+        <Button variant="secondary" icon={FolderOpen} disabled={busy} onClick={() => void pickFolder()} aria-label={`选择 ${title} 启动文件夹`}>浏览</Button>
       </div>}</Field>
-      <p>选择已安装的 {title} 程序（.exe），然后保存启动设置。一般不用改下面的技术参数。</p>
-      <div className="settings-actions-row">
-        {maintenanceActions}
-        <Button variant="secondary" icon={Power} disabled={busy} onClick={onStart}>启动或连接 {title}</Button>
-        <Button variant="secondary" icon={Square} disabled={busy || !process.owned} onClick={onStop}>关闭 {title}</Button>
-      </div>
-      <Disclosure className="device-advanced" title="技术参数（排查启动问题时使用）">
-        <Field label="启动文件夹">{props => <div className="settings-path-control">
-          <TextInput {...props} aria-label="启动文件夹" value={settings.workingDirectory} readOnly />
-          <Button variant="secondary" icon={FolderOpen} disabled={busy} onClick={() => void pickFolder()} aria-label={`选择 ${title} 启动文件夹`}>浏览</Button>
-        </div>}</Field>
-        <Field label="已测试的程序版本" help="手动记录，方便以后对照">{props => <TextInput {...props} disabled={busy} value={acceptedVersion} onChange={(event) => onAcceptedVersionChange(event.currentTarget.value)} />}</Field>
-        <Field label="启动参数" help="每行一个参数，不需要时留空">{props => <TextArea {...props} aria-label={`${title} 启动参数`} rows={3} disabled={busy} value={settings.arguments.join('\n')} onChange={(event) => onSettingsChange({ ...settings, arguments: event.currentTarget.value.split(/\r?\n/).filter((argument) => argument !== '') })} />}</Field>
-        <Field label="最多等待启动（秒）">{props => <TextInput {...props} disabled={busy} type="number" min="1" max="120" step="0.001" value={settings.startupTimeoutMs / 1000} onChange={(event) => onSettingsChange({ ...settings, startupTimeoutMs: Math.round(Number(event.currentTarget.value) * 1000) })} />}</Field>
-        <Field label="最多等待关闭（秒）">{props => <TextInput {...props} disabled={busy} type="number" min="1" max="120" step="0.001" value={settings.shutdownTimeoutMs / 1000} onChange={(event) => onSettingsChange({ ...settings, shutdownTimeoutMs: Math.round(Number(event.currentTarget.value) * 1000) })} />}</Field>
-      </Disclosure>
+      <Field label="已测试的程序版本" help="手动记录，方便以后对照">{props => <TextInput {...props} disabled={busy} value={acceptedVersion} onChange={(event) => onAcceptedVersionChange(event.currentTarget.value)} />}</Field>
+      <Field label="启动参数" help="每行一个参数，不需要时留空">{props => <TextArea {...props} aria-label={`${title} 启动参数`} rows={3} disabled={busy} value={settings.arguments.join('\n')} onChange={(event) => onSettingsChange({ ...settings, arguments: event.currentTarget.value.split(/\r?\n/).filter((argument) => argument !== '') })} />}</Field>
+      <Field label="最多等待启动（秒）">{props => <TextInput {...props} disabled={busy} type="number" min="1" max="120" step="0.001" value={settings.startupTimeoutMs / 1000} onChange={(event) => onSettingsChange({ ...settings, startupTimeoutMs: Math.round(Number(event.currentTarget.value) * 1000) })} />}</Field>
+      <Field label="最多等待关闭（秒）">{props => <TextInput {...props} disabled={busy} type="number" min="1" max="120" step="0.001" value={settings.shutdownTimeoutMs / 1000} onChange={(event) => onSettingsChange({ ...settings, shutdownTimeoutMs: Math.round(Number(event.currentTarget.value) * 1000) })} />}</Field>
     </Disclosure>
   </Card>;
 }

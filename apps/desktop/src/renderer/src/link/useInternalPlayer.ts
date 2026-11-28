@@ -45,7 +45,7 @@ export function encodeProgramDocument(project: LinkProject): Promise<string> {
 
 /** `project`: the project the window shows the player with (LinkApp keeps it until 停止); the program itself gets every
  * version from the document store (RemoteNativeProgramPlayer.documentChanged). */
-export function useInternalPlayer(coordinator: LinkRuntimeCoordinator | null, ready: boolean, project: LinkProject | null) {
+export function useInternalPlayer(coordinator: LinkRuntimeCoordinator | null, ready: boolean, project: LinkProject | null, songKeysEnabled = true) {
   const [controller, setController] = useState<RemoteNativeProgramPlayer | null>(null);
   const [view] = useState(() => new PlayerViewStore());
   const state = useSyncExternalStore(view.subscribeControl, view.readControl);
@@ -88,13 +88,13 @@ export function useInternalPlayer(coordinator: LinkRuntimeCoordinator | null, re
   useKeyCommands('global', keys && {
     'home.prevSong': () => void keys.controller.skip(-1),
     'home.nextSong': () => void keys.controller.skip(1)
-  }, () => useIntegrationStore.getState().profile?.internalPlayer?.arrowKeyPlayback === true);
+  }, () => songKeysEnabled && useIntegrationStore.getState().profile?.internalPlayer?.arrowKeyPlayback === true);
   // A song's shortcut as the window has it now (0.5.9 S8a): `project` stays the one shown until 停止, and a song deleted,
   // turned off or given another key meanwhile must not be played by its old key.
-  useSongShortcuts(keys && {
+  useSongShortcuts(songKeysEnabled && keys ? {
     find: key => useDocumentStore.getState().project?.rundown.find((entry) => entry.enabled && entry.playback?.shortcut === key)?.id,
     play: itemId => void keys.controller.play(itemId)
-  });
+  } : null);
   const internal = coordinator !== null && project?.playbackSource === 'internal';
   // One program per window page (0.5.9 S7): opened once, sent each newer version of the project, so editing never closes
   // or opens it. It closes when the window leaves 联动台播放 (P1, no project, or the page goes).

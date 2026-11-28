@@ -6,12 +6,13 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 
-// No installed plugin, user OBS profile, compiler or user credentials are used by the test OBS.
+// Always use a fresh profile. Older OBS versions also discover the system plugin directory.
 if (process.platform !== 'win32') throw new Error('Requires native Windows');
 const root = process.cwd();
 const sourceObs = process.argv[2];
 const sourceDll = process.argv[3];
-if (!sourceObs || !sourceDll) throw new Error('Usage: node scripts/verify-obs-bridge-deployment.mjs <OBS directory> <packaged DLL>');
+const useInstalledPlugin = process.argv[4] === '--installed-plugin';
+if (!sourceObs || !sourceDll) throw new Error('Usage: node scripts/verify-obs-bridge-deployment.mjs <OBS directory> <packaged DLL> [--installed-plugin]');
 const require = createRequire(join(root, 'apps/desktop/package.json'));
 const viteRequire = createRequire(require.resolve('electron-vite/package.json'));
 const { build } = viteRequire('esbuild');
@@ -23,7 +24,9 @@ await mkdir(join(root, 'artifacts'), { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), 'tblink-obs-release-'));
 const obsDirectory = join(directory, 'obs');
 console.log(`Isolated deployment: ${directory}`);
-for (const name of ['bin', 'data', 'obs-plugins']) {
+const obsFolders = ['bin', 'data', 'obs-plugins'];
+if ((await readdir(resolve(sourceObs))).includes('core')) obsFolders.push('core');
+for (const name of obsFolders) {
   await cp(join(resolve(sourceObs), name), join(obsDirectory, name), {
     recursive: true,
     filter: (path) => basename(path).toLowerCase() !== 'tblink-realtime-preview.dll'
@@ -33,51 +36,55 @@ const config = join(obsDirectory, 'config/obs-studio');
 await mkdir(join(config, 'basic/profiles/Bridge'), { recursive: true });
 await mkdir(join(config, 'basic/scenes'), { recursive: true });
 await mkdir(join(config, 'plugin_config/obs-websocket'), { recursive: true });
-const global = '[General]\nFirstRun=false\nLastVersion=537001986\nEnableAutoUpdates=false\n\n[Basic]\nProfile=Bridge\nProfileDir=Bridge\nSceneCollection=Bridge\nSceneCollectionFile=Bridge\n';
+const port = 19000 + Math.floor(Math.random() * 10000);
+const global = `[General]\nFirstRun=false\nLastVersion=537001986\nEnableAutoUpdates=false\n\n[Basic]\nProfile=Bridge\nProfileDir=Bridge\nSceneCollection=Bridge\nSceneCollectionFile=Bridge\n\n[OBSWebSocket]\nFirstLoad=false\nServerEnabled=true\nServerPort=${port}\nAuthRequired=false\n`;
 await writeFile(join(config, 'global.ini'), global);
 await writeFile(join(config, 'user.ini'), `${global}\n[BasicWindow]\nPreviewEnabled=true\nSysTrayEnabled=false\n`);
 await writeFile(join(config, 'basic/profiles/Bridge/basic.ini'), '[General]\nName=Bridge\n[Video]\nBaseCX=640\nBaseCY=360\nOutputCX=640\nOutputCY=360\nFPSType=0\nFPSCommon=30\n[Output]\nMode=Simple\n');
 await writeFile(join(config, 'basic/scenes/Bridge.json'), JSON.stringify({ name: 'Bridge', current_scene: 'Bridge', current_program_scene: 'Bridge', sources: [{ name: 'Bridge', id: 'scene', settings: { items: [] } }], scene_order: [{ name: 'Bridge' }], version: 2 }));
-const port = 19000 + Math.floor(Math.random() * 10000);
 await writeFile(join(config, 'plugin_config/obs-websocket/config.json'), JSON.stringify({ alerts_enabled: false, auth_required: false, first_load: false, server_enabled: true, server_password: '', server_port: port }));
-await build({ stdin: { contents: `export { installObsLiveBridge } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';`, resolveDir: root }, bundle: true, platform: 'node', format: 'cjs', loader: { '.lua': 'text' }, outfile: join(directory, 'deployment.cjs') });
-const { installObsLiveBridge, ObsLivePreview } = require(join(directory, 'deployment.cjs'));
+await build({ stdin: { contents: `export { installObsLiveBridge } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';
+export { ObsWebSocketAdapter } from './apps/desktop/src/main/link/obs-websocket-adapter'; export { waitForObsEndpoint } from './apps/desktop/src/main/link/obs-startup';
+export { findLocalObsPid } from './apps/desktop/src/main/link/obs-editor-preview';`, resolveDir: root }, tsconfig: join(root, 'tsconfig.base.json'), bundle: true, platform: 'node', format: 'cjs', loader: { '.lua': 'text' }, outfile: join(directory, 'deployment.cjs') });
+const { installObsLiveBridge, ObsLivePreview, ObsWebSocketAdapter, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
 const originalProgramData = process.env.ProgramData;
 process.env.ProgramData = join(directory, 'program-data');
 await installObsLiveBridge(resolve(sourceDll));
 if (originalProgramData === undefined) delete process.env.ProgramData;
 else process.env.ProgramData = originalProgramData;
-const pluginRoot = join(directory, 'program-data/obs-studio/plugins');
+const pluginRoot = useInstalledPlugin ? join(originalProgramData, 'obs-studio/plugins') : join(directory, 'program-data/obs-studio/plugins');
 const pluginBin = join(pluginRoot, 'tblink-realtime-preview/bin/64bit');
+if (useInstalledPlugin && !(await readFile(join(pluginBin, 'tblink-realtime-preview.dll'))).equals(await readFile(resolve(sourceDll)))) {
+  throw new Error('Installed DLL differs from the supplied build');
+}
 const executable = join(obsDirectory, 'bin/64bit/obs64.exe');
-const launch = await ps(`$env:OBS_PLUGINS_PATH=${quote(pluginBin)}; $env:OBS_PLUGINS_DATA_PATH=${quote(pluginRoot)}; $p=Start-Process -FilePath ${quote(executable)} -WorkingDirectory ${quote(join(obsDirectory, 'bin/64bit'))} -ArgumentList @('--portable','--multi','--disable-updater','--disable-missing-files-check') -WindowStyle Hidden -PassThru; @{pid=$p.Id;started=$p.StartTime.ToUniversalTime().ToString('o')}|ConvertTo-Json -Compress`);
+// OBS 33 calls the bin/64bit layout "legacy". Both paths must point to the same deployment.
+const pluginEnv = obsFolders.includes('core') ? 'OBS_LEGACY_PLUGINS' : 'OBS_PLUGINS';
+const launch = await ps(`$env:${pluginEnv}_PATH=${quote(pluginBin)}; $env:${pluginEnv}_DATA_PATH=${quote(pluginRoot)}; $p=Start-Process -FilePath ${quote(executable)} -WorkingDirectory ${quote(join(obsDirectory, 'bin/64bit'))} -ArgumentList @('--portable','--multi','--disable-updater','--disable-missing-files-check') -WindowStyle Hidden -PassThru; @{pid=$p.Id;started=$p.StartTime.ToUniversalTime().ToString('o')}|ConvertTo-Json -Compress`);
 const identity = JSON.parse(launch.stdout.replace(/^\uFEFF/, ''));
 const client = new ObsLivePreview(() => Promise.resolve(identity.pid));
 const socket = new OBSWebSocket();
+const adapter = new ObsWebSocketAdapter(directory, socket);
 let connected = false;
 try {
-  const deadline = Date.now() + 30000;
-  let ready = false;
-  while (Date.now() < deadline) {
-    const logs = await readdir(join(config, 'logs')).catch((error) => { if (error.code === 'ENOENT') return []; throw error; });
-    for (const name of logs) {
-      if ((await readFile(join(config, 'logs', name), 'utf8')).includes('Startup complete')) ready = true;
-    }
-    if (ready) break;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  if (!ready) throw new Error('Isolated OBS startup did not complete');
-  await socket.connect(`ws://127.0.0.1:${port}`); connected = true;
+  const address = `ws://127.0.0.1:${port}`;
+  await waitForObsEndpoint(address, identity.pid, 30000, url => findLocalObsPid(url, join(root, 'tools/process-identity/bin/tblink-process-identity.exe')));
+  const status = await adapter.connect(address, '', 30000);
+  connected = true;
+  if (!(await adapter.readInventory()).scenes.includes('Bridge')) throw new Error('Isolated scene inventory missing');
   const frames = [];
   for (let i = 0; i < 3; i++) {
+    // An idle canvas can skip several seconds before it asks for its next frame.
+    if (i === 1) await new Promise((resolve) => setTimeout(resolve, 3500));
     const frame = await client.next(`ws://127.0.0.1:${port}`);
     if (frame.width !== 640 || frame.height !== 360 || frame.rgba.byteLength !== 640 * 360 * 4) throw new Error('Unexpected frame dimensions');
+    if (i === 1 && frame.sequence <= frames[0].sequence + 1) throw new Error('Preview did not resume with a fresh frame on the same connection');
     frames.push({ width: frame.width, height: frame.height, sequence: frame.sequence, bytes: frame.rgba.byteLength });
   }
   const modules = await ps(`(Get-Process -Id ${identity.pid} -ErrorAction Stop).Modules | Where-Object {$_.ModuleName -eq 'tblink-realtime-preview.dll'} | ForEach-Object {$_.FileName}`);
   const loaded = modules.stdout.trim();
   if (resolve(loaded).toLowerCase() !== join(pluginBin, 'tblink-realtime-preview.dll').toLowerCase()) throw new Error(`Wrong plugin loaded: ${loaded}`);
-  const report = { passed: true, executable, plugin: loaded, packagedSha256: createHash('sha256').update(await readFile(resolve(sourceDll))).digest('hex'), frames, scope: 'Fresh portable OBS/config with packaged plugin; system-installed plugin excluded. UAC desktop interaction is not simulated.' };
+  const report = { passed: true, obsVersion: status.obsVersion, webSocketVersion: status.webSocketVersion, executable, plugin: loaded, packagedSha256: createHash('sha256').update(await readFile(resolve(sourceDll))).digest('hex'), frames, scope: useInstalledPlugin ? 'Fresh portable OBS/config with verified system-installed DLL.' : 'Fresh portable OBS/config with isolated packaged DLL.' };
   await writeFile(join(directory, 'result.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
 } catch (error) {

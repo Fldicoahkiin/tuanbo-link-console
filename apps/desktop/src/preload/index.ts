@@ -1,9 +1,13 @@
+import { effectLibrarySchema, effectCoverageSchema, effectRequirementsSchema } from '@tb/schema';
+import { lightingModelStatusSchema, stageMaterialPlaybackSchema } from '@tb/schema';
 import { ma2TimelineEditRequestSchema, ma2TimelineEditResultSchema } from '@tb/schema';
 import { ma2LayoutDirectoryRequestSchema, ma2LayoutDirectorySchema, ma2LayoutUpdateRequestSchema } from '@tb/schema';
-import { ma2ExecutorPageDirectorySchema, ma2ExecutorPageSchema, ma2ExecutorPageRequestSchema, ma2ExecutorUpdateRequestSchema, ma2ExecutorUpdateResultSchema, ma2ExecutorInputSchema, ma2ExecutorChannelSchema, ma2ExecutorChannelChoiceRequestSchema } from '@tb/schema';
-import { ma2ButtonLiveRequestSchema, ma2ButtonLiveSchema, ma2WebRemoteStateSchema } from '@tb/schema';
+import { ma2ExecutorPageDirectorySchema, ma2ExecutorPageSchema, ma2ExecutorPageDirectoryRequestSchema, ma2ExecutorPageRequestSchema, ma2ExecutorUpdateRequestSchema, ma2ExecutorUpdateResultSchema, ma2ExecutorInputSchema, ma2ExecutorChannelSchema, ma2ExecutorChannelChoiceRequestSchema } from '@tb/schema';
+import { ma2ButtonLiveRequestSchema, ma2ButtonLiveSchema, ma2CurrentCueRequestSchema, ma2CurrentCueSchema, ma2WebRemoteStateSchema } from '@tb/schema';
 import { ma2ExecutorObservationSchema, ma2ExecutorObserveRequestSchema, ma2LiveConnectSchema, ma2LiveInputSchema, ma2LiveRequestSchema, ma2LiveSnapshotSchema } from '@tb/schema';
 import { ma2RangeSourceSchema, ma2TimecodeRangesSchema, ma2SongCheckRequestSchema, ma2SongSyncRequestSchema, ma2SongSyncResultSchema } from '@tb/schema';
+import { liveRigSchema, rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, presetMaterialReceiptSchema, selectedLightRequestSchema, selectedLightPreviewSchema, selectedCueSaveSchema, selectedCueReceiptSchema } from '@tb/schema';
+import { lightingDecisionSchema, lightingBriefSchema, stageSaveResultSchema, stageSessionSchema, stageSaveSchema, stageCalibrationSchema, stageIdentifySchema, stageIdentifyReceiptSchema, stageIdentifyStateSchema, stageStopResultSchema } from '@tb/schema';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { z } from 'zod';
 import { ma2RenameRequestSchema, ma2RenameResultSchema } from '@tb/schema';
@@ -18,7 +22,7 @@ import { ma2AuditionRequestSchema,ma2AuditionControlSchema,ma2AuditionStateSchem
 import { musicAnalysisRequestSchema, musicAnalysisProgressSchema, musicAnalysisControlSchema, musicAnalysisResultSchema } from '@tb/schema';
 import { automaticMusicRequestSchema, automaticMusicControlSchema, automaticMusicJobSchema, automaticMusicStatusSchema } from '@tb/schema';
 import { musicMonitorRequestSchema, musicMonitorStatusSchema } from '@tb/schema';
-import { projectArchiveRequestSchema, projectArchiveResultSchema, projectArchiveSettingsActionSchema, projectArchiveSettingsStatusSchema, recoveryCopyContentSchema, recoveryCopyDiscardSchema, recoveryCopyQuerySchema, recoveryCopyWriteSchema } from '@tb/schema';
+import { projectArchiveRequestSchema, projectArchiveResultSchema, projectArchiveSettingsActionSchema, projectArchiveSettingsSchema, projectArchiveSettingsStatusSchema, recoveryCopyContentSchema, recoveryCopyDiscardSchema, recoveryCopyQuerySchema, recoveryCopyWriteSchema } from '@tb/schema';
 import { linkProjectAssetFilesPayloadSchema, linkProjectAssetRelinkPayloadSchema, linkProjectAssetRelinkResultSchema } from '@tb/schema';
 import { MA2_READ_CANCELLED, toUserErrorMessage } from '@tb/core/link';
 import { ma2PlaybackPrepareSchema, ma2ReadProgressSchema, linkP1ProjectImportProgressSchema } from '@tb/schema';
@@ -63,10 +67,12 @@ const tbLink: LinkDesktopBridgeApi = {
     return () => ipcRenderer.removeListener('link:native-program-closed', receive);
   },
   projectArchives: async request => projectArchiveResultSchema.parse(await invoke('link:project-archives', projectArchiveRequestSchema.parse(request))),
+  readProjectArchiveSettings: async () => projectArchiveSettingsSchema.parse(await invoke('link:read-project-archive-settings')),
   projectArchiveSettings: async request => projectArchiveSettingsStatusSchema.parse(await invoke('link:project-archive-settings', projectArchiveSettingsActionSchema.parse(request))),
   preloadNativeObs: request => invoke('link:native-obs-preload', nativeObsPreloadSchema.parse(request)),
   cancelNativeObsPreload: request => invoke('link:native-obs-preload-cancel', nativeObsStopSchema.parse(request)),
   prepareNativeObs: async request => nativeObsStatusSchema.parse(await invoke('link:native-obs-prepare', nativeObsPrepareSchema.parse(request))),
+  editorPreviewPicture: request => invoke('link:editor-preview-picture', request),
   stopNativeObs: request => invoke('link:native-obs-stop', nativeObsStopSchema.parse(request)),
   getNativeObsStatus: async () => nativeObsStatusSchema.nullable().parse(await invoke('link:native-obs-status')),
   onNativeObsStatus: listener => {
@@ -132,6 +138,28 @@ const tbLink: LinkDesktopBridgeApi = {
   onMa2AuditionState: listener=>{const receive=(_event:Electron.IpcRendererEvent,input:unknown):void=>listener(ma2AuditionStateSchema.parse(input));ipcRenderer.on('link:ma2-audition-state',receive);return()=>ipcRenderer.removeListener('link:ma2-audition-state',receive);},
   getMa2NetworkStatus: () => invoke('link:ma2-network-status'),
   setObsProgramSourceEnabled: (sourceName, enabled) => invoke('link:obs-program-source-enabled', { sourceName, enabled }),
+  pickStageShow: async () => z.string().min(1).nullable().parse(await invoke('link:ma2-stage-pick')),
+  readLiveRig: async () => liveRigSchema.parse(await invoke('link:ma2-stage-live-rig')),
+  readSelectedLightLibrary: async () => effectLibrarySchema.parse(await invoke('link:ma2-selected-light-library')),
+  createPresetMaterial: async input => presetMaterialReceiptSchema.parse(await invoke('link:ma2-preset-material', presetMaterialRequestSchema.parse(input))),
+  prepareSelectedLights: async () => { await invoke('link:ma2-selected-light-prepare'); },
+  selectedLightCoverage: async requirements => effectCoverageSchema.parse(await invoke('link:ma2-selected-light-coverage', effectRequirementsSchema.parse(requirements))),
+  previewSelectedLights: async input => selectedLightPreviewSchema.parse(await invoke('link:ma2-selected-light-preview',selectedLightRequestSchema.parse(input))),
+  saveSelectedLightCue: async request => selectedCueReceiptSchema.parse(await invoke('link:ma2-selected-light-save', selectedCueSaveSchema.parse(request))),
+  previewRigEffect: async input => stageIdentifyReceiptSchema.parse(await invoke('link:ma2-stage-rig-preview', rigEffectRequestSchema.parse(input))),
+  openStageShow: async source => stageSessionSchema.parse(await invoke('link:ma2-stage-open', source)),
+  openPerastageScene: async token => z.string().min(1).parse(await invoke('link:ma2-stage-perastage', z.string().uuid().parse(token))),
+  saveStagePlan: async payload => stageSaveResultSchema.parse(await invoke('link:ma2-stage-save', stageSaveSchema.parse(payload))),
+  readStageMaterial: async token => stageMaterialPlaybackSchema.parse(await invoke('link:ma2-stage-material',z.string().uuid().parse(token))),
+  getLightingModelStatus: async () => lightingModelStatusSchema.parse(await invoke('link:lighting-model-status')),
+  prepareLightingModel: async () => lightingModelStatusSchema.parse(await invoke('link:lighting-model-prepare')),
+  planStageLighting: async payload => lightingDecisionSchema.parse(await invoke('link:ma2-stage-plan-lighting',lightingBriefSchema.parse(payload))),
+  acceptStageCalibration: async payload => stageSessionSchema.parse(await invoke('link:ma2-stage-calibrated',stageCalibrationSchema.parse(payload))),
+  identifyStageRow: async payload => stageIdentifyReceiptSchema.parse(await invoke('link:ma2-stage-identify', stageIdentifySchema.parse(payload))),
+  setMusicCueTempo: async input => { await invoke('link:ma2-stage-rig-tempo', musicTempoSchema.parse(input)); },
+  readStageIdentification: async id => stageIdentifyStateSchema.parse(await invoke('link:ma2-stage-identify-read', id)),
+  stopStageIdentification: async id => stageStopResultSchema.parse(await invoke('link:ma2-stage-stop', id)),
+  stopSelectedLightEffect: async id => stageStopResultSchema.parse(await invoke('link:ma2-stage-stop', { stopEffect: z.string().uuid().parse(id) })),
   getMa2CurrentShow: async () => {
     const show = await invoke<unknown>('link:ma2-current-show');
     if (typeof show !== 'string' || !show) throw new Error('控台返回的当前 Show 信息无法识别');
@@ -150,7 +178,7 @@ const tbLink: LinkDesktopBridgeApi = {
   readMa2Catalog: (payload, onProgress) => readMa2('link:ma2-catalog', payload, onProgress),
   readMa2EffectLibrary: (payload, onProgress) => readMa2('link:ma2-effect-library', payload, onProgress),
   listMa2Layouts: async payload => ma2LayoutDirectorySchema.parse(await invoke('link:ma2-layouts', ma2LayoutDirectoryRequestSchema.parse(payload))),
-  listMa2ExecutorPages: async payload => ma2ExecutorPageDirectorySchema.parse(await invoke('link:ma2-executor-pages', ma2LayoutDirectoryRequestSchema.parse(payload))),
+  listMa2ExecutorPages: async payload => ma2ExecutorPageDirectorySchema.parse(await invoke('link:ma2-executor-pages', ma2ExecutorPageDirectoryRequestSchema.parse(payload))),
   readMa2ExecutorPage: async payload => ma2ExecutorPageSchema.parse(await invoke('link:ma2-executor-page', ma2ExecutorPageRequestSchema.parse(payload))),
   updateMa2Executor: async payload => ma2ExecutorUpdateResultSchema.parse(await invoke('link:ma2-executor-update', ma2ExecutorUpdateRequestSchema.parse(payload))),
   readMa2ExecutorChannel: async payload => ma2ExecutorChannelSchema.parse(await invoke('link:ma2-executor-channel', ma2LayoutDirectoryRequestSchema.parse(payload))),
@@ -164,6 +192,7 @@ const tbLink: LinkDesktopBridgeApi = {
   readMa2ButtonLive: async payload => ma2ButtonLiveSchema.parse(await invoke('link:ma2-button-live', ma2ButtonLiveRequestSchema.parse(payload))),
   readMa2WebRemoteState: async payload => ma2WebRemoteStateSchema.parse(await invoke('link:ma2-web-remote-state', ma2LayoutDirectoryRequestSchema.parse(payload))),
   observeMa2Executor: async payload => ma2ExecutorObservationSchema.parse(await invoke('link:ma2-observe-executor', ma2ExecutorObserveRequestSchema.parse(payload))),
+  readMa2CurrentCue: async payload => ma2CurrentCueSchema.parse(await invoke('link:ma2-current-cue', ma2CurrentCueRequestSchema.parse(payload))),
   releaseMa2Observer: async () => { await invoke('link:ma2-observer-release'); },
   updateMa2Layout: async payload => ma2LayoutSnapshotSchema.parse(await invoke('link:ma2-layout-update', ma2LayoutUpdateRequestSchema.parse(payload))),
   readMa2Layout: async payload => ma2LayoutSnapshotSchema.parse(await invoke('link:ma2-layout', ma2LayoutReadRequestSchema.parse(payload))),
@@ -178,6 +207,8 @@ const tbLink: LinkDesktopBridgeApi = {
   createMa2: (payload) => invoke('link:ma2-create', payload),
   readMa2Executor: (payload) => invoke('link:ma2-executor', payload),
   assignMa2PoolSequence: payload => invoke('link:ma2-pool-route', payload),
+  readMa2CueValues: payload => invoke('link:ma2-cue-values', payload),
+  writeMa2CueValues: payload => invoke('link:ma2-write-cue-values', payload),
   readMa2CueAttributeNames: payload => invoke('link:ma2-cue-attribute-names', payload),
   addMa2FirstTrackCues: payload => invoke('link:ma2-first-track-cues', payload),
   compareMa2: (payload) => invoke('link:ma2-compare', payload),
@@ -227,6 +258,8 @@ const tbLink: LinkDesktopBridgeApi = {
   pickExecutable: () => invoke('link:pick-executable'),
   pickWorkingDirectory: async () => z.string().min(1).nullable().parse(await invoke('link:pick-working-directory')),
   createProject: (name) => invoke('link:create-project', name),
+  openLightingFile: () => invoke('link:open-lighting-file'),
+  saveLightingFile: (document, path, saveAs) => invoke('link:save-lighting-file', document, path, saveAs),
   pickProjectDocument: () => invoke('link:pick-open-project'),
   openProjectDocument: (path) => invoke('link:open-project', path),
   lastProjectPath: async () => z.string().min(1).nullable().parse(await invoke('link:last-project')),

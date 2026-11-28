@@ -116,6 +116,24 @@ it('切换的 Off 未返回时按停止，共用这次 Off，取消之后的新 
   await Promise.resolve();const stopping=f.service.stop();release();await rejected;await stopping;
   expect(f.actions.map(value=>value.action.action)).toEqual(['goto','off']);expect(f.service.status().targets).toEqual([]);
 });
+it('整台停止核对成功后直接清理同一连接的组合试听', async () => {
+  const f = fixture();
+  const first = request(1);
+  await f.service.play(first);
+  await f.service.play({ ...request(2), sessionId: first.sessionId });
+  const order: string[] = [];
+  const send = f.api.playCue;
+  f.api.playCue = (input, options) => {
+    order.push(input.action.action);
+    return send(input, options);
+  };
+  const result = await f.service.stopConsole(() => {
+    order.push('console');
+    return Promise.resolve();
+  });
+  expect(order).toEqual(['console']);
+  expect(result.targets).toEqual([]);
+});
 it('操作员在空闲时也能停止整台控台，两处同时点只发送一次，确认前排队的试听不能重亮',async()=>{
   const f=fixture();
   let finish!:()=>void;
@@ -127,7 +145,25 @@ it('操作员在空闲时也能停止整台控台，两处同时点只发送一�
   expect(release).toHaveBeenCalledOnce();
   finish();expect((await red).phase).toBe('sent');
   await expect(f.service.stopConsole(()=>Promise.reject(new Error('控台未连接')))).rejects.toThrow('控台未连接');
-  expect(f.service.status().phase).toBe('failed');
+  expect(f.service.status()).toMatchObject({ phase: 'failed', consoleStopError: '控台未连接', targets: [] });
   await f.service.play(request(2,f.service.status().generation));
   expect(f.service.status().phase).toBe('active');
+  expect(f.service.status().consoleStopError).toBe('控台未连接');
+  await f.service.stopConsole(() => Promise.resolve());
+  expect(f.service.status().consoleStopError).toBeUndefined();
+});
+it('整台停止回执失败时仍发送属于当前连接的试听 Off',async()=>{
+  const f=fixture();
+  await f.service.play(request(1));
+  await expect(f.service.stopConsole(()=>Promise.reject(new Error('读回超时')))).rejects.toThrow('读回超时');
+  expect(f.actions.at(-1)?.action).toMatchObject({action:'off',sequence:1});
+  expect(f.service.status()).toMatchObject({phase:'failed',consoleStopError:'读回超时',targets:[]});
+});
+it('新连接确认整台停止仍保留旧连接的未确认目标',async()=>{
+  const f=fixture();
+  await f.service.play(request(1));
+  Object.defineProperty(f.api,'connectionGeneration',{value:1});
+  const result=await f.service.stopConsole(()=>Promise.resolve());
+  expect(result.phase).toBe('failed');
+  expect(result.targets).toMatchObject([{connectionChanged:true,state:'failed'}]);
 });

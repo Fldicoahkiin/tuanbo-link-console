@@ -1,7 +1,8 @@
-import { Button, Dialog } from './ui';
+import { Button } from './ui';
+import { SettingsDocumentContext } from './components/SettingsDocumentContext';
 import { AppTopbar } from './components/AppTopbar';
 import { TitlebarSaveHost } from './components/TitlebarSave';
-import { useSettingsExit } from './useSettingsExit';
+import { SettingsSaves, useSettingsExit } from './useSettingsExit';
 import { toUserErrorMessage } from '@tb/core/link';
 import { useMa2ReadStore } from './stores/ma2-read-store';
 import { useDocumentShortcuts } from './useDocumentShortcuts';
@@ -11,18 +12,20 @@ import { subscribeObsSceneSync } from './obs-scene-sync';
 import { TitlebarStatus } from './components/TitlebarStatus';
 import { RendererErrorBoundary } from './components/RendererErrorBoundary';
 import { ProjectDialog } from './components/ProjectDialog';
-import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Lightbulb,
   ListMusic,
   Settings,
   SlidersHorizontal,
+  WandSparkles,
   X
 } from 'lucide-react';
 import type { SettingsCategory, SettingsLocation } from './components/settings-navigation';
 import { useSettingsLocation } from './useSettingsLocation';
 import { SettingsNavigation, UpdateDot } from './components/SettingsNavigation';
 import { usePendingUpdate } from './view-models/update-availability';
+import { StandaloneLightingWorkspace } from './components/StandaloneLightingWorkspace';
 import { CueWorkspace } from './components/CueWorkspace';
 import { IntegrationWorkspace } from './components/IntegrationWorkspace';
 import { useAppearanceTheme } from './components/AppearanceControl';
@@ -54,13 +57,14 @@ import { type MtcConflict, useAppNotices } from './useAppNotices';
 import { showMainProcessErrors } from './notice-text';
 import { useKeyOverlay, useKeyRouter, usePageScope } from './keys/useKeyCommands';
 
-type Page = 'project' | 'cues' | 'lighting';
+type Page = 'project' | 'cues' | 'lighting' | 'ai-lighting';
 type NavigationItem = { id: Page; label: string; caption: string; icon: typeof ListMusic };
 
 const NAVIGATION: NavigationItem[] = [
   { id: 'project', label: '节目单', caption: '安排节目与素材', icon: ListMusic },
   { id: 'cues', label: '编辑器', caption: '编排画面与动作', icon: SlidersHorizontal },
-  { id: 'lighting', label: '灯光工作台', caption: '音频分段与灯光编排', icon: Lightbulb }
+  { id: 'lighting', label: '灯光工作台', caption: '音频分段与灯光编排', icon: Lightbulb },
+  { id: 'ai-lighting', label: 'AI 编灯', caption: 'AI 编灯', icon: WandSparkles }
 ];
 
 export function LinkApp(): JSX.Element {
@@ -69,7 +73,7 @@ export function LinkApp(): JSX.Element {
   const [saveHost, setSaveHost] = useState<HTMLDivElement | null>(null);
   const [editorSidebarHost, setEditorSidebarHost] = useState<HTMLDivElement | null>(null);
   const [playlistHost, setPlaylistHost] = useState<HTMLDivElement | null>(null);
-  const [page, setPage] = useState<Page>('project');
+  const [page, setPage] = useState<Page>(() => window.location.hash === '#lighting-effects' ? 'lighting' : 'project');
   const [coordinator, setCoordinator] = useState<LinkRuntimeCoordinator | null>(null);
   const { notices, setNotices, notify } = useAppNotices();
   const [repair, setRepair] = useState<MtcConflict | null>(null);
@@ -91,7 +95,10 @@ export function LinkApp(): JSX.Element {
   const integrationInitialized = useIntegrationStore((state) => state.initialized);
   const runtimeState = useRuntimeStore((state) => state.state);
   const [playbackProject, setPlaybackProject] = useState(project);
-  const internalPlayer = useInternalPlayer(coordinator, integrationInitialized, playbackProject);
+  const [independentDocument, setIndependentDocument] = useState<number | null>(() => window.location.hash === '#lighting-effects' && !project?.rundown.length ? documentId : null);
+  const standaloneOpen = page === 'lighting' && !connectionsOpen && independentDocument === documentId;
+  const openIndependent = () => { setIndependentDocument(documentId); setPage('lighting'); };
+  const internalPlayer = useInternalPlayer(coordinator, integrationInitialized, playbackProject, !standaloneOpen);
   // P1 follow locks editing while it runs. 联动台播放 does not (0.5.9 S8a): a held song plays on as it started, the edits it
   // cannot take wait in the document store (showGate song.audio.edit, song.remove), and the order, another project and
   // save-as wait for 停止 where they are offered.
@@ -103,11 +110,13 @@ export function LinkApp(): JSX.Element {
   // The window's one key listener (keys/key-router.ts). While the connection and settings page is open, the window's
   // playback keys wait and Escape there only closes the page (0.5.9; useKeyOverlay below).
   useKeyRouter();
-  usePageScope(page);
+  const stageOpen = page === 'ai-lighting' && !connectionsOpen;
+  usePageScope(page === 'ai-lighting' ? 'lighting' : page);
+  useKeyOverlay(stageOpen, { close: () => setPage('lighting'), blocks: true });
 
   const midiMonitor = useDesktopIntegrationEvents(notify); useEffect(() => { try { useDisplayPreferences.getState().load(); } catch (error) { notify(`显示设置读取失败：${String(error)}`, 'error'); } }, [notify]);
   useMa2Sync(notify);
-  useConsoleFollow(internalPlayer, internalPlayer.pictureProject); useStatusSources(); useShowStateMirror(notify);
+  useConsoleFollow(internalPlayer, internalPlayer.pictureProject); useStatusSources(page === 'lighting'); useShowStateMirror(notify);
   useProjectPersistence(notify); useRecoveryCopyWriter(); useMediaAudioPreparation(playbackLocked, notify);
 
   useDocumentStateReport(notify);
@@ -193,22 +202,23 @@ export function LinkApp(): JSX.Element {
     setSettingsOpen(true);
   }, []);
 
-  const { settingsExit, setSettingsExit, leaveSettings } = useSettingsExit(() => {
+  const { forms, saving, leaveSettings } = useSettingsExit(() => {
     setSettingsLocation(null); setSettingsOpen(false); setConnectionsOpen(false);
-  });
-  const closeSettings = useCallback((): void => leaveSettings(), [leaveSettings]);
-  // Escape closes the settings page (asking first when a form there is not saved), or the connection page. On a
+  }, section => { setSettingsLocation(null); setSettingsCategory(section); });
+  const closeSettings = useCallback((): void => void leaveSettings(), [leaveSettings]);
+  // Escape closes the settings page, or the connection page. On a
   // drop-down list of the settings page it is left to the list.
   const connectionsPanel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { if (connectionsPanel.current) connectionsPanel.current.inert = saving; }, [saving]);
   const closePage = (): void => { if (!settingsOpen) setConnectionsOpen(false); else if (!(document.activeElement instanceof HTMLSelectElement)) closeSettings(); };
   useKeyOverlay(connectionsOpen, { close: closePage, panel: connectionsPanel, blocks: true });
 
   useEffect(() => {
     if (!openLighting) return;
     useMa2ReadStore.setState({ openWorkspace: false });
-    leaveSettings(() => setPage('lighting'));
+    void leaveSettings(() => { setIndependentDocument(null); setPage('lighting'); });
   }, [openLighting, leaveSettings]);
-  useDocumentShortcuts(locks.historyLocked, locks.saveAsLocked, saveProject, saveProjectAs);
+  useDocumentShortcuts(locks.historyLocked, locks.saveAsLocked, saveProject, saveProjectAs, !standaloneOpen);
   const documentActions = {
     ...locks.history,
     historyDisabled: false,
@@ -218,20 +228,22 @@ export function LinkApp(): JSX.Element {
     onRedo: () => useDocumentStore.getState().redo(), onSave: () => void saveProject()
   };
   const fileCommands = { replaceDisabled: locks.replaceLocked || !project, openDisabled: locks.replaceLocked, onSaveAs: () => void saveProjectAs(), onRevert: () => void revertProject() };
-  const pageContent = <><div className="workspace-page" hidden={page !== 'project' || connectionsOpen}><ProjectWorkspace toolbarHost={page === 'project' && !connectionsOpen ? toolbarHost : null} playlistHost={playlistHost} onCreate={beginCreateProject} onOpen={() => void openProject()} onImportSongs={() => { setSettingsCategory('songs'); setSettingsLocation({ category: 'songs' }); openSettings(); }} player={internalPlayer} editingLocked={editingLocked} coordinator={coordinator} notify={notify} onOpenCueEditor={() => setPage('cues')} documentActions={documentActions} fileCommands={fileCommands} /></div>{(page === 'cues' || page === 'lighting') && !connectionsOpen ? <CueWorkspace syncHost={syncHost} key={page} workspace={page === 'lighting' ? 'lighting' : 'visual'} player={internalPlayer} playbackProject={internalPlayer.pictureProject} sidebarHost={editorSidebarHost} toolbarHost={toolbarHost} coordinator={coordinator} notify={notify} documentActions={documentActions} /> : null}</>;
+  const pageContent = <><div className="workspace-page" hidden={page !== 'project' || connectionsOpen}><ProjectWorkspace toolbarHost={page === 'project' && !connectionsOpen ? toolbarHost : null} playlistHost={playlistHost} onOpenLighting={openIndependent} onCreate={beginCreateProject} onOpen={() => void openProject()} onImportSongs={() => { setSettingsCategory('songs'); setSettingsLocation({ category: 'songs' }); openSettings(); }} player={internalPlayer} editingLocked={editingLocked} coordinator={coordinator} notify={notify} onOpenCueEditor={() => setPage('cues')} documentActions={documentActions} fileCommands={fileCommands} /></div>{standaloneOpen ? <StandaloneLightingWorkspace sidebar={editorSidebarHost} toolbar={toolbarHost} notify={notify}
+      /> : (page === 'cues' || page === 'lighting') && !connectionsOpen ? <CueWorkspace onIndependent={openIndependent} onOpenProject={() => void openProject()} onShowProject={() => setPage('project')} syncHost={syncHost} key={page} workspace={page === 'lighting' ? 'lighting' : 'visual'} player={internalPlayer} playbackProject={internalPlayer.pictureProject} sidebarHost={editorSidebarHost} toolbarHost={toolbarHost} coordinator={coordinator} notify={notify} documentActions={documentActions} /> : null}
+  </>;
 
-  return <RendererErrorBoundary><TitlebarSaveHost.Provider value={saveHost}>
+  return <RendererErrorBoundary><SettingsSaves.Provider value={forms}><TitlebarSaveHost.Provider value={saveHost}>
     <div className="app-shell" data-workspace={connectionsOpen ? 'settings' : page}>
       <a className="skip-link" href="#workspace-content">跳到工作区</a>
-      <AppTopbar saveHostRef={setSaveHost} status={<TitlebarStatus player={internalPlayer} onSettings={(category, focus) => { setSettingsCategory(category); setSettingsLocation({ category, ...(focus ? { focus } : {}) }); openSettings(); }} />} connectHostRef={setConnectHost} toolbarHostRef={setToolbarHost} onWindowAction={controlWindow} />
+      <AppTopbar documentContext={connectionsOpen && <SettingsDocumentContext notify={notify} editingLocked={editingLocked} openDisabled={locks.replaceLocked} onOpen={() => void leaveSettings(() => void openProject())} />} saveHostRef={setSaveHost} status={<TitlebarStatus player={internalPlayer} onSettings={(category, focus) => { setSettingsCategory(category); setSettingsLocation({ category, ...(focus ? { focus } : {}) }); openSettings(); }} />} connectHostRef={setConnectHost} toolbarHostRef={setToolbarHost} onWindowAction={controlWindow} />
       <AppSidebar editorHostRef={setEditorSidebarHost} syncHostRef={setSyncHost} playlistHostRef={setPlaylistHost} settingsCategory={settingsCategory} onSettingsCategoryChange={category => { setSettingsLocation(null); setSettingsCategory(category); }}
         page={page} internal={project?.playbackSource === 'internal'} editingLocked={editingLocked}
-        obsState={obs.status} p1State={processes.p1.status} runtimeState={runtimeState} settingsOpen={connectionsOpen} onPageChange={(next) => { leaveSettings(() => startTransition(() => setPage(next))); }} onSettings={openSettings}
+        obsState={obs.status} p1State={processes.p1.status} runtimeState={runtimeState} settingsOpen={connectionsOpen} onPageChange={(next) => { void leaveSettings(() => startTransition(() => { if (next === 'lighting') setIndependentDocument(null); setPage(next); })); }} onSettings={openSettings}
         notify={notify}
       />
       <section className={`app-workspace${connectionsOpen ? ' settings-workspace' : ''}`}>
         <main className="app-main" id="workspace-content" tabIndex={-1} aria-label={connectionsOpen ? '设置' : NAVIGATION.find(item => item.id === page)?.label}>
-          <div className="content-scroll">{pageContent}<section ref={connectionsPanel} hidden={!connectionsOpen} className="connections-dialog" role="dialog" aria-modal="false" aria-label={settingsOpen ? '设置' : '连接与设备'}><div className="connections-content" ref={settingsLocator.ref}><IntegrationWorkspace quickConnectHost={connectHost} midiMonitor={midiMonitor} category={settingsCategory} onCategoryChange={category => { setSettingsLocation(null); setSettingsCategory(category); }} coordinator={coordinator} notify={notify} settingsOpen={connectionsOpen && settingsOpen} onSettingsOpen={openSettings} onCreate={() => leaveSettings(beginCreateProject)} onOpen={() => leaveSettings(() => void openProject())} /></div></section>
+          <div className="content-scroll">{pageContent}<section ref={connectionsPanel} hidden={!connectionsOpen} className="connections-dialog" role="dialog" aria-modal="false" aria-label={settingsOpen ? '设置' : '连接与设备'}><div className="connections-content" ref={settingsLocator.ref}><IntegrationWorkspace quickConnectHost={connectHost} midiMonitor={midiMonitor} category={settingsCategory} onCategoryChange={category => { setSettingsLocation(null); setSettingsCategory(category); }} coordinator={coordinator} notify={notify} settingsOpen={connectionsOpen && settingsOpen} onSettingsOpen={openSettings} onCreate={() => void leaveSettings(beginCreateProject)} onOpen={() => void leaveSettings(() => void openProject())} /></div></section>
       {repair && project && repair.documentId === documentId ? <Ma2TimelineProperties key={repair.targets.join('-')} project={project} targets={repair.targets}
         onClose={() => setRepair(null)} onSaved={(message, warning) => {
           setNotices(old => old.filter(notice => !notice.conflict || notice.conflict.documentId !== documentId || !notice.conflict.targets.every(number => repair.targets.includes(number))));
@@ -241,13 +253,9 @@ export function LinkApp(): JSX.Element {
         </main>
       </section>
 
-      {settingsExit ? <Dialog title="离开设置？" size="sm" onClose={() => setSettingsExit(null)} actions={<>
-        <Button variant="secondary" onClick={() => setSettingsExit(null)}>继续编辑</Button>
-        <Button variant="danger" onClick={settingsExit}>放弃未保存修改</Button>
-      </>}><p>连接或启动设置还没保存，离开后这部分修改会丢失。其他已保存的设置和工程修改不受影响。</p></Dialog> : null}
       {newProjectOpen ? <ProjectDialog name={newProjectName} error={newProjectError} onNameChange={setNewProjectName} onClose={() => setNewProjectOpen(false)} onCreate={() => void createProject()} /> : null}
     </div>
-  </TitlebarSaveHost.Provider></RendererErrorBoundary>;
+  </TitlebarSaveHost.Provider></SettingsSaves.Provider></RendererErrorBoundary>;
 }
 
 function AppSidebar({ editorHostRef, syncHostRef, settingsCategory, onSettingsCategoryChange, playlistHostRef, page, internal, editingLocked, settingsOpen, onPageChange, onSettings, notify }: {
@@ -278,7 +286,7 @@ function AppSidebar({ editorHostRef, syncHostRef, settingsCategory, onSettingsCa
     })}<button className={settingsOpen ? 'active' : ''} aria-current={settingsOpen ? 'page' : undefined} onClick={onSettings}><Settings aria-hidden="true" /><span><strong>设置</strong></span>{pendingUpdate ? <UpdateDot version={pendingUpdate} /> : null}</button></nav>
     <div className="sidebar-context">
       <div className="sidebar-playlists" hidden={settingsOpen || page !== 'project'} ref={playlistHostRef} />
-      <div className="sidebar-editor" hidden={settingsOpen || page === 'project'} ref={editorHostRef} />
+      <div className="sidebar-editor" hidden={settingsOpen || (page !== 'cues' && page !== 'lighting')} ref={editorHostRef} />
       <div className="sidebar-sync" hidden={settingsOpen || page !== 'lighting'} ref={syncHostRef} />
       {settingsOpen ? <SettingsNavigation selected={settingsCategory} onSelect={onSettingsCategoryChange} /> : null}
       <TaskSidebarProgress notify={notify}/>

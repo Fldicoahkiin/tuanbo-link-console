@@ -69,7 +69,11 @@ export class LiveFrameLoop<F> {
     this.work.fetch().then((frame) => {
       if (this.over) return;
       this.work.draw(frame);
-      this.wait();
+      // A slow IPC read can already span the next display refresh. Ask for the current
+      // picture immediately if due. Fast reads and uncapped canvas drags still follow rAF.
+      const nextInterval = liveFrameInterval({ editingCanvas: this.work.editingCanvas(), timelineMoving: this.clock.timelineMoving() });
+      if (nextInterval > 0 && this.clock.now() >= now + nextInterval) this.tick();
+      else this.wait();
     }).catch((reason: unknown) => {
       if (this.over) return;
       this.over = true;

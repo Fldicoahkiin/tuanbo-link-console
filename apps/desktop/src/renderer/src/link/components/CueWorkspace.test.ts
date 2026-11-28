@@ -54,7 +54,7 @@ function editor(outdated: boolean | null, status: ProgramPlayerState['status'] =
   const view = new PlayerViewStore();
   view.publish({ ...emptyInternalPlayerState, status, itemId: 'song', positionMs: 12_500, durationMs: 20_000 });
   const player: ProjectPlayer = { controller: null, state: view.readControl(), view, engine: '联动台播放', outdated };
-  const html = renderToStaticMarkup(React.createElement(CueWorkspace, { player, playbackProject: project, sidebarHost: null, toolbarHost: null, syncHost: null,
+  const html = renderToStaticMarkup(React.createElement(CueWorkspace, { onIndependent: vi.fn(), onOpenProject: vi.fn(), onShowProject: vi.fn(), player, playbackProject: project, sidebarHost: null, toolbarHost: null, syncHost: null,
     coordinator: null, notify: vi.fn(), documentActions: { canUndo: false, canRedo: false, disabled: true, onUndo: vi.fn(), onRedo: vi.fn(), onSave: vi.fn() } }));
   const parts = new Map([...html.matchAll(/<button[^>]* class="(timeline-(?:cue|clip)[^"]*)"[^>]*>.*?<span>([^<]+)<\/span>/g)]
     .map(([, classes, name]) => [name!, classes!.split(/\s+/).filter(Boolean)]));

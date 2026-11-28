@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Check, Copy, FileAudio, Film, LayoutGrid, List, Plus, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, FileAudio, Film, LayoutGrid, List, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import {
   duplicateRundownItemCommand,
   formatMtcStart,
@@ -17,6 +17,7 @@ import {
 } from '@tb/core/link';
 import type { LinkProject, RundownItem } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
+import { PROGRAM_CARD_SIZE, useDisplayPreferences } from '../stores/display-preferences-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { useShowGate } from '../stores/show-state-store';
@@ -65,7 +66,6 @@ type ProjectLibraryProps = {
  * a toolbar, the virtual card or list grid, and the inspector on the right.
  */
 export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
-  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [view, setView] = useState<'list' | 'cards'>('cards');
   const execute = useDocumentStore((state) => state.execute);
   const runtime = useRuntimeStore((state) => state.state);
@@ -100,7 +100,6 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
   }, [context]);
   const playlistName = selectedPlaylistId === 'all' ? '全部节目' : programPlaylists(project).find(list => list.id === selectedPlaylistId)?.name ?? '未分组';
   const playHint = props.playItem ? doubleClickPlayback ? '双击节目播放' : '单击节目播放' : '选择节目进行联动';
-  const openProperties = (item: RundownItem): void => { props.onChooseItem(item); setInspectorOpen(true); };
   // Order is changed among the songs on screen (the playlist shown), so a move never lands between hidden songs.
   const visibleIds = filteredItems.map(item => item.id);
   // Whether the show lets the order change is showGate's to say, in its words (00-order §2.4); `locked` still covers
@@ -110,7 +109,7 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
   const removeGate = useShowGate('song.remove', selectedItem?.id), audioGate = useShowGate('song.audio.edit', selectedItem?.id);
   const removeBlocked = removeGate.kind === 'wait' ? removeGate.message : null;
   const audioBlocked = props.importBlocked ?? (audioGate.kind === 'wait' ? audioGate.message : null);
-  const reorderBlocked = reorderGate.kind === 'wait' ? reorderGate.message : props.locked ? '正在播放或处理中，停下后才能调整顺序'
+  const reorderBlocked = reorderGate.kind === 'wait' ? reorderGate.message : props.locked ? '正在跟随 P1 或处理节目，暂时不能调整顺序'
     : search.trim() ? '搜索结果里不能调整顺序，清空搜索后再拖动' : null;
   const moveVisible = (ids: string[], gap: number | null): void => {
     if (reorderBlocked || gap === null || !reorderedVisibleIds(visibleIds, ids, gap)) return;
@@ -122,8 +121,8 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
     return gap === null ? null : () => moveVisible([id], gap);
   };
   const reorderHint = reorderBlocked ?? '按住拖动可以调整顺序';
-  return <section className="home-library" data-inspector={inspectorOpen}>
-    {props.playlistHost ? createPortal(<ProgramPlaylistPane project={project} selectedId={selectedPlaylistId} locked={props.locked} onSelect={props.onSelectPlaylist} notify={props.notify} />, props.playlistHost) : null}
+  return <section className="home-library">
+    {props.playlistHost ? createPortal(<ProgramPlaylistPane key={project.projectId} project={project} selectedId={selectedPlaylistId} locked={props.locked} onSelect={props.onSelectPlaylist} notify={props.notify} />, props.playlistHost) : null}
 
     <section className="home-programs" aria-label="节目单">
       <header className="home-programs-toolbar">
@@ -132,17 +131,16 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
           <p title={`${playlistName} · ${playHint}`}>{playlistName} · {playHint}</p>
         </div>
         <label className="home-search"><Search aria-hidden="true" /><TextInput aria-label="搜索节目" placeholder="搜索节目…" value={search} onChange={(event) => props.onSearch(event.currentTarget.value)} /></label>
+        {view === 'cards' ? <ProgramCardSizeControl /> : null}
         <div className="home-view-switch" role="group" aria-label="节目显示方式">
           <IconButton size="sm" label="列表视图" icon={List} aria-pressed={view === 'list'} onClick={() => setView('list')} />
           <IconButton size="sm" label="卡片视图" icon={LayoutGrid} aria-pressed={view === 'cards'} onClick={() => setView('cards')} />
         </div>
         <Button variant="secondary" icon={FileAudio} disabled={props.locked || props.importBlocked !== null} {...props.importBlocked ? { title: props.importBlocked } : {}} onClick={props.onImportSongs}>导入歌曲 / P1</Button>
         <Button variant="secondary" icon={Plus} disabled={props.locked} onClick={props.onAddItem}>新建节目</Button>
-        <IconButton label="节目属性" icon={SlidersHorizontal} aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)} />
       </header>
-      {view === 'list' ? <div className="home-list-columns" aria-hidden="true"><span>顺序</span><span>节目名称</span><span>状态</span><span>MTC 起始码</span><span>时长 / 内容</span><span /></div> : null}
-      <ProgramGrid view={view} compact={inspectorOpen} itemIds={visibleIds} locked={props.locked} reorder={{ blocked: reorderBlocked, onMove: moveVisible }} onAddItem={props.onAddItem} onImportFiles={props.onImportFiles} selectedIds={visibleBatchIds} onSelectionChange={setBatchIds} onDeleteSelection={deleteSelection} onBlankClick={() => setInspectorOpen(false)}
-        empty={<div className="home-empty"><FileAudio aria-hidden="true" /><strong>{search ? '没有找到匹配的节目' : '添加第一个节目'}</strong><span>{search ? '换个名称试试，或清空搜索' : '点「导入歌曲 / P1」，或把音频文件拖到这里'}</span></div>}
+      <ProgramGrid view={view} itemIds={visibleIds} locked={props.locked} reorder={{ blocked: reorderBlocked, onMove: moveVisible }} onAddItem={props.onAddItem} onImportFiles={props.onImportFiles} selectedIds={visibleBatchIds} onSelectionChange={setBatchIds} onDeleteSelection={deleteSelection}
+        empty={<div className="home-empty"><FileAudio aria-hidden="true" /><strong>{search ? '没有找到匹配的节目' : '添加第一个节目'}</strong><span>{search ? '换个名称试试，或清空搜索' : '点「新建节目」即可安排节目，也可以拖入音乐'}</span></div>}
         renderItem={visibleIndex => {
           const item = filteredItems[visibleIndex]!;
           const index = project.rundown.findIndex((candidate) => candidate.id === item.id);
@@ -151,19 +149,18 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
           return <article className="home-card" data-program-id={item.id} data-selected={item.id === selectedItemId} data-current={current} data-disabled={!item.enabled} data-batch-selected={visibleBatchIds.includes(item.id)} data-runtime={current ? runtime : 'idle'} title={`${item.title}\n${reorderHint}`} aria-label={`${item.title}，${props.playItem ? doubleClickPlayback ? '双击播放' : '单击播放' : '单击选中'}`} key={`${item.id}:${revision}`} tabIndex={0} draggable={false} {...ownKeys(...HOME_OWN_KEYS.programCard)} onClick={() => props.playItem && !doubleClickPlayback ? props.playItem(item) : props.onChooseItem(item)} onDoubleClick={() => { if (doubleClickPlayback && props.playItem) props.playItem(item); else if (!props.playItem) props.onSelectCurrentItem(item); }} onContextMenu={(event) => { event.preventDefault(); if (props.locked) return; props.onChooseItem(item); setContext({ item, x: event.clientX, y: event.clientY }); }} onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) { event.preventDefault(); start(item); } }}>
             <button type="button" className="home-card-index" title={props.playItem ? '播放这首' : '设为当前节目'} disabled={!item.enabled} onClick={(event) => { event.stopPropagation(); start(item); }}>{index + 1}</button>
             <strong className="home-card-title">{item.title}</strong>
-            <span className="home-card-state">{project.playbackSource === 'internal' && item.referenceAudio ? <Button variant="ghost" size="sm" className="home-card-volume" aria-label={`${item.title} 独立音量`} title="设置这首音频的独立音量，随工程保存" disabled={props.volumeLocked} onDoubleClick={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); openProperties(item); }}>音量 {savedSongVolume(item)}%</Button> : null}
+            <span className="home-card-state">{project.playbackSource === 'internal' && item.referenceAudio ? <Button variant="ghost" size="sm" className="home-card-volume" aria-label={`${item.title} 独立音量`} title="设置这首音频的独立音量，随工程保存" disabled={props.volumeLocked} onDoubleClick={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); props.onChooseItem(item); }}>音量 {savedSongVolume(item)}%</Button> : null}
               {current ? <span className="home-card-live"><Check aria-hidden="true" />{runtime === 'running' ? '播放中' : runtime === 'paused' ? '已暂停' : '当前节目'}</span> : props.playedItemIds.includes(item.id) ? <span>已播放</span> : <span className="home-card-hint">{props.playItem ? doubleClickPlayback ? '双击播放' : '点击播放' : item.p1Media ? 'P1 音频' : '联动节目'}</span>}</span>
             <span className="home-card-meta"><span className="home-card-time">{formatDuration(item.referenceAudio?.durationMs ?? 0)}</span><span className="home-card-contents"><Film aria-hidden="true" />{programContents(item)}</span></span>
             <span className="home-card-mtc">{item.referenceAudio ? <SongMtcStart project={project} item={item} /> : null}</span>
-            <IconButton size="sm" className="home-card-edit" label={`编辑节目属性：${item.title}`} title="编辑节目属性" icon={SlidersHorizontal} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); openProperties(item); }} />
+            <IconButton size="sm" className="home-card-edit" label={`编辑节目属性：${item.title}`} title="编辑节目属性" icon={SlidersHorizontal} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); props.onChooseItem(item); }} />
           </article>;
         }} />
     </section>
 
-    {inspectorOpen ? <aside className="home-inspector" aria-label="节目属性">
+    <aside className="home-inspector" aria-label="节目属性">
       <header className="home-inspector-heading" title={selectedItem && props.playItem ? `灯光时间码起点：${internalStart(project, selectedItem.id)}` : undefined}>
         <h2 title={selectedItem?.title}>编辑节目</h2>
-        <IconButton label="收起节目属性" icon={X} onClick={() => setInspectorOpen(false)} />
       </header>
       {selectedItem ? <div className="home-inspector-body" key={selectedItem.id}>
         <div className="home-inspector-fields">
@@ -174,7 +171,7 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
         {/* The song's own volume stays editable while a song plays (2026-11-09); the rest waits for 停止. */}
         {project.playbackSource === 'internal' ? <div className="home-inspector-fields" role="group" aria-label="歌曲音量"><SongVolumeField item={selectedItem} notify={props.notify} disabled={props.volumeLocked} /></div> : null}
         <fieldset disabled={props.locked} className="home-inspector-locked">
-          {project.playbackSource === 'internal' ? <div className="home-inspector-fields" role="group" aria-label="歌曲播放"><SongPlaybackProperties item={selectedItem} notify={props.notify} collapseAdvanced withVolume={false} /></div> : null}
+          {project.playbackSource === 'internal' ? <div className="home-inspector-fields" role="group" aria-label="歌曲播放"><SongPlaybackProperties item={selectedItem} notify={props.notify} fold="shortcut" withVolume={false} /></div> : null}
           <Switch label="启用" help={selectedItem.enabled && removeBlocked ? removeBlocked : '停用的节目不会被播放，也不能设为当前节目'} disabled={selectedItem.enabled && removeBlocked !== null} checked={selectedItem.enabled} onChange={(event) => execute(updateRundownItemCommand(selectedItem.id, { title: selectedItem.title, enabled: event.currentTarget.checked, notes: selectedItem.notes }))} />
           <div className="home-inspector-commands">
             <Button variant="secondary" icon={Check} disabled={!selectedItem.enabled || selectedItem.id === currentItemId} onClick={() => props.onSelectCurrentItem(selectedItem)}>{selectedItem.id === currentItemId ? '当前节目' : '设为当前节目'}</Button>
@@ -189,14 +186,13 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
           </div>
         </fieldset>
       </div> : <div className="home-empty"><FileAudio aria-hidden="true" /><span>在节目单里选一首歌，就能在这里修改它</span></div>}
-    </aside> : null}
+    </aside>
     {context && !props.locked ? <ProgramContextMenu
       item={context.item}
       project={project}
       x={context.x}
       y={context.y}
       onChooseReference={props.onChooseReference}
-      onProperties={() => setInspectorOpen(true)}
       onClose={() => setContext(null)}
       onOpenCueEditor={() => { props.onSelectCurrentItem(context.item); props.onOpenCueEditor(); }}
       onSelectCurrent={() => props.onSelectCurrentItem(context.item)}
@@ -208,8 +204,18 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
   </section>;
 }
 
+function ProgramCardSizeControl(): JSX.Element {
+  const size = useDisplayPreferences(state => state.programCardSize);
+  const setSize = useDisplayPreferences(state => state.setProgramCardSize);
+  return <label className="home-card-size" title={`节目卡片大小 ${size}%`}>
+    大小
+    <input type="range" aria-label="节目卡片大小" aria-valuetext={`${size}%`}
+      min={PROGRAM_CARD_SIZE.min} max={PROGRAM_CARD_SIZE.max} value={size}
+      onChange={event => setSize(event.currentTarget.valueAsNumber)} />
+  </label>;
+}
+
 function ProgramContextMenu(props: {
-  onProperties: () => void;
   item: RundownItem;
   project: LinkProject;
   x: number;
@@ -227,7 +233,6 @@ function ProgramContextMenu(props: {
   const { onMoveUp, onMoveDown } = props;
   const run = (action: () => void): void => { props.onClose(); action(); };
   return <Menu x={props.x} y={props.y} label={`${props.item.title} 菜单`} onClose={props.onClose}>
-    <MenuItem icon={SlidersHorizontal} onSelect={() => run(props.onProperties)}>节目属性</MenuItem>
     <MenuItem icon={SlidersHorizontal} onSelect={() => run(props.onOpenCueEditor)}>打开 Cue 编辑器</MenuItem>
     <MenuItem icon={Check} disabled={!props.item.enabled} onSelect={() => run(props.onSelectCurrent)}>设为当前节目</MenuItem>
     <MenuItem icon={FileAudio} onSelect={() => run(() => props.onChooseReference(props.item.id))}>{props.item.referenceAudio ? '更换参考音频' : '添加参考音频'}</MenuItem>

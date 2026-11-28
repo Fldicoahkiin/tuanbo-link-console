@@ -81,7 +81,7 @@ it('超时后暂停新请求并说明原因；操作员确认重启后终止卡�
   expect(service.stalledReason()).toContain('超过 30 秒');
   await expect(service.save(path, '{}')).rejects.toThrow('超过 30 秒');
   const old = workers.instances[0]!;
-  service.restart();
+  await service.restart();
   expect(workers.terminate).toHaveBeenCalledOnce();
   expect(service.stalledReason()).toBeNull();
   const saving = service.save(path, '{}');
@@ -89,6 +89,24 @@ it('超时后暂停新请求并说明原因；操作员确认重启后终止卡�
   old.emit('message', { version: 1, id: 1, kind: 'saved' });
   workers.instances[1]!.emit('message', { version: 1, id: 2, kind: 'saved' });
   await expect(saving).resolves.toBeNull();
+});
+
+it('打开工程超时后，取消保留原状，确认后只重新读取选定的文件', async () => {
+  const service = new ProjectDocumentService();
+  const decline = vi.fn<(reason: string) => Promise<boolean>>().mockResolvedValue(false);
+  const first = service.openSelected(path, decline);
+  await vi.advanceTimersByTimeAsync(30000);
+  await expect(first).resolves.toBeNull();
+  expect(decline).toHaveBeenCalledWith(expect.stringContaining('读取工程'));
+  expect(decline.mock.calls.flat().join('')).not.toContain('这次保存');
+  expect(workers.post).toHaveBeenCalledTimes(1);
+  const second = service.openSelected(path, () => Promise.resolve(true));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(workers.instances).toHaveLength(2);
+  workers.instances[1]!.emit('message', { version: 1, id: 2, kind: 'opened', content: '{}', upgraded: false });
+  await expect(second).resolves.toEqual({ content: '{}', upgraded: false });
+  expect(workers.post).toHaveBeenCalledTimes(2);
+  expect(workers.post).toHaveBeenNthCalledWith(2, { version: 1, id: 2, kind: 'open', path });
 });
 
 it('没有卡住时不需要也不允许重启', () => {

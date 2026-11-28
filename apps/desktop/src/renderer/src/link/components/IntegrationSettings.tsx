@@ -11,8 +11,8 @@ import { LicenseSettings } from './LicenseSettings';
 import { LogsWorkspace } from './LogsWorkspace';
 import { LoopMidiSettings } from './LoopMidiSettings';
 import { PlaybackPreferences } from './PlaybackPreferences';
-import { PlaybackSourceSettings, SceneWorkflowGuide, SeekingSettings } from './ProjectSettings';
-import { PowerModeSettings } from './PowerModeSettings';
+import { PlaybackSourceSettings } from './ProjectSettings';
+import { PictureSettings } from './PictureSettings';
 import { SettingsPage } from './SettingsPage';
 import { SETTINGS_SECTIONS, type SettingsCategory } from './settings-navigation';
 import { ShortcutSettings } from './ShortcutSettings';
@@ -94,8 +94,8 @@ export function IntegrationSettingsDialog({ category, busy, runtimeActive, secur
       case 'audio': return <AudioMidiSettings {...common} internal={internal} onRefreshMidi={onRefreshMidi} onNavigate={onNavigate} />;
       case 'obs': return children;
       case 'ma2': return <Ma2Settings {...common} onNavigate={onNavigate} />;
-      case 'virtual': return <LoopMidiSettings {...common} onRefreshMidi={onRefreshMidi} />;
-      case 'maintenance': return <MaintenanceSettings disabled={disabled} securityAvailable={securityAvailable} onSave={onSave} onRefresh={onRefresh}>{maintenance}</MaintenanceSettings>;
+      case 'virtual': return <LoopMidiSettings {...common} onChoosePorts={() => onNavigate('audio')} onRefreshMidi={onRefreshMidi} />;
+      case 'maintenance': return <MaintenanceSettings disabled={disabled} onRefresh={onRefresh}>{maintenance}</MaintenanceSettings>;
       case 'songs': return <SongImportSettings disabled={disabled} notify={notify}>{songTools}</SongImportSettings>;
       case 'source': return <PlaybackSourceSettings disabled={disabled} notify={notify} onCreate={onCreate} onOpen={onOpen} onNavigate={onNavigate} />;
       case 'timecode': return <TimecodeSettings {...common} internal={internal} onCreate={onCreate} onOpen={onOpen} />;
@@ -103,9 +103,7 @@ export function IntegrationSettingsDialog({ category, busy, runtimeActive, secur
       case 'preferences': return internal ? <PlaybackPreferences disabled={disabled} notify={notify} />
         : <Notice actions={<Button variant="secondary" onClick={() => onNavigate('source')}>打开播放主控</Button>}>现在跟随 P1 播放，播放操作在 P1 里设置。</Notice>;
       case 'shortcuts': return <ShortcutSettings />;
-      case 'performance': return <PowerModeSettings notify={notify} />;
-      case 'seeking': return <SeekingSettings notify={notify} />;
-      case 'workflow': return <SceneWorkflowGuide />;
+      case 'picture': return <PictureSettings notify={notify} />;
       case 'theme': return <AppearanceControl />;
       case 'updates': return <UpdateCenter notify={notify} runtimeActive={runtimeActive} />;
       case 'license': return <LicenseSettings runtimeActive={runtimeActive} />;
@@ -123,8 +121,9 @@ export function IntegrationSettingsDialog({ category, busy, runtimeActive, secur
     </>;
   };
   return <div ref={root} className="settings-session">
-    {SETTINGS_SECTIONS.filter(entry => keptMounted.has(entry.id) || visited.current.has(entry.id)).map(section => <SettingsPage key={section.id} id={section.id} title={section.name} description={section.detail}
-      scope={section.scope} hidden={category !== section.id} notices={notices(section.id)}>{content(section.id)}</SettingsPage>)}
+    {SETTINGS_SECTIONS.filter(entry => keptMounted.has(entry.id) || visited.current.has(entry.id)).map(section => <SettingsPage key={section.id} id={section.id}
+      actions={section.id === 'maintenance' && <Button variant="primary" disabled={disabled || !securityAvailable} onClick={onSave}>保存启动设置</Button>}
+      hidden={category !== section.id} notices={notices(section.id)}>{content(section.id)}</SettingsPage>)}
   </div>;
 }
 

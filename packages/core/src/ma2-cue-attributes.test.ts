@@ -37,7 +37,7 @@ it('merges a target without dropping unrelated cues; automatic classification pr
   entry=projectLightingLibrary(parseLinkProject(JSON.parse(serializeLinkProject(project)))).entries[0]!;
   expect(entry.categoryIds).toEqual(['custom-test','attribute:color']);expect(entry.autoCategoryIds).toEqual(['attribute:color']);
   const deleted=editLightingCategoryCommand('custom-test',null).execute(project);
-  expect(projectLightingLibrary(deleted).entries[0]?.categoryIds).toEqual(['attribute:color']);expect(deleted.ma2MaterialLibrary?.library).toEqual(project.ma2MaterialLibrary?.library);
+  expect(projectLightingLibrary(deleted).entries[0]?.categoryIds).toEqual(['attribute:color','section:effect']);expect(deleted.ma2MaterialLibrary?.library).toEqual(project.ma2MaterialLibrary?.library);
   expect(()=>mergeMa2AttributesCommand('other',input,[1],true).execute(project)).toThrow('Show');
 });
 

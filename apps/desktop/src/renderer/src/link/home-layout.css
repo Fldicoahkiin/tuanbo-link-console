@@ -1,5 +1,4 @@
 @layer legacy {
-.p1-project-title strong { font-size: 16px; }
 .p1-project-title span { font-size: var(--text-caption); }
 .audio-spectrum-display { height: 100%; position: relative; }
 .audio-spectrum-display canvas { width: 100%; height: 100%; }
@@ -45,7 +44,7 @@
 .settings-page { box-sizing: border-box; min-width: 0; max-width: 920px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .settings-page input:not([type="checkbox"]):not([type="range"]), .settings-page select { background: var(--surface); }
 .settings-page > header { margin-bottom: 24px; }
-.settings-page > header h2 { margin: 0 0 8px; font-size: 20px; }
+.settings-page > header h2 { margin: 0 0 8px; }
 .settings-page > header p, .settings-note { font-size: var(--text-caption); color: var(--text-secondary); line-height: 1.7; }
 .settings-page h3 { font-size: var(--text-control); margin: 0 0 16px; }
 .settings-page .settings-section { margin-bottom: 24px; }
@@ -83,7 +82,7 @@
 
 .cue-studio { grid-template-rows: minmax(0, 1fr); gap: 0; }
 .obs-source-dialog { box-sizing: border-box; width: min(540px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow: auto; background: var(--page-background); color: var(--text-primary); border: 0; border-radius: 4px; padding: 16px; box-shadow: var(--shadow-3); }
-.obs-source-dialog h3 { margin: 0 0 12px; font-size: 16px; font-weight: 500; }
+.obs-source-dialog h3 { margin: 0 0 12px; font-weight: 500; }
 .obs-source-dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 8px; }
 .obs-source-dialog label { display: grid; grid-template-columns: var(--property-label-width) minmax(0, 1fr); align-items: center; gap: 4px 8px; min-width: 0; font-size: var(--property-font-size); line-height: 1.4; }
 .obs-source-dialog input:not([type=checkbox]), .obs-source-dialog select, .obs-source-dialog textarea { min-width: 0; min-height: 32px; width: 100%; box-sizing: border-box; padding: 4px 8px; background: var(--property-control); color: inherit; border: 0; border-radius: 4px; font: inherit; font-variant-numeric: tabular-nums; }
@@ -192,7 +191,7 @@
 /* Navigation and contextual rail share a stable frame across all workspaces. */
 .cue-studio { display: flex; flex-direction: column; gap: 8px; }
 .cue-studio > .cue-studio-grid { flex: 1; min-height: 0; }
-.cue-studio:not(.lighting-workbench):not(.low-power-workspace) .timeline-workbench { grid-template-rows: minmax(100px, 1fr) 8px minmax(140px, min(var(--timeline-height, 360px), calc(100% - 108px))); }
+.cue-studio .timeline-workbench[data-editor-picture=true] { grid-template-rows: minmax(100px, 1fr) 8px minmax(140px, min(var(--timeline-height, 360px), calc(100% - 108px))); }
 .cue-studio[data-inspector=false]:not(.lighting-workbench) .editor-preview-row { grid-template-columns: minmax(0, 1fr); }
 .cue-studio.low-power-workspace[data-inspector=false] .timeline-workbench { grid-template-columns: minmax(0, 1fr); }
 .cue-studio.low-power-workspace[data-inspector=false] .editor-preview-row { display: none; }
@@ -221,4 +220,49 @@
   .cue-studio:not(.lighting-workbench) .editor-preview-row > .workspace-splitter { display: none; }
   .cue-studio[data-inspector=false]:not(.lighting-workbench) .editor-preview-row { grid-template-rows: minmax(0, 1fr); }
 }
+}
+
+@layer pages {
+  .app-shell {
+    --workspace-sidebar-width: clamp(12.5rem, 16vw, 14rem);
+    --workspace-nav-height: calc(4 * var(--space-6) + var(--space-4));
+    grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  @media (max-width: 980px) {
+    .app-shell { --workspace-sidebar-width: 10rem; }
+  }
+  .app-shell > .app-sidebar {
+    gap: 0; padding: 0; background: var(--color-surface-raised);
+    border-inline-end: 1px solid var(--color-separator);
+  }
+  .app-sidebar > .workspace-navigation {
+    flex: 0 0 var(--workspace-nav-height); align-content: start; overflow-y: auto;
+    padding: var(--space-2) var(--space-1) 0;
+  }
+  .app-sidebar .workspace-navigation, .app-sidebar .lighting-material-navigation { gap: var(--space-half); }
+  .app-sidebar .workspace-navigation > button, .app-sidebar .lighting-material-navigation > button {
+    display: flex; align-items: center; justify-content: flex-start; gap: var(--space-1);
+    min-height: var(--space-4); padding: var(--space-half) calc(var(--space-1) + var(--space-half));
+    border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text); font-size: var(--type-control);
+    box-shadow: none;
+  }
+  .app-sidebar .workspace-navigation > button strong { font-size: var(--type-control); font-weight: 400; }
+  .app-sidebar :is(.workspace-navigation, .lighting-material-navigation) > button > svg { color: var(--color-text-secondary); stroke-width: 1.5; }
+  .app-sidebar :is(.workspace-navigation, .lighting-material-navigation) > button:hover { background: var(--color-input); }
+  .app-sidebar .workspace-navigation > button.active {
+    background: color-mix(in srgb, var(--color-text-secondary) 17%, var(--color-surface-raised));
+    box-shadow: inset 0 0 0 1px var(--color-hairline);
+  }
+  .app-sidebar .workspace-navigation > button.active strong { font-weight: 500; }
+  .app-sidebar .lighting-material-navigation > button[aria-pressed=true],
+  .library-folder-column .lighting-folder-browser button[aria-pressed=true] {
+    color: var(--color-text-strong); background: color-mix(in srgb, var(--color-accent) 27%, var(--color-surface-raised));
+    box-shadow: inset 0 0 0 1px var(--color-accent-border); font-weight: 500;
+  }
+  .app-sidebar :is(.workspace-navigation, .lighting-material-navigation) > button:is(.active,[aria-pressed=true]) > svg { color: var(--color-accent); }
+  .app-sidebar :is(.workspace-navigation, .lighting-material-navigation) > button:active { background: var(--color-input-hover); }
+  .app-sidebar .sidebar-context { margin: 0; padding: var(--space-2) var(--space-1) var(--space-1); border-color: var(--color-separator); }
+  .app-sidebar .lighting-workbench-nav { padding: 0; scrollbar-gutter: auto; }
+  .app-sidebar .settings-nav-pages > button.active::before, .app-sidebar .p1-playlist-pane > button.active::before { display: none; }
 }

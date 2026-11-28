@@ -58,6 +58,12 @@ export class DragSession<T> {
     return active && !active.cancelled ? active.value : null;
   }
 
+  /** Losing capture cancels the preview. The button can still be down, so keep its Escape until release. */
+  lostCapture(target: object | null, pointerId: number): void {
+    const active = this.active;
+    if (active?.element === target && active.pointerId === pointerId) this.cancel();
+  }
+
   /** The drag moved on to `value`. */
   update(value: T): void {
     const active = this.active;

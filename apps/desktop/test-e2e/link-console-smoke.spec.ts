@@ -40,7 +40,9 @@ async function openSettingsSection(name: (typeof SETTINGS_SECTIONS)[number]['nam
   const section = SETTINGS_SECTIONS.find(entry => entry.name === name)!;
   const group = SETTINGS_GROUPS.find(entry => entry.id === section.group)!;
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: group.name, exact: true }).click();
-  await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: section.name, exact: true }).click();
+  if (SETTINGS_SECTIONS.filter(entry => entry.group === group.id).length > 1) {
+    await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: section.name, exact: true }).click();
+  }
 }
 
 /** Edits stay in memory and the recovery copy until saved: write the project file and wait until it is clean. */
@@ -54,8 +56,6 @@ async function closeLightingTools(): Promise<void> {
   if (await close.isVisible()) await close.click();
 }
 async function openProgramProperties(): Promise<void> {
-  const button = page.getByRole('button', { name: '节目属性', exact: true });
-  if (await button.getAttribute('aria-expanded') !== 'true') await button.click();
   await expect(page.locator('.home-inspector')).toBeVisible();
 }
 async function openSoftwareUpdate(): Promise<void> {
@@ -871,12 +871,10 @@ test('设备地址草稿不会被独立 MIDI 设置覆盖，保存后两项均�
   await page.reload();
   await closeLightingTools(); await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
-  await page.getByText('手动连接', { exact: true }).click();
   const address = page.getByLabel('WebSocket 地址');
   await address.fill('ws://127.0.0.1:4456');
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
   await openSettingsSection('程序维护');
-  await page.locator('.device-program-card.obs .device-process-settings > summary').click();
   await page.locator('.device-program-card.obs .device-advanced > summary').click();
   await application.evaluate(({ dialog }) => {
     const original = dialog.showOpenDialog.bind(dialog);
@@ -886,7 +884,6 @@ test('设备地址草稿不会被独立 MIDI 设置覆盖，保存后两项均�
   await expect(page.locator('.device-program-card.obs').getByLabel('启动文件夹', { exact: true })).toHaveValue('C:/unsaved-maintenance');
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
   await openSettingsSection('音频与 MIDI');
-  await page.getByText('高级', { exact: true }).click();
   await page.getByLabel('灯光事件输出端口').selectOption('');
   await expect.poll(() => page.evaluate(async () => (await window.tbLink.loadIntegrationProfile())?.midiPortProfiles.some((port) => port.id === 'lighting-events-output'))).toBe(false);
   await openSettingsSection('OBS Studio');
@@ -1065,8 +1062,8 @@ test('灯光直接在时间线打点拖动，歌曲时间一致，自动保存�
   await page.locator('.lighting-track-name').click();
   await expect(page.locator('.lighting-inspector').getByLabel('灯光播放方式')).toHaveValue('music');
   await expect(page.locator('.reference-timeline').getByLabel('灯光播放方式')).toHaveCount(0);
-  expect((await page.locator('.lighting-lane').boundingBox())!.height).toBe(72);
   const visualHeading = page.locator('.visual-layer-heading').last();
+  expect((await page.locator('.lighting-lane').boundingBox())!.height).toBe((await visualHeading.boundingBox())!.height);
   const initialLight = (await page.locator('.lighting-heading:visible').boundingBox())!;
   expect(initialLight.y).toBeLessThan((await visualHeading.boundingBox())!.y);
   const grip = (await page.getByLabel('调整灯光轨道顺序').boundingBox())!;
@@ -1086,7 +1083,7 @@ test('灯光直接在时间线打点拖动，歌曲时间一致，自动保存�
   expect(initialSeconds).toBeGreaterThan(4);
   const point = page.locator('.lighting-timeline-point');
   const pointBefore = await point.boundingBox();
-  expect(pointBefore!.width).toBeLessThanOrEqual(10);
+  await expect(point).toHaveClass(/waveform-cue-point/);
   const headBefore = await page.locator('.timeline-playhead').boundingBox();
   expect(Math.abs(pointBefore!.x - headBefore!.x)).toBeLessThan(3);
   const cueNumber = page.getByLabel('Cue 编号', { exact: true });
@@ -1147,8 +1144,7 @@ test('灯光直接在时间线打点拖动，歌曲时间一致，自动保存�
   await saveWithShortcut();
   await expect.poll(async () => JSON.parse(await readFile(destination, 'utf8')) as unknown).toMatchObject({ schemaVersion: 2, rundown: [{ lighting: { tracks: [{ clips: [{ events: [expect.objectContaining({ kind: 'ma2', label: '主歌亮起' }), expect.objectContaining({ kind: 'ma2', cue: '2' })] }] }] } }] });
   await expect(page.getByLabel('灯光点时间显示')).toBeVisible();
-  await expect(page.locator('.lighting-timeline-point:visible')).toHaveCount(1);
-  await expect(page.locator('.lighting-timeline-point:visible small')).toHaveText('+1');
+  await expect(page.locator('.lighting-lane .waveform-cue-point:visible')).toHaveCount(2);
 
   await expect(page.getByLabel('执行器', { exact: true })).toBeVisible();
   await page.locator('.lighting-clip').click({ position: { x: 400, y: 10 } });
@@ -1334,8 +1330,8 @@ test('设置分类清晰，首页无重复入口，场景在原编辑器编排',
   await page.getByRole('radio', { name: /联动台播放/ }).check();
   await page.getByRole('button', { name: '画面', exact: true }).click();
   await expect(page.getByLabel('OBS 输出方式')).toHaveCount(0);
-  await openSettingsSection('场景工作方式');
-  await expect(page.getByText('分辨率和画面方向在 OBS 里设置；素材和机位的时长在时间线上调整。', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '画面', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '场景工作方式' })).toHaveCount(0);
   await expect(page.getByLabel('工程输出画布')).toHaveCount(0);
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 800));
   await page.screenshot({ path: testInfo.outputPath('settings-picture.png') });
@@ -1346,7 +1342,7 @@ test('设置分类清晰，首页无重复入口，场景在原编辑器编排',
   const submenu = await page.locator('.settings-submenus').boundingBox();
   expect(submenu!.x).toBeGreaterThanOrEqual(sidebar!.x);
   expect(submenu!.x + submenu!.width).toBeLessThanOrEqual(sidebar!.x + sidebar!.width);
-  await expect(page.getByRole('navigation', { name: '主要工作区' }).getByRole('button')).toHaveText(['节目单', '编辑器', '灯光工作台', '设置']);
+  await expect(page.getByRole('navigation', { name: '主要工作区' }).getByRole('button')).toHaveText(['节目单', '编辑器', '灯光工作台', 'AI 编灯', '设置']);
   await page.screenshot({ path: testInfo.outputPath('settings-devices.png') });
   await closeSettingsDialog();
   await addEmptyProgram();
@@ -1370,7 +1366,8 @@ test('设置分类清晰，首页无重复入口，场景在原编辑器编排',
   await page.screenshot({ path: testInfo.outputPath('simple-editor.png') });
   await expect(page.getByRole('button', { name: '人像美颜', exact: true })).toHaveCount(0);
   await expect(page.locator('.beauty-workspace')).toHaveCount(0);
-  await expect(page.locator('.stage-statusbar')).toContainText('OBS 实时画布');
+  await expect(page.getByLabel('OBS 实时画面', { exact: true })).toBeVisible();
+  await expect(page.locator('.reference-stage .stage-statusbar')).toHaveCount(0);
 });
 
 test('播放列表可新建、改名、分配歌曲和删除，删除列表不删除歌曲', async ({}, testInfo) => {
@@ -1416,9 +1413,87 @@ test('播放列表可新建、改名、分配歌曲和删除，删除列表不�
   await page.locator('.p1-playlist-pane > button').filter({ hasText: '正式演出' }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: '删除列表', exact: true }).click();
   await page.getByRole('button', { name: '删除列表，保留歌曲' }).click();
-  await page.locator('.p1-playlist-pane > button').filter({ hasText: '未分组' }).click();
+  await page.locator('.p1-playlist-pane > button').filter({ hasText: '全部节目' }).click();
   await expect(page.locator('.home-card')).toHaveCount(1);
   await expect(page.locator('.p1-playlist-pane > button').filter({ hasText: '正式演出' })).toHaveCount(0);
+});
+
+test('联动台播放时直接拖动分组和节目卡片，台上的歌继续播放', async ({}, info) => {
+  const path = info.outputPath('rundown.tblink');
+  const relativePath = 'assets/reference-audio/show.wav';
+  const audio = info.outputPath(relativePath);
+  await mkdir(dirname(audio), { recursive: true });
+  await createAudioFixture(audio, 0, 45);
+  const sha256 = createHash('sha256').update(await readFile(audio)).digest('hex');
+  const project = parseLinkProject({ ...createEmptyLinkProject('现场调整顺序'), playbackSource: 'internal',
+    playlists: [{ id: 'first', name: '开场' }, { id: 'last', name: '返场' }],
+    rundown: ['a', 'b', 'c'].map(id => ({ id, title: id, referenceAudio: { assetId: 'audio', relativePath, sha256, durationMs: 45000 } }))
+  });
+  await writeFile(path, JSON.stringify(project));
+  await application.evaluate(({ BrowserWindow, dialog }, file) => {
+    BrowserWindow.getAllWindows()[0]!.setSize(1440, 900);
+    dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [file] });
+  }, path);
+  await page.getByRole('button', { name: '打开工程', exact: true }).click();
+  const rows = page.locator('.p1-playlist-pane [data-playlist-id]');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText('全部节目');
+  const card = (id: string) => page.locator(`article[data-program-id="${id}"]`);
+  await card('a').locator('.home-card-index').click();
+  await expect(card('a')).toHaveAttribute('data-runtime', 'running');
+  await rows.last().dragTo(rows.nth(1), { targetPosition: { x: 20, y: 3 } });
+  await expect(rows.nth(1)).toContainText('返场');
+  await card('c').locator('.home-card-index').dragTo(card('b'), { targetPosition: { x: 3, y: 12 } });
+  await expect(page.locator('.home-card-title')).toHaveText(['a', 'c', 'b']);
+  await expect(card('a')).toHaveAttribute('data-runtime', 'running');
+  await page.keyboard.press('Shift+Escape');
+});
+
+test('从侧栏空白处框选播放列表，右键批量复制、删除和撤销', async () => {
+  await beginNewProject();
+  await page.getByLabel('工程名称').fill('分组框选');
+  await page.getByRole('button', { name: '创建工程' }).click();
+  const pane = page.locator('.p1-playlist-pane');
+  const row = (name: string) => pane.locator('button[data-playlist-id]').filter({ has: page.getByText(name, { exact: true }) });
+  for (const name of ['暖场', '演出']) {
+    await pane.getByRole('button', { name: '新建播放列表' }).click();
+    await page.getByRole('textbox', { name: '列表名称' }).fill(name);
+    await page.getByRole('button', { name: '保存列表' }).click();
+  }
+  await addEmptyProgram();
+  const first = await row('暖场').boundingBox();
+  const last = await row('演出').boundingBox();
+  if (!first || !last) throw new Error('没有找到要框选的播放列表');
+  await page.mouse.move(last.x + last.width / 2, last.y + last.height + 1);
+  await page.mouse.down();
+  await page.mouse.move(first.x + first.width / 3, first.y + first.height / 2, { steps: 6 });
+  await expect(pane.locator('.home-grid-lasso')).toBeVisible();
+  await page.mouse.up();
+  await expect(pane.locator('[data-editable-playlist][aria-pressed=true]')).toHaveCount(2);
+  await row('暖场').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '复制 2 个列表' }).click();
+  await expect(row('演出 副本')).toContainText('1');
+  await expect(row('暖场 副本')).toContainText('0');
+  await row('演出 副本').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '删除 2 个列表' }).click();
+  await page.getByRole('button', { name: '删除列表，保留歌曲' }).click();
+  await expect(row('演出 副本')).toHaveCount(0);
+  await expect(row('未分组')).toHaveCount(0);
+  await expect(row('全部节目')).toContainText('2');
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect(row('演出 副本')).toContainText('1');
+  await expect(row('暖场 副本')).toHaveCount(1);
+  await row('暖场').click();
+  await row('演出').click({ modifiers: ['Control'] });
+  await expect(pane.locator('[data-editable-playlist][aria-pressed=true]')).toHaveCount(2);
+  await row('演出 副本').click({ modifiers: ['Shift'] });
+  await expect(pane.locator('[data-editable-playlist][aria-pressed=true]')).toHaveCount(3);
+  await row('暖场').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: '重命名列表' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await row('全部节目').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: '复制列表' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '删除列表' })).toHaveCount(0);
 });
 
 let application: ElectronApplication;
@@ -1671,8 +1746,7 @@ test('主窗口、最小 preload 和新工程工作流可用', async ({}, testIn
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '画面', exact: true }).click();
   await expect(page.getByLabel('工程输出画布')).toHaveCount(0);
   await expect(page.getByLabel('工程输出分辨率')).toHaveCount(0);
-  await openSettingsSection('场景工作方式');
-  await expect(page.getByText('分辨率和画面方向在 OBS 里设置；素材和机位的时长在时间线上调整。', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '画面', exact: true })).toBeVisible();
   await saveWithShortcut();
   await expect.poll(async () => parseLinkProject(JSON.parse(await readFile(projectPath, 'utf8'))).outputCanvas).toEqual({ width: 1080, height: 1920 });
   await openSettingsSection('时间码');
@@ -2266,7 +2340,6 @@ test('内部主控可直接批量导入音乐，保存模式并保留 P1 跟随�
   await expect.poll(() => page.evaluate(async () => (await window.tbLink.loadIntegrationProfile())?.internalPlayer?.audioSampleRate)).toBe(44100);
   await page.getByLabel('音频采样率').selectOption('48000');
   await expect.poll(() => page.evaluate(async () => (await window.tbLink.loadIntegrationProfile())?.internalPlayer?.audioSampleRate)).toBe(48000);
-  await page.getByText('高级', { exact: true }).click();
   await expect(page.getByLabel('音乐监听设备')).toBeVisible();
   await expect(page.getByLabel('灯光事件输出端口')).toBeVisible();
   await closeSettingsDialog();
@@ -2553,13 +2626,13 @@ test('外观支持深浅两套皮肤、保存选择并实时跟随系统', async
 
 
 
-test('开发窗口支持 Alt+R 刷新', async () => {
+for (const modifier of ['control', 'alt'] as const) test(`开发窗口支持 ${modifier}+R 刷新`, async () => {
   await page.evaluate(() => { document.documentElement.setAttribute('data-refresh-check', 'before'); });
-  await application.evaluate(({ BrowserWindow }) => {
+  await application.evaluate(({ BrowserWindow }, keyModifier) => {
     const contents = BrowserWindow.getAllWindows()[0]!.webContents;
-    contents.sendInputEvent({ type: 'keyDown', keyCode: 'R', modifiers: ['alt'] });
-    contents.sendInputEvent({ type: 'keyUp', keyCode: 'R', modifiers: ['alt'] });
-  });
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'R', modifiers: [keyModifier] });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'R', modifiers: [keyModifier] });
+  }, modifier);
   await expect(page.locator('html')).not.toHaveAttribute('data-refresh-check', 'before');
   await expect(page.getByRole('button', { name: '新建工程', exact: true })).toBeVisible();
 });
@@ -2800,7 +2873,6 @@ test('独立素材场景同步、场景长度拖动与低功率切换', async ({
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '画面', exact: true }).click();
   await expect(page.getByLabel('OBS 输出方式')).toHaveCount(0);
-  await openSettingsSection('视频定位');
   await expect(page.getByRole('switch', { name: '视频定位缓存', exact: true })).toBeChecked();
   await page.getByRole('switch', { name: '视频定位缓存', exact: true }).uncheck();
   await page.getByRole('switch', { name: '视频定位缓存', exact: true }).check();
@@ -2840,7 +2912,7 @@ test('独立素材场景同步、场景长度拖动与低功率切换', async ({
   await expect(page.locator('.timeline-cue')).toHaveCount(0);
   await page.locator('.obs-camera-row').filter({ hasText: '全景拉腿' }).dblclick();
   await expect(page.locator('.timeline-cue')).toHaveCount(1);
-  await expect(page.locator('.reference-stage')).toContainText('OBS 实时画布');
+  await expect(page.getByLabel('OBS 实时画面', { exact: true })).toBeVisible();
   await expect(page.locator('.stage-obs-handle')).toHaveCount(0);
   await page.locator('.timeline-cue').click();
   await page.getByLabel('Cue OBS 转场', { exact: true }).selectOption('Fade');
@@ -2880,7 +2952,6 @@ test('独立素材场景同步、场景长度拖动与低功率切换', async ({
   await expect.poll(async () => (await sceneClip.boundingBox())!.width).toBeGreaterThan(original.width + 20);
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '画面', exact: true }).click();
-  await openSettingsSection('监看与性能');
   await page.getByRole('radio', { name: /低功耗模式/ }).check(); await closeSettingsDialog();
   await page.getByRole('button', { name: '编辑器', exact: true }).click();
   await expect(page.locator('.reference-stage')).toHaveCount(0);
@@ -3244,9 +3315,11 @@ test('MA2 网络设置通过真实 IPC 连接双端口，保存重启自动连�
         const end = buffer.indexOf('\r\n'); const line = buffer.slice(0, end); buffer = buffer.slice(end + 2);
         if (line.startsWith('Login ')) { authenticated = line === 'Login "tblink-test" "synthetic-e2e-password"'; if (authenticated) logins += 1; socket.write('\r\n [Channel]>'); continue; }
         const capability = /TBLINK_CAP_[a-f0-9]{32}/.exec(line)?.[0];
-        if (capability && authenticated) { monitor?.write(`\r15h11m38.613s : ${capability}:Lua 5.3:true:true:true\r\n`); continue; }
+        if (capability && authenticated) { monitor?.write(`\r15h11m38.613s : ${capability}:Lua 5.3:true:true:true:TC Slot 4\r\n`); continue; }
         const auth = /TBLINK_AUTH_[a-f0-9]{32}/.exec(line)?.[0];
-        if (auth && authenticated) { monitor?.write(`\r15h11m38.613s : ${auth}:3.3.4.3\r\n`); continue; }
+        if (auth && authenticated) { monitor?.write(`\r15h11m38.613s : ${auth}:3.3.4.3:Console\r\n`); continue; }
+        const show = /TBLINK_SHOWCHECK_[a-f0-9]{32}/.exec(line)?.[0];
+        if (show && authenticated) { monitor?.write(`\r15h11m38.613s : ${show}:${['network', '1', '3.3.4.3'].map(value => 'H' + Buffer.from(value).toString('hex')).join(',')}\r\n`); continue; }
         const bootstrap = /TBLINK_BOOT_[a-f0-9]{32}/.exec(line)?.[0];
         if (bootstrap && authenticated) { monitor?.write(`\r15h11m38.613s : ${bootstrap}:ready\r\n`); continue; }
         const batch = /for i=0,(\d+) do TBLINK_NET\('([a-f0-9]{28})'.*,'read','([a-f0-9]{32})',(\d+)\+i\*256/.exec(line);
@@ -3297,23 +3370,26 @@ test('MA2 网络设置通过真实 IPC 连接双端口，保存重启自动连�
     expect(executions).toBe(0);
     expect(logins).toBe(1);
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
-    await page.getByText('控台 MIDI 地址', { exact: true }).click();
+    await page.getByRole('button', { name: '程序与维护', exact: true }).click();
     await page.getByLabel('MA2 MSC 设备号').fill('5'); await page.getByLabel('MA2 MSC 设备号').press('Tab');
     await expect.poll(() => page.evaluate(() => window.tbLink.loadIntegrationProfile())).toMatchObject({ lighting: { mscDeviceId: 5 } });
-    await page.getByRole('button', { name: '检测版本兼容性', exact: true }).click();
+    await page.getByRole('button', { name: '检查版本和时码槽', exact: true }).click();
     await expect(page.getByText(/基本功能可用。请先读取目标 Timecode/)).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'MIDI TC 接到 TC Slot 4' })).toContainText('歌曲使用 TC Slot 2');
     const settingsPath = testInfo.outputPath('user-data', 'link-integrations', 'ma2-network.json');
     const saved = await readFile(settingsPath, 'utf8'); expect(saved).not.toContain('synthetic-e2e-password'); expect(JSON.parse(saved) as unknown).toMatchObject({ format: 1, active: { host: '127.0.0.1', port, monitorPort, autoConnect: true } });
     const destination = testInfo.outputPath('plugin-export'); await mkdir(destination, { recursive: true });
     await application.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [directory] }); }, destination);
+    await page.getByRole('button', { name: '连接与试听', exact: true }).click();
     await page.getByLabel('MA2 连接方式').selectOption('local');
-    await page.getByText('控台插件与安装说明', { exact: true }).click();
+    await page.getByRole('button', { name: '程序与维护', exact: true }).click();
     await page.getByRole('button', { name: '导出控台插件', exact: true }).click();
     await expect.poll(async () => (await readdir(destination)).length).toBe(1);
     const folder = (await readdir(destination))[0]!;
     await expect.poll(async () => (await readdir(join(destination, folder))).length).toBe(3);
     expect(await readFile(join(destination, folder, 'tblink_bridge.lua'), 'utf8')).toBe(await readFile(join(process.cwd(), '../../tools/ma2/tblink_bridge.lua'), 'utf8'));
     await page.screenshot({ path: testInfo.outputPath('ma2-maintenance.png') });
+    await page.getByRole('button', { name: '连接与试听', exact: true }).click();
     await page.getByLabel('MA2 连接方式').selectOption('network');
     await openMa2ManualSettings();
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
@@ -3354,11 +3430,11 @@ test('设备连接三种尺寸、跨页草稿与搜索目标隔离', async ({}, 
   await page.getByLabel('MA2 控台 IP').fill('192.168.1.50'); await page.getByLabel('MA2 登录用户').fill('operator'); await page.getByLabel('MA2 登录密码').fill('draft-only');
   const section = page.getByRole('navigation', { name: '设置子子菜单' });
   await section.getByRole('button', { name: 'OBS Studio', exact: true }).click();
-  await page.getByText('手动连接', { exact: true }).click();
   await page.getByLabel('WebSocket 地址').fill('ws://127.0.0.1:4460'); await page.getByLabel('OBS 密码', { exact: true }).fill('obs-draft');
   await section.getByRole('button', { name: 'MA2 控台', exact: true }).click();
-  await page.getByText('高级连接与插件维护', { exact: true }).click();
-  await expect(page.getByRole('button', { name: '检测版本兼容性', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '程序与维护', exact: true }).click();
+  await expect(page.getByRole('button', { name: '检查版本和时码槽', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '连接与试听', exact: true }).click();
   await page.getByLabel('MA2 远程端口').fill('30002');
   await expect(page.getByLabel('MA2 登录密码')).toHaveValue('');
   await page.getByLabel('MA2 登录密码').fill('new-target-draft');
@@ -3369,7 +3445,9 @@ test('设备连接三种尺寸、跨页草稿与搜索目标隔离', async ({}, 
   await expect(page.getByLabel('OBS 密码', { exact: true })).toHaveValue('obs-draft');
   await expect(page.getByLabel('WebSocket 地址')).toHaveValue('ws://127.0.0.1:4460');
   await section.getByRole('button', { name: 'MA2 控台', exact: true }).click();
-  await expect(page.getByLabel('MA2 控台设置').getByRole('button', { name: '检测版本兼容性', exact: true })).toHaveCount(1);
+  await page.getByRole('button', { name: '程序与维护', exact: true }).click();
+  await expect(page.getByLabel('MA2 控台设置').getByRole('button', { name: '检查版本和时码槽', exact: true })).toHaveCount(1);
+  await page.getByRole('button', { name: '连接与试听', exact: true }).click();
   await expect(page.getByLabel('读取 MA2 Timecode 编号')).toBeHidden();
   await expect(page.getByLabel('MA2 控台设置').getByLabel('MA2 远程端口')).toHaveCount(1);
   for (const [width, height] of [[1920, 1080], [1440, 900], [1200, 800]] as const) {
@@ -3397,8 +3475,9 @@ test('设备连接三种尺寸、跨页草稿与搜索目标隔离', async ({}, 
   await expect(page.getByLabel('MA2 控台 IP')).toHaveValue('192.168.1.60'); await expect(page.getByLabel('MA2 登录密码')).toHaveValue('admin');
   await expect(page.getByLabel('MA2 登录用户')).toHaveValue('administrator');
   await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '编辑器', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: '离开设置？' })).toBeVisible();
-  await page.getByRole('button', { name: '放弃未保存修改', exact: true }).click();
+  await expect(page.getByRole('main', { name: '编辑器' })).toBeVisible();
+  expect((await page.evaluate(() => window.tbLink.getMa2NetworkStatus())).settings?.host).toBe('192.168.1.60');
+  expect((await page.evaluate(() => window.tbLink.loadIntegrationProfile()))?.obs.webSocketUrl).toBe('ws://127.0.0.1:4460');
   await openLightingTools('节目同步');
   await expect(page.getByRole('dialog', { name: '节目同步' })).toContainText('节目 1');
   await expect(page.getByLabel('MA2 节目同步')).toContainText('请先在设备连接中保存并连接控台');
@@ -3570,20 +3649,34 @@ test('顶部连接状态跨主菜单显示，详细面板在标题栏下方且�
     await application.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setSize(size.width, size.height), { width, height });
     let anchors: number[][] | undefined;
     let editButtons: number[] | undefined;
-    for (const name of ['节目单', '编辑器', '灯光工作台', '设置']) {
+    for (const name of ['节目单', '编辑器', '灯光工作台', 'AI 编灯', '设置']) {
       await main.getByRole('button', { name, exact: true }).click();
       await expect(main.getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+      if (name === '设置') {
+        const context = page.getByLabel('节目与工程', { exact: true });
+        await expect(context.locator('strong')).toHaveText(['周末团播节目联排 · 灯光和画面切换位置核对 · 开场曲', '顶部固定位置 · 周末团播节目联排与正式演出工程']);
+        const workspace = (await page.locator('.app-workspace').boundingBox())!;
+        const bounds = (await context.boundingBox())!;
+        expect(bounds.x + bounds.width).toBeCloseTo(workspace.x);
+        if (width === 1280) await page.locator('.titlebar').screenshot({ path: testInfo.outputPath('设置标题栏.png') });
+      }
       const positions = await page.locator('.titlebar-overview button, .titlebar-details, .titlebar-connect button, .titlebar-window button').evaluateAll(buttons =>
         buttons.map(button => { const { x, y, width, height } = button.getBoundingClientRect(); return [x, y, width, height]; }));
       expect(positions).toHaveLength(9);
-      const clippedNames = await page.locator('.titlebar-overview .ui-status-name').evaluateAll(labels =>
-        labels.filter(label => label.scrollWidth > label.clientWidth).map(label => label.textContent));
-      expect(clippedNames, name).toEqual([]);
+      const labels = page.locator('.titlebar-overview :is(.ui-status-name, .ui-status-value)');
+      await expect(labels).toHaveCount(8);
+      expect(await labels.evaluateAll(entries => entries.filter(label =>
+        !label.clientWidth || label.scrollWidth > label.clientWidth + 1 || label.scrollHeight > label.clientHeight + 1
+      ).map(label => label.textContent)), name).toEqual([]);
       anchors ??= positions;
-      expect(positions, name).toEqual(anchors);
+      if (name === '设置') {
+        // Long editable names wrap within the sidebar column; the device and window controls keep their columns.
+        expect(positions.map(([x, , width]) => [x, width])).toEqual(anchors.map(([x, , width]) => [x, width]));
+      } else expect(positions, name).toEqual(anchors);
       if (name === '节目单' || name === '编辑器' || name === '灯光工作台') {
         const actions = page.getByRole('group', { name: '工程编辑操作' });
         await expect(actions).toBeVisible();
+        expect((await actions.boundingBox())!.x).toBeCloseTo((await page.locator('.app-workspace').boundingBox())!.x);
         const offsets = await Promise.all(['撤销', '重做'].map(label =>
           actions.getByRole('button', { name: label, exact: true }).evaluate(button => button.getBoundingClientRect().x)));
         const save = page.locator('.titlebar-save-host').getByRole('button', { name: '保存工程', exact: true });
@@ -3602,7 +3695,8 @@ test('顶部连接状态跨主菜单显示，详细面板在标题栏下方且�
       });
       expect(overlap, name).toBe(false);
       const bar = (await page.locator('.titlebar').boundingBox())!;
-      expect(bar.height).toBe(54);
+      if (name === '设置') expect(bar.height).toBeGreaterThanOrEqual(54);
+      else expect(bar.height).toBe(54);
       const overview = (await page.getByRole('group', { name: '连接状态概览' }).boundingBox())!;
       const connect = (await page.getByRole('button', { name: '顶部一键连接' }).boundingBox())!;
       const drag = (await page.locator('.titlebar-drag').boundingBox())!;

@@ -16,7 +16,7 @@ it('空 Cue 保存重开和移动保持为空，不继承控台绑定或要求 M
 });
 
 it('空 Cue 拒绝范围外位置及锁定轨道修改', () => {
-  expect(() => placeEmptyLightingCue(createLightingDocument(), 'empty', 10000, 10000)).toThrow('音频范围');
+  expect(() => placeEmptyLightingCue(createLightingDocument(), 'empty', 10000, 10000)).toThrow('时间线范围');
   const created = placeEmptyLightingCue(createLightingDocument(), 'empty', 1000, 10000);
   created.tracks[0]!.locked = true;
   expect(() => placeEmptyLightingCue(created, 'empty', 1000, 10000)).toThrow();

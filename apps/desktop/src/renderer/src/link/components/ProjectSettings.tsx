@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import { ArrowRight, Film, FilePlus2, FolderOpen, Layers, ScanLine } from 'lucide-react';
+import { ArrowRight, FilePlus2, FolderOpen } from 'lucide-react';
 import { setInternalVideoAudioCommand, setPlaybackSourceCommand } from '@tb/core/link';
 import type { LinkProject } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
-import { useDisplayPreferences } from '../stores/display-preferences-store';
 import { Button, Card, ChoiceGroup, Notice, Switch } from '../ui';
 import type { SettingsCategory } from './settings-navigation';
 
@@ -45,30 +44,4 @@ export function PlaybackSourceSettings({ disabled, notify, onCreate, onOpen, onN
     </Card>
     {saved ? <p className="settings-saved" role="status">{savedInProject}</p> : null}
   </>;
-}
-
-/** 视频定位: whether clips get a copy that seeks to the exact frame. Saved on this computer. */
-export function SeekingSettings({ notify }: { notify: Notify }): JSX.Element {
-  const preciseSeeking = useDisplayPreferences(state => state.preciseSeeking);
-  return <Card>
-    <Switch label="逐帧定位缓存" aria-label="视频定位缓存" help="原素材不变。第一次准备时生成一份便于定位的副本，会多占一些磁盘空间；下次开播前检查时生效"
-      checked={preciseSeeking} onChange={event => {
-        try { useDisplayPreferences.getState().setPreciseSeeking(event.currentTarget.checked); }
-        catch (failure) { notify(`定位设置没有保存成功：${String(failure)}`, 'error'); }
-      }} />
-    {!preciseSeeking ? <Notice tone="warning">现在直接用原文件定位：有些编码格式可能定位不准或放不出来。</Notice> : null}
-  </Card>;
-}
-
-const sceneGuide = [
-  { icon: Layers, title: '机位切换', text: '一个机位对应一个 OBS 场景，保留已有的裁剪、拉腿和滤镜。' },
-  { icon: Film, title: '素材与恢复', text: '每个素材用自己的场景。机位片段结束后，回到下层视频的对应位置。' },
-  { icon: ScanLine, title: '画布与尺寸', text: '分辨率和画面方向在 OBS 里设置；素材和机位的时长在时间线上调整。' }
-] as const;
-
-/** 场景工作方式: how cameras and clips map to OBS scenes. Nothing to set. */
-export function SceneWorkflowGuide(): JSX.Element {
-  return <ul className="settings-guide">
-    {sceneGuide.map(({ icon: Icon, title, text }) => <li key={title}><Icon aria-hidden="true" /><div><h2>{title}</h2><p>{text}</p></div></li>)}
-  </ul>;
 }

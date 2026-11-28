@@ -26,6 +26,7 @@ type Props = {
   toolbarHost: HTMLDivElement | null;
   playlistHost: HTMLDivElement | null;
   onCreate: () => void;
+  onOpenLighting: () => void;
   onOpen: () => void;
   onImportSongs: () => void;
   player: ProjectPlayer;
@@ -37,7 +38,7 @@ type Props = {
   fileCommands: DocumentFileCommands;
 };
 
-export function ProjectWorkspace({ toolbarHost, playlistHost, onCreate, onOpen, onImportSongs, player, editingLocked, coordinator, notify, onOpenCueEditor, documentActions, fileCommands }: Props): JSX.Element {
+export function ProjectWorkspace({ toolbarHost, playlistHost, onCreate, onOpenLighting, onOpen, onImportSongs, player, editingLocked, coordinator, notify, onOpenCueEditor, documentActions, fileCommands }: Props): JSX.Element {
   const project = useDocumentStore((state) => state.project);
   const projectPath = useDocumentStore((state) => state.path);
   const dirty = useDocumentStore((state) => state.dirty);
@@ -60,7 +61,7 @@ export function ProjectWorkspace({ toolbarHost, playlistHost, onCreate, onOpen, 
   const [selectedPlaylistId, setSelectedPlaylistId] = useState('all');
   const playProgram = usePlayProgram(player, busy, setBusy, selectedPlaylistId, setSelectedItemId, notify);
   const [search, setSearch] = useState('');
-  useEffect(() => { if (project && !['all', 'unassigned'].includes(selectedPlaylistId) && !programPlaylists(project).some((list) => list.id === selectedPlaylistId)) setSelectedPlaylistId('all'); }, [project, selectedPlaylistId]);
+  useEffect(() => { if (project && selectedPlaylistId !== 'all' && !programPlaylists(project).some((list) => list.id === selectedPlaylistId)) setSelectedPlaylistId('all'); }, [project, selectedPlaylistId]);
   useEffect(() => {
     setAudioTargetId(null);
     if (fileInput.current) fileInput.current.value = '';
@@ -78,7 +79,7 @@ export function ProjectWorkspace({ toolbarHost, playlistHost, onCreate, onOpen, 
     return playlistItems(project, selectedPlaylistId).filter((item) => keyword === '' || item.title.toLocaleLowerCase('zh-CN').includes(keyword));
   }, [project, search, selectedPlaylistId]);
 
-  if (!project) return <ProjectWelcome onCreate={onCreate} onOpen={onOpen} onImportSongs={onImportSongs} />;
+  if (!project) return <ProjectWelcome onOpenLighting={onOpenLighting} onCreate={onCreate} onOpen={onOpen} onImportSongs={onImportSongs} />;
   const addItem = (): void => {
     const item: RundownItem = {
       id: crypto.randomUUID(),
@@ -131,7 +132,7 @@ export function ProjectWorkspace({ toolbarHost, playlistHost, onCreate, onOpen, 
     <div className="home-page">
       <MissingAssetsDialog request={missingAssetsRequest} locked={locked || relinkGate.kind === 'wait'} notify={notify} />
       {toolbarHost ? createPortal(<ProjectTitlebar name={project.name} path={projectPath} dirty={dirty} locked={locked} documentActions={documentActions} fileCommands={fileCommands}
-        onOpen={onOpen} onCreate={onCreate} onFindMissing={() => setMissingAssetsRequest((request) => request + 1)} />, toolbarHost) : null}
+        onOpen={onOpen} onCreate={onCreate} onOpenLighting={onOpenLighting} onFindMissing={() => setMissingAssetsRequest((request) => request + 1)} />, toolbarHost) : null}
 
       <input ref={fileInput} hidden type="file" accept="audio/*,video/mp4,.wav,.mp3,.flac,.m4a,.aac,.ogg,.mp4" onChange={(event) => {
         const file = event.currentTarget.files?.[0];

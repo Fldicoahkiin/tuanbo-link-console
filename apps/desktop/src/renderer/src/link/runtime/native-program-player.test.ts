@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createEmptyLinkProject, createLightingDocument, lightingDocumentSchema, linkCueSchema, parseLinkProject, type NativePlayerControl, type NativePlayerPrepare, type NativePlayerStatus, type NativeObsPrepare, type NativeObsStatus } from '@tb/schema';
 import { NativeProgramPlayer, ObsPictureLeftover, type LightingOffOutcome, type ProgramLightingOutput } from '@tb/core/link';
-import { emptyInternalPlayerState } from '@tb/core/link';
+import { emptyInternalPlayerState, moveVisibleProgramsCommand } from '@tb/core/link';
 import { nativeProgramSnapshot } from '@tb/core/link';
 import type { NativeObsPreload } from '@tb/schema';
 
@@ -53,6 +53,28 @@ function fixture() {
   const player = new NativeProgramPlayer(project, 'C:/test/project.tblink', 7, deps, api, lighting);
   return { player, project, deps, api, lighting, emit, state: () => state };
 }
+
+it('较晚打开的界面能取得本次播放起点，定位、续播和同一位置重播各自建立新的核对范围', async () => {
+  const f = fixture();
+  await f.player.play('song-0');
+  const first = f.state().playbackOrigin!;
+  expect(first.positionMs).toBe(500);
+  f.emit({ positionMs: 2800 });
+  expect(f.state().playbackOrigin).toEqual(first);
+  await f.player.seek(4200);
+  const seek = f.state().playbackOrigin!;
+  expect(seek.positionMs).toBe(4200);
+  expect(seek.run).toBeGreaterThan(first.run);
+  f.emit({ positionMs: 5600 });
+  await f.player.pause();
+  await f.player.resume();
+  const resumed = f.state().playbackOrigin!;
+  expect(resumed.positionMs).toBe(5600);
+  expect(resumed.run).toBeGreaterThan(seek.run);
+  await f.player.play('song-0', 5600);
+  expect(f.state().playbackOrigin?.run).toBeGreaterThan(resumed.run);
+  await f.player.dispose();
+});
 
 it('音频解码失败后明确停止：清除旧错误并解除歌曲占用，不再把已停止状态判为失败', async () => {
   const f = fixture();
@@ -1269,6 +1291,23 @@ describe('定位还在准备时按暂停、继续，和播完后（0.5.9 S5）',
 
 // 0.5.9 S7：节目不再随修改关掉重开，修改送进来的是新的一版工程。
 describe('节目换上新的一版工程', () => {
+  it('播放中拖动节目，当前歌曲从原位置继续，曲尾接调整后的下一首', async () => {
+    const f = fixture();
+    f.project.rundown.push({ ...structuredClone(f.project.rundown[1]!), id: 'encore' });
+    f.project.rundown[0]!.playback!.endAction = 'next';
+    await f.player.play('song-0');
+    f.emit({ positionMs: 3800 });
+    const origin = f.state().playbackOrigin;
+    f.api.controlNativePlayback.mockClear();
+    const order = f.project.rundown.map(item => item.id);
+    const next = moveVisibleProgramsCommand(order, ['encore'], 1).execute(f.project);
+    f.player.updateProject(next, 8, 'C:/test/project.tblink');
+    expect(f.state()).toMatchObject({ itemId: 'song-0', status: 'playing', positionMs: 3800, playbackOrigin: origin });
+    expect(f.api.controlNativePlayback).not.toHaveBeenCalled();
+    f.emit({ status: 'ended', positionMs: 9500 });
+    await vi.waitFor(() => expect(f.state()).toMatchObject({ itemId: 'encore', status: 'playing' }));
+    await f.player.dispose();
+  });
   function edited(project: ReturnType<typeof fixture>['project'], startMs: number) {
     const next = structuredClone(project);
     next.rundown[0]!.playback!.startMs = startMs;

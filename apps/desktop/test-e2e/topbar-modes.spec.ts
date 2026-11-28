@@ -38,7 +38,7 @@ test('顶部保留四项连接状态，详细在下方展开按设备分组的�
     // The whole title bar drags the window; each actual control stays clickable.
     await expect(page.locator('.titlebar')).toHaveCSS('-webkit-app-region', 'drag');
     await expect(overview.getByRole('button').first()).toHaveCSS('-webkit-app-region', 'no-drag');
-    for (const name of ['音频', '视频', '灯光', '编辑灯光']) await expect(overview.getByText(name, { exact: true })).toBeVisible();
+    for (const name of ['音频', '视频', 'MIDI 触发', '编辑灯光']) await expect(overview.getByText(name, { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('connection-overview.png') });
     await expect(page.locator('.app-shell')).toHaveAttribute('data-workspace', 'project');
     const details = page.getByRole('button', { name: '详细', exact: true });
@@ -74,7 +74,7 @@ test('点击四项状态定位并短暂强调，重复点击重新滚动', async
     await expect(page.getByText('连接定位验收', { exact: true })).toBeVisible();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1180, 720));
     const overview = page.getByRole('group', { name: '连接状态概览' });
-    for (const [name, field] of [['音频', '音乐监听设备'], ['视频', 'OBS 连接设置'], ['灯光', '灯光 MIDI 输出'], ['编辑灯光', 'MA2 连接设置']] as const) {
+    for (const [name, field] of [['音频', '音乐监听设备'], ['视频', 'OBS 连接设置'], ['MIDI 触发', '灯光 MIDI 输出'], ['编辑灯光', 'MA2 连接设置']] as const) {
       await overview.getByRole('button', { name: new RegExp(`^${name}：`) }).click();
       const highlight = page.locator('.settings-location-highlight');
       await expect(highlight).toHaveCount(1);
@@ -86,7 +86,7 @@ test('点击四项状态定位并短暂强调，重复点击重新滚动', async
       await expect(highlight).toHaveCount(0);
     }
     await page.getByLabel('MA2 连接方式').selectOption('network');
-    await overview.getByRole('button', { name: /^灯光：/ }).click();
+    await overview.getByRole('button', { name: /^MIDI 触发：/ }).click();
     // This song explicitly uses timecode; choosing an editing connection must not reroute its output.
     await expect(page.locator('.settings-location-highlight').getByLabel('灯光 MIDI 输出', { exact: true })).toBeVisible();
     await overview.getByRole('button', { name: /^编辑灯光：/ }).click();

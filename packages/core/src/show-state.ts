@@ -110,6 +110,7 @@ export const SHOW_WAIT_SHOW_ON = '演出还没停止，';
 const SHOW_WAIT_OPENINGS = [SHOW_WAIT_CLOCK_MOVING, SHOW_WAIT_PREPARING, SHOW_WAIT_STOPPING, SHOW_WAIT_SHOW_ON] as const;
 
 export const showOperationRules = {
+  'workbench.trigger': clock('切换工作台触发模式'),
   'ma2.sync.write': clock('同步控台'),
   'ma2.sync.read': clock('读取控台'),
   'ma2.executorPage.refresh': clock('刷新控台页'),
@@ -131,13 +132,14 @@ export const showOperationRules = {
   'midi.check': clock('检测 MIDI 设备'),
   'midi.virtualPorts': stopped('设置虚拟 MIDI 端口'),
   'edit.document': always,
-  'rundown.reorder': stopped('调整节目顺序'),
+  'rundown.reorder': always,
   'song.audio.edit': song('换音频、修剪音频、加空白或改 MTC 起始码'),
   'song.remove': song('删除或停用这首歌'),
   'document.replace': stopped('新建、打开或还原工程'),
   'document.saveAs': stopped('另存工程'),
   'document.save': always,
   'media.analyze': stopped('分析音乐'),
+  'lighting.plan': stopped('生成灯光编排'),
   // Rendering a song's audio (blank time added, 0.5.9 E15) mixes in the main process, which also sends the show's
   // pictures: it refuses while the show is on (`link:render-audio-segments`), for every song, so the editor says so first.
   'audio.render': stopped('生成音频'),

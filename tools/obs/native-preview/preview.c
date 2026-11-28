@@ -1,4 +1,4 @@
-// OBS 32 ABI. The bridge observes raw rendered video; it never starts an output.
+// Use the original libobs raw video callback shared by the supported OBS versions.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <sddl.h>
@@ -11,7 +11,7 @@ struct video_data { uint8_t *data[8]; uint32_t linesize[8]; uint64_t timestamp; 
 struct video_scale_info { int format; uint32_t width, height; int range, colorspace; };
 struct obs_video_info { const char *graphics_module; uint32_t fps_num, fps_den, base_width, base_height, output_width, output_height; int output_format; uint32_t adapter; bool gpu_conversion; int colorspace, range, scale_type; };
 typedef void (*frame_callback)(void *, struct video_data *);
-static void (*add_video)(const struct video_scale_info *, uint32_t, frame_callback, void *);
+static void (*add_video)(const struct video_scale_info *, frame_callback, void *);
 static void (*remove_video)(frame_callback, void *);
 static bool (*video_info)(struct obs_video_info *);
 static uint32_t (*get_version)(void);
@@ -30,7 +30,8 @@ static void on_frame(void *unused, struct video_data *frame) {
     }
     LeaveCriticalSection(&lock);
 }
-static bool transfer(HANDLE pipe, void *bytes, DWORD size, bool writing) {
+static const DWORD transfer_timeout_ms = 2000;
+static bool transfer(HANDLE pipe, void *bytes, DWORD size, bool writing, DWORD timeout_ms) {
     while (size && !stopping) {
         OVERLAPPED op = {0}; op.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
         if (!op.hEvent) return false;
@@ -38,7 +39,7 @@ static bool transfer(HANDLE pipe, void *bytes, DWORD size, bool writing) {
         BOOL done = writing ? WriteFile(pipe, bytes, size, &count, &op) : ReadFile(pipe, bytes, size, &count, &op);
         if (!done && GetLastError() == ERROR_IO_PENDING) {
             HANDLE events[2] = {stopped, op.hEvent};
-            if (WaitForMultipleObjects(2, events, FALSE, 2000) != WAIT_OBJECT_0 + 1) CancelIoEx(pipe, &op);
+            if (WaitForMultipleObjects(2, events, FALSE, timeout_ms) != WAIT_OBJECT_0 + 1) CancelIoEx(pipe, &op);
             done = GetOverlappedResult(pipe, &op, &count, TRUE);
         }
         CloseHandle(op.hEvent);
@@ -101,16 +102,18 @@ static DWORD WINAPI serve(void *unused) {
         if (!latest || !packet) { free(latest); latest = NULL; free(packet); CloseHandle(pipe); continue; }
         sequence = 0; ResetEvent(ready);
         struct video_scale_info conversion = {6, width, height, 0, 0}; // VIDEO_FORMAT_RGBA
-        add_video(&conversion, 1, on_frame, NULL);
+        add_video(&conversion, on_frame, NULL);
         while (!stopping) {
             if (WaitForSingleObject(ready, 2000) != WAIT_OBJECT_0) break;
             EnterCriticalSection(&lock);
             uint32_t header[6] = {0x31504254, width, height, width * 4, length, sequence};
             memcpy(packet, header, 24); memcpy(packet + 24, &timestamp, 8); memcpy(packet + 32, latest, length);
             LeaveCriticalSection(&lock);
-            if (!transfer(pipe, packet, length + 32, true)) break;
+            if (!transfer(pipe, packet, length + 32, true, transfer_timeout_ms)) break;
+            /* The ACK requests the next frame. The canvas may stay idle between requests.
+             * A closed client or the module's stop event still ends this read. */
             uint8_t ack;
-            if (!transfer(pipe, &ack, 1, false) || ack != 1) break;
+            if (!transfer(pipe, &ack, 1, false, INFINITE) || ack != 1) break;
         }
         remove_video(on_frame, NULL);
         EnterCriticalSection(&lock); free(latest); latest = NULL; LeaveCriticalSection(&lock);
@@ -126,7 +129,7 @@ __declspec(dllexport) const char *obs_module_name(void) { return "TBLINK realtim
 __declspec(dllexport) const char *obs_module_description(void) { return "Local rendered-frame preview transport"; }
 __declspec(dllexport) bool obs_module_load(void) {
     HMODULE obs = GetModuleHandleW(L"obs.dll");
-    add_video = (void *)GetProcAddress(obs, "obs_add_raw_video_callback2");
+    add_video = (void *)GetProcAddress(obs, "obs_add_raw_video_callback");
     remove_video = (void *)GetProcAddress(obs, "obs_remove_raw_video_callback");
     video_info = (void *)GetProcAddress(obs, "obs_get_video_info");
     if (!add_video || !remove_video || !video_info || !load_seek(obs)) return false;

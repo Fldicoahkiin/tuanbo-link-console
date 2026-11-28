@@ -4,7 +4,7 @@ import { ma2NetworkTargetSchema, ma2ReloginStoppedSchema, ma2ReloginWaitSchema }
 
 const button = z.object({ id: z.number().int().min(0).max(2), name: z.string().max(128), active: z.boolean() }).strict();
 const fader = z.object({ value: z.number().finite(), min: z.number().finite(), max: z.number().finite(), name: z.string().max(128), text: z.string().max(128) }).strict();
-export const ma2LiveRequestSchema = ma2ExecutorPageRequestSchema.extend({ start: z.number().int().min(1).max(76).refine(value => (value - 1) % 15 === 0) }).strict();
+export const ma2LiveRequestSchema = ma2ExecutorPageRequestSchema.omit({ detail: true }).extend({ start: z.number().int().min(1).max(76).refine(value => (value - 1) % 15 === 0) }).strict();
 export const ma2LiveConnectSchema = ma2LiveRequestSchema.extend({
   username: z.string().trim().min(1).max(256), password: z.string().max(256)
 }).strict();
@@ -29,7 +29,7 @@ export type Ma2LiveSnapshot = z.infer<typeof ma2LiveSnapshotSchema>;
 export type Ma2LiveInput = z.infer<typeof ma2LiveInputSchema>;
 
 /** One row of 15 Button executors (101, 116, … 176) the console page shows the console's state for (C1). */
-export const ma2ButtonLiveRequestSchema = ma2ExecutorPageRequestSchema.extend({ start: z.number().int().min(101).max(176).refine(value => (value - 101) % 15 === 0) }).strict();
+export const ma2ButtonLiveRequestSchema = ma2ExecutorPageRequestSchema.omit({ detail: true }).extend({ start: z.number().int().min(101).max(176).refine(value => (value - 101) % 15 === 0) }).strict();
 /**
  * What the Button session read for that row, or why there is nothing: `plugin`, the keys go on the console plugin (no
  * Button session, nothing read); `unverified`, the web remote was chosen but the console's Button area was not read back
@@ -66,8 +66,9 @@ export type Ma2WebRemoteSession = z.infer<typeof ma2WebRemoteSessionSchema>;
 export type Ma2WebRemoteState = z.infer<typeof ma2WebRemoteStateSchema>;
 
 /** One executor read back during playback, to confirm the console runs with the timecode. Slots 1–90 are fader executors, 101–190 button executors. */
-export const ma2ExecutorObserveRequestSchema = z.object({ network: ma2NetworkTargetSchema, page: z.number().int().min(1).max(9999), slot: z.number().int().min(1).max(190) }).strict()
-  .refine(value => value.slot <= 90 || value.slot >= 101, '执行器格位须在 1–90 或 101–190');
+export const ma2ObservableSlotSchema = z.number().int().min(1).max(190)
+  .refine(slot => slot <= 90 || slot >= 101, '执行器格位须在 1–90 或 101–190');
+export const ma2ExecutorObserveRequestSchema = z.object({ network: ma2NetworkTargetSchema, page: z.number().int().min(1).max(9999), slot: ma2ObservableSlotSchema }).strict();
 export const ma2ExecutorObservationSchema = z.discriminatedUnion('kind', [
   /** The console's web remote was never connected for this console: nothing can be read. */
   z.object({ kind: z.literal('unavailable'), reason: z.string().max(512) }).strict(),
@@ -76,3 +77,8 @@ export const ma2ExecutorObservationSchema = z.discriminatedUnion('kind', [
 ]);
 export type Ma2ExecutorObserveRequest = z.infer<typeof ma2ExecutorObserveRequestSchema>;
 export type Ma2ExecutorObservation = z.infer<typeof ma2ExecutorObservationSchema>;
+
+/** A native read also covers executor slots outside the web remote's button and fader areas. */
+export const ma2CurrentCueRequestSchema = ma2ExecutorObserveRequestSchema.extend({ slot: z.number().int().min(1).max(240) });
+export type Ma2CurrentCueRequest = z.infer<typeof ma2CurrentCueRequestSchema>;
+export const ma2CurrentCueSchema = z.number().min(0.001).max(9999.999).nullable();

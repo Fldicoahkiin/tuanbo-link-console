@@ -40,6 +40,8 @@ export function useStatusCenter(player: ProjectPlayer): StatusCenter {
   const ma3d = useIntegrationStore(state => state.processes.ma3d);
   const profile = useIntegrationStore(state => state.profile);
   const midiPorts = useIntegrationStore(state => state.midiPorts);
+  const midiPortsObserved = useIntegrationStore(state => state.midiPortsObserved);
+  const previewMtc = useIntegrationStore(state => state.previewMtc);
   const nativeDevices = useIntegrationStore(state => state.nativeDevices);
   const nativeDeviceError = useIntegrationStore(state => state.nativeDeviceError);
   const checks = useLiveConnectionChecks();
@@ -51,7 +53,7 @@ export function useStatusCenter(player: ProjectPlayer): StatusCenter {
   const p1Picture = useP1FollowStore(state => state.follow?.outputs.picture ?? null);
   const { status, mtcSending, mtcConnectionFailed, pictureItems, pictureFollow } = player.state;
   return useMemo(() => statusCenter({ project, profile, method, local: { status: localStatus, error: localError }, obs, processes: { p1, ma2, ma3d },
-    midiPorts, nativeDevices, nativeDeviceError, checks, network, networkError,
+    midiPorts, midiPortsObserved, previewMtc, nativeDevices, nativeDeviceError, checks, network, networkError,
     player: { status, mtcSending, mtcConnectionFailed, pictureItems: pictureItems ?? [], pictureFollow: pictureFollow ?? null }, follow, lightingOff, p1Picture }),
-  [project, profile, method, localStatus, localError, obs, p1, ma2, ma3d, midiPorts, nativeDevices, nativeDeviceError, checks, network, networkError, status, mtcSending, mtcConnectionFailed, pictureItems, pictureFollow, follow, lightingOff, p1Picture]);
+  [project, profile, method, localStatus, localError, obs, p1, ma2, ma3d, midiPorts, midiPortsObserved, previewMtc, nativeDevices, nativeDeviceError, checks, network, networkError, status, mtcSending, mtcConnectionFailed, pictureItems, pictureFollow, follow, lightingOff, p1Picture]);
 }

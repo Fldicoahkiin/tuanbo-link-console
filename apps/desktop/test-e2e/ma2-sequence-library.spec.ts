@@ -11,9 +11,12 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
   const project = createEmptyLinkProject('灯光素材分类界面样本');
   project.schemaVersion = 2;
   const lighting = createLightingDocument();
-  lighting.ma2Library = { show: '界面布局样本（非现场读取）', readAt: '2026-09-26T00:00:00.000Z', sequences: Array.from({ length: 1000 }, (_, index) => ({ sequence: index + 1, name: index % 2 ? `原名称 dance-${index + 1}` : `单步灯光 ${index + 1}`, cues: Array.from({ length: index % 2 ? 8 : 1 }, (_, step) => ({ index: step, number: `${step + 1}.000`, name: step===0 ? '控台原名－前区面光暖白完整名称' : `原步骤 ${step + 1}` })) })) };
+  lighting.ma2Library = { show: '界面布局样本（非现场读取）', readAt: '2026-09-26T00:00:00.000Z', sequences: Array.from({ length: 1000 }, (_, index) => ({ sequence: index + 1, name: index % 2 ? `原名称 dance-${index + 1}` : `单步灯光 ${index + 1}`, cues: Array.from({ length: index === 999 ? 128 : index % 2 ? 8 : 1 }, (_, step) => ({ index: step, number: `${step + 1}.000`, name: step===0 ? '控台原名－前区面光暖白完整名称' : `原步骤 ${step + 1}` })) })) };
   const directory = { show: lighting.ma2Library.show, generation: 'test', version: '3.7.0.5', entries: lighting.ma2Library.sequences.map(sequence => ({ target: sequence.sequence, name: sequence.name ?? '' })) };
-  project.ma2MaterialLibrary={version:1,source:'192.0.2.1:30000',library:{directory,readAt:lighting.ma2Library.readAt,sequences:lighting.ma2Library.sequences,fixtureUsage:[],errors:[]}};
+  project.ma2MaterialLibrary={version:2,source:'192.0.2.1:30000',userLibrary:{version:1,entries:[],categories:[
+    {id:'warm',name:'暖白',section:'effect',custom:true},{id:'spare',name:'备用',section:'effect',custom:true},
+    {id:'accent',name:'重击',section:'effect',custom:true}
+  ]},library:{directory,readAt:lighting.ma2Library.readAt,sequences:lighting.ma2Library.sequences,fixtureUsage:[],errors:[]}};
   const audio=Buffer.alloc(44+48000*10*2);audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);audio.writeUInt32LE(48000,24);audio.writeUInt32LE(96000,28);audio.writeUInt16LE(2,32);audio.writeUInt16LE(16,34);audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);await mkdir(info.outputPath('assets/reference-audio'),{recursive:true});await writeFile(info.outputPath('assets/reference-audio/audio.wav'),audio);
   project.rundown = [{ id: 'sample', title: '界面样本节目', enabled: true, notes: '', cues: [], referenceMediaClips: [], visualLayers: [], lighting,referenceAudio:{assetId:'test-audio',relativePath:'assets/reference-audio/audio.wav',durationMs:10000,sha256:createHash('sha256').update(audio).digest('hex')} }];
   const file = info.outputPath('library.tblink');
@@ -29,10 +32,10 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
     await application.evaluate(({ ipcMain, dialog }, { path, directory, labels }) => {
       process.env.TBLINK_LIBRARY_CALLS = '[]';
       process.env.TBLINK_ATTRIBUTE_READS = '0';
-      ipcMain.removeHandler('link:ma2-cue-attribute-names');
-      ipcMain.handle('link:ma2-cue-attribute-names', () => {
+      ipcMain.removeHandler('link:ma2-cue-values');
+      ipcMain.handle('link:ma2-cue-values', () => {
         process.env.TBLINK_ATTRIBUTE_READS = String(Number(process.env.TBLINK_ATTRIBUTE_READS) + 1);
-        return ['DIM', 'PAN', 'TILT'];
+        return ['DIM', 'PAN', 'TILT'].map(attribute => ({ key: '1/' + attribute, fixture: 'Fixture 1', attribute, value: '75', preset: '' }));
       });
       process.env.TBLINK_RENAME_CALLS = '[]';
       // This test owns rename history; background music analysis is a separate workflow.
@@ -64,15 +67,11 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
     await page.reload();
     await page.getByRole('button', { name: '打开工程', exact: true }).click();
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '灯光工作台', exact: true }).click();
-    // Pausing keeps local editing available but queues every console write.
-    const realtime = page.getByRole('switch', { name: '实时同步', exact: true });
-    await expect(realtime).toBeChecked();
-    await realtime.click();
-    await expect(realtime).not.toBeChecked();
+    const syncArea = page.getByRole('region', { name: '灯光同步操作' });
     await page.getByRole('navigation',{name:'灯光素材主菜单'}).getByRole('button',{name:'控台素材',exact:true}).click();
     const preview = page.getByRole('region', { name: 'MA2 序列预览' });
     const pool = preview.locator('[aria-label="素材序列"]');
-    await expect(pool).toHaveAttribute('data-total-cues','4500');
+    await expect(pool).toHaveAttribute('data-total-cues','4620');
     await preview.getByRole('button',{name:'全部',exact:true}).click();
     await expect(pool).toHaveAttribute('data-total-cues', '1000');
     const virtual = await pool.evaluate(element => {
@@ -94,7 +93,7 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
     await expect(pool.getByRole('button').first()).toBeFocused();
     await page.screenshot({ path: info.outputPath('classified-pool.png') });
     await preview.getByRole('button', { name: '单步', exact: true }).click();
-    await expect(pool).toHaveAttribute('data-total-cues', '4500');
+    await expect(pool).toHaveAttribute('data-total-cues', '4620');
     await expect(pool.getByRole('button',{name:'试听序列 2 灯光步 3.000',exact:true})).toBeVisible();
     await expect(pool.getByRole('button').first().locator('strong')).toHaveText('控台原名－前区面光暖白完整名称');
     await pool.getByRole('button').first().click();
@@ -133,7 +132,7 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
     await preview.getByRole('button',{name:'停止全部控台 Cue',exact:true}).click();
     await expect(preview.getByRole('button',{name:'停止全部控台 Cue',exact:true})).toHaveAttribute('data-phase','sent');
     await expect(preview.getByText('关闭指令已发送',{exact:true})).toHaveCount(0);
-    await expect(preview.locator('.cue-pool-grid [aria-pressed=true],.cue-pool-grid [data-picked=true]')).toHaveCount(0);
+    await expect(preview.getByRole('button', { name: '试听灯光步 3.000', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
     const calls = JSON.parse(await application.evaluate(() => process.env.TBLINK_LIBRARY_CALLS ?? '[]')) as { action: unknown }[];
     expect(calls.map(call => call.action)).toEqual([{ target: 'sequence', sequence: 1, action: 'goto', cue: '1.000' }, { target: 'sequence', sequence: 2, action: 'goto', cue: '3.000' },{target:'sequence',sequence:1,action:'off'},{target:'sequence',sequence:2,action:'off'}]);
@@ -150,9 +149,8 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
     await expect(menu).toBeVisible();await page.screenshot({path:info.outputPath('cue-context-menu.png')});
     await menu.getByRole('menuitem',{name:'设置分类',exact:true}).click();
     await expect(menu.locator('[aria-pressed=true]')).toHaveCount(0);await expect(menu.getByRole('button',{name:'确定',exact:true})).toBeDisabled();
-    await menu.getByText('面光、轮廓和效果用途',{exact:true}).click();
-    await menu.getByRole('button',{name:'面光',exact:true}).click();await menu.getByRole('button',{name:'亮调',exact:true}).click();await menu.getByRole('button',{name:'前区',exact:true}).click();
-    await menu.getByRole('button',{name:'归入 面光 亮调 · 3人 · 前区',exact:true}).click();await expect(menu).toBeVisible();await menu.getByRole('button',{name:'确定',exact:true}).click();
+
+    await menu.getByRole('button',{name:'暖白',exact:true}).click();await expect(menu).toBeVisible();await menu.getByRole('button',{name:'确定',exact:true}).click();
     await expect(menu).toHaveCount(0);await expect(page.locator('.classification-editor')).toHaveCount(0);
     expect((JSON.parse(await application.evaluate(()=>process.env.TBLINK_LIBRARY_CALLS??'[]')) as unknown[]).length).toBe(beforeClassify);
     const consoleStep=preview.getByRole('button',{name:'试听灯光步 1.000',exact:true});
@@ -163,12 +161,17 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
     await page.screenshot({path:info.outputPath('cue-rename.png')});
     await menu.getByRole('textbox',{name:'Cue 名称',exact:true}).press('Enter');
     await expect(consoleStep.locator('strong')).toHaveText('前区暖白');
-    const waitRename = async (name: string): Promise<void> => { await expect.poll(async () => (JSON.parse(await application.evaluate(() => process.env.TBLINK_RENAME_CALLS ?? '[]')) as Ma2RenameRequest[]).at(-1)?.change.name).toBe(name); await expect(page.getByRole('button', { name: '同步状态详情', exact: true })).toHaveAttribute('data-state', 'verified'); };
+    const waitRename = async (name: string): Promise<void> => {
+      await syncArea.getByRole('button', { name: '同步', exact: true }).click();
+      const details = page.getByRole('dialog', { name: '同步状态详情' });
+      await details.getByRole('button', { name: '查看全工程', exact: true }).click();
+      await details.getByRole('button', { name: '同步名称', exact: true }).click();
+      await expect.poll(async () => (JSON.parse(await application.evaluate(() => process.env.TBLINK_RENAME_CALLS ?? '[]')) as Ma2RenameRequest[]).at(-1)?.change.name).toBe(name);
+      await expect(details.getByRole('button', { name: '同步名称', exact: true })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    };
     await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file,'utf8'))).ma2MaterialLibrary?.userLibrary?.entries[0]?.name)).toBe('前区暖白');
     expect(JSON.parse(await application.evaluate(() => process.env.TBLINK_RENAME_CALLS ?? '[]')) as Ma2RenameRequest[]).toEqual([]);
-    await expect(realtime).not.toBeChecked();
-    await realtime.click();
-    await expect(realtime).toBeChecked();
     await waitRename('前区暖白');
     await page.keyboard.press('Control+z');await expect(consoleStep.locator('strong')).toHaveText('控台原名－前区面光暖白完整名称');await waitRename('控台原名－前区面光暖白完整名称');
     await page.keyboard.press('Control+y');await expect(consoleStep.locator('strong')).toHaveText('前区暖白');await waitRename('前区暖白');
@@ -178,62 +181,56 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
     await expect(consoleStep.locator('strong')).toHaveText('前区暖白');
     expect((JSON.parse(await application.evaluate(()=>process.env.TBLINK_LIBRARY_CALLS??'[]')) as unknown[]).length).toBe(beforeClassify);
     const navigation=page.getByRole('navigation',{name:'灯光素材主菜单'});
-    await navigation.getByRole('button',{name:'面光',exact:true}).click();
+    const folders = page.getByRole('navigation', { name: '素材库文件夹' });
+    await navigation.getByRole('button', { name: '素材库', exact: true }).click();
+    await folders.getByRole('button', { name: '暖白', exact: true }).click();
     const classified=page.locator('[aria-label="分类 Cue"]');
     await expect(classified).toHaveAttribute('data-total-cues','1');
     await expect(classified.locator('.classification-cell>button').first()).toContainText('前区暖白');
     await classified.locator('.classification-cell>button').first().click({button:'right'});
     await menu.getByRole('menuitem',{name:'重命名',exact:true}).click();await menu.getByRole('textbox',{name:'Cue 名称',exact:true}).fill('分类暖白');await menu.getByRole('button',{name:'确定',exact:true}).click();
     await expect(classified.locator('.classification-cell>button').first()).toContainText('分类暖白');
-    const syncBadge = page.getByRole('button', { name: '同步状态详情', exact: true });
     await waitRename('分类暖白');
-    await expect(realtime).toBeChecked();
     const renameCalls = JSON.parse(await application.evaluate(() => process.env.TBLINK_RENAME_CALLS ?? '[]')) as Ma2RenameRequest[];
     expect(renameCalls.map(call => call.change.name)).toEqual(['前区暖白','控台原名－前区面光暖白完整名称','前区暖白','分类暖白']);
     expect(renameCalls.at(-1)!.change).toMatchObject({ sequence: 2, cue: '1.000', kind: 'single', name: '分类暖白', confirmedName: toConsoleLabel('前区暖白') });
-    await realtime.click();
-    await expect(realtime).not.toBeChecked();
     await page.getByRole('button', { name: '撤销', exact: true }).click();
     await expect(classified.locator('.classification-cell>button').first()).toContainText('前区暖白');
     await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file,'utf8'))).ma2MaterialLibrary?.userLibrary?.entries[0]?.name)).toBe('前区暖白');
     expect((JSON.parse(await application.evaluate(() => process.env.TBLINK_RENAME_CALLS ?? '[]')) as Ma2RenameRequest[])).toHaveLength(renameCalls.length);
-    await realtime.click();
-    await expect(realtime).toBeChecked();
     await waitRename('前区暖白');
     await page.getByRole('button', { name: '重做', exact: true }).click();
     await waitRename('分类暖白');
-    await expect(syncBadge).toHaveAttribute('data-state', 'verified');
     await page.screenshot({ path: info.outputPath('rename-synced.png') });
-    await page.getByRole('switch', { name: '实时同步', exact: true }).click();
     await expect(page.locator('.cue-composer')).toHaveCount(0);
     await turnOffTimelineAudition(page);
-    await navigation.getByRole('button', { name: '面光', exact: true }).click();
+    await navigation.getByRole('button', { name: '素材库', exact: true }).click();
+    await folders.getByRole('button', { name: '暖白', exact: true }).click();
     await classified.locator('.classification-cell>button').first().click();
     await expect.poll(async()=>(JSON.parse(await application.evaluate(()=>process.env.TBLINK_LIBRARY_CALLS??'[]')) as unknown[]).length).toBe(beforeClassify+1);
     await expect(menu).toHaveCount(0);await expect(page.locator('.classification-detail')).toHaveCount(0);
     await classified.locator('.classification-cell>button').first().click({button:'right'});
-    await menu.getByRole('menuitem',{name:'设置分类',exact:true}).click();await menu.getByText('面光、轮廓和效果用途',{exact:true}).click();
-    await expect(menu.getByRole('button',{name:'归入 面光 亮调 · 3人 · 前区',exact:true})).toHaveAttribute('aria-pressed','true');
-    await menu.getByRole('button',{name:'轮廓',exact:true}).click();await menu.getByRole('button',{name:'后区',exact:true}).click();
-    await menu.getByRole('button',{name:'归入 轮廓 7人 · 后区',exact:true}).click();await menu.getByRole('button',{name:'确定',exact:true}).click();
-    await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file,'utf8'))).ma2MaterialLibrary?.userLibrary?.entries?.[0]?.categoryIds)).toEqual(['front:bright:3:front','rim:7:back']);
+    await menu.getByRole('menuitem',{name:'设置分类',exact:true}).click();
+    await expect(menu.getByRole('button',{name:'暖白',exact:true})).toHaveAttribute('aria-pressed','true');
+    await menu.getByRole('button',{name:'备用',exact:true}).click();await menu.getByRole('button',{name:'确定',exact:true}).click();
+    await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file,'utf8'))).ma2MaterialLibrary?.userLibrary?.entries?.[0]?.categoryIds)).toEqual(['warm','spare']);
     await classified.locator('.classification-cell>button').first().click({button:'right'});
     await menu.getByRole('menuitem',{name:'移除素材',exact:true}).click();
     await expect(classified.locator('.classification-cell')).toHaveCount(0);
     // Removing a category membership leaves the console catalog and other memberships intact.
-    await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file,'utf8'))).ma2MaterialLibrary?.userLibrary?.entries?.[0]?.categoryIds)).toEqual(['rim:7:back']);
+    await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file,'utf8'))).ma2MaterialLibrary?.userLibrary?.entries?.[0]?.categoryIds)).toEqual(['spare']);
     await navigation.getByRole('button',{name:'控台素材',exact:true}).click();
-    await expect(pool).toHaveAttribute('data-total-cues','4500');
+    await expect(pool).toHaveAttribute('data-total-cues','4620');
     await pool.getByRole('button',{name:'试听序列 1 灯光步 1.000',exact:true}).click();
     await pool.getByRole('button',{name:'试听序列 2 灯光步 1.000',exact:true}).click({modifiers:['Control']});
     await pool.getByRole('button',{name:'试听序列 2 灯光步 1.000',exact:true}).click({button:'right'});
-    await expect(menu).toContainText('已选 2 个 Cue');await menu.getByRole('menuitem',{name:'设置分类',exact:true}).click();await menu.getByText('面光、轮廓和效果用途',{exact:true}).click();await menu.getByRole('button',{name:'效果',exact:true}).click();
-    await menu.getByRole('button',{name:'归入 效果 重击',exact:true}).click();await menu.getByRole('button',{name:'确定',exact:true}).click();
-    await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file,'utf8'))).ma2MaterialLibrary?.userLibrary?.entries?.filter((entry:{categoryIds:string[]})=>entry.categoryIds.includes('effect:music:0')).length)).toBe(2);
+    await expect(menu).toContainText('已选 2 个 Cue');await menu.getByRole('menuitem',{name:'设置分类',exact:true}).click();
+    await menu.getByRole('button',{name:'重击',exact:true}).click();await menu.getByRole('button',{name:'确定',exact:true}).click();
+    await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file,'utf8'))).ma2MaterialLibrary?.userLibrary?.entries?.filter((entry:{categoryIds:string[]})=>entry.categoryIds.includes('accent')).length)).toBe(2);
     await pool.getByRole('button',{name:'试听序列 1 灯光步 1.000',exact:true}).click({button:'right'});
     await menu.getByRole('menuitem',{name:'移除素材',exact:true}).click();
-    await expect(pool).toHaveAttribute('data-total-cues','4499');
-    await page.keyboard.press('Control+z');await expect(pool).toHaveAttribute('data-total-cues','4500');await page.keyboard.press('Control+y');await expect(pool).toHaveAttribute('data-total-cues','4499');
+    await expect(pool).toHaveAttribute('data-total-cues','4619');
+    await page.keyboard.press('Control+z');await expect(pool).toHaveAttribute('data-total-cues','4620');await page.keyboard.press('Control+y');await expect(pool).toHaveAttribute('data-total-cues','4619');
     await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file,'utf8'))).ma2MaterialLibrary?.userLibrary?.hiddenConsoleCues?.length)).toBe(1);
     const saved=parseLinkProject(JSON.parse(await readFile(file,'utf8')));expect(saved.ma2MaterialLibrary?.library?.sequences).toHaveLength(1000);
     // Reopen the actual saved project through the normal project loader.
@@ -242,7 +239,7 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
     await page.getByRole('menuitem',{name:'打开工程',exact:true}).click();
     await page.getByRole('navigation',{name:'主要工作区'}).getByRole('button',{name:'灯光工作台',exact:true}).click();
     await navigation.getByRole('button',{name:'控台素材',exact:true}).click();
-    await expect(pool).toHaveAttribute('data-total-cues','4499');
+    await expect(pool).toHaveAttribute('data-total-cues','4619');
     await preview.getByRole('textbox',{name:'搜索序列或 Cue'}).fill('分类暖白');
     await expect(pool).toHaveAttribute('data-total-cues','1');
     await expect(pool.getByRole('button').first().locator('strong')).toHaveText('分类暖白');
@@ -251,9 +248,75 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
     await page.getByRole('dialog', { name: '素材筛选', exact: true }).getByRole('button',{name:'已移除',exact:true}).click();await expect(pool).toHaveAttribute('data-total-cues','1');
     await preview.getByRole('button', { name: '素材筛选', exact: true }).click();
     await pool.getByRole('button').first().click({button:'right'});await menu.getByRole('menuitem',{name:'恢复素材',exact:true}).click();
-    await expect(pool).toHaveAttribute('data-total-cues','4500');
+    await expect(pool).toHaveAttribute('data-total-cues','4620');
     await preview.getByRole('button',{name:'单步',exact:true}).click();
     await page.screenshot({path:info.outputPath('manual-classification.png')});
+
+    for (const category of ['单步', '多步']) {
+      await preview.getByRole('button', { name: category, exact: true }).click();
+      await pool.getByRole('button').first().focus();
+      await page.keyboard.press('End');
+      if (category === '多步') {
+        await pool.getByRole('button', { name: /1000 · 原名称 dance-1000/ }).click();
+        const steps = preview.getByLabel('序列中的单步灯光', { exact: true });
+        await steps.getByRole('button').first().focus();
+        await page.keyboard.press('End');
+      }
+      const name = category === '单步' ? '试听序列 1000 灯光步 128.000' : '试听灯光步 128.000';
+      const lastCue = preview.getByRole('button', { name, exact: true });
+      await lastCue.click();
+      await expect(picker).toBeVisible();
+      await lastCue.scrollIntoViewIfNeeded();
+      const position = () => lastCue.evaluate(button => {
+        const grid = button.closest('.cue-pool-grid')!;
+        const card = button.getBoundingClientRect();
+        return { scroll: grid.scrollTop, x: card.x, y: card.y };
+      });
+      const beforeStop = await position();
+      expect(beforeStop.scroll).toBeGreaterThan(0);
+      for (const label of ['停止全部控台 Cue', '停止时间线']) {
+        await page.getByRole('button', { name: label, exact: true }).click();
+        await expect(preview.getByRole('button', { name: '停止全部控台 Cue' })).toHaveAttribute('data-phase', 'sent');
+        await expect(picker).toBeVisible();
+        await expect(lastCue).toHaveAttribute('aria-pressed', 'true');
+        await expect(lastCue).toBeInViewport();
+        expect(await position()).toEqual(beforeStop);
+      }
+    }
+
+    const allTab = preview.getByRole('button', { name: '全部', exact: true });
+    await allTab.click();
+    const search = preview.getByRole('textbox', { name: '搜索序列或 Cue' });
+    await search.fill('单步灯光');
+    const card = pool.getByRole('button').last();
+    await pool.getByRole('button').first().focus();
+    await page.keyboard.press('End');
+    const bounds = () => pool.evaluate(element => ({ width: element.clientWidth, scroll: element.scrollTop }));
+    const beforeClick = await bounds();
+    expect(beforeClick.scroll).toBeGreaterThan(0);
+    const cueCalls = () => application.evaluate(() => JSON.parse(process.env.TBLINK_LIBRARY_CALLS ?? '[]') as { action: unknown }[]);
+    const callCount = (await cueCalls()).length;
+    const readsBeforeClick = await reads();
+    await card.click();
+    await expect(allTab).toHaveAttribute('aria-pressed', 'true');
+    await expect(card).toHaveAttribute('aria-pressed', 'true');
+    await expect(search).toHaveValue('单步灯光');
+    expect(await bounds()).toEqual(beforeClick);
+    await expect.poll(async () => (await cueCalls()).slice(callCount).map(call => call.action)).toEqual([
+      { target: 'sequence', sequence: 999, action: 'goto', cue: '1.000' }
+    ]);
+    expect(await reads()).toBe(readsBeforeClick);
+    await expect(picker).toContainText('序列 999');
+    const side = await picker.boundingBox();
+    expect(side!.x).toBe((await preview.locator('.ma2-pool-search').boundingBox())!.x);
+    await search.fill('');
+    for (const category of ['单步', '多步', '控台时间线', '控台页面', '空 Cue']) {
+      await preview.getByRole('button', { name: category, exact: true }).click();
+      const panel = preview.getByRole('complementary').last();
+      await expect(panel).toBeVisible();
+      const box = await panel.boundingBox();
+      expect([box!.x, box!.width]).toEqual([side!.x, side!.width]);
+    }
 
     // A disconnected target is a reviewable failure, never an automatic Off on the new console.
     const callsBeforeReview=await application.evaluate(()=>process.env.TBLINK_LIBRARY_CALLS);
@@ -270,15 +333,17 @@ test('界面样本：单步分类点击出灯，多步进入原编号子菜单�
       });
       BrowserWindow.getAllWindows()[0]?.webContents.send('link:ma2-audition-state',state);
     });
-    await preview.getByText('原来的控台连接需要确认 · 1 项',{exact:true}).click();
-    await expect(preview.getByRole('alert')).toContainText('序列 8999');
-    await preview.getByRole('button',{name:'确认原控台',exact:true}).click();
-    await expect(preview.getByText('原来的控台连接需要确认 · 1 项',{exact:true})).toBeVisible();
+    const stopStatus = preview.getByRole('button', {name: '上次连接的试听待确认 · 1 个目标', exact: true});
+    await stopStatus.click();
+    const stopDetails = page.getByRole('dialog', {name: '控台停止详情'});
+    await expect(stopDetails).toContainText('序列 8999');
+    await stopDetails.getByRole('button',{name:'确认原控台',exact:true}).click();
+    await expect(stopStatus).toBeVisible();
     await expect.poll(()=>application.evaluate(()=>process.env.TBLINK_REVIEWED_TARGET)).toBe('previous-console-8999');
     await page.screenshot({path:info.outputPath('previous-connection-review.png')});
     await application.evaluate(()=>{process.env.TBLINK_REVIEW_CONFIRM='1';});
-    await preview.getByRole('button',{name:'确认原控台',exact:true}).click();
-    await expect(preview.getByText('原来的控台连接需要确认 · 1 项',{exact:true})).toHaveCount(0);
+    await stopDetails.getByRole('button',{name:'确认原控台',exact:true}).click();
+    await expect(stopStatus).toHaveCount(0);
     expect(await application.evaluate(()=>process.env.TBLINK_LIBRARY_CALLS)).toBe(callsBeforeReview);
 
   } finally {

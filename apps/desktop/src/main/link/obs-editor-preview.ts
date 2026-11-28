@@ -1,19 +1,18 @@
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { join, win32 } from 'node:path';
 import { z } from 'zod';
-import { windowsPowerShellExecutable } from './windows-powershell';
+import { processIdentityExecutable, readProcessIdentities, readTcpOwners } from './process-identity';
 import previewScript from '../../../../../tools/obs/tblink_preview.lua?raw';
 
-const run = promisify(execFile);
 type Lease = { name: string; nonce: string; touched: number };
 const statusSchema = z.object({ version: z.literal(1), pid: z.number().int().positive(), error: z.string() });
 
 /** Local OBS keeps capture sources showing; Program activation remains the runtime's job. */
 export class ObsEditorPreview {
   private session = randomUUID();
+  private address: string | null = null;
+  private refreshOnOpen = false;
   private target: Promise<number | null> = Promise.resolve(null);
   private pending: Promise<void> = Promise.resolve();
   private leases = new Map<string, Lease>();
@@ -22,10 +21,31 @@ export class ObsEditorPreview {
 
   configure(url: string): void {
     this.session = randomUUID();
+    this.address = url;
+    this.refreshOnOpen = false;
     this.leases.clear();
     this.target = this.findPid(url);
     // Observe immediately; a lookup failure is also reported to the next preview request.
     void this.target.catch(() => undefined);
+  }
+
+  /** The WebSocket connection already identified its local process before the canvas opened. */
+  async connectedPid(address: string): Promise<number | null> {
+    if (this.address !== address) throw new Error('OBS 连接已更换，请重新连接预览');
+    const session = this.session;
+    if (this.refreshOnOpen) {
+      this.refreshOnOpen = false;
+      this.target = this.findPid(address);
+    }
+    try {
+      const pid = await this.target;
+      if (session !== this.session) throw new Error('OBS 连接已更换，请重新连接预览');
+      this.refreshOnOpen = pid === null;
+      return pid;
+    } catch (error) {
+      if (session === this.session) this.refreshOnOpen = true;
+      throw error;
+    }
   }
 
   async exportScript(): Promise<string> {
@@ -77,22 +97,25 @@ export class ObsEditorPreview {
 
   clear(): void {
     this.session = randomUUID();
+    this.address = null;
     this.leases.clear();
     this.target = Promise.resolve(null);
     // OBS releases only this bridge's showing references after two seconds without heartbeats.
   }
 }
 
-export async function findLocalObsPid(address: string): Promise<number | null> {
+export async function findLocalObsPid(address: string, helper = processIdentityExecutable()): Promise<number | null> {
   const url = new URL(address);
   if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return null;
   const port = Number(url.port || (url.protocol === 'wss:' ? 443 : 80));
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('OBS 端口无效');
-  const command = `$ErrorActionPreference='Stop'; $owners = @(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique); if ($owners.Count -eq 0) { [Console]::Write('0'); exit 0 }; if ($owners.Count -ne 1) { throw 'OBS listening process is ambiguous' }; $target = Get-Process -Id $owners[0]; if ($target.ProcessName -notin @('obs64','obs32')) { throw 'Port does not belong to OBS' }; [Console]::Write($target.Id)`;
-  const executable = await windowsPowerShellExecutable();
-  const { stdout } = await run(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')], { windowsHide: true, timeout: 5_000, maxBuffer: 16_384 });
-  const pid = Number(stdout.trim());
-  if (stdout.trim() === '0') return null;
-  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('无法确认本机 OBS 进程');
+  const owners = await readTcpOwners(helper, [port]);
+  const listeners = [...new Set(owners.filter(row => row.remotePort === 0).map(row => row.pid))];
+  const [pid] = listeners;
+  if (pid === undefined) return null;
+  if (listeners.length !== 1) throw new Error('多个程序正在监听这个端口，无法确认本机 OBS');
+  const [identity] = await readProcessIdentities(helper, [pid]);
+  if (!identity || 'error' in identity) throw new Error('无法确认本机 OBS 进程');
+  if (!['obs64.exe', 'obs32.exe'].includes(win32.basename(identity.path).toLowerCase())) throw new Error('这个端口不属于 OBS');
   return pid;
 }

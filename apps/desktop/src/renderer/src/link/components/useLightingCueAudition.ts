@@ -12,9 +12,9 @@ export function useLightingCueAudition(document: LightingDocument, projectId: st
   const [status, setStatus] = useState('选中灯光 Cue 即发送到控台');
   useEffect(() => () => output.cancel(), [output, projectId, item?.id, enabled]);
   useEffect(() => () => output.close(), [output]);
-  const select = (eventId: string, template = false): void => {
+  const select = (eventId: string, template = false, explicit = false): void => {
     // Clicking a library Cue is an explicit audition, independent of timeline-selection preview.
-    if (!projectId || !template && !enabled) return;
+    if (!projectId || !template && !explicit && !enabled) return;
     const event = document.tracks.flatMap(track => track.clips.flatMap(clip => clip.events)).find(entry => entry.id === eventId);
     if (!template && event?.kind !== 'ma2') { output.cancel(); setStatus(event?.kind === 'empty-cue' ? '空 Cue · 不发送灯光指令' : '所选事件不是控台 Cue'); return; }
     setStatus('正在发送 Cue…');
@@ -36,5 +36,5 @@ export function useLightingCueAudition(document: LightingDocument, projectId: st
       notify(message, 'error'); reportCoordinatorError(message, failure => notify(failure, 'error'));
     });
   };
-  return { enabled, status, select: (id: string) => select(id), selectTemplate: (id: string) => select(id, true) };
+  return { enabled, status, select: (id: string) => select(id), audition: (id: string) => select(id, false, true), selectTemplate: (id: string) => select(id, true) };
 }

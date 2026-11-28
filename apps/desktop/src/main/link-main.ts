@@ -1,19 +1,20 @@
-import { ma2TimelineEditRequestSchema } from '@tb/schema';
+import { ma2TimelineEditRequestSchema, effectRequirementsSchema } from '@tb/schema';
 import { editMa2Timeline, readMa2MtcRanges } from './link/ma2-timeline-edit';
 import { ma2LayoutDirectoryRequestSchema, ma2LayoutUpdateRequestSchema } from '@tb/schema';
 import { projectArchiveRequestSchema, projectArchiveSettingsActionSchema, recoveryCopyDiscardSchema, recoveryCopyQuerySchema, recoveryCopyWriteSchema, type NativeObsPrepare } from '@tb/schema';
-import { ma2ExecutorPageRequestSchema, ma2ExecutorUpdateRequestSchema, ma2ExecutorInputSchema, ma2ExecutorChannelChoiceRequestSchema } from '@tb/schema';
+import { ma2ExecutorPageDirectoryRequestSchema, ma2ExecutorPageRequestSchema, ma2ExecutorUpdateRequestSchema, ma2ExecutorInputSchema, ma2ExecutorChannelChoiceRequestSchema } from '@tb/schema';
 import { ma2RangeSourceSchema, ma2SongCheckRequestSchema, ma2SongSyncRequestSchema, type LicenseStatus } from '@tb/schema';
-import { clockFromNativeStatus, firstTimeWarning, holdForShow, isShowWait, lightingReadBackLogs, MA2_READ_CANCELLED, materialSceneTargets, projectFileReferences, showGate, toUserErrorReason, type InternalPlayerState, type ShowGate, type ShowOperation } from '@tb/core/link';
+import { clockFromNativeStatus, firstTimeWarning, holdForShow, isShowWait, lightingReadBackLogs, MA2_BRIDGE_BUSY_BEFORE_REQUEST, MA2_READ_CANCELLED, materialSceneTargets, projectFileReferences, showGate, toUserErrorReason, type InternalPlayerState, type ShowGate, type ShowOperation } from '@tb/core/link';
 import { ibtExecutable } from './link/ibt-beat-service';
 import { Ma2AuditionService } from './link/ma2-audition-service';
-import { assertMa2ConnectionOwner, isLocalMa2Address, readMa2TcpOwners, waitForMa2Listener } from './link/ma2-connection-owner';
+import { assertMa2ConnectionOwner, isLocalMa2Address, waitForMa2Listener } from './link/ma2-connection-owner';
 import { ma2AuditionRequestSchema,ma2AuditionControlSchema } from '@tb/schema';
 import { WindowsMidiHealth, midiProbeExecutable, probeWindowsMidi, midiHealthMessage } from './link/windows-midi-health';
 import { LicenseService } from './link/license-service';
 import { PurchaseService } from './link/purchase-service';
 import { isProductWebsiteUrl } from './link/product-website';
 import { writeFileAtomically } from './link/atomic-file';
+import { LightingDocumentFile } from './link/lighting-document-file';
 import { createLicenseMachineCodeReader } from './link/license-machine';
 import { localTestAccessEnabled, localTestLicenseStatus } from './link/local-test-license';
 import licensePublicKeys from './link/license-public-keys.json';
@@ -32,7 +33,7 @@ import { elevateObsPluginInstall } from './link/obs-plugin-elevation';
 import { ObsBridgeSetup } from './link/obs-bridge-setup';
 import { prepareLocalObsConnection, readObsCommandLine } from './link/obs-local-connection';
 import { localObsConnectionResultSchema } from '@tb/schema';
-import { obsEndpointNotListening, waitForObsEndpoint } from './link/obs-startup';
+import { waitForObsEndpoint } from './link/obs-startup';
 import { obsLiveEditSchema, obsMediaPreparationSchema } from '@tb/schema';
 import { ObsLivePreview } from './link/obs-live-preview';
 import { ObsNativeSeek } from './link/obs-native-seek';
@@ -50,6 +51,11 @@ import { ma2CueDeletePrepareSchema, ma2CueDeleteCommitSchema } from '@tb/schema'
 import { ma2ExecutorReadRequestSchema } from '@tb/schema';
 import { readMa2Executor } from './link/ma2-executor-read';
 import { Ma2Connections } from './link/ma2-connections';
+import { LightingModelPreparation } from './link/lighting-model-files';
+import { LightingIntentModel } from './link/lighting-intent-model';
+import { Ma2StageService, requireStageShowPath } from './link/ma2-stage-service';
+import { rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, selectedLightRequestSchema, selectedCueSaveSchema } from '@tb/schema';
+import { lightingBriefSchema, stageSaveSchema, stageCalibrationSchema, stageIdentifySchema, stageStopRequestSchema } from '@tb/schema';
 import { Ma2DataDirectory, detectMa2DataDirectory } from './link/ma2-data-directory';
 import { Ma2DiscoveryService } from './link/ma2-discovery';
 import { Ma2NetworkSetup } from './link/ma2-network-setup';
@@ -57,14 +63,16 @@ import { ma2NetworkSetupRequestSchema } from '@tb/schema';
 import { Ma2NetworkManager } from './link/ma2-network-manager';
 import { Ma2ConsoleBackups } from './link/ma2-console-backups';
 import { ma2PlaybackRequestSchema, ma2NetworkSaveSchema, ma2LiveConnectSchema, ma2LiveInputSchema, ma2LiveRequestSchema, ma2ExecutorObserveRequestSchema, ma2ButtonLiveRequestSchema } from '@tb/schema';
+import { ma2CurrentCueRequestSchema } from '@tb/schema';
 import ma2PluginLua from '../../../../tools/ma2/tblink_bridge.lua?raw';
 import ma2PluginXml from '../../../../tools/ma2/tblink_bridge.xml?raw';
 import ma2PluginInstructions from '../../../../tools/ma2/README.md?raw';
 import { assignMa2PoolSequence } from './link/ma2-pool-route';
 import { addMa2FirstTrackCues } from './link/ma2-first-track-cues';
-import { readCueAttributeNames } from './link/ma2-cue-attributes';
-import { ma2CueAttributesRequestSchema, ma2FirstTrackRequestSchema } from '@tb/schema';
+import { readCueAttributeNames, readCueValues, writeOriginalCueValues } from './link/ma2-cue-attributes';
+import { ma2CueAttributesRequestSchema, ma2WriteCueValuesRequestSchema, ma2FirstTrackRequestSchema } from '@tb/schema';
 import { compareMa2LightingReadback } from './link/ma2-comparison';
+import { readMa2PreviewInShow } from './link/ma2-network-preview';
 import { convertMa2Snapshot } from './link/ma2-timecode-conversion';
 import { readFile, stat, statfs, mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { assetResponse } from './link/asset-response';
@@ -135,7 +143,7 @@ import type {
   LinkUpdateStatus
 } from '@tb/core/link';
 import { ExternalProcessManager, WindowsProcessTools, type ExternalApplicationId } from './link/external-process-manager';
-import { processIdentityExecutable, readProcessIdentities } from './link/process-identity';
+import { processIdentityExecutable, readProcessIdentities, readTcpOwners } from './link/process-identity';
 import { ResourceMonitor } from './link/resource-monitor';
 import { LinkProjectService } from './link/link-project-service';
 import { AssetRelinkRequests } from './link/asset-relink-requests';
@@ -189,6 +197,7 @@ import { actionMidiRecoveredEntry } from './link/native-midi-host';
 import { followWindowPage } from './link/window-page';
 import { NativePlaybackRequests } from './link/native-playback-requests';
 import { NativeObsHost } from './link/native-obs-host';
+import { EditorPreviewPicture } from './link/editor-preview-picture';
 import { ObsReconnector } from './link/obs-reconnector';
 import { NativeObsRequests } from './link/native-obs-requests';
 import { NativeObsPreloadPool, ObsPreloadRefused } from './link/native-obs-preload';
@@ -258,6 +267,7 @@ let nativePlayerShutdown: Promise<void> | null = null;
 /** The audio engine whose close failed (0.5.9 S6): kept, never killed, and never replaced while its process is there. */
 let heldEngine: { player: NativePlayerService; reason: string } | null = null;
 let nativeObs: NativeObsHost | null = null;
+let editorPreviewPicture: EditorPreviewPicture | null = null;
 /** OBS reconnecting by itself after it dropped (0.5.9 R7): the operator's connects and disconnects go through it. */
 let obsReconnector: ObsReconnector | null = null;
 /** An OBS connection state as the windows see it: with the automatic reconnect's state. */
@@ -306,6 +316,7 @@ async function closeEngine(): Promise<void> {
  * returned; otherwise that program closes, then the audio and picture outputs and the runtime, unless the next page
  * opened a program meanwhile: that one keeps them (engine-shutdown.ts, 2026-11-10, 2026-11-11). */
 function releaseGonePage(): Promise<InternalPlayerState | null> {
+  void editorPreviewPicture?.close().catch((error: unknown) => console.error('关闭试听画面失败', error));
   // The previews the page reported end with it; a P1 follow that runs a song and a program that plays on stay in the show
   // (a follow that follows nothing closes, P1FollowHost.pageGone).
   showState?.pageGone();
@@ -333,6 +344,7 @@ function buildIdentityLine(): string {
 }
 // Identifies programs Windows hides from a normal-privilege console, such as OBS run as administrator.
 const identityHelper = processIdentityExecutable(app.isPackaged ? process.resourcesPath : undefined);
+const locateLocalObs = (address: string): Promise<number | null> => findLocalObsPid(address, identityHelper);
 const midiHealth = new WindowsMidiHealth(() => probeWindowsMidi(midiProbeExecutable(app.isPackaged ? process.resourcesPath : undefined)));
 
 const projectService = new LinkProjectService();
@@ -356,7 +368,7 @@ async function bootstrap(): Promise<void> {
   Menu.setApplicationMenu(null);
   const profileStore = new SecureProfileStore(app.getPath('userData'), safeStorage);
   const obs = new ObsWebSocketAdapter(join(app.getPath('documents'), '团播联动台', 'screenshots'), undefined, undefined,
-    new ObsEditorPreview(join(app.getPath('documents'), '团播联动台', 'OBS预览')),
+    new ObsEditorPreview(join(app.getPath('documents'), '团播联动台', 'OBS预览'), locateLocalObs),
     new FileMaterialOwnLooks(join(app.getPath('userData'), 'link-integrations', 'obs-material-own-looks.json')));
   const processManager = new ExternalProcessManager(new WindowsProcessTools(identityHelper), obs);
   const integrationDetector = new WindowsIntegrationDetector();
@@ -563,12 +575,13 @@ function createMainWindow(obs: ObsWebSocketAdapter, logger: LinkRunLogger): void
 
   if (!app.isPackaged) {
     mainWindow.webContents.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown' || !input.alt || input.control || input.meta || input.key.toLowerCase() !== 'r') return;
+      if (input.type !== 'keyDown' || input.shift || input.meta || input.alt === input.control || input.key.toLowerCase() !== 'r') return;
       event.preventDefault();
+      if (input.isAutoRepeat) return;
       if (runtimeActive) {
         dialog.showMessageBoxSync(mainWindow!, {
           type: 'info', title: '刷新开发界面',
-          message: '停止播放后再按 Alt+R 刷新。',
+          message: '停止播放后再按 Ctrl+R 刷新。',
           buttons: ['知道了'], noLink: true
         });
         return;
@@ -605,8 +618,12 @@ function createMainWindow(obs: ObsWebSocketAdapter, logger: LinkRunLogger): void
   });
 
   const renderer = rendererSource(app.isPackaged, process.env.ELECTRON_RENDERER_URL);
-  if (renderer.kind === 'url') void mainWindow.loadURL(renderer.url);
-  else void mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+  const effectsPage = process.argv.includes('--lighting-effects');
+  if (renderer.kind === 'url') {
+    const url = new URL(renderer.url);
+    if (effectsPage) url.hash = 'lighting-effects';
+    void mainWindow.loadURL(url.href);
+  } else void mainWindow.loadFile(join(__dirname, '../renderer/index.html'), effectsPage ? { hash: 'lighting-effects' } : {});
 }
 
 function registerIpc(
@@ -640,7 +657,7 @@ function registerIpc(
     await projectAccess.assetFiles(request.projectPath, [request.snapshot, request.nextFiles?.snapshot].flatMap(snapshot => snapshot
       ? [...snapshot.assets.map(asset => asset.relativePath), ...snapshot.item.referenceAudio ? [snapshot.item.referenceAudio.relativePath] : []] : []));
   };
-  const nativeSeek = new ObsNativeSeek();
+  const nativeSeek = new ObsNativeSeek(locateLocalObs);
   const programObsListeners = new Set<(status: import('@tb/schema').NativeObsStatus) => void>();
   // Advisories and repeated warnings already recorded in this run, so each is a warning only once (firstTimeWarning).
   const seenNotices = new Set<string>();
@@ -687,6 +704,14 @@ function registerIpc(
       .catch((error: unknown) => console.error('后台画面日志写入失败', error)); }
   });
   const obsRequests = new NativeObsRequests(nativeObs, value => authorizeProduct('link:native-obs-prepare', value));
+  editorPreviewPicture = new EditorPreviewPicture(nativeObs, async request => {
+    await authorizeProduct('link:native-obs-prepare', request);
+    await checkObsFiles(request);
+  }, () => {
+    const show = showState?.current();
+    if (show && show.phase !== 'idle' && show.source !== 'preview') holdForShow(showGateNow, 'editor.preview');
+  });
+  handle('link:editor-preview-picture', (_event, value: unknown) => editorPreviewPicture!.control(value), 'listener');
   handle('link:native-obs-preload', (_event, value: unknown) => obsPreload.preload(value, checkObsFiles), 'listener');
   handle('link:native-obs-preload-cancel', (_event, value: import('@tb/schema').NativeObsStop) => obsPreload.cancel(value));
   handle('link:native-obs-prepare', (_event, value: unknown) => obsRequests.prepare(value, checkObsFiles), 'listener');
@@ -943,9 +968,7 @@ function registerIpc(
     const programData = process.env.ProgramData;
     if (!programData) throw new Error('无法读取 ProgramData 位置，请点“选择”手动指定 onPC 数据目录');
     const onpc = (await integrationDetector.detect()).applications.ma2;
-    // gma2onpc.exe carries no file version; the installer names its folder "grandMA2 onPC 3.3.4.3".
-    const version = onpc?.version ?? (onpc?.executablePath ? /grandma2 onpc (\d+\.\d+\.\d+(?:\.\d+)?)[\\/]/i.exec(onpc.executablePath)?.[1] ?? null : null);
-    return recordMa2DataDirectory(await detectMa2DataDirectory(join(programData, 'MA Lighting Technologies', 'grandma'), version), '识别');
+    return recordMa2DataDirectory(await detectMa2DataDirectory(join(programData, 'MA Lighting Technologies', 'grandma'), onpc?.version ?? null), '识别');
   });
   const loopMidiService = new LoopMidiService();
   // Changing a Windows adapter needs the operator's answer to the main process's own dialog.
@@ -961,7 +984,7 @@ function registerIpc(
     if (!profile?.ma2) return;
     const selected = await processManager.refresh('ma2', processConfiguration(profile, 'ma2'));
     if (selected.pid === null) throw new Error('选择的 MA2 onPC 还没运行，请先点“一键连接”');
-    await assertMa2ConnectionOwner(selected.pid, peers, () => readMa2TcpOwners(identityHelper, peers.map(peer => peer.remotePort)));
+    await assertMa2ConnectionOwner(selected.pid, peers, () => readTcpOwners(identityHelper, peers.map(peer => peer.remotePort)));
   }, async (host, port) => {
     if (!isLocalMa2Address(host)) return;
     const profile = await profileStore.loadProfile();
@@ -970,7 +993,7 @@ function registerIpc(
     if (selected.pid === null) throw new Error(`本机 MA2 onPC 没有运行，没有尝试登录 ${host}:${port}。请先点“一键连接”启动 onPC，或在 MA2 设置里检查控台地址。`);
     const started = performance.now();
     const outcome = await waitForMa2Listener(selected.pid, port, profile.ma2.startupTimeoutMs, async port => {
-      const owners = await readMa2TcpOwners(identityHelper, [port]);
+      const owners = await readTcpOwners(identityHelper, [port]);
       return owners.filter(row => row.remotePort === 0).map(row => row.pid);
     });
     if (outcome === 'waited') await logger.record({ level: 'info', category: 'device', device: 'MA2', result: 'succeeded',
@@ -1043,7 +1066,8 @@ function registerIpc(
     if(request.action==='stop-console'){
       try{
         const result=await ma2Audition.stopConsole(()=>ma2Network.stopConsoleCues());
-        await logger.record({level:result.phase==='failed'?'warning':'info',category:'operator',device:'MA2',message:'已停止控台 Cue 并核对各页执行器',details:{audition:result.phase}});
+        const pending = result.phase === 'failed';
+        await logger.record({level:pending?'warning':'info',category:'operator',device:'MA2',message:pending?'当前控台已停止，仍有试听目标待确认':'已停止控台 Cue 并核对各页执行器',details:{audition:result.phase,remaining:result.targets.length}});
         return result;
       }catch(error){
         await logger.record({level:'error',category:'operator',device:'MA2',message:'停止控台 Cue 未完成',details:{reason:error instanceof Error?error.message:String(error)}});
@@ -1057,11 +1081,12 @@ function registerIpc(
     await ma2NetworkReady;
     return request.network ? ma2Network.get(request.network) : ma2Connections.get(request.dataDirectory);
   };
-  const sendMa2Cue = async (payload: unknown): Promise<void> => {
+  const sendMa2Cue = async (payload: unknown, stillOwed?: () => boolean): Promise<void> => {
     await ma2NetworkReady;
     const request = ma2PlaybackRequestSchema.parse(payload);
     try {
-      const queue = await ma2Network.playCue(request);
+      const queue = stillOwed ? await ma2Network.playPendingOff(request, stillOwed) : await ma2Network.playCue(request);
+      if (!queue) return;
       await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: request.action.action === 'off' ? 'MA2 关灯指令已发送' : 'MA2 Cue 网络指令已发送', result: 'succeeded', details: { action: request.action, queue } });
     } catch (error) {
       await logger.record({ level: 'error', category: 'device', device: 'MA2', message: String(error), result: 'failed' });
@@ -1071,6 +1096,80 @@ function registerIpc(
   handle('link:ma2-play-cue', (_event, payload: unknown) => sendMa2Cue(payload));
   handle('link:ma2-play-cancel', (_event, sessionId: unknown) => { if (typeof sessionId !== 'string' || !/^[a-f0-9-]{36}$/i.test(sessionId)) throw new Error('无效的灯光会话'); ma2Network.cancelPlayback(sessionId); });
   handle('link:ma2-network-status', async () => { await ma2NetworkReady; return ma2Network.status(); });
+  const stageService=new Ma2StageService(purpose=>{
+    const local=ma2Network.stageConnection(purpose);
+    if (!process.env.ProgramData) throw new Error('没有找到 onPC 安装目录');
+    const programData=process.env.ProgramData;
+    return {...local,directory:()=>detectMa2DataDirectory(join(programData,'MA Lighting Technologies','grandma'),local.version)};
+  },join(app.getPath('userData'),'stage-layouts'),message=>{void logger.record({level:'warning',category:'device',device:'MA2',message}).catch(console.error);});
+  handle('link:ma2-stage-live-rig', async () => { await ma2NetworkReady; return stageService.readLiveRig(); });
+  handle('link:ma2-selected-light-library', async () => { await ma2NetworkReady; return stageService.selectedLibrary(); });
+  handle('link:ma2-preset-material', async (_event, input: unknown) => {
+    await ma2NetworkReady;
+    const request = presetMaterialRequestSchema.parse(input);
+    ma2Network.get(request.network);
+    return stageService.createPresetMaterial(request);
+  });
+  handle('link:ma2-selected-light-prepare', async () => { await ma2NetworkReady; await stageService.prepareSelected(); });
+  handle('link:ma2-selected-light-coverage', async (_event, requirements) => {
+    await ma2NetworkReady;
+    return stageService.selectedCoverage(effectRequirementsSchema.parse(requirements));
+  });
+  handle('link:ma2-selected-light-preview', async (_event, input: unknown) => {
+    await ma2NetworkReady;
+    const request = selectedLightRequestSchema.parse(input);
+    if (request.destination !== 'programmer') return stageService.previewSelected(request);
+    const started = performance.now();
+    try {
+      const result = await stageService.previewSelected(request);
+      await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: '已向控台发送效果供微调',
+        result: 'succeeded', details: { effect: request.effect, elapsedMs: Math.round(performance.now() - started), ...result } });
+      return result;
+    } catch (error) {
+      await logger.record({ level: 'error', category: 'device', device: 'MA2', message: '发送控台微调效果失败：' + String(error), result: 'failed' });
+      throw error;
+    }
+  });
+  handle('link:ma2-selected-light-save', (_event, input: unknown) => stageService.saveSelected(selectedCueSaveSchema.parse(input)));
+  handle('link:ma2-stage-rig-preview', (_event, input: unknown) => stageService.previewRigEffect(rigEffectRequestSchema.parse(input)));
+  handle('link:ma2-stage-pick', async () => {
+    const choice = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择现场 grandMA2 Show', properties: ['openFile'], filters: [{ name: 'grandMA2 Show', extensions: ['gz'] }],
+    });
+    if (choice.canceled || !choice.filePaths[0]) return null;
+    const path = requireStageShowPath(choice.filePaths[0]);
+    chosenFiles.choose(path);
+    return path;
+  });
+  handle('link:ma2-stage-open', async (_event, source: unknown) => {
+    await ma2NetworkReady;
+    if (source === 'verified') return stageService.continueVerifiedShow();
+    const path = linkFilePathSchema.parse(source);
+    chosenFiles.require(path);
+    return stageService.open(path);
+  });
+  handle('link:ma2-stage-perastage', (_event, token: unknown) =>
+    stageService.openPerastage(z.string().uuid().parse(token), app.getPath('documents')));
+  const modelPreparation = new LightingModelPreparation(app.isPackaged
+    ? join(process.resourcesPath, 'lighting-model/prepare-lighting-model.ps1')
+    : join(__dirname, '../../../../scripts/prepare-lighting-model.ps1'));
+  handle('link:lighting-model-status', () => modelPreparation.status());
+  handle('link:lighting-model-prepare', () => {
+    holdForShow(showGateNow, 'lighting.plan');
+    return modelPreparation.prepare();
+  });
+  const intentModel = new LightingIntentModel();
+  handle('link:ma2-stage-plan-lighting', (_event, input: unknown) => {
+    holdForShow(showGateNow, 'lighting.plan');
+    return intentModel.plan(lightingBriefSchema.parse(input));
+  });
+  handle('link:ma2-stage-save',(_event,input:unknown)=>stageService.save(stageSaveSchema.parse(input)));
+  handle('link:ma2-stage-calibrated',(_event,input:unknown)=>stageService.acceptCalibration(stageCalibrationSchema.parse(input)));
+  handle('link:ma2-stage-identify',(_event,input:unknown)=>stageService.identifyRow(stageIdentifySchema.parse(input)));
+  handle('link:ma2-stage-rig-tempo', (_event, raw: unknown) => { const input = musicTempoSchema.parse(raw); return stageService.setMusicTempo(input.id, input.bpm); });
+  handle('link:ma2-stage-identify-read',(_event,id:unknown)=>stageService.readIdentification(z.string().uuid().parse(id)));
+  handle('link:ma2-stage-material', (_event, token:unknown) => stageService.readSavedMaterial(z.string().uuid().parse(token)));
+  handle('link:ma2-stage-stop', (_event, input: unknown) => stageService.stopIdentification(stageStopRequestSchema.parse(input)));
   handle('link:ma2-current-show', async () => { await ma2NetworkReady; return ma2Network.currentShow(); });
   // The program's lighting Off and its running state, as the license rules want them (program-license.ts).
   const programOutputs = programLicense(licenseGate, { ready: ma2NetworkReady, status: () => ma2Network.status(), send: sendMa2Cue },
@@ -1110,7 +1209,7 @@ function registerIpc(
     const host = new NativeProgramHost(project, request.projectPath, request.revision, {
       executable: app.isPackaged ? join(process.resourcesPath, 'playback-engine/tblink-playback.exe')
         : process.env.TBLINK_PLAYBACK_ENGINE_EXE ?? join(__dirname, '../../../../tools/playback-engine/bin/tblink-playback.exe'),
-      audio: () => nativePlayer?.status ?? null, authorize: () => authorizeOutput(), configuration: () => callbacks.configuration(),
+      audio: () => nativePlayer?.status ?? null, deskRanges: () => ma2Network.playbackRanges(), authorize: () => authorizeOutput(), configuration: () => callbacks.configuration(),
       claimMidiOutput: (name, owner) => midiPortBroker.claimFormal(name, owner),
       midiOutputs: async () => (await player().devices('all', true)).midiOutputs,
       preciseSeeking: () => callbacks.configuration().preciseSeeking, changed: state => callbacks.changed(state),
@@ -1203,26 +1302,31 @@ function registerIpc(
   });
   handle('link:ma2-preview', async (event, value: unknown) => {
     const request = ma2PreviewRequestSchema.parse(value);
-    if (request.progressId) {
-      const { network } = request;
-      if (!network || request.syncSequences) throw new Error('只能中断只读的控台时间线检查');
-      const task = beginMa2Read(event, request.progressId, true);
-      try {
-        await ma2NetworkReady;
-        return await ma2Network.preview(network, request.target, request.timeOriginMs, task.signal);
-      } catch (cause) {
-        if (task.signal.aborted && cause === task.signal.reason) return null;
-        throw cause;
-      } finally { task.finish(); }
-    }
-    if (request.syncSequences) {
-      const { service } = await getMa2Connection(request);
-      const network = request.network;
-      return service.previewEdit(request.target, request.timeOriginMs, request.syncSequences, network && (() => ma2Network.preview(network, request.target, request.timeOriginMs)));
-    }
-    if (request.network) { await ma2NetworkReady; return ma2Network.preview(request.network, request.target, request.timeOriginMs); }
-    const snapshot = await (await getMa2Connection(request)).bridge.request('SNAPSHOT', request.target);
-    return convertMa2Snapshot(snapshot, request.target, [], request.timeOriginMs);
+    const read = async () => {
+      if (request.progressId) {
+        const { network } = request;
+        if (!network || request.syncSequences) throw new Error('只能中断只读的控台时间线检查');
+        const task = beginMa2Read(event, request.progressId, true);
+        try {
+          await ma2NetworkReady;
+          return await ma2Network.preview(network, request.target, request.timeOriginMs, task.signal, request.expectedSource);
+        } catch (cause) {
+          if (task.signal.aborted && cause === task.signal.reason) return null;
+          throw cause;
+        } finally { task.finish(); }
+      }
+      if (request.syncSequences) {
+        const { service } = await getMa2Connection(request);
+        const network = request.network;
+        return service.previewEdit(request.target, request.timeOriginMs, request.syncSequences, network && (() => ma2Network.preview(network, request.target, request.timeOriginMs, undefined, request.expectedSource)), request.verifyOnApply === true);
+      }
+      if (request.network) { await ma2NetworkReady; return ma2Network.preview(request.network, request.target, request.timeOriginMs, undefined, request.expectedSource); }
+      const snapshot = await (await getMa2Connection(request)).bridge.request('SNAPSHOT', request.target);
+      return convertMa2Snapshot(snapshot, request.target, [], request.timeOriginMs);
+    };
+    if (!request.expectedSource) return read();
+    const { bridge } = await getMa2Connection(request);
+    return readMa2PreviewInShow(bridge, request.expectedSource, read);
   });
   /**
    * A console request that failed, in the run log. One the show held (the program moves, prepares or stops: isShowWait)
@@ -1242,7 +1346,7 @@ function registerIpc(
       if (request.projectPath && (!request.projectId || (await projectService.open(request.projectPath)).projectId !== request.projectId)) throw new Error('读取进度记录和当前工程对不上');
       const recovery = request.projectPath && request.projectId ? new Ma2ReadRecovery(request.projectPath, request.projectId, request.network ? `${request.network.host}:${request.network.port}` : '本机 onPC') : undefined;
       const checkpoint = recovery?.checkpoint.bind(recovery);
-      const catalog = request.network ? await ma2Network.readCatalog(request.network, task.report, task.signal, request.targets, checkpoint, request.expectedSource) : await readMa2Catalog((await getMa2Connection(request)).bridge, showGateNow, undefined, task.report, task.signal, { targets: request.targets, checkpoint, expectedSource: request.expectedSource });
+      const catalog = request.network ? await ma2Network.readCatalog(request.network, task.report, task.signal, request.targets, checkpoint, request.expectedSource, request.checkMtcFor, request.otherClockBindings, request.songPlayback) : await readMa2Catalog((await getMa2Connection(request)).bridge, showGateNow, undefined, task.report, task.signal, { targets: request.targets, checkpoint, expectedSource: request.expectedSource });
       for (const entry of catalog.entries) if (entry.error) await logger.record({ level: 'error', category: 'device', device: 'MA2', message: `Timecode ${entry.target} 扫描失败：${entry.error}`, result: 'failed' });
       await logger.record({ level: 'info', category: 'device', device: 'MA2', message: `已扫描 ${catalog.entries.length} 条 Timecode，其中 ${catalog.entries.filter(entry => entry.error).length} 条读取出错`, result: catalog.entries.some(entry => entry.error) ? 'failed' : 'succeeded' });
       return catalog;
@@ -1301,7 +1405,7 @@ function registerIpc(
     const task = beginMa2Read(event, request.progressId);
     const started = performance.now();
     try {
-      const changed = await ma2Network.prepareMtcPlayback(request.network, true, [], undefined, undefined, task);
+      const changed = await ma2Network.prepareMtcPlayback(request.network, true, [], undefined, undefined, { ...task, expectedSource: request.expectedSource, muteSelectorTrack: request.muteSelectorTrack, songSettingsTargets: request.songSettingsTargets, songTriggerTargets: request.songTriggerTargets, selectorTriggerTarget: request.selectorTriggerTarget, selectorCommandTarget: request.selectorCommandTarget, selectorSettingsTarget: request.selectorSettingsTarget });
       await logger.record({ level: 'info', category: 'device', device: 'MA2', message: `控台选曲检查完成，用了 ${Math.round(performance.now() - started)} ms`, details: { elapsedMs: Math.round(performance.now() - started), changed } });
       return changed;
     } catch (error) { await recordMa2Failure('准备控台选曲', `控台选曲没有准备完成：${String(error)}`, error); throw error; }
@@ -1336,7 +1440,7 @@ function registerIpc(
   });
   handle('link:ma2-layouts', async (_event, value: unknown) => ma2Network.listLayouts(ma2LayoutDirectoryRequestSchema.parse(value)));
   handle('link:ma2-executor-pages', async (_event, value: unknown) => {
-    try { return await ma2Network.listExecutorPages(ma2LayoutDirectoryRequestSchema.parse(value)); }
+    try { return await ma2Network.listExecutorPages(ma2ExecutorPageDirectoryRequestSchema.parse(value)); }
     catch (error) { await recordMa2Failure('读取执行器页面目录', `读取执行器页面目录失败：${String(error)}`, error); throw error; }
   });
   handle('link:ma2-live-connect', async (_event, value: unknown) => {
@@ -1373,6 +1477,10 @@ function registerIpc(
     catch (error) { await logger.record({ level: 'warning', category: 'device', device: 'MA2', message: `读不到控台执行器状态，这首歌不再核对控台在不在跟：${String(error)}`, result: 'failed' }); throw error; }
   });
   handle('link:ma2-observer-release', () => ma2Network.live().releaseObserver());
+  handle('link:ma2-current-cue', async (_event, value: unknown) => {
+    try { return await ma2Network.live().currentCue(ma2CurrentCueRequestSchema.parse(value)); }
+    catch (error) { await recordMa2Failure('读取当前 Cue', `读取当前 Cue 失败：${String(error)}`, error); throw error; }
+  });
   handle('link:ma2-executor-page', async (_event, value: unknown) => {
     try { return await ma2Network.readExecutorPage(ma2ExecutorPageRequestSchema.parse(value)); }
     catch (error) { await recordMa2Failure('读取执行器页面', `读取执行器页面失败：${String(error)}`, error); throw error; }
@@ -1455,6 +1563,26 @@ function registerIpc(
       return result;
     } catch (error) {
       await recordMa2Failure(`读取执行器 ${request.executor}`, error instanceof Error ? error.message : String(error), error);
+      throw error;
+    }
+  });
+  handle('link:ma2-cue-values', async (_event, value: unknown) => {
+    const request = ma2CueAttributesRequestSchema.parse(value);
+    const { bridge } = await getMa2Connection(request);
+    return readCueValues(bridge, request);
+  });
+  handle('link:ma2-write-cue-values', async (_event, value: unknown) => {
+    const request = ma2WriteCueValuesRequestSchema.parse(value);
+    if (request.network) await ma2Network.checkEditingSource(request.network, request.expectedSource);
+    const { bridge } = await getMa2Connection(request);
+    const object = `Sequence ${request.sequence} Cue ${request.cue}`;
+    try {
+      const file = await writeOriginalCueValues(bridge, request);
+      await ma2ConsoleBackups.record(bridge, { console: ma2ConsoleKey(request), object, files: [file] }, 'recorded');
+      await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: `${object} 的 ${request.edits.length} 项数值已在控台核对`, result: 'succeeded' });
+      return request.edits.map(edit => ({ ...edit, value: Number(Math.fround(edit.value).toPrecision(8)) }));
+    } catch (error) {
+      await recordMa2Failure(`修改 ${object}`, error instanceof Error ? error.message : String(error), error);
       throw error;
     }
   });
@@ -1606,6 +1734,17 @@ function registerIpc(
     return path;
   });
   handle('link:create-project', (_event, nameValue: unknown) => createEmptyLinkProject(linkProjectNameSchema.parse(nameValue)));
+  const lightingFilters = [{ name: '灯光时间线', extensions: ['json'] }];
+  const lightingFile = new LightingDocumentFile(async () => {
+    const result = await dialog.showOpenDialog(mainWindow!, { title: '打开灯光时间线', filters: lightingFilters, properties: ['openFile'] });
+    return result.filePaths[0] ?? null;
+  }, async defaultPath => {
+    const result = await dialog.showSaveDialog(mainWindow!, { title: '保存灯光时间线', defaultPath, filters: lightingFilters });
+    return result.canceled ? null : result.filePath ?? null;
+  });
+  handle('link:open-lighting-file', () => lightingFile.open());
+  handle('link:save-lighting-file', (_event, document: unknown, path: unknown, saveAs: unknown) =>
+    lightingFile.save(document, z.string().nullable().parse(path), z.boolean().parse(saveAs)));
   handle('link:pick-open-project', async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: '打开团播联动工程',
@@ -1614,7 +1753,14 @@ function registerIpc(
     });
     const path = result.filePaths[0];
     if (result.canceled || !path) return null;
-    const document = await projectDocuments.open(path);
+    const document = await projectDocuments.openSelected(path, async reason => {
+      const { response } = await dialog.showMessageBox(mainWindow!, { type: 'warning', title: '工程处理没有响应',
+        message: '重启工程处理，并打开选中的工程？', detail: reason,
+        buttons: ['重启并打开', '取消'], defaultId: 0, cancelId: 1, noLink: true });
+      await logger.record({ level: 'warning', category: 'system', message: response === 0 ? '操作员确认重启工程处理并打开工程' : '操作员取消重启工程处理', details: { reason } });
+      return response === 0;
+    });
+    if (!document) return null;
     projectAccess.opened(path);
     return { version: 1, path, ...document };
   });
@@ -1689,7 +1835,7 @@ function registerIpc(
       detail: `${reason}\n\n重启工程处理后再保存一次。上一次未确认的保存可能已经写入，再次保存后以本次内容为准。`,
       buttons: ['重启并保存', '取消'], defaultId: 0, cancelId: 1 });
     if (response !== 0) return false;
-    if (projectDocuments.stalledReason()) projectDocuments.restart();
+    if (projectDocuments.stalledReason()) await projectDocuments.restart();
     await logger.record({ level: 'warning', category: 'system', message: '操作员确认重启工程处理并再保存一次', details: { reason } });
     return true;
   });
@@ -1738,6 +1884,7 @@ function registerIpc(
       catch (error) { await logger.record({ level: 'warning', category: 'system', message: '自动存档超出保留数量，但没能移到回收站', details: { path, error: error instanceof Error ? error.message : String(error) } }); return false; }
     });
   });
+  handle('link:read-project-archive-settings', () => archiveSettings.read());
   handle('link:project-archive-settings', async (_event, payload: unknown) => {
     const request = projectArchiveSettingsActionSchema.parse(payload);
     const settings = await archiveSettings.read();
@@ -2021,8 +2168,8 @@ function registerIpc(
   });
   /** The operator's connect and the automatic reconnect's: this computer's address, and the password from safeStorage
    * (never in plain text). An automatic attempt's failure is logged by the reconnector, with its number. */
-  const connectWith = async (logFailure: boolean): Promise<LinkObsSnapshot> => {
-    const profile = await requireProfile(profileStore);
+  const connectWith = async (logFailure: boolean, verifiedProfile?: IntegrationProfile): Promise<LinkObsSnapshot> => {
+    const profile = verifiedProfile ?? await requireProfile(profileStore);
     let connected: LinkObsSnapshot;
     try {
       const password = await profileStore.loadObsPassword(profile.obs.credentialId);
@@ -2105,7 +2252,10 @@ function registerIpc(
     try { await obs.liveEditor.edit(obsLiveEditSchema.parse(value)); }
     catch (error) { await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) }); throw error; }
   });
-  const livePreview = new ObsLivePreview();
+  const livePreview = new ObsLivePreview(async address => {
+    if (!obs.editorPreview) throw new Error('本机 OBS 预览服务不可用');
+    return obs.editorPreview.connectedPid(address);
+  });
   obs.subscribe((state) => { if (state.status !== 'connected') nativeSeek.reset(); });
   handle('link:obs-seek-managed-media', async (_event, value: unknown) => {
     if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 未连接');
@@ -2121,18 +2271,19 @@ function registerIpc(
     catch (error) { await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) }); throw error; }
   });
   handle('link:obs-connect', () => connectObs());
-  let localObsConnecting = false;
-  handle('link:obs-connect-local', () => reconnector.manual(async () => {
+  const connectLocalObs = async () => {
     if (showRunning()) throw new Error('请先停止节目再连接 OBS');
-    if (localObsConnecting) throw new Error('正在自动连接 OBS，请稍等');
-    localObsConnecting = true;
     try {
       let profile = await requireProfile(profileStore);
       let process = await processManager.refresh('obs', processConfiguration(profile, 'obs'));
+      let obsVersion = process.fileVersion;
       if (process.pid === null) {
         const detection = await integrationDetector.detect();
         const detected = detection.applications.obs;
-        if (detected.executablePath && detected.workingDirectory) profile = { ...profile, obs: { ...profile.obs, executablePath: detected.executablePath, workingDirectory: detected.workingDirectory } };
+        if (detected.executablePath && detected.workingDirectory) {
+          profile = { ...profile, obs: { ...profile.obs, executablePath: detected.executablePath, workingDirectory: detected.workingDirectory } };
+          obsVersion = detected.version;
+        }
         process = await processManager.refresh('obs', processConfiguration(profile, 'obs'));
       }
       const running = process.pid !== null;
@@ -2145,7 +2296,7 @@ function registerIpc(
       const commandLine = process.pid !== null && process.executablePath && process.startTime && access !== null
         ? await readObsCommandLine({ pid: process.pid, executablePath: process.executablePath, startTime: process.startTime, access }, identityHelper) : '';
       let targetPid = process.pid;
-      const local = await prepareLocalObsConnection({ obs: profile.obs, roamingDirectory: app.getPath('appData'), running, commandLine });
+      const local = await prepareLocalObsConnection({ obs: profile.obs, roamingDirectory: app.getPath('appData'), running, commandLine, obsVersion: process.fileVersion ?? obsVersion });
       knownSecrets.add(local.password);
       profile = { ...profile, updatedAt: new Date().toISOString(), obs: { ...profile.obs, connectionMethod: 'automatic', webSocketUrl: local.address } };
       await profileStore.saveCredential(profile.obs.credentialId, local.password);
@@ -2157,19 +2308,23 @@ function registerIpc(
         const started = await processManager.start('obs', processConfiguration(profile, 'obs'));
         if (started.pid === null) throw new Error('OBS 还没启动');
         targetPid = started.pid;
-        await waitForObsEndpoint(local.address, started.pid, profile.obs.startupTimeoutMs);
       }
-      const listeningPid = targetPid === null ? null : await findLocalObsPid(local.address);
-      if (targetPid !== null && listeningPid === null) throw obsEndpointNotListening(local.address, targetPid);
-      if (targetPid === null || listeningPid !== targetPid) throw new Error('OBS 的连接端口和选定的 OBS 程序对不上，请检查是不是同时开了多个 OBS（密码还没发送）');
+      if (targetPid === null) throw new Error('还没确认 OBS 程序身份，请重新点“一键连接”');
+      await waitForObsEndpoint(local.address, targetPid, profile.obs.startupTimeoutMs, locateLocalObs);
       // Already the operator's connect: not counted as a second one.
-      const snapshot = await connectWith(true);
+      const snapshot = await connectWith(true, profile);
       return localObsConnectionResultSchema.parse({ version: 1, address: local.address, password: local.password, snapshot });
     } catch (error) {
       await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: `本机 OBS 自动连接失败：${error instanceof Error ? error.message : String(error)}` });
       throw error;
-    } finally { localObsConnecting = false; }
-  }));
+    }
+  };
+  let localConnection: ReturnType<typeof connectLocalObs> | undefined;
+  handle('link:obs-connect-local', () => {
+    // Startup and the one-click button may request the same cold start.
+    localConnection ??= reconnector.manual(connectLocalObs).finally(() => { localConnection = undefined; });
+    return localConnection;
+  });
   let liveBridgeInstalled = false;
   let liveBridgeInstallation: Promise<'installed' | 'unchanged'> | null = null;
   const ensureLiveBridge = async (): Promise<void> => {
@@ -2224,7 +2379,7 @@ function registerIpc(
       const profile = await requireProfile(profileStore);
       const started = await processManager.start('obs', processConfiguration(profile, 'obs'));
       if (started.pid === null) throw new Error('OBS 启动后没有找到它的进程');
-      await waitForObsEndpoint(profile.obs.webSocketUrl, started.pid, profile.obs.startupTimeoutMs);
+      await waitForObsEndpoint(profile.obs.webSocketUrl, started.pid, profile.obs.startupTimeoutMs, locateLocalObs);
     },
     connect: async () => {
       if (obs.getSnapshot().status !== 'connected') {
@@ -2234,7 +2389,7 @@ function registerIpc(
     },
     verify: async () => {
       const profile = await requireProfile(profileStore);
-      const probe = new ObsLivePreview();
+      const probe = new ObsLivePreview(locateLocalObs);
       try { await probe.next(profile.obs.webSocketUrl); }
       finally { probe.close(); }
     }
@@ -2304,7 +2459,12 @@ function registerIpc(
     // Control connections must not depend on preview plugin maintenance.
     if (id === 'obs') {
       const current = await processManager.refresh(id, processConfiguration(profile, id));
-      if (current.pid !== null) return current;
+      if (current.pid !== null) {
+        if (['localhost', '127.0.0.1', '[::1]'].includes(new URL(profile.obs.webSocketUrl).hostname)) {
+          await waitForObsEndpoint(profile.obs.webSocketUrl, current.pid, profile.obs.startupTimeoutMs, locateLocalObs);
+        }
+        return current;
+      }
       if (profile.obs.executablePath) await processManager.assertNoUnverifiableInstance('obs', profile.obs.executablePath);
       try { await bridgeSetup.prepare(); }
       catch (error) {
@@ -2313,11 +2473,17 @@ function registerIpc(
       }
     }
     const started = await processManager.start(id, processConfiguration(profile, id));
-    if (id === 'obs' && started.owned && started.pid !== null) await waitForObsEndpoint(profile.obs.webSocketUrl, started.pid, profile.obs.startupTimeoutMs);
+    if (id === 'obs' && started.owned && started.pid !== null) await waitForObsEndpoint(profile.obs.webSocketUrl, started.pid, profile.obs.startupTimeoutMs, locateLocalObs);
     return started;
   });
   handle('link:process-refresh', async (_event, idValue: unknown) => {
     const id = linkExternalApplicationIdSchema.parse(idValue);
+    if (id === 'ma2' || id === 'ma3d') {
+      const profile = await profileStore.loadProfile();
+      const snapshot = await processManager.refresh(id, profile?.[id]);
+      if (snapshot.status === 'running' && snapshot.executablePath) chosenPrograms.choose(snapshot.executablePath);
+      return snapshot;
+    }
     const profile = await requireProfile(profileStore);
     return processManager.refresh(id, processConfiguration(profile, id));
   });
@@ -2332,10 +2498,10 @@ function registerIpc(
   handle('link:process-snapshots', async () => {
     const profile = await profileStore.loadProfile();
     const ids = ['obs', 'p1', 'ma2', 'ma3d'] as const;
-    if (!profile) return ids.map((id) => processManager.getSnapshot(id));
-    return Promise.all(ids.map((id) => profile[id]
-      ? processManager.refresh(id, processConfiguration(profile, id))
-      : Promise.resolve(processManager.getSnapshot(id))));
+    return Promise.all(ids.map(id => {
+      if (id === 'ma2' || id === 'ma3d') return processManager.refresh(id, profile?.[id]);
+      return profile ? processManager.refresh(id, processConfiguration(profile, id)) : Promise.resolve(processManager.getSnapshot(id));
+    }));
   });
   // Refused entries reach the log through the IPC failure entry, once per 30 seconds with a repeat count.
   const windowLogRate = new WindowLogRate();
@@ -2515,7 +2681,7 @@ async function runQuitFlow(profileStore: SecureProfileStore, processManager: Ext
     },
     closeOutputs: async () => {
       const monitor = monitorStopped(() => musicMonitor?.stop(), programFaults);
-      try { await closeEngine(); } finally { await monitor; }
+      try { await editorPreviewPicture?.close(); } finally { try { await closeEngine(); } finally { await monitor; } }
     },
     finish: async closeIds => {
       // Quitting: OBS is not reconnected any more, whether it is closed now or kept.
@@ -2622,9 +2788,10 @@ function processConfiguration(profile: IntegrationProfile, id: ExternalApplicati
     if (!portable) return profile.obs;
     if (!process.env.ProgramData) throw new Error('找不到 OBS 组件所在的文件夹');
     const plugins = join(process.env.ProgramData, 'obs-studio/plugins');
+    const prefix = existsSync(join(root, 'core', 'obs-websocket', 'obs-websocket.dll')) ? 'OBS_LEGACY_PLUGINS' : 'OBS_PLUGINS';
     return { ...profile.obs, environment: {
-      OBS_PLUGINS_PATH: join(plugins, 'tblink-realtime-preview/bin/64bit').replaceAll('\\', '/'),
-      OBS_PLUGINS_DATA_PATH: plugins.replaceAll('\\', '/')
+      [`${prefix}_PATH`]: join(plugins, 'tblink-realtime-preview/bin/64bit').replaceAll('\\', '/'),
+      [`${prefix}_DATA_PATH`]: plugins.replaceAll('\\', '/')
     } };
   }
   const configuration = profile[id];
@@ -2666,13 +2833,14 @@ const ipcFailures = new Map<string, { loggedAt: number; suppressed: number }>();
  * Polled channels repeat the same failure, so one entry per cause per window. */
 function recordIpcFailure(channel: string, elapsedMs: number, error: unknown): void {
   if (channel.startsWith('link:ma2-') && error instanceof Error && error.message === MA2_READ_CANCELLED) return;
+  const waiting = channel.startsWith('link:ma2-') && error instanceof Error && error.message === MA2_BRIDGE_BUSY_BEFORE_REQUEST;
   const technicalError = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   if (!ipcLogger) { console.error(`IPC ${channel} 失败（运行日志尚未就绪）`, error); return; }
   const key = `${channel}\n${technicalError}`, now = Date.now(), previous = ipcFailures.get(key);
   if (previous && now - previous.loggedAt < ipcFailureWindowMs) { previous.suppressed++; return; }
   ipcFailures.set(key, { loggedAt: now, suppressed: 0 });
-  void ipcLogger.record({ level: 'error', category: 'system', device: 'IPC', message: `${channel} 失败：${technicalError.split('\n')[0]!.slice(0, 300)}`,
-    result: 'failed', details: { channel, elapsedMs: Math.round(elapsedMs), technicalError: technicalError.slice(0, 8000),
+  void ipcLogger.record({ level: waiting ? 'info' : 'error', category: 'system', device: 'IPC', message: waiting ? MA2_BRIDGE_BUSY_BEFORE_REQUEST : `${channel} 失败：${technicalError.split('\n')[0]!.slice(0, 300)}`,
+    result: waiting ? 'queued' : 'failed', details: { channel, elapsedMs: Math.round(elapsedMs), technicalError: technicalError.slice(0, 8000),
       ...(previous ? { repeatsSinceLastEntry: previous.suppressed } : {}) } })
     .catch((logError: unknown) => console.error(`IPC ${channel} 失败日志未能写入`, logError, error));
 }

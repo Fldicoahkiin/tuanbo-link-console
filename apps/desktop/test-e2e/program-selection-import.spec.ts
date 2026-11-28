@@ -5,7 +5,52 @@ import { promisify } from 'node:util';
 import { join } from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
 import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
-import { savedValue } from './save-questions';
+import { closeDiscarding, savedValue } from './save-questions';
+
+test('在搜索框右侧拖动滑杆可缩放整张节目单的卡片', async ({}, info) => {
+  const file = info.outputPath('cards.tblink');
+  const rundown = Array.from({ length: 60 }, (_, i) => ({ id: `p${i}`, title: `节目 ${i + 1}`, cues: [] }));
+  await writeFile(file, JSON.stringify(parseLinkProject({ ...createEmptyLinkProject('卡片大小'), rundown })));
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
+  try {
+    const page = await app.firstWindow();
+    await app.evaluate(({ dialog, BrowserWindow }, path) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] });
+      BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 720);
+    }, file);
+    await page.getByRole('button', { name: '打开工程', exact: true }).click();
+    const slider = page.getByRole('slider', { name: '节目卡片大小' });
+    await expect(slider).toHaveValue('100');
+    const search = (await page.getByRole('textbox', { name: '搜索节目' }).boundingBox())!;
+    const track = (await slider.boundingBox())!;
+    expect(track.x).toBeGreaterThanOrEqual(search.x + search.width);
+    expect(track.y + track.height / 2).toBeLessThan(search.y + search.height);
+    const card = page.locator('.home-card').first();
+    await slider.press('Home');
+    const small = (await card.boundingBox())!;
+    await page.mouse.move(track.x + 2, track.y + track.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(track.x + track.width - 1, track.y + track.height / 2, { steps: 8 });
+    await expect(slider).toHaveValue('150');
+    const large = (await card.boundingBox())!;
+    expect(large.width).toBeGreaterThan(small.width);
+    expect(large.height).toBeGreaterThan(small.height);
+    const row = (await page.locator('.home-grid-row').first().boundingBox())!;
+    expect(large.width).toBeCloseTo(row.width, 0);
+    expect(large.height).toBeCloseTo(row.height, 0);
+    await page.mouse.up();
+    await card.press('End');
+    const last = page.locator('[data-program-id="p59"]');
+    await expect(last).toBeFocused();
+    expect((await last.boundingBox())!.height).toBeCloseTo(large.height, 0);
+    await page.getByRole('button', { name: '列表视图' }).click();
+    await expect(slider).toHaveCount(0);
+    await page.getByRole('button', { name: '卡片视图' }).click();
+    await expect(slider).toHaveValue('150');
+  } finally {
+    await closeDiscarding(app);
+  }
+});
 
 test('节目框选批量删除、撤销以及外部音视频拖入', async ({}, info) => {
   if (!ffmpegPath) throw new Error('缺少 FFmpeg');

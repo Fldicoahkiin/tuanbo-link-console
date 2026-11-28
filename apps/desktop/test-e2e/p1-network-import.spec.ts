@@ -67,9 +67,10 @@ for (const scenario of ['complete', 'unavailable', 'partial', 'offset', 'ambiguo
     await page.getByText('歌曲导入与同步', { exact: true }).click();
     await expect(page.getByLabel('MA2 现场节目导入')).toBeVisible();
     if (pluginAvailable) {
+      await page.getByRole('button', { name: '连接与试听', exact: true }).click();
       await page.getByLabel('MA2 连接方式').selectOption('local');
       await app.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [directory] }); }, info.outputDir);
-      await page.getByText('控台插件与安装说明', { exact: true }).click();
+      await page.getByRole('button', { name: '程序与维护', exact: true }).click();
       await page.getByRole('button', { name: '导出控台插件', exact: true }).click();
       await expect.poll(async () => (await readdir(info.outputDir)).filter(name => name.startsWith('TBLINK-MA2-Bridge-')).length).toBe(1);
       const directory = (await readdir(info.outputDir)).find(name => name.startsWith('TBLINK-MA2-Bridge-'));
@@ -77,8 +78,10 @@ for (const scenario of ['complete', 'unavailable', 'partial', 'offset', 'ambiguo
       await expect.poll(async () => (await readdir(join(info.outputDir, directory))).length).toBe(3);
       expect(await readFile(join(info.outputDir, directory, 'tblink_bridge.lua'), 'utf8')).toContain('LIST');
       expect(await readFile(join(info.outputDir, directory, 'tblink_bridge.xml'), 'utf8')).toContain('tblink_bridge.lua');
+      await page.getByRole('button', { name: '连接与试听', exact: true }).click();
+      await page.getByLabel('MA2 连接方式').selectOption('network');
+      await page.getByRole('button', { name: '歌曲导入与同步', exact: true }).click();
     }
-    await page.getByLabel('MA2 连接方式').selectOption('network');
     await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [file] }); }, p1);
     const section = page.getByLabel('MA2 现场节目导入');
     await section.getByText('从 P1 工程导入歌曲', { exact: true }).click();

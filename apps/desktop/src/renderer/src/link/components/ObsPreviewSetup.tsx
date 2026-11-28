@@ -29,7 +29,7 @@ export function ObsPreviewSetup({ disabled, notify, beforeRepair }: {
     finally { setBusy(false); }
   };
   return <>
-    <p>检查联动台的预览组件，自动安装或修复。需要 Windows 授权或重启 OBS 时，会一步步带你完成。</p>
+    <p>预览没有画面时可检查并修复组件。需要 Windows 授权或重启 OBS 时会提示。</p>
     <div className="settings-actions-row"><Button variant="secondary" icon={Wrench} loading={busy} disabled={disabled || busy} onClick={() => void prepare()}>{busy ? '正在检查组件…' : '检查并修复组件'}</Button></div>
     {status ? <Notice tone={status.state === 'error' ? 'error' : status.state === 'ready' ? 'success' : status.state === 'checking' ? 'busy' : 'info'}>{status.detail}</Notice> : null}
   </>;

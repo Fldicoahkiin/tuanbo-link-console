@@ -6,7 +6,7 @@
 @layer pages {
   .lighting-tool-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-3); box-sizing: border-box; height: 100%; min-height: 0; padding: var(--space-3) var(--space-4); overflow: hidden; color: var(--color-text); }
   .lighting-tool-panel > header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); min-width: 0; }
-  .lighting-tool-panel > header h2 { margin: 0; color: var(--color-text-strong); font: 600 var(--type-heading)/1.3 var(--font-ui); }
+  .lighting-tool-panel > header h2 { margin: 0; color: var(--color-text-strong); font: 500 var(--type-control)/1.3 var(--font-ui); }
   .lighting-tool-panel > header p { margin: 2px 0 0; color: var(--color-text-secondary); font: 400 var(--type-caption)/1.5 var(--font-ui); }
   .lighting-tool-panel > .lighting-tool-body { min-height: 0; overflow-y: auto; }
 
@@ -35,6 +35,4 @@
   .lighting-arrangement-list .lighting-marker-settings > label { display: grid; gap: var(--space-half); min-width: 0; }
   .lighting-arrangement-list .lighting-marker-settings > label > span { color: var(--color-text-secondary); font: 400 var(--type-caption)/1.4 var(--font-ui); }
   .lighting-arrangement-list .lighting-marker-settings .ui-input { max-width: none; }
-  .lighting-arrangement-list .lighting-template-row { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
-  .lighting-arrangement-list .lighting-template-row > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

@@ -24,7 +24,9 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   notify: (message: string, tone?: 'info' | 'error', key?: string) => void, previewCoordinator: LinkRuntimeCoordinator | null = null, localAudioReady = true) {
   const [playhead] = useState(() => new EditorPlayhead());
   const cursorRef = useRef(0);
-  const [localPlaying, setLocalPlaying] = useState(false);
+  const [localTransport, setLocalTransport] = useState<'stopped' | 'playing' | 'paused'>('stopped');
+  useEffect(() => { if (external) setLocalTransport('stopped'); }, [external]);
+  const localPlaying = localTransport === 'playing';
   useEffect(() => { useMa2SyncStore.setState({ previewPlaying: localPlaying }); return () => { useMa2SyncStore.setState({ previewPlaying: false }); }; }, [localPlaying]);
   const [seeking, setSeeking] = useState(false);
   const seekQueue = useRef<LatestPosition | null>(null);
@@ -52,7 +54,7 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   useEffect(() => { if (external) notify(player.state.status === 'preparing' ? '' : player.state.notice ?? '', 'info', 'player-notice'); }, [external, player.state.notice, player.state.status, notify]);
   const report = (error: unknown): void => notify(error instanceof Error ? error.message : String(error), 'error');
   const reset = useCallback(() => {
-    seekQueue.current?.cancel(); seekQueue.current = null; setSeeking(false); cursorRef.current = 0; setLocalPlaying(false);
+    seekQueue.current?.cancel(); seekQueue.current = null; setSeeking(false); cursorRef.current = 0; setLocalTransport('stopped');
     if (!activeRef.current) playhead.set(0);
   }, [playhead]);
   /** A seek starts: the cursor shows at once, before the render that stops following the clock. */
@@ -98,7 +100,7 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
     if (next && !external && !localAudioReady) { notify('音频还没准备好，请确认文件还在，并等它加载完成', 'error'); return; }
     // A console write in progress finishes on its own; playing never waits for it (2026-10-26) and later syncs wait for stop.
     if (seekQueue.current) { resumeAfterSeek.current = next; return; }
-    if (!external) { useMa2SyncStore.setState({ previewPlaying: next }); setLocalPlaying(next); return; }
+    if (!external) { useMa2SyncStore.setState({ previewPlaying: next }); setLocalTransport(next ? 'playing' : 'paused'); return; }
     const controller = player.controller;
     if (!controller || !itemId) { if (next) notify('播放器还没准备好，请稍后再试', 'error'); return; }
     const item = useDocumentStore.getState().project?.rundown.find((entry) => entry.id === itemId);
@@ -116,5 +118,5 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   };
   /** The show is being prepared: the play button and Space wait for it, so it never starts over (0.5.9). */
   const preparing = external && player.state.status === 'preparing';
-  return { playhead, playing, preparing, setPlayheadMs, setPlaying, reset, clock, stop, stopForEdit };
+  return { playhead, playing, localTransport, preparing, setPlayheadMs, setPlaying, reset, clock, stop, stopForEdit };
 }

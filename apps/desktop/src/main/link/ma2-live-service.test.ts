@@ -16,6 +16,18 @@ vi.mock('./ma2-live-playback', async importOriginal => ({ ...await importOrigina
 const source = { show: 'test', generation: 'one', version: '3.7.0.5' };
 const request: Ma2LiveConnect = { network: { host: '127.0.0.1', port: 30000, monitorPort: 30001, username: 'administrator' }, expectedSource: source, username: 'test', password: 'test-secret', page: 1000, start: 1 };
 const readRequest = { network: request.network, expectedSource: source, page: 1000, start: 1 };
+it('工作台从执行器实际运行的 Cue 读取步号、停止和异常，不使用网页遥控', async () => {
+  const command = vi.fn<(line: string) => Promise<string>>();
+  const service = new Ma2LiveService('', { saveCredential: vi.fn(), loadCredential: vi.fn() }, () => ({ command }));
+  const target = { network: request.network, page: 100, slot: 108 };
+  command.mockResolvedValueOnce('OK:2.125').mockResolvedValueOnce('OK:off').mockResolvedValueOnce('OK:missing').mockResolvedValueOnce('OK:unknown');
+  expect(await service.currentCue(target)).toBe(2.125);
+  expect(command.mock.calls[0]?.[0]).toContain("o.handle('Executor 100.108 Cue')");
+  expect(command.mock.calls[0]?.[0]).not.toContain('gma.cmd');
+  expect(await service.currentCue(target)).toBeNull();
+  await expect(service.currentCue(target)).rejects.toThrow('没有执行器');
+  await expect(service.currentCue(target)).rejects.toThrow('当前 Cue 编号');
+});
 const snapshot = (): Ma2LiveSnapshot => ({ page: 1000, start: 1, readAt: Date.now(), items: [{ slot: 1, width: 1, name: 'test', objectType: 'LT', objectNumber: '9900', running: false, cue: '', blocks: [{ slot: 1, fader: { value: 1, min: 0, max: 1, name: 'LTP', text: '100%' }, buttons: [{ id: 0, name: 'Flash', active: false }] }] }] });
 beforeEach(() => { vi.clearAllMocks(); mock.connect.mockResolvedValue(undefined); mock.read.mockImplementation(() => Promise.resolve(snapshot())); });
 afterEach(() => vi.useRealTimers());
@@ -163,6 +175,17 @@ it('核对控台在不在跟：用推杆页存过的用户另开一个只读连�
     expect(observer.observe).toHaveBeenCalledTimes(3);
     expect(mock.close).not.toHaveBeenCalled();
     service.releaseObserver();
+    expect(await service.observe(observe)).toMatchObject({ kind: 'executor' });
+    let rejectOld!: (error: Error) => void;
+    observer.observe.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject; }));
+    const previous = service.observe(observe);
+    await vi.waitFor(() => expect(rejectOld).toBeTypeOf('function'));
+    service.releaseObserver();
+    expect(await service.observe(observe)).toMatchObject({ kind: 'executor' });
+    const closes = observer.close.mock.calls.length;
+    rejectOld(new Error('旧歌曲的读回已关闭'));
+    expect(await previous).toMatchObject({ kind: 'unavailable' });
+    expect(observer.close.mock.calls).toHaveLength(closes);
     expect(await service.observe(observe)).toMatchObject({ kind: 'executor' });
   } finally { service.close(); }
 });

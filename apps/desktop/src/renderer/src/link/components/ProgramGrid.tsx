@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ListPlus, Trash2 } from 'lucide-react';
 import { useProgramViewport } from './useProgramViewport';
+import { useDisplayPreferences } from '../stores/display-preferences-store';
 import { useDragSession } from './useDragSession';
 import { useDragEdgeScroll } from './useDragEdgeScroll';
 import { contentPoint, contentRectangle, dropPlacement, intersects, scrollBoxOf, selectionRectangle, type Point, type Rectangle } from './program-grid-geometry';
@@ -12,11 +13,12 @@ type DropTarget = { index: number; placement: 'before' | 'after' };
 type GridDrag =
   | { kind: 'select'; pointerId: number; client: Point; start: Point; base: string[]; rectangle: Rectangle | null }
   | { kind: 'move'; pointerId: number; ids: string[]; target: DropTarget | null };
-/** Reordering by dragging a card: `blocked` says why it is off (playing, search on), `onMove` drops the songs at a gap. */
+/** Reordering by dragging a card: `blocked` says why it is off, `onMove` drops the songs at a gap. */
 export type ProgramReorder = { blocked: string | null; onMove: (ids: string[], gap: number) => void };
 
-export function ProgramGrid({ itemIds, renderItem, empty, compact, locked, onAddItem, onBlankClick, onImportFiles, selectedIds, onSelectionChange, onDeleteSelection, reorder, view = 'cards' }: { itemIds: string[]; renderItem: (index: number) => ReactNode; empty: ReactNode; compact: boolean; locked: boolean; onAddItem: () => void; onBlankClick: () => void; onImportFiles: (files: File[]) => Promise<void>; selectedIds: string[]; onSelectionChange: (ids: string[]) => void; onDeleteSelection: () => void; reorder: ProgramReorder; view?: 'list' | 'cards' }): JSX.Element {
-  const virtual = useProgramViewport(itemIds, view, compact);
+export function ProgramGrid({ itemIds, renderItem, empty, locked, onAddItem, onImportFiles, selectedIds, onSelectionChange, onDeleteSelection, reorder, view = 'cards' }: { itemIds: string[]; renderItem: (index: number) => ReactNode; empty: ReactNode; locked: boolean; onAddItem: () => void; onImportFiles: (files: File[]) => Promise<void>; selectedIds: string[]; onSelectionChange: (ids: string[]) => void; onDeleteSelection: () => void; reorder: ProgramReorder; view?: 'list' | 'cards' }): JSX.Element {
+  const cardScale = useDisplayPreferences(state => state.programCardSize / 100);
+  const virtual = useProgramViewport(itemIds, view, cardScale);
   // Box selection on empty space and moving cards are drags like the others (DragSession): Escape gives them up
   // (the selection goes back to what it was), letting go anywhere ends them. Positions are content positions of
   // the scrolled list (program-grid-geometry). A card press only becomes a move after 4 px, so a click still plays.
@@ -32,9 +34,15 @@ export function ProgramGrid({ itemIds, renderItem, empty, compact, locked, onAdd
     if (drag === null && lasso.current) { onSelectionChange(lasso.current.base); lasso.current = null; }
   }, [drag, onSelectionChange]);
   const dropTarget = (clientX: number, clientY: number, moving: readonly string[], previous: DropTarget | null): DropTarget | null => {
-    const card = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('article[data-program-id]');
+    const hit = document.elementFromPoint(clientX, clientY);
+    if (!hit || !virtual.viewport.current?.contains(hit)) return null;
+    const card = hit.closest<HTMLElement>('article[data-program-id]');
     const index = card?.dataset.programId ? itemIds.indexOf(card.dataset.programId) : -1;
-    if (!card || index < 0) return previous;
+    if (!card || index < 0) {
+      const last = virtual.viewport.current.querySelector<HTMLElement>(`[data-program-index="${itemIds.length - 1}"]`)?.getBoundingClientRect();
+      if (last && (clientY >= last.bottom || (clientY >= last.top && clientX >= last.right))) return { index: itemIds.length - 1, placement: 'after' };
+      return previous;
+    }
     return moving.includes(itemIds[index]!) ? null : { index, placement: dropPlacement(clientX, clientY, card.getBoundingClientRect(), view) };
   };
   const moveTo = (pointer: Point): void => {
@@ -63,16 +71,16 @@ export function ProgramGrid({ itemIds, renderItem, empty, compact, locked, onAdd
     window.addEventListener('blur', close);
     return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('blur', close); };
   }, [position]);
-  return <div ref={virtual.viewport} className="home-grid" data-view={view} data-total-programs={itemIds.length} data-file-drop={fileDrop} data-reordering={drag?.kind === 'move'} data-refused={refused} title={refused ? reorder.blocked ?? undefined : undefined} tabIndex={0} aria-label="节目列表" {...ownKeys(...HOME_OWN_KEYS.programGrid)}
+  return <div ref={virtual.viewport} className="home-grid" data-view={view} data-narrow={virtual.narrow} data-total-programs={itemIds.length} data-file-drop={fileDrop} data-reordering={drag?.kind === 'move'} data-refused={refused} title={refused ? reorder.blocked ?? undefined : undefined} tabIndex={0} aria-label="节目列表" {...ownKeys(...HOME_OWN_KEYS.programGrid)}
     onScroll={event => virtual.scroll(event.currentTarget.scrollTop)}
     onFocusCapture={event => virtual.setFocused(event.target.closest<HTMLElement>('[data-program-id]')?.dataset.programId ?? null)}
     onPointerDown={event => {
       if (event.button !== 0 || !(event.target instanceof Element)) return;
+      suppressClick.current = false;
       const card = event.target.closest<HTMLElement>('article[data-program-id]');
-      if (card?.dataset.programId && !event.target.closest('button, input')) { press.current = { pointerId: event.pointerId, id: card.dataset.programId, client: { x: event.clientX, y: event.clientY } }; return; }
+      if (card?.dataset.programId && !event.target.closest('button:not(.home-card-index), input')) { press.current = { pointerId: event.pointerId, id: card.dataset.programId, client: { x: event.clientX, y: event.clientY } }; return; }
       if (locked || event.target.closest('button, input, article, [role="menu"]')) return;
       event.preventDefault(); event.currentTarget.focus();
-      suppressClick.current = false;
       lasso.current = { base: selectedIds };
       session.begin(event, { kind: 'select', pointerId: event.pointerId, client: { x: event.clientX, y: event.clientY }, start: contentPoint(event.clientX, event.clientY, scrollBoxOf(event.currentTarget)), base: event.ctrlKey || event.metaKey ? selectedIds : [], rectangle: null });
     }}
@@ -113,7 +121,10 @@ export function ProgramGrid({ itemIds, renderItem, empty, compact, locked, onAdd
       if (current?.pointerId !== event.pointerId) return;
       if (current.kind === 'select') suppressClick.current = current.rectangle !== null;
       lasso.current = null; stopEdge(); session.end();
-      if (current.kind === 'move' && current.target && !locked && !reorder.blocked) reorder.onMove(current.ids, current.target.index + (current.target.placement === 'after' ? 1 : 0));
+      if (current.kind === 'move' && !locked && !reorder.blocked) {
+        const target = dropTarget(event.clientX, event.clientY, current.ids, current.target);
+        if (target) reorder.onMove(current.ids, target.index + (target.placement === 'after' ? 1 : 0));
+      }
     }}
     onPointerCancel={event => {
       press.current = null; setRefused(false);
@@ -147,9 +158,7 @@ export function ProgramGrid({ itemIds, renderItem, empty, compact, locked, onAdd
       if (!event.dataTransfer.types.includes('Files')) return;
       event.preventDefault(); event.stopPropagation(); setFileDrop(false);
       if (!locked) void onImportFiles(Array.from(event.dataTransfer.files));
-    }} onClick={(event) => {
-    if (event.target === event.currentTarget || (event.target instanceof Element && (event.target.matches('.home-grid-body') || event.target.closest('.home-empty')))) onBlankClick();
-  }} onContextMenuCapture={event => {
+    }} onContextMenuCapture={event => {
     const card = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-program-id]') : null;
     if (locked || !card?.dataset.programId) return;
     if (selectedIds.includes(card.dataset.programId)) {
@@ -161,7 +170,7 @@ export function ProgramGrid({ itemIds, renderItem, empty, compact, locked, onAdd
     event.preventDefault();
     setPosition({ x: event.clientX, y: event.clientY });
   }}>
-    {itemIds.length ? <div className="home-grid-body" style={{ height: virtual.totalHeight }}>
+    {itemIds.length ? <div className="home-grid-body" style={{ height: virtual.totalHeight, '--program-card-scale': cardScale } as CSSProperties}>
       {virtual.indices.map(index => <div className="home-grid-row" data-program-index={index} data-moving={drag?.kind === 'move' && drag.ids.includes(itemIds[index]!)} key={itemIds[index]} style={virtual.style(index)}>{renderItem(index)}</div>)}
       {drag?.kind === 'move' && drag.target ? <div className="home-grid-insert" aria-hidden="true" style={virtual.insertion(drag.target.index, drag.target.placement)} /> : null}
     </div> : empty}

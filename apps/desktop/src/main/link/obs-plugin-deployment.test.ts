@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { installObsLiveBridge } from './obs-live-install';
 import { obsPluginInstallScript } from './obs-plugin-elevation';
 
@@ -10,6 +12,29 @@ afterEach(() => { vi.unstubAllEnvs(); });
 
 // The deployment only runs on Windows, and the elevation script is parsed by the system PowerShell.
 const onWindows = it.skipIf(process.platform !== 'win32');
+
+onWindows('Windows 授权脚本能实际替换已安装的旧组件', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'tblink-obs-upgrade-'));
+  try {
+    const source = join(directory, 'bundled.dll');
+    const targetDirectory = join(directory, 'obs-studio/plugins/tblink-realtime-preview/bin/64bit');
+    const target = join(targetDirectory, 'tblink-realtime-preview.dll');
+    const binary = Buffer.from('updated component');
+    await mkdir(targetDirectory, { recursive: true });
+    await writeFile(target, 'old component');
+    await writeFile(source, binary);
+    const script = obsPluginInstallScript(source, createHash('sha256').update(binary).digest('hex'))
+      .replace("[Environment]::GetFolderPath('CommonApplicationData')", '$env:TBLINK_TEST_PLUGIN_ROOT');
+    expect(script).toContain('$root=$env:TBLINK_TEST_PLUGIN_ROOT');
+    await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+      env: { ...process.env, TBLINK_TEST_PLUGIN_ROOT: directory }, windowsHide: true
+    });
+    expect(await readFile(target)).toEqual(binary);
+    expect(await readdir(targetDirectory)).toEqual(['tblink-realtime-preview.dll']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 onWindows('全新隔离目录：首次部署、重复安装和损坏修复', async () => {
   const artifacts = resolve('artifacts');

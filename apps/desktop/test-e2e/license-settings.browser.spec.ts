@@ -203,7 +203,8 @@ test('激活页带完整更新日志时两栏首屏可见，激活码不被标�
     await page.setViewportSize(viewport);
     await page.locator('.license-page-scroll').evaluate(element => { element.scrollTop = 0; });
     await page.screenshot({ path: info.outputPath(`activation-${viewport.width}.png`) });
-    await expect(page.locator('.license-introduction h1')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.license-introduction h1')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: '购买授权', exact: true })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('img', { name: /团播联动台真实界面/ })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('button', { name: '激活本机', exact: true })).toBeInViewport({ ratio: 1 });
     const input = await page.getByLabel('激活码', { exact: true }).boundingBox();

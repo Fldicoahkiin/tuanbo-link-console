@@ -1,5 +1,5 @@
-import { Plus, Repeat2, Trash2 } from 'lucide-react';
-import { Button, IconButton, Switch, TextInput, WithUnit } from '../ui';
+import { Repeat2, Trash2 } from 'lucide-react';
+import { IconButton, Switch, TextInput, WithUnit } from '../ui';
 import { LightingTempoSettings } from './LightingTempoSettings';
 import { ownKeys } from '../keys/key-owner';
 import type { LightingDocument } from '@tb/schema';
@@ -23,11 +23,6 @@ export function LightingArrangementSettings({ document, onChange }: { document: 
       <label><span>终点（秒）</span><RegionEnd value={marker.endMs} startMs={marker.startMs} onCommit={(endMs) => onChange({ ...document, markers: document.markers.map((entry) => entry.id === marker.id ? { ...entry, endMs } : entry) }, '修改标记区域')} /></label>
       <IconButton label="删除标记" icon={Trash2} onClick={() => onChange({ ...document, markers: document.markers.filter((entry) => entry.id !== marker.id) }, '删除标记')} />
     </div>)}</fieldset> : null}
-    {document.templates.length ? <fieldset className="lighting-arrangement-list"><legend>轨道模板</legend>{document.templates.map((template) => <div className="lighting-template-row" key={template.id}><span>{template.name}</span><Button variant="secondary" size="sm" icon={Plus} onClick={() => {
-      const track = structuredClone(template.track); track.id = crypto.randomUUID(); track.locked = false;
-      track.clips = track.clips.map((clip) => ({ ...clip, id: crypto.randomUUID(), events: clip.events.map((event) => ({ ...event, id: crypto.randomUUID() })) }));
-      onChange({ ...document, tracks: [...document.tracks, track] }, '应用灯光模板');
-    }}>添加到节目</Button><IconButton label={`删除模板 ${template.name}`} icon={Trash2} onClick={() => onChange({ ...document, templates: document.templates.filter((t) => t.id !== template.id) }, '删除灯光模板')} /></div>)}</fieldset> : null}
   </>;
 }
 

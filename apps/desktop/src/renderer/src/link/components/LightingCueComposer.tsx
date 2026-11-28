@@ -1,17 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { CueTrackingChoice } from './CueTrackingChoice';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { X, Check, Save, Layers } from 'lucide-react';
 import { LightingTempoMap, lightingEventTime, removeLightingEffects, placeEmptyLightingCue } from '@tb/core/link';
 import { lightingDocumentSchema, lightingTrackSchema, type LightingDocument, type LightingEvent } from '@tb/schema';
 import { placeLightingTemplate } from '@tb/core/link';
-import { CONSOLE_CUE_DRAG } from './lighting-material-drag';
+import { CONSOLE_CUE_DRAG, EFFECT_DRAG } from './lighting-material-drag';
 import { Ma2ConsoleName } from './Ma2ConsoleName';
 import { Button } from '../ui';
 import { usePlayheadValue, type EditorPlayhead } from './editor-playhead';
 import { ma2ConsoleCuePoolName, ma2ConsoleSequenceName, ma2SequenceLibrary, type LibrarySequence } from '../view-models/ma2-sequence-library';
 
-export type CueIngredient = { name: string; attributes?: string[] | undefined; includeTracking?: boolean | undefined; sequenceName?: string; sequence: number; cue: string; executor: string; delayMs: number; preparation?: Extract<LightingEvent, { kind: 'ma2' }>['preparation'] };
+export type CueIngredient = { name: string; valueEdits?: import('@tb/schema').Ma2CueValueEdit[] | undefined; attributes?: string[] | undefined; includeTracking?: boolean | undefined; sequenceName?: string; sequence: number; cue: string; executor: string; delayMs: number; preparation?: Extract<LightingEvent, { kind: 'ma2' }>['preparation'] };
 export function cueIngredients(document: LightingDocument, eventId?: string, library: readonly LibrarySequence[] = ma2SequenceLibrary(null, document)): CueIngredient[] {
   if (!eventId) return [];
   const map = new LightingTempoMap(document.tempos);
@@ -28,7 +28,7 @@ export function cueIngredients(document: LightingDocument, eventId?: string, lib
     const source = document.templates.find(effect => { const binding = effect.track.cueStamp; return binding?.mode === 'fixed' && binding.sequence === event.sequence && Number(binding.cue) === Number(event.cue) && binding.executor === event.executor; });
     // The event label belongs to the timeline point; material names come from the saved console catalog.
     const name = sequence && cue ? ma2ConsoleCuePoolName(sequence, cue) : source?.name ?? (event.label || `Cue ${Number(event.cue)}`);
-    return [{ name, ...(event.attributes && { attributes: event.attributes }), ...(event.includeTracking !== undefined && { includeTracking: event.includeTracking }), ...(sequence ? { sequenceName: ma2ConsoleSequenceName(sequence) } : {}), sequence: event.sequence, cue: event.cue, executor: event.executor, delayMs: times.get(event.id)! - first, ...(event.preparation ? { preparation: event.preparation } : {}) }];
+    return [{ name, ...(event.valueEdits && { valueEdits: event.valueEdits }), ...(event.attributes && { attributes: event.attributes }), ...(event.includeTracking !== undefined && { includeTracking: event.includeTracking }), ...(sequence ? { sequenceName: ma2ConsoleSequenceName(sequence) } : {}), sequence: event.sequence, cue: event.cue, executor: event.executor, delayMs: times.get(event.id)! - first, ...(event.preparation ? { preparation: event.preparation } : {}) }];
   });
 }
 export function saveCueIngredients(document: LightingDocument, ingredients: CueIngredient[], name: string, ms: number, durationMs: number, eventId?: string): LightingDocument {
@@ -43,15 +43,15 @@ export function saveCueIngredients(document: LightingDocument, ingredients: CueI
     const event = clip.events.find(entry => entry.id === eventId);
     if (event) ms = lightingEventTime(clip, event, map);
   }
-  if (durationMs <= 0 || ms < 0 || ms >= durationMs) throw new Error('请先添加音频，并将播放头放在音频范围内');
+  if (durationMs <= 0 || ms < 0 || ms >= durationMs) throw new Error('请将播放头放在时间线范围内');
   if (ingredients.some(entry => entry.preparation && entry.preparation.leadMs > ms)) throw new Error('埋步不能早于节目开始，请缩短提前时间或后移正式 Cue');
   if (ingredients.some(entry => entry.preparation && (!/^\d{1,4}(?:\.\d{1,3})?$/.test(entry.preparation.cue) || Number(entry.preparation.cue) <= 0 || Number(entry.preparation.cue) === Number(entry.cue)))) throw new Error('准备 Cue 的编号要有效，并且不能和正式 Cue 相同');
   const base = eventId ? removeLightingEffects(document, [eventId]) : document;
   const ingredient = ingredients[0]!;
   const track = first?.track ?? lightingTrackSchema.parse({ id: crypto.randomUUID(), name: '灯光', kind: 'ma2', color: '#68c9ed', group: '', muted: false, solo: false, locked: false, channel: 1, portProfileId: '', controller: 7, noteNames: {}, clips: [] });
-  const temporary = { ...first, nativeSequence: false, id: crypto.randomUUID(), name: name.trim() || 'Cue 素材', track: { ...track, cueStamp: { mode: 'fixed' as const, sequence: ingredient.sequence, cue: ingredient.cue, executor: ingredient.executor } }, members: ingredients.length > 1 ? ingredients.map(({ name, sequence, cue, executor, delayMs, includeTracking, attributes }) => ({ name, sequence, cue, executor, delayMs, includeTracking, attributes })) : undefined };
+  const temporary = { ...first, nativeSequence: false, id: crypto.randomUUID(), name: name.trim() || 'Cue 素材', track: { ...track, cueStamp: { mode: 'fixed' as const, sequence: ingredient.sequence, cue: ingredient.cue, executor: ingredient.executor } }, members: ingredients.length > 1 ? ingredients.map(({ name, sequence, cue, executor, delayMs, includeTracking, attributes, valueEdits }) => ({ name, sequence, cue, executor, delayMs, includeTracking, attributes, valueEdits })) : undefined };
   const id = eventId ?? crypto.randomUUID();
-  const placed = placeLightingTemplate({ ...base, templates: [...base.templates, temporary] }, { effectId: temporary.id, ms, id, ...(ingredients.length === 1 && { attributes: ingredient.attributes, includeTracking: ingredient.includeTracking }) }, durationMs);
+  const placed = placeLightingTemplate({ ...base, templates: [...base.templates, temporary] }, { effectId: temporary.id, ms, id, ...(ingredients.length === 1 && { valueEdits: ingredient.valueEdits, attributes: ingredient.attributes, includeTracking: ingredient.includeTracking }) }, durationMs);
   const result = retainCueLocations(document, placed, id, ms, map);
   return lightingDocumentSchema.parse({ ...result, templates: document.templates, tracks: result.tracks.map(track => ({ ...track, clips: track.clips.map(clip => ({ ...clip, events: clip.events.map(event => {
     if (event.kind !== 'ma2' || (event.id !== id && event.effectGroupId !== id)) return event;
@@ -93,7 +93,7 @@ function retainCueLocations(before: LightingDocument, placed: LightingDocument, 
   return { ...placed, tracks };
 }
 
-export function LightingCueComposer({ templateId, document, eventId, playhead, durationMs, ingredients, onIngredients, onChange, onNew, disabled, details, onDropMaterial }: { onDropMaterial?: (transfer: DataTransfer) => void; templateId?: string | undefined; details: boolean; document: LightingDocument; eventId?: string | undefined; playhead: EditorPlayhead; durationMs: number; ingredients: CueIngredient[]; onIngredients: (values: CueIngredient[]) => void; onChange: (document: LightingDocument, label: string) => boolean | void; onNew: () => void; disabled: boolean }): JSX.Element {
+export function LightingCueComposer({ templateId, document, eventId, playhead, durationMs, ingredients, onIngredients, onChange, onNew, disabled, details, onDropMaterial, children }: { children?: ReactNode; onDropMaterial?: (transfer: DataTransfer) => void; templateId?: string | undefined; details: boolean; document: LightingDocument; eventId?: string | undefined; playhead: EditorPlayhead; durationMs: number; ingredients: CueIngredient[]; onIngredients: (values: CueIngredient[]) => void; onChange: (document: LightingDocument, label: string) => boolean | void; onNew: () => void; disabled: boolean }): JSX.Element {
   const [name, setName] = useState(() => document.templates.find(value=>value.id===templateId)?.name ?? document.tracks.flatMap(track => track.clips.flatMap(clip => clip.events.flatMap(event => (event.kind === 'ma2' || event.kind === 'empty-cue') && event.id === eventId ? [event.label] : [])))[0] ?? '');
   const [error, setError] = useState('');
   const [createdId, setCreatedId] = useState<string>();
@@ -109,11 +109,11 @@ export function LightingCueComposer({ templateId, document, eventId, playhead, d
   const stored = document.tracks.flatMap(track => track.clips.flatMap(clip => clip.events)).find(event => event.id === targetId);
   const storedName = stored && 'label' in stored ? stored.label : undefined;
   useEffect(() => { if (!editingName && storedName !== undefined) setName(storedName); }, [storedName, editingName]);
-  const contents = (values: CueIngredient[]): string => JSON.stringify(values.map(({ sequence, cue, executor, delayMs, preparation, includeTracking, attributes }) => ({ sequence, cue, executor, delayMs, preparation, includeTracking, attributes })));
+  const contents = (values: CueIngredient[]): string => JSON.stringify(values.map(({ sequence, cue, executor, delayMs, preparation, includeTracking, attributes, valueEdits }) => ({ sequence, cue, executor, delayMs, preparation, includeTracking, attributes, valueEdits })));
   const saved = savedSignature === signature || (storedName === name.trim() && contents(cueIngredients(document, targetId)) === contents(ingredients));
   const setSaved = (value: boolean): void => setSavedSignature(value ? signature : '');
   return <aside className="cue-composer" data-drop-active={dragOver} aria-label={details ? '点位素材组合' : 'Cue 组合编辑'}
-    onDragOver={event => { if (disabled || !event.dataTransfer.types.some(type => type === CONSOLE_CUE_DRAG || type === 'application/x-tblink-lighting-effect')) return; event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'copy'; setDragOver(true); }}
+    onDragOver={event => { if (disabled || !event.dataTransfer.types.some(type => type === CONSOLE_CUE_DRAG || type === EFFECT_DRAG)) return; event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'copy'; setDragOver(true); }}
     onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragOver(false); }}
     onDrop={event => { event.preventDefault(); event.stopPropagation(); setDragOver(false); if (!disabled) onDropMaterial?.(event.dataTransfer); }}>
     <header className="cue-composer-heading"><strong>{targetId ? '编辑 Cue' : '组合 Cue'}</strong><span>{(cueTime / 1000).toFixed(3)} 秒</span><button className="cue-save" aria-label={eventId || createdId ? '保存 Cue' : '添加 Cue'} disabled={disabled || saved || durationMs <= 0} onClick={() => { try { const id = eventId ?? createdId ?? crypto.randomUUID(); const result = onChange(saveCueIngredients(document, ingredients, name, playhead.read(), durationMs, id), '保存 Cue 组合'); if (result === false) { setError('保存失败，请处理提示后重试'); return; } setCreatedId(id); setError(''); setSaved(true); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } }}>{saved ? <Check /> : <Save />}<span>{saved ? '已保存' : eventId || createdId ? '保存修改' : '添加到时间线'}</span></button><button title="关闭编辑" aria-label="关闭 Cue 编辑" onClick={onNew}><X /></button></header>
@@ -160,16 +160,17 @@ export function LightingCueComposer({ templateId, document, eventId, playhead, d
       </div></details>
     </div>)}</div>
     <div className="cue-drop-hint"><Layers /><span>{ingredients.length ? '拖入素材，或点素材上的 ＋' : '空 Cue · 拖入素材，或点素材上的 ＋'}</span></div>
+    {children}
     {eventId ? <small>素材修改会自动保存。空 Cue 同步后，可以在控台上录灯。</small> : null}
     {ingredients.some(entry => entry.preparation) ? <div className="cue-run-settings">
       {/* 2026-11-01: 埋步 only ran in the removed direct and network playback; the console timeline cannot hold it. */}
       <small>这个 Cue 还带着以前的埋步。埋步写不进控台，带埋步的歌同步不到控台，演出时不会亮灯。</small>
       <Button size="sm" variant="secondary" disabled={disabled} onClick={() => { onIngredients(ingredients.map(entry => { const rest = { ...entry }; delete rest.preparation; return rest; })); setSaved(false); }}>去掉埋步</Button>
     </div> : null}
-    <details className="cue-composer-advanced"><summary>存入素材库</summary><button disabled={disabled || !ingredients.length || !name.trim()} onClick={() => { try { const first = ingredients[0]!; const track = lightingTrackSchema.parse({id:crypto.randomUUID(),name:name.trim(),kind:'ma2',color:'#68c9ed',group:'',muted:false,solo:false,locked:false,channel:1,controller:7,portProfileId:'',noteNames:{},clips:[],cueStamp:{mode:'fixed',attributes:first.attributes,includeTracking:first.includeTracking,sequence:first.sequence,cue:first.cue,executor:first.executor}});const previous=document.templates.find(value=>value.id===templateId);const template={...previous,id:previous?.id ?? crypto.randomUUID(),name:name.trim(),track,nativeSequence:false,members:ingredients.length>1?ingredients.map(({name,sequence,cue,executor,delayMs,includeTracking,attributes})=>({name,sequence,cue,executor,delayMs,includeTracking,attributes})):undefined};const result=onChange({...document,templates:[...document.templates.filter(value=>value.id!==template.id),template]},'收藏灯光组合');if(result===false)throw new Error('保存组合失败');setError(''); } catch(cause){setError(cause instanceof Error ? cause.message : String(cause));} }}>{templateId ? '保存分类素材修改' : '保存为分类素材'}</button></details>
+    <details className="cue-composer-advanced"><summary>存入素材库</summary><button disabled={disabled || !ingredients.length || !name.trim()} onClick={() => { try { const first = ingredients[0]!; const track = lightingTrackSchema.parse({id:crypto.randomUUID(),name:name.trim(),kind:'ma2',color:'#68c9ed',group:'',muted:false,solo:false,locked:false,channel:1,controller:7,portProfileId:'',noteNames:{},clips:[],cueStamp:{mode:'fixed',valueEdits:first.valueEdits,attributes:first.attributes,includeTracking:first.includeTracking,sequence:first.sequence,cue:first.cue,executor:first.executor}});const previous=document.templates.find(value=>value.id===templateId);const template={...previous,id:previous?.id ?? crypto.randomUUID(),name:name.trim(),track,nativeSequence:false,members:ingredients.length>1?ingredients.map(({name,sequence,cue,executor,delayMs,includeTracking,attributes,valueEdits})=>({name,sequence,cue,executor,delayMs,includeTracking,attributes,valueEdits})):undefined};const result=onChange({...document,templates:[...document.templates.filter(value=>value.id!==template.id),template]},'收藏灯光组合');if(result===false)throw new Error('保存组合失败');setError(''); } catch(cause){setError(cause instanceof Error ? cause.message : String(cause));} }}>{templateId ? '保存分类素材修改' : '保存为分类素材'}</button></details>
     {error ? <p role="alert">{error}</p> : null}
 
-    {durationMs <= 0 ? <small>请先为当前节目添加音频。</small> : null}
+    {durationMs <= 0 ? <small>请先打开时间线。</small> : null}
     </div>
   </aside>;
 }

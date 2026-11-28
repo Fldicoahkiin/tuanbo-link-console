@@ -117,6 +117,7 @@ export default tseslint.config(
       '交付*/**',
       'acceptance-*/**',
       'artifacts/**',
+      'tmp/**',
       'tools/obs/native-preview/compiler/**',
       'tools/obs/native-preview/portable/**',
       '%SystemDrive%/**',

@@ -1,4 +1,4 @@
-import { lightsStillRunningText, lightsUnconfirmedText, type ConsoleFollow, type LightingOffCheck, type LinkObsSnapshot } from '@tb/core/link';
+import { lightsStillRunningText, lightsUnconfirmedText, mtcOutputSettings, type ConsoleFollow, type LightingOffCheck, type LinkObsSnapshot } from '@tb/core/link';
 import type { IntegrationProfile, LinkProject, Ma2NetworkStatus, ObsPictureFollow, ObsPictureItem, P1FollowPicture, P1FollowState } from '@tb/schema';
 import type { ConnectionCheck } from '../stores/connection-check-store';
 import type { Ma2ConnectionMethod } from '../stores/ma2-mode-store';
@@ -8,7 +8,7 @@ import { lightingConnectionDestination, ma2EditingConnectionStatus, ma2NetworkWa
 /** Where the settings for a status live. */
 export type StatusDestination = { category: 'ma2' | 'obs' | 'audio' | 'virtual' | 'source' | 'maintenance'; focus?: 'audio-output' | 'lighting-mtc' | 'obs-connection' | 'ma2-connection' };
 export type StatusRow = ConnectionStatus & { id: string; name: string; destination: StatusDestination };
-export type StatusOverview = { name: '音频' | '视频' | '灯光' | '编辑灯光'; status: ConnectionStatus | undefined; destination: StatusDestination };
+export type StatusOverview = { name: '音频' | '视频' | 'MIDI 触发' | '编辑灯光'; status: ConnectionStatus | undefined; destination: StatusDestination };
 
 type Process = { status: string; error?: string | null | undefined };
 type Port = { id: string; name: string; direction: 'input' | 'output'; state: string; connection?: string };
@@ -20,6 +20,8 @@ export type StatusCenterInput = {
   obs: LinkObsSnapshot;
   processes: { p1: Process; ma2: Process; ma3d: Process };
   midiPorts: readonly Port[];
+  midiPortsObserved?: boolean;
+  previewMtc?: { portName: string; error: string | null } | null;
   nativeDevices: { midiOutputs: readonly { name: string }[] } | null;
   nativeDeviceError: string | null;
   checks: Readonly<Record<string, ConnectionCheck>>;
@@ -35,7 +37,7 @@ export type StatusCenterInput = {
   /** The picture of the song a P1 follow holds (0.5.9): shown as the playing song's picture when the player has none. */
   p1Picture?: P1FollowPicture | null;
 };
-export type StatusCenter = { rows: StatusRow[]; overview: StatusOverview[]; midiTargets: ReturnType<typeof midiConnectionTargets> };
+export type StatusCenter = { rows: StatusRow[]; overview: StatusOverview[]; midiTrigger: ConnectionStatus; midiTargets: ReturnType<typeof midiConnectionTargets> };
 /** The details panel lists the rows by device, in the order of the top bar (音频, 视频, 灯光). */
 export type StatusGroup = { id: 'audio' | 'obs' | 'ma2' | 'other'; name: string; rows: StatusRow[] };
 
@@ -49,11 +51,27 @@ function checked(row: StatusRow, check: ConnectionCheck | undefined): StatusRow 
 /** The lighting status while the song's timecode goes out: whether the console follows it, when that can be read. */
 export function consoleFollowStatus(follow: ConsoleFollow): ConnectionStatus {
   switch (follow.state) {
-    case 'following': return { state: 'ready', value: '控台在跟', detail: `时间码已发出，控台在跟着跑：${follow.detail}` };
+    case 'following': return { state: 'ready', value: '控台在跟', detail: `时间码已发出。最近一次控台读回：${follow.detail}` };
     case 'not-following': return { state: 'error', value: '控台没在跟', detail: `时间码已发出，但控台没有跟着跑：${follow.detail}。音乐照常播放；请看控台的时间码窗口和 TC Slot 设置` };
     case 'checking': return { state: 'ready', value: '时间码已发出', detail: `正在核对控台在不在跟：${follow.detail}` };
+    case 'past-end': return { state: 'ready', value: '已过灯光结尾', detail: follow.detail };
     case 'unknown': return { state: 'ready', value: '时间码已发出', detail: `控台有没有跟着跑无法确认：${follow.detail}` };
   }
+}
+
+function midiTriggerStatus(input: StatusCenterInput, port: StatusRow | undefined): ConnectionStatus {
+  if (input.player.status === 'playing' && input.player.mtcConnectionFailed) return { state: 'error', value: '没发出', detail: '音乐照常播放，但灯光时间码没有发出去' };
+  const { portName } = mtcOutputSettings(input.profile);
+  if (portName && input.midiPortsObserved) {
+    const matches = input.midiPorts.filter(entry => entry.direction === 'output' && entry.name === portName && entry.state === 'connected');
+    if (matches.length !== 1) return { state: 'error', value: '未连接', detail: matches.length ? `有多个接口叫「${portName}」，请检查 MIDI 设置` : `找不到 MIDI 接口「${portName}」，请检查连接` };
+  }
+  if (input.player.status === 'playing' && input.player.mtcSending) return consoleFollowStatus(input.follow);
+  if (!portName) return { state: 'error', value: '未连接', detail: '还没选择 MIDI 时间码输出。请到「设置 → 音频与 MIDI」选择接口' };
+  if (input.previewMtc?.portName === portName) return input.previewMtc.error
+    ? { state: 'error', value: '没发出', detail: input.previewMtc.error }
+    : { state: 'ready', value: '时间码已发出', detail: `正在通过「${portName}」发送工作台试听时间码` };
+  return port ?? { state: 'idle', value: '待检查', detail: '请到「设置 → 音频与 MIDI」检查时间码输出' };
 }
 
 /**
@@ -96,7 +114,7 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
     const available = native ? input.nativeDevices?.midiOutputs.filter(port => port.name === mapped?.portName).length === 1 : matching.length === 1;
     const open = !native && available && matching[0]?.connection === 'open';
     const id = 'port:' + target.id;
-    rows.push(row(id, target.name, { category: 'audio' }, midiConnectionStatus({ required: target.required, portName: mapped?.portName, available, open, native, check: checks[id],
+    rows.push(row(id, target.name, { category: 'audio' }, midiConnectionStatus({ required: target.required, portName: mapped?.portName, available, open, native, check: checks[id], timecodeOutput: target.id === profile?.internalPlayer?.mtcOutputPortProfileId,
       inventoryPending: native && input.nativeDevices === null && input.nativeDeviceError === null, systemError: checks.midi?.state === 'error' ? checks.midi.detail : undefined })));
   }
   const picture = pictureStatus(input.player) ?? p1PictureStatus(input.p1Picture);
@@ -104,19 +122,17 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
   const find = (id: string): StatusRow | undefined => rows.find(entry => entry.id === id);
   const playing = input.player.status === 'playing';
   const lightingPort = find(`port:${profile?.internalPlayer?.mtcOutputPortProfileId ?? 'internal-mtc-output'}`);
-  const lighting: ConnectionStatus = playing && input.player.mtcSending ? consoleFollowStatus(input.follow)
-    : playing && input.player.mtcConnectionFailed ? { state: 'error', value: '没发出', detail: '音乐照常播放，但灯光时间码没有发出去' }
-      : !playing && offRunning ? offRunning
-      : lightingPort ?? { state: 'skipped', value: '未启用', detail: '当前工程没有设置灯光输出' };
+  const midiTrigger = midiTriggerStatus(input, lightingPort);
+  const lighting = !playing && offRunning && midiTrigger.state !== 'error' ? offRunning : midiTrigger;
   const audio = internal && playing ? { state: 'ready' as const, value: '播放中', detail: '联动台正在播放音乐' } : internal || !project ? find('audio') : find('p1');
   const overview: StatusOverview[] = [
     { name: '音频', status: audio, destination: internal || !project ? { category: 'audio', focus: 'audio-output' } : { category: 'source' } },
     // A connected OBS whose song picture has parts in red shows those; a lost connection is the OBS row's own.
     { name: '视频', status: picture && find('obs')?.state === 'ready' ? picture : find('obs'), destination: { category: 'obs', focus: 'obs-connection' } },
-    { name: '灯光', status: lighting, destination: lightingConnectionDestination },
+    { name: 'MIDI 触发', status: lighting, destination: lightingConnectionDestination },
     { name: '编辑灯光', status: ma2EditingConnectionStatus({ method, network, networkError, local, bridge: checks.bridge }), destination: { category: 'ma2', focus: 'ma2-connection' } }
   ];
-  return { rows, overview, midiTargets };
+  return { rows, overview, midiTrigger, midiTargets };
 }
 
 /** The playing song's picture, from its parts (R5): each failed, unknown or used-up part is red on its own, one being

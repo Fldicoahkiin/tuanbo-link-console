@@ -10,8 +10,9 @@ export class Ma2AuditionService {
   private playing:Promise<void>|null=null;
   private generation=0;private revision=0;private phase:Ma2AuditionState['phase']='idle';private stopping:Promise<Ma2AuditionState>|null=null;private connectionChanging=false;
   private consoleStop:Promise<Ma2AuditionState>|null=null;
+  private consoleStopError:string|undefined;
   constructor(private readonly network:AuditionNetwork,private readonly publish:(state:Ma2AuditionState)=>void=()=>undefined){}
-  status():Ma2AuditionState{return ma2AuditionStateSchema.parse({version:1,revision:this.revision,generation:this.generation,phase:this.consoleStop?'stopping':this.phase,targets:[...this.targets.values()].map(({id,network,action,state,error,epoch})=>({id,network,action,state,error,connectionChanged:epoch!==this.network.connectionGeneration}))});}
+  status():Ma2AuditionState{return ma2AuditionStateSchema.parse({version:1,revision:this.revision,generation:this.generation,phase:this.consoleStop?'stopping':this.phase,consoleStopError:this.consoleStopError,targets:[...this.targets.values()].map(({id,network,action,state,error,epoch})=>({id,network,action,state,error,connectionChanged:epoch!==this.network.connectionGeneration}))});}
   private changed():void{this.revision++;this.publish(this.status());}
   /** Human acknowledgement only; never send an old target to a different connection. */
   acknowledgeClosed(targetId:string):Ma2AuditionState{
@@ -77,11 +78,21 @@ export class Ma2AuditionService {
   /** Only an operator stop in the lighting workbench releases the whole desk. */
   stopConsole(release:()=>Promise<void>):Promise<Ma2AuditionState>{
     if(this.consoleStop)return this.consoleStop;
-    if(this.connectionChanging)return Promise.reject(new Error('控台连接正在切换，请连接后再按停止'));
-    const owned=this.stop();
+    if(this.connectionChanging){
+      this.consoleStopError='控台连接正在切换，请连接后再按停止';
+      this.changed();
+      return Promise.reject(new Error(this.consoleStopError));
+    }
+    const epoch=this.network.connectionGeneration;
+    const consoleRelease=Promise.resolve().then(release);
+    // A verified desk-wide stop covers owned targets on this connection.
+    const confirmed=consoleRelease.then(()=>epoch,()=>null);
+    const owned=this.stopTargets(confirmed);
     this.consoleStop=Promise.resolve().then(async()=>{
-      const outcomes=await Promise.allSettled([Promise.resolve().then(release),owned]);
+      const outcomes=await Promise.allSettled([consoleRelease,owned]);
       this.consoleStop=null;
+      const [consoleResult]=outcomes;
+      this.consoleStopError=consoleResult.status==='rejected' ? (consoleResult.reason instanceof Error ? consoleResult.reason.message : String(consoleResult.reason)) : undefined;
       const failed=outcomes.find(result=>result.status==='rejected');
       if(failed){this.phase='failed';this.changed();throw failed.reason instanceof Error?failed.reason:new Error(String(failed.reason));}
       this.changed();return this.status();
@@ -89,7 +100,9 @@ export class Ma2AuditionService {
     return this.consoleStop;
   }
   stop():Promise<Ma2AuditionState>{
-    if(this.consoleStop)return this.consoleStop;
+    return this.consoleStop ?? this.stopTargets();
+  }
+  private stopTargets(confirmed?:Promise<number|null>):Promise<Ma2AuditionState>{
     if(this.stopping)return this.stopping;
     this.generation++;this.phase='stopping';for(const id of this.sessions.keys())this.network.cancelPlayback(id);
     const targets=[...this.targets.values()];for(const target of targets)if(!target.possiblySent)this.targets.delete(target.id);
@@ -100,11 +113,11 @@ export class Ma2AuditionService {
       let published:Error|null=null;
       try{
         try{this.changed();}catch(error){published=error instanceof Error?error:new Error(String(error));}
-        // Queue every Off at once so they reach the wire back to back at stop priority.
+        const stoppedEpoch=confirmed ? await confirmed : null;
         await Promise.all(targets.filter(value=>value.possiblySent).map(async target=>{
           try{
             if(target.epoch!==this.network.connectionGeneration)throw new Error('控台连接变了，还没确认原来的试听已关闭');
-            await this.sendOff(target);
+            if(target.epoch!==stoppedEpoch)await this.sendOff(target);
             this.targets.delete(target.id);
           }catch(error){target.state='failed';target.error=error instanceof Error?error.message:String(error);}
         }));

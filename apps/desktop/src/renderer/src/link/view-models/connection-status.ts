@@ -60,6 +60,7 @@ export function midiConnectionStatus(input: {
   required: boolean; portName: string | undefined; available: boolean; open: boolean;
   native: boolean; check: ConnectionCheck | undefined; systemError: string | undefined;
   inventoryPending?: boolean;
+  timecodeOutput?: boolean;
 }): ConnectionStatus {
   const { required, portName, available, open, native, check, systemError } = input;
   if (!required) return { state: 'skipped', value: '未启用', detail: '未启用此接口' };
@@ -71,6 +72,7 @@ export function midiConnectionStatus(input: {
   if (check?.state === 'waiting' || check?.state === 'blocked') return { state: 'idle', value: check.state === 'waiting' ? '等待中' : '未执行', detail: check.detail };
   if (!available) return { state: 'error', value: '未连接', detail: `${portName}；找不到这个接口，或有重名接口` };
   if (check?.state === 'error' || !native && systemError) return { state: 'error', value: '未连接', detail: check?.state === 'error' ? check.detail : systemError! };
+  if (input.timecodeOutput) return { state: 'idle', value: '待发送', detail: `系统已识别「${portName}」。播放时发送时间码，控台接收情况请看控台读数` };
   return { state: native ? 'ready' : 'idle', value: '可用', detail: `${portName}；${native ? 'Windows 已识别，播放时打开接口发送 MIDI' : '系统已识别，点“一键连接”打开接口'}` };
 }
 

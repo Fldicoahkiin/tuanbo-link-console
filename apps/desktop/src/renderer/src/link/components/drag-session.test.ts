@@ -70,6 +70,27 @@ function session() {
 
 const WATCHING = ['blur', 'keydown（捕获）', 'pointercancel（捕获）', 'pointerup（捕获）'];
 
+it('灯位画布丢失自己的指针捕获后立即撤回预览，松手前重复按 Esc 仍留在绘图区', () => {
+  const { view, drawn, drag } = session();
+  const lamp = pressed();
+  drag.begin(lamp.element, 7, '41 号');
+  drag.lostCapture(lamp.inside, 7);
+  drag.lostCapture(lamp.element, 8);
+  expect(drag.current()).toBe('41 号');
+  drag.lostCapture(lamp.element, 7);
+  drag.lostCapture(lamp.element, 7);
+  expect(drag.current()).toBeNull();
+  for (let press = 0; press < 2; press++) {
+    const escape = new Key('Escape'); view.send(escape);
+    expect(escape.defaultPrevented).toBe(true);
+  }
+  expect(drawn).toEqual(['41 号', null]);
+  view.send(new Release('pointerup', 7));
+  expect(view.listening()).toEqual([]);
+  const after = new Key('Escape'); view.send(after);
+  expect(after.defaultPrevented).toBe(false);
+});
+
 it('拖动中按 Esc 只取消这次拖动，键不再往下传，节目不停；手还按着时再按 Esc 也只被拿走，松手后第一下 Esc 照常停节目；Esc 和松手在窗口的捕获阶段判断，先于时间线和窗口的停止键（0.5.9）', () => {
   const { view, drawn, drag } = session(); const clip = pressed();
   drag.begin(clip.element, 1, '片段 A');

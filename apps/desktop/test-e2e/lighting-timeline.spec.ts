@@ -28,7 +28,7 @@ for (const dense of [false, true]) test(`底部时间线：${dense ? '密集' : 
     await page.getByRole('button', { name: '打开工程', exact: true }).click();
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '灯光工作台', exact: true }).click();
     const timeline = page.locator('.reference-timeline');
-    const dock = page.getByRole('region', { name: '灯光效果库', exact: true });
+    const dock = page.getByRole('region', { name: '灯光素材库', exact: true });
     await expect(timeline).toHaveAttribute('data-lighting-timeline', 'true');
     const upper = (await dock.boundingBox())!;
     const bottom = (await timeline.boundingBox())!;

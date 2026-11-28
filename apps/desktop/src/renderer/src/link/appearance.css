@@ -20,7 +20,7 @@
 .main-nav button.active { color: var(--accent); background: var(--accent-soft); }
 .main-nav button.active > svg { color: var(--accent); }
 .main-nav button small, .sidebar-section-label { color: var(--text-secondary); }
-.p1-project-title strong { font-size: 20px; color: var(--text-primary); }
+.p1-project-title strong { color: var(--text-primary); }
 .p1-project-title span { color: var(--text-secondary); font-size: var(--text-caption); }
 .p1-playlist-pane > button { color: var(--text-secondary); font-size: var(--text-caption); }
 .p1-playlist-pane > button.active { background: var(--accent-soft); color: var(--accent); }

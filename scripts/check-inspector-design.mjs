@@ -13,7 +13,7 @@ const original = await page.evaluate(() => ({
   theme: globalThis.document.documentElement.dataset.theme
 }));
 const common = async () => {
-  const button = page.getByRole('button', { name: '常用设置', exact: true });
+  const button = page.getByRole('button', { name: '返回歌曲设置', exact: true });
   if (await button.count()) await button.click();
   await expect(page.locator('.common-properties')).toBeVisible();
 };
@@ -35,29 +35,29 @@ try {
         }).map((element) => element.getAttribute('aria-label') || element.outerHTML.slice(0, 100));
       });
       results.push({ width, name, overflow });
-      if (name === 'common' && width === 810) {
-        const alignment = await panel.evaluate((root) => {
-          const top = (selector) => root.querySelector(selector).getBoundingClientRect().top;
-          return {
-            headings: top('.arrangement-property-group h3') - top('.song-properties h3'),
-            firstRow: top('.tempo-primary-fields') - top('.song-properties > label'),
-            secondRow: top('.loop-properties') - top('.song-properties > label:nth-of-type(3)'),
-            disclosure: top('.tempo-points summary') - top('.song-advanced summary')
-          };
-        });
-        results.push({ width, name: 'alignment', overflow: [], alignment });
-        expect(Object.values(alignment).every((distance) => Math.abs(distance) <= 1)).toBe(true);
+      if (name === 'common') {
+        const choices = panel.getByRole('group', { name: '歌曲设置分类' });
+        const playback = choices.getByRole('button', { name: '歌曲播放' });
+        const timing = choices.getByRole('button', { name: '节拍与循环' });
+        const a = await playback.boundingBox(), b = await timing.boundingBox();
+        expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(1);
+        expect(b.x).toBeGreaterThanOrEqual(a.x + a.width);
+        await timing.click();
+        await expect(panel.locator('.tempo-primary-fields')).toBeVisible();
+        await playback.click();
+        await expect(panel.getByLabel('歌曲音量')).toBeVisible();
       }
       await panel.screenshot({ path: `${output}/${name}-${width}.png` });
     }
   }
   await common();
+  await page.getByRole('button', { name: '节拍与循环', exact: true }).click();
   await page.locator('.tempo-points summary').click();
   await expect(page.getByRole('button', { name: '添加变速点', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '歌曲播放', exact: true }).click();
   await page.locator('.song-advanced summary').click();
-  await expect(page.getByRole('textbox', { name: 'MTC 起始时间（时:分:秒:帧）', exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'MTC 起始时间（时:分:秒）', exact: true })).toBeVisible();
   await page.locator('.cue-inspector').screenshot({ path: `${output}/advanced-300.png` });
-  await page.locator('.tempo-points summary').click();
   await page.locator('.song-advanced summary').click();
   await page.evaluate(() => {
     globalThis.document.documentElement.dataset.theme = 'light';

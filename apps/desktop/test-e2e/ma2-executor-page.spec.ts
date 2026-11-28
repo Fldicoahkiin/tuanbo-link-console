@@ -24,7 +24,19 @@ test('三层执行器保留原格位和独立页码，翻页不播放，紧凑�
     await expect(page.getByLabel('上层按钮页码', { exact: true })).toHaveValue('4');
     await expect(page.getByLabel('中层执行器页码', { exact: true })).toHaveValue('100');
     await expect(page.getByLabel('下层按钮页码', { exact: true })).toHaveValue('100');
-    await page.screenshot({ path: info.outputPath('executor-three-bands.png') });
+    const direct = upper.getByRole('button', { name: 'Direct Action', exact: true });
+    await direct.click();
+    await upper.getByRole('button', { name: '编辑执行器 4.103 · 定点', exact: true }).click();
+    await expect(pool.getByLabel('序列中的单步灯光')).toHaveAttribute('data-total-cues', '4');
+    await pool.getByRole('button', { name: '返回页面', exact: true }).click();
+    await direct.click();
+    await expect(direct).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: '页面选项', exact: true }).click();
+    await expect(page.getByRole('button', { name: '连接网页遥控', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    const openedNotice = page.getByRole('button', { name: '关闭通知', exact: true }).first();
+    if (await openedNotice.isVisible()) await openedNotice.click();
+    await view.screenshot({ path: info.outputPath('executor-three-bands.png') });
     await page.getByLabel('上层按钮范围', { exact: true }).selectOption('191');
     await expect(upper.getByRole('button', { name: '执行器 4.219 · 前区', exact: true })).toBeVisible();
     await page.getByLabel('上层按钮范围', { exact: true }).selectOption('101');
@@ -57,7 +69,7 @@ test('三层执行器保留原格位和独立页码，翻页不播放，紧凑�
     expect(await app.evaluate(() => process.env.TBLINK_EXECUTOR_INPUTS)).toBe('[]');
     expect(await app.evaluate(() => process.env.TBLINK_EXECUTOR_LIVE_CALLS)).toBe('0');
 
-    for (const [width, height] of [[1180, 780], [1920, 1080]]) {
+    for (const [width, height] of [[1280, 720], [1180, 780], [1920, 1080]]) {
       await app.evaluate(({ BrowserWindow }, dimensions) => BrowserWindow.getAllWindows()[0]!.setSize(dimensions.width, dimensions.height), { width: width!, height: height! });
       expect(await page.locator('.app-shell').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       const toolbar = pool.locator('.ma2-material-menubar');
@@ -85,12 +97,27 @@ test('三层执行器保留原格位和独立页码，翻页不播放，紧凑�
     await page.getByLabel('中层执行器页码', { exact: true }).fill('100'); await page.getByLabel('中层执行器页码', { exact: true }).press('Enter');
     await page.getByLabel('下层按钮页码', { exact: true }).fill('100'); await page.getByLabel('下层按钮页码', { exact: true }).press('Enter');
     await app.evaluate(() => { process.env.TBLINK_EXECUTOR_DENSE = 'true'; });
+    await page.getByRole('button', { name: '页面选项', exact: true }).click();
+    await page.getByRole('button', { name: '刷新控台页面', exact: true }).click();
     await expect(upper.locator('[data-empty="false"]')).toHaveCount(72);
-    for (const [width, height] of [[1600, 1000], [1180, 780], [1920, 1080]]) {
+    for (const [width, height] of [[1600, 1000], [1280, 720], [1180, 780], [1920, 1080]]) {
       await app.evaluate(({ BrowserWindow }, dimensions) => BrowserWindow.getAllWindows()[0]!.setSize(dimensions.width, dimensions.height), { width: width!, height: height! });
       const surface = view.locator('.ma2-executor-surface');
       await expect.poll(() => surface.evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
-      await page.screenshot({ path: info.outputPath(`executor-fixture-filled-${width}.png`) });
+      const spacing = await surface.evaluate(element => {
+        const upperGrid = element.querySelector('[data-executor-band="upper"] .ma2-executor-grid')!;
+        const faderHeader = element.querySelector('[data-executor-band="fader"] header')!;
+        return faderHeader.getBoundingClientRect().top - upperGrid.getBoundingClientRect().bottom;
+      });
+      expect(spacing).toBeGreaterThanOrEqual(0);
+      expect(spacing).toBeLessThanOrEqual(4);
+      const label = upper.locator('[data-executor-slot="101"] .ma2-executor-key > strong');
+      expect(await label.evaluate(element => {
+        const cell = element.closest('.ma2-executor-cell')!.getBoundingClientRect();
+        const text = element.getBoundingClientRect();
+        return text.height > 0 && text.bottom <= cell.bottom;
+      })).toBe(true);
+      await view.screenshot({ path: info.outputPath(`executor-fixture-filled-${width}.png`) });
     }
     const splitter = page.getByRole('separator', { name: '调整效果库和时间线高度', exact: true });
     await splitter.focus(); await splitter.press('ArrowUp');
@@ -109,6 +136,16 @@ test('执行器重命名、拖到空格和删除均按回读结果刷新，底�
     const upper = page.locator('[data-executor-band="upper"]');
     const original = upper.getByRole('button', { name: '执行器 4.101 · xws', exact: true });
     await expect(original).toBeVisible();
+    await expect(page.locator('.ma2-executor-view footer')).toHaveCount(0);
+    await expect(upper.getByText(/这里只显示页面结构/)).toHaveCount(0);
+    await original.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '复制', exact: true }).click();
+    const lower = page.locator('[data-executor-band="lower"]');
+    const empty = lower.locator('[data-executor-slot="105"]');
+    await empty.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '粘贴', exact: true }).click();
+    await expect(lower.getByRole('button', { name: '执行器 100.105 · xws', exact: true })).toBeVisible();
+    await expect(original).toBeVisible();
     const position = await original.boundingBox();
     await original.click({ button: 'right' });
     const menu = page.getByRole('menu', { name: '执行器右键菜单', exact: true });
@@ -118,7 +155,7 @@ test('执行器重命名、拖到空格和删除均按回读结果刷新，底�
     await page.getByLabel('执行器名称', { exact: true }).fill('电脑改名');
     await app.evaluate(() => { process.env.TBLINK_EXECUTOR_HOLD_UPDATE = 'true'; });
     await page.getByRole('button', { name: '保存名称', exact: true }).click();
-    await expect.poll(async () => JSON.parse(await app.evaluate(() => process.env.TBLINK_EXECUTOR_UPDATES ?? '[]')) as unknown[]).toHaveLength(1);
+    await expect.poll(async () => JSON.parse(await app.evaluate(() => process.env.TBLINK_EXECUTOR_UPDATES ?? '[]')) as unknown[]).toHaveLength(2);
     await expect(original).toBeVisible();
     await expect(upper.getByRole('button', { name: '执行器 4.101 · 电脑改名', exact: true })).toHaveCount(0);
     await app.evaluate(() => { delete process.env.TBLINK_EXECUTOR_HOLD_UPDATE; });
@@ -137,8 +174,8 @@ test('执行器重命名、拖到空格和删除均按回读结果刷新，底�
     await confirmation.getByRole('button', { name: '删除执行器', exact: true }).click();
     await expect(upper.locator('[data-executor-slot="105"]')).toHaveAttribute('data-empty', 'true');
     const requests = JSON.parse(await app.evaluate(() => process.env.TBLINK_EXECUTOR_UPDATES ?? '[]')) as Ma2ExecutorUpdateRequest[];
-    expect(requests.map(value => value.action)).toEqual([{ kind: 'rename', name: '电脑改名' }, { kind: 'move', page: 4, slot: 105 }, { kind: 'delete' }]);
-    expect(requests.map(value => [value.page, value.slot])).toEqual([[4, 101], [4, 101], [4, 105]]);
+    expect(requests.map(value => value.action)).toEqual([{ kind: 'copy', page: 100, slot: 105 }, { kind: 'rename', name: '电脑改名' }, { kind: 'move', page: 4, slot: 105 }, { kind: 'delete' }]);
+    expect(requests.map(value => [value.page, value.slot])).toEqual([[4, 101], [4, 101], [4, 101], [4, 105]]);
     expect(await app.evaluate(() => process.env.TBLINK_EXECUTOR_INPUTS)).toBe('[]');
     const pages = JSON.parse(await app.evaluate(() => process.env.TBLINK_EXECUTOR_SERVER_PAGES ?? '{}')) as Record<number, Ma2ExecutorPage>;
     expect(pages[4]!.sequences.some(value => value.sequence === 79)).toBe(true);
@@ -155,6 +192,9 @@ test('一层读取异常保留其它层与换页操作，恢复后继续回读',
     const fader = page.locator('[data-executor-band="fader"]');
     await expect(upper.getByRole('button', { name: '执行器 4.101 · xws', exact: true })).toBeVisible();
     await app.evaluate(() => { process.env.TBLINK_EXECUTOR_READ_FAILURE = '4'; });
+    await page.getByRole('button', { name: '页面选项', exact: true }).click();
+    await page.getByRole('switch', { name: '跟随控台执行器页面', exact: true }).check();
+    await page.keyboard.press('Escape');
     await expect(upper.getByRole('button', { name: '读取失败，点击刷新', exact: true })).toHaveAttribute('title', /此页暂未读回/);
     await expect(fader.getByRole('button', { name: '执行器 100.1 · 面光_Long_Sequence_Name', exact: true })).toBeVisible();
     await page.getByLabel('上层按钮页码', { exact: true }).fill('5'); await page.getByLabel('上层按钮页码', { exact: true }).press('Enter');
@@ -186,8 +226,6 @@ test('控台时间线切换保持顶部工具栏位置，显示完整目录并�
     await expect(tab).toHaveAttribute('aria-pressed', 'true');
     const browser = pool.getByRole('region', { name: '控台时间线与歌曲', exact: true });
     await expect(browser).toContainText('当前节目尚未关联时间线');
-    await expect(browser.getByRole('option')).toHaveCount(0);
-    await browser.getByRole('button', { name: '关联已有时间线', exact: true }).click();
     await expect(browser.getByRole('option')).toHaveCount(2);
     expect(await toolbar.boundingBox()).toEqual(before); expect(await tab.boundingBox()).toEqual(buttonBefore);
     await browser.getByRole('option', { name: 'Timecode 902 · 未读取时间线', exact: true }).click();
@@ -199,6 +237,15 @@ test('控台时间线切换保持顶部工具栏位置，显示完整目录并�
     await expect(dialog.getByLabel('MTC 起始码', { exact: true })).toHaveValue('00:01:00');
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
     await page.screenshot({ path: info.outputPath('timeline-integrated.png') });
+    const positions = browser.getByRole('region', { name: '多步 Cue 位置' });
+    await expect(positions).toContainText('序列池 #81 · 执行器 4.103');
+    await expect(positions).toContainText('引用 Cue 3');
+    const actions = await app.evaluate(() => process.env.TBLINK_EXECUTOR_ACTIONS);
+    await positions.getByRole('button', { name: '在多步中查看序列 81' }).click();
+    await expect(pool.getByRole('button', { name: '多步', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(pool.getByRole('button', { name: '试听灯光步 3.000', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    expect(await app.evaluate(() => process.env.TBLINK_EXECUTOR_ACTIONS)).toBe(actions);
+    await tab.click();
     await expect(page.getByText('试听设置', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('switch', { name: '选中 Cue 实时播放', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '控台布局 / 新建 Cue', exact: true })).toHaveCount(0);
@@ -221,7 +268,9 @@ test('控台时间线切换保持顶部工具栏位置，显示完整目录并�
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
     const audition = page.getByRole('switch', { name: '时间线选中 Cue 试听', exact: true });
-    await expect(audition).toBeChecked();
+    await expect(audition).not.toBeChecked();
+    await audition.check();
+    expect(await page.evaluate(() => localStorage.getItem('tblink.audition-timeline-cue'))).toBe('true');
     await audition.uncheck();
     expect(await page.evaluate(() => localStorage.getItem('tblink.audition-timeline-cue'))).toBe('false');
     await audition.check();
@@ -236,12 +285,21 @@ test('150 条控台时间线使用紧凑列表，列表滚动不移动工具栏�
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1280, 800));
     await pool.getByRole('button', { name: '控台时间线', exact: true }).click();
     const browser = pool.getByRole('region', { name: '控台时间线与歌曲', exact: true });
-    await browser.getByRole('button', { name: '关联已有时间线', exact: true }).click();
     await expect(browser.getByRole('option')).toHaveCount(150);
-    await browser.getByRole('option').first().click();
-    await browser.getByRole('option').first().press('ArrowDown');
-    await expect(browser.getByRole('option').nth(1)).toBeFocused();
-    await expect(browser.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true');
+    const options = browser.getByRole('option');
+    const first = (await options.nth(0).boundingBox())!;
+    const second = (await options.nth(1).boundingBox())!;
+    const third = (await options.nth(2).boundingBox())!;
+    expect(second.y).toBe(first.y);
+    expect(second.x).toBeGreaterThan(first.x);
+    expect(third.x).toBe(first.x);
+    expect(third.y).toBeGreaterThan(first.y);
+    await options.first().click();
+    await options.first().press('ArrowRight');
+    await expect(options.nth(1)).toBeFocused();
+    await options.nth(1).press('ArrowDown');
+    await expect(options.nth(3)).toBeFocused();
+    await expect(options.nth(3)).toHaveAttribute('aria-selected', 'true');
     const panel = browser.getByRole('complementary', { name: '所选时间线', exact: true });
     const toolbar = pool.locator('.ma2-material-menubar');
     const panelBefore = await panel.boundingBox(), toolbarBefore = await toolbar.boundingBox();
@@ -263,4 +321,31 @@ test('150 条控台时间线使用紧凑列表，列表滚动不移动工具栏�
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(errors).toEqual([]);
   } finally { await page.evaluate(() => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null })); await app.close(); }
+});
+
+test('控台读回挂起时，打开和翻页仍在下一次绘制显示已准备的格位', async ({}, info) => {
+  const { app, page, pool } = await launchExecutorFixture(info, false, false);
+  try {
+    await expect.poll(() => app.evaluate(() => JSON.parse(process.env.TBLINK_EXECUTOR_READS ?? '[]') as number[])).toContain(5);
+    await app.evaluate(() => { process.env.TBLINK_EXECUTOR_HOLD_READ = '1'; });
+    const open = pool.getByRole('button', { name: '控台页面', exact: true });
+    const next = page.getByRole('button', { name: '上层按钮页码下一页', exact: true });
+    for (const [button, label] of [[open, '执行器 4.101 · xws'], [next, '执行器 5.101 · 蓝色']] as const) {
+      const frame = await button.evaluate(async (element, name) => {
+        const start = performance.now();
+        if (!(element instanceof HTMLButtonElement)) throw new Error('找不到控台翻页按钮');
+        element.click();
+        await new Promise(requestAnimationFrame);
+        const cell = document.querySelector(`[data-executor-band="upper"] [aria-label="${name}"]`);
+        return { visible: Boolean(cell?.getClientRects().length), milliseconds: performance.now() - start };
+      }, label);
+      expect(frame.visible).toBe(true);
+      console.log(`${label} 首帧 ${frame.milliseconds.toFixed(1)} ms`);
+    }
+    expect(await app.evaluate(() => process.env.TBLINK_EXECUTOR_ACTIONS)).toBe('[]');
+  } finally {
+    await app.evaluate(() => { delete process.env.TBLINK_EXECUTOR_HOLD_READ; });
+    await page.evaluate(() => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null }));
+    await app.close();
+  }
 });

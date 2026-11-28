@@ -52,7 +52,7 @@ export type PictureSongNow = Pick<NativePlayerStatus, 'sessionId' | 'generation'
  * - `now`: this source's song now; null when it has none.
  * - `changed`: the status of its own songs' pictures (the program's go to `changed` of the host).
  */
-export type PictureClockSource = { owner: string; now(): PictureSongNow | null; changed(status: NativeObsStatus): void };
+export type PictureClockSource = { owner: string; kind?: 'preview'; now(): PictureSongNow | null; changed(status: NativeObsStatus): void };
 /** A recovery of the song's picture for the run log, as the session logs its own (R5): the channel, the item, the count and the limit. */
 export type PictureRecoveryLog = { level: 'warning' | 'error'; message: string; result: 'succeeded' | 'failed'; projectId: string; itemId: string;
   details: { channel: 'obs'; item: string; recoveries: { row: string; key: string; count: number; max: number }[] } };
@@ -158,7 +158,7 @@ export class NativeObsHost {
    * away, the picture only joins music that started before it was ready, and the text says so. */
   private async rebuild(entry: Entry, restore: () => Promise<void>, late = false): Promise<void> {
     // A P1 song: joining late is how its picture starts (decision 3); only a part that did not come back is red.
-    const quiet = late && entry.source !== null, cause = quiet ? P1_LATE : late ? LATE : 'OBS 已重新连接';
+    const quiet = late && entry.source !== null, cause = quiet && entry.source?.kind !== 'preview' ? P1_LATE : late ? LATE : 'OBS 已重新连接';
     try {
       const rebuilt = await entry.session.recover(restore);
       if (quiet && (rebuilt === null || !rebuilt.failed.length && rebuilt.failure === null)) return;
@@ -410,8 +410,8 @@ export class NativeObsHost {
     return session;
   }
 
-  /** Only NativePlayerService's locally validated observations may call this. */
-  observe(clock: ProgramClock): void {
+  /** The admitted audio, P1 or editor clock advances only its own picture. */
+  observe(clock: Omit<ProgramClock, 'source'> & { source: ProgramClock['source'] | 'preview' }): void {
     const entry = this.entry;
     if (!entry) return;
     if (entry.state.state === 'failed' || entry.state.state === 'stopped') {
@@ -424,7 +424,7 @@ export class NativeObsHost {
       return;
     }
     // A song of one clock hears only that clock: the player's clocks never reach a P1 song's picture, nor P1's the player's.
-    if (clock.source !== (entry.source ? 'p1' : 'internal')) return;
+    if (clock.source !== (entry.source ? entry.source.kind ?? 'p1' : 'internal')) return;
     if (clock.sessionId !== entry.request.sessionId || clock.itemId !== entry.request.snapshot.item.id) {
       // A stale message from an old player must never stop or advance a new one.
       const current = this.songNow(entry.source);
@@ -644,6 +644,7 @@ export class NativeObsHost {
     const entry = this.entry;
     const holder = this.preparing > 0 ? { source: this.requestedSource } : entry && !['stopped', 'failed'].includes(entry.state.state) ? { source: entry.source } : null;
     if (!holder || holder.source === source) return;
+    if (holder.source?.kind === 'preview' || source?.kind === 'preview') throw new Error('OBS 画面正在给另一个节目使用，请先停止那个节目');
     throw new Error(holder.source
       ? `OBS 的画面正在跟随 P1（${holder.source.owner}），这首歌不联动画面，音乐和时间码照常。停止跟随 P1 以后再放就有画面`
       : 'OBS 的画面正在给联动台播放的节目用，跟随 P1 的这首歌不联动画面，动作 MIDI 和灯光照常。节目停下以后，P1 下一首歌就有画面');

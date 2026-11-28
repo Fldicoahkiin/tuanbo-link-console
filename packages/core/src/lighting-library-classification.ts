@@ -1,8 +1,14 @@
-import { lightingLibraryEntrySchema, type LinkProject } from '@tb/schema';
+import { presetEffectsCategoryId, lightingLibraryEntrySchema, type LightingLibraryEntry, type LinkProject } from '@tb/schema';
 import type { LinkCommand } from './link-command';
 import { projectLightingLibrary, setLightingLibraryCommand } from './lighting-library';
 import { queueMa2Rename } from './ma2-rename';
 
+export { presetEffectsCategoryId };
+function filingLibrary(project: LinkProject, destinations: string[]) {
+  const library = projectLightingLibrary(project);
+  if (!destinations.includes(presetEffectsCategoryId) || library.categories.some(c => c.id === presetEffectsCategoryId)) return library;
+  return { ...library, categories: [...library.categories, { id: presetEffectsCategoryId, name: '预设效果', section: 'effect' as const, custom: true }] };
+}
 export type ConsoleCueReference = { sequence:number; cue:string; kind:'single'|'sequence' };
 export type ConsoleLibrarySource = { endpoint:string; show:string };
 export function consoleCueKey(ref:ConsoleCueReference):string { return `${ref.kind}:${ref.sequence}:${ref.cue}`; }
@@ -13,10 +19,59 @@ function checkSource(project:LinkProject, source:ConsoleLibrarySource):void {
 }
 
 /** Classification only stores references. It never sends a console action or changes song events. */
-export function classifyConsoleCuesCommand(refs:ConsoleCueReference[], categoryId:string, source:ConsoleLibrarySource):LinkCommand {
+export function classifyConsoleCuesCommand(refs:(ConsoleCueReference & { displayName?: string })[], categoryId:string, source:ConsoleLibrarySource):LinkCommand {
   return updateConsoleCueCategoriesCommand(refs,{add:[categoryId],remove:[]},source);
 }
 export type CategoryChanges={add:string[];remove:string[]};
+type TimelineCueMaterial = { name: string; members: NonNullable<LightingLibraryEntry['members']> };
+export function fileTimelineCuesCommand(cues: TimelineCueMaterial[], destination: string, source: ConsoleLibrarySource): LinkCommand {
+  const ids = cues.map(() => crypto.randomUUID());
+  return { id: crypto.randomUUID(), scope: 'lighting', label: '收藏时间线 Cue', execute(project) {
+    checkSource(project, source);
+    const pool = project.ma2MaterialLibrary!.library!;
+    if (pool.sourceUnverified) throw new Error('请先读取控台素材后再收藏。');
+    const library = filingLibrary(project, [destination]);
+    if (!library.categories.some(c => c.id === destination)) throw new Error('目标分类已删除。');
+    const entries = cues.map(({ name, members }, index) => {
+      const verified = members.map(member => {
+        const cue = pool.sequences.find(s => s.sequence === member.sequence)?.cues.find(c => Number(c.number) === Number(member.cue));
+        if (!cue) throw new Error('控台素材里找不到 Sequence ' + member.sequence + ' 的 Cue ' + member.cue);
+        return { ...member, cue: cue.number };
+      });
+      const first = verified[0];
+      if (!first) throw new Error('这个灯光点还没有可收藏的 Cue。');
+      const id = ids[index]!;
+      return lightingLibraryEntrySchema.parse({
+        id, name, originalName: name, revision: 1, favorite: false, categoryIds: [destination],
+        kind: verified.length > 1 ? 'combination' : 'single', source: { ...source, verified: true },
+        ...(verified.length > 1 && { members: verified }),
+        track: { id, name, kind: 'ma2', color: '#68c9ed', group: '', muted: false, solo: false, locked: false,
+          channel: 1, controller: 7, portProfileId: '', noteNames: {}, clips: [], cueStamp: { mode: 'fixed',
+            sequence: first.sequence, cue: first.cue, executor: first.executor, valueEdits: first.valueEdits,
+            attributes: first.attributes, includeTracking: first.includeTracking } },
+      });
+    });
+    return setLightingLibraryCommand({ ...library, entries: [...library.entries, ...entries] }).execute(project);
+  }, undo: before => before };
+}
+export function fileLibraryCuesCommand(ids: string[], destination: string, origin: string | null): LinkCommand {
+  return { id: crypto.randomUUID(), label: origin ? '移动分类素材' : '复制到分类', scope: 'lighting', execute(project) {
+    const library = filingLibrary(project, [destination]);
+    if (!library.categories.some(category => category.id === destination && !category.id.startsWith('attribute:'))) throw new Error('目标分类已删除');
+    const pending = new Set(ids);
+    let changed = false;
+    const entries = library.entries.map(entry => {
+      if (!pending.delete(entry.id)) return entry;
+      if (origin && !entry.categoryIds.includes(origin)) throw new Error('素材的分类已改变，请重新拖动');
+      if (destination === origin || (!origin && entry.categoryIds.includes(destination))) return entry;
+      changed = true;
+      return { ...entry, categoryIds: [...new Set([...entry.categoryIds.filter(id => id !== origin), destination])] };
+    });
+    if (pending.size) throw new Error('部分素材已移除，请重新选择');
+    return changed ? setLightingLibraryCommand({ ...library, entries }).execute(project) : project;
+  }, undo: before => before };
+}
+
 export function renameConsoleCueCommand(ref:ConsoleCueReference, name:string, source:ConsoleLibrarySource):LinkCommand {
   const id=crypto.randomUUID();
   return {id:crypto.randomUUID(),label:'重命名 Cue',scope:'lighting',execute(project){
@@ -55,11 +110,11 @@ export function renameLightingLibraryEntryCommand(id:string,name:string):LinkCom
     return setLightingLibraryCommand({...queued,entries:library.entries.map(value=>value.id===id?entry:value)}).execute(project);
   },undo:before=>before};
 }
-export function updateConsoleCueCategoriesCommand(refs:ConsoleCueReference[], changes:CategoryChanges, source:ConsoleLibrarySource):LinkCommand {
+export function updateConsoleCueCategoriesCommand(refs:(ConsoleCueReference & { displayName?: string })[], changes:CategoryChanges, source:ConsoleLibrarySource):LinkCommand {
   const inputs=new Map(refs.map(ref=>[consoleCueKey(ref),{ref,id:crypto.randomUUID()}]));
   return {id:crypto.randomUUID(),label:'归类控台 Cue',scope:'lighting',execute(project){
     checkSource(project,source);
-    const library=projectLightingLibrary(project);
+    const library=filingLibrary(project, changes.add);
     if([...changes.add,...changes.remove].some(id=>!library.categories.some(category=>category.id===id)))throw new Error('分类已移除，请重新选择');
     const entries=[...library.entries];
     const sequences=new Map(project.ma2MaterialLibrary!.library!.sequences.map(sequence=>[sequence.sequence,sequence]));
@@ -74,7 +129,7 @@ export function updateConsoleCueCategoriesCommand(refs:ConsoleCueReference[], ch
       if(old){entries[index!]={...old,categoryIds:[...new Set([...old.categoryIds.filter(id=>!changes.remove.includes(id)),...changes.add])]};continue;}
       if(!changes.add.length)continue;
       const originalName=(ref.kind==='sequence'?sequence.name:cue.name)??'';
-      const name=originalName||sequence.name||`Cue ${cue.number}`;
+      const name=ref.displayName || originalName||sequence.name||`Cue ${cue.number}`;
       const entry=lightingLibraryEntrySchema.parse({id,name,originalName,revision:1,kind:ref.kind,categoryIds:[...new Set(changes.add)],favorite:false,
         source:{...source,verified:!project.ma2MaterialLibrary!.library!.sourceUnverified},
         track:{id,name,kind:'ma2',color:'#68c9ed',group:'',muted:false,solo:false,locked:false,channel:1,portProfileId:'',controller:7,noteNames:{},clips:[],cueStamp:{mode:'fixed',sequence:ref.sequence,cue:ref.cue,executor:''}}

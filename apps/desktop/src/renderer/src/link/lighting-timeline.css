@@ -1,3 +1,30 @@
+@layer pages {
+  .reference-timeline[data-lighting-timeline=false] .lighting-flag::before {
+    width: var(--space-1); height: var(--space-1); border-radius: var(--radius-pill); clip-path: none;
+  }
+  .lighting-combined-lane .lighting-clip:has(.waveform-cue-point) { overflow: visible; }
+  .reference-timeline[data-lighting-timeline=false] .lighting-lane { height: auto; }
+  .reference-timeline[data-lighting-timeline=false] :is(.lighting-master-curve, .lighting-master-handle) {
+    translate: 0 calc(-1 * var(--space-3));
+  }
+  .lighting-combined-lane .waveform-cue-point {
+    top: var(--space-1); z-index: 1;
+    width: max-content; min-width: 0; padding-inline: calc(var(--space-half) / 2);
+  }
+  .lighting-combined-lane .waveform-cue-point:is(:focus-visible, [aria-pressed=true]) { z-index: 3; }
+
+  .first-cue-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-half) var(--space-2);
+    color: var(--color-text-secondary);
+    font-size: var(--type-caption);
+  }
+}
+
 @layer legacy {
 /* Only the bottom lighting timeline. Upper workbench layout is untouched. */
 .reference-timeline[data-lighting-timeline=true] { container: lighting-timeline / inline-size; }
@@ -9,9 +36,9 @@
 .reference-timeline[data-lighting-timeline=true] .audio-segment-waveform { top: 50px; height: calc(100% - 72px); }
 .reference-timeline[data-lighting-timeline=true] .waveform-cue-points { overflow: visible; pointer-events: none; border: 0; background: transparent; }
 .reference-timeline[data-lighting-timeline=true] .waveform-cue-points.is-selecting { pointer-events: auto; }
-.reference-timeline[data-lighting-timeline=true] .waveform-cue-point { height: 24px; min-height: 24px; padding: 0 8px; border-radius: 4px 4px 4px 0; border-color: color-mix(in srgb,var(--text-secondary) 35%,var(--surface)); background: var(--surface-raised); color: var(--text-primary); font-size: 11px; font-weight: 500; line-height: 22px; }
-.reference-timeline[data-lighting-timeline=true] .waveform-cue-point::after { display: block; height: 20px; opacity: .5; }
-.reference-timeline[data-lighting-timeline=true] .waveform-cue-point[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
+.reference-timeline .waveform-cue-point { height: 24px; min-height: 24px; padding: 0 8px; border-radius: 4px 4px 4px 0; border-color: color-mix(in srgb,var(--text-secondary) 35%,var(--surface)); background: var(--surface-raised); color: var(--text-primary); font-size: 11px; font-weight: 500; line-height: 22px; }
+.reference-timeline .waveform-cue-point::after { display: block; height: 20px; opacity: .5; }
+.reference-timeline .waveform-cue-point[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
 .reference-timeline[data-lighting-timeline=true] .waveform-cue-point[aria-pressed=true]::after { height: var(--cue-guide-height); background: var(--accent); opacity: .65; }
 .reference-timeline[data-lighting-timeline=true] .cue-position-readout { position: absolute; z-index: 12; display: flex; align-items: center; gap: 12px; max-width: 330px; height: 24px; padding: 0 8px; border: 1px solid var(--separator); border-radius: 4px; background: var(--surface-raised); color: var(--text-primary); font: 11px/22px Consolas,monospace; pointer-events: none; white-space: nowrap; }
 .reference-timeline[data-lighting-timeline=true] .cue-position-readout > span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); font-family: inherit; }

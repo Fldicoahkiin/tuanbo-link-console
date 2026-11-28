@@ -201,7 +201,7 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
           useIntegrationStore.getState().setObs(snapshot);
           if (snapshot.status !== 'connected') throw new Error(snapshot.error ?? 'OBS 没有连上');
         }
-      }, 'OBS 控制已连接');
+      }, 'OBS 控制已连接', stepDeadlineMs + 3 * profile.obs.startupTimeoutMs);
       await run('obs-inventory', 'OBS 场景清单', async () => {
         useIntegrationStore.getState().setInventory(await desktop.readObsInventory());
       }, 'OBS 场景清单已读取');

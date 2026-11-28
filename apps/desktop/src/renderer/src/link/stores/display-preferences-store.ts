@@ -7,7 +7,11 @@ import { create } from 'zustand';
  */
 const KEY = 'tblink.power-mode';
 const SPECTRUM_KEY = 'tblink.home-spectrum';
+const CARD_SIZE_KEY = 'tblink.program-card-size';
+export const PROGRAM_CARD_SIZE = { min: 80, max: 150, default: 100 } as const;
 export const useDisplayPreferences = create<{
+  programCardSize: number;
+  setProgramCardSize: (percent: number) => void;
   lowPower: boolean;
   preciseSeeking: boolean;
   auditionTimelineCue: boolean;
@@ -20,9 +24,14 @@ export const useDisplayPreferences = create<{
   load: () => void;
   setLowPower: (enabled: boolean) => void;
 }>((set, get) => ({
+  programCardSize: PROGRAM_CARD_SIZE.default,
+  setProgramCardSize: (programCardSize) => {
+    localStorage.setItem(CARD_SIZE_KEY, String(programCardSize));
+    set({ programCardSize });
+  },
   lowPower: false,
   preciseSeeking: true,
-  auditionTimelineCue: true,
+  auditionTimelineCue: false,
   setAuditionTimelineCue: (auditionTimelineCue) => {
     localStorage.setItem('tblink.audition-timeline-cue', String(auditionTimelineCue));
     set({ auditionTimelineCue });
@@ -39,7 +48,9 @@ export const useDisplayPreferences = create<{
   loaded: false,
   load: () => {
     if (get().loaded) return;
-    set({ auditionTimelineCue: localStorage.getItem('tblink.audition-timeline-cue') !== 'false', lowPower: localStorage.getItem(KEY) === 'low', preciseSeeking: localStorage.getItem('tblink.precise-seeking') !== 'false', homeSpectrum: localStorage.getItem(SPECTRUM_KEY) === 'true', loaded: true });
+    const savedSize = Number(localStorage.getItem(CARD_SIZE_KEY));
+    const programCardSize = Number.isInteger(savedSize) && savedSize >= PROGRAM_CARD_SIZE.min && savedSize <= PROGRAM_CARD_SIZE.max ? savedSize : PROGRAM_CARD_SIZE.default;
+    set({ programCardSize, auditionTimelineCue: localStorage.getItem('tblink.audition-timeline-cue') === 'true', lowPower: localStorage.getItem(KEY) === 'low', preciseSeeking: localStorage.getItem('tblink.precise-seeking') !== 'false', homeSpectrum: localStorage.getItem(SPECTRUM_KEY) === 'true', loaded: true });
   },
   setLowPower: (lowPower) => {
     localStorage.setItem(KEY, lowPower ? 'low' : 'normal');

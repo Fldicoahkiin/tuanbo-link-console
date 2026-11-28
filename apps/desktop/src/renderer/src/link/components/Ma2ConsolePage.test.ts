@@ -2,7 +2,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { ShowState } from '@tb/core/link';
-import { Ma2ConsoleBanner, Ma2ConsoleCellStatus, Ma2ConsoleFooter } from './Ma2ConsolePage';
+import { Ma2ConsoleBanner, Ma2ConsoleCellStatus, Ma2ConsoleConnection } from './Ma2ConsolePage';
 import { ma2ConsoleBanner, ma2ConsoleFooter, type Ma2ConsoleCell } from '../view-models/ma2-console-page';
 
 // The renderer's TSX compiles to React.createElement here.
@@ -25,26 +25,27 @@ describe('控台页横幅（SSR）', () => {
     ];
     for (const [show, words] of shows) {
       const html = banner(show);
-      expect(text(html)).toBe(words);
+      expect(text(html)).toBe('演出中');
+      expect(html).toContain(words.replace('·', ' · '));
       expect(html).toContain('class="ma2-console-banner"'); expect(html).toContain('role="status"'); expect(html).toContain('ma2-console-banner-dot');
       expect(html).not.toContain('role="alert"'); expect(html).not.toContain('danger');
     }
   });
 });
 
-describe('控台页页脚（SSR）', () => {
+describe('控台页连接选项（SSR）', () => {
   it('写按键和推杆怎么到控台、网页遥控的状态；没连时给“连接网页遥控”，连上了不给', () => {
-    const off = text(renderToStaticMarkup(React.createElement(Ma2ConsoleFooter, { footer: ma2ConsoleFooter({ kind: 'off' }, { text: '按键：控台插件', tone: 'normal' }), connecting: false, onConnect: () => Promise.resolve() })));
+    const off = text(renderToStaticMarkup(React.createElement(Ma2ConsoleConnection, { footer: ma2ConsoleFooter({ kind: 'off' }, { text: '按键：控台插件', tone: 'normal' }), connecting: false, onConnect: () => Promise.resolve() })));
     expect(off).toContain('推杆区按键：控台插件 · 推杆：网页遥控 · Button 区按键：控台插件。走控台插件的按键，同步时最多慢一步');
     expect(off).toContain('网页遥控没连上。连接网页遥控后显示控台实时状态');
     expect(off).toContain('连接网页遥控');
-    const on = renderToStaticMarkup(React.createElement(Ma2ConsoleFooter, { footer: ma2ConsoleFooter({ kind: 'connected' }, { text: '按键：网页遥控', tone: 'normal' }), connecting: false, onConnect: () => Promise.resolve() }));
+    const on = renderToStaticMarkup(React.createElement(Ma2ConsoleConnection, { footer: ma2ConsoleFooter({ kind: 'connected' }, { text: '按键：网页遥控', tone: 'normal' }), connecting: false, onConnect: () => Promise.resolve() }));
     expect(text(on)).toContain('Button 区按键：网页遥控');
     expect(text(on)).toContain('网页遥控已连上，推杆区显示控台当前值');
     expect(on).not.toContain('<button');
   });
   it('网页遥控断了（C2）：正在自动重新登录是等待，标黄不标红、照旧给“连接网页遥控”；5 分钟到上限标红', () => {
-    const draw = (footer: ReturnType<typeof ma2ConsoleFooter>): string => renderToStaticMarkup(React.createElement(Ma2ConsoleFooter, { footer, connecting: false, onConnect: () => Promise.resolve() }));
+    const draw = (footer: ReturnType<typeof ma2ConsoleFooter>): string => renderToStaticMarkup(React.createElement(Ma2ConsoleConnection, { footer, connecting: false, onConnect: () => Promise.resolve() }));
     const keys = { text: '按键：网页遥控', tone: 'normal' as const };
     const relogin = draw(ma2ConsoleFooter({ kind: 'relogin', attempt: 2 }, keys));
     expect(text(relogin)).toContain('网页遥控断了，正在自动重新登录（第 2 次）');

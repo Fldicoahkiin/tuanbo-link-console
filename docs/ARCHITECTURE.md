@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | 主进程 | `apps/desktop/src/main/link-main.ts`、`apps/desktop/src/main/link/` | 演出本身：节目会话、音频引擎、时间码、动作 MIDI、OBS 画面、MA2 连接和同步、关灯清单、演出状态、授权、更新、日志。`link-main.ts` 只做装配和登记 IPC，逻辑在 `link/` 下各自的文件里 |
 | 预加载 | `apps/desktop/src/preload/index.ts` | 界面能调用的全部接口：`tbLink`（功能）和 `tbFile`（文件）。界面碰不到 Node 和 Electron |
-| 界面 | `apps/desktop/src/renderer/src/` | 节目单、编辑器、灯光工作台、设置和状态显示。改工程、发命令、显示主进程送来的状态 |
+| 界面 | `apps/desktop/src/renderer/src/` | 节目单、编辑器、灯光工作台、AI 编灯、设置和状态显示。改工程、发命令、显示主进程送来的状态 |
 | 播放引擎 | `tools/playback-engine/`（C，随软件发布的一个可执行文件） | 声卡出声（WASAPI）和发 MIDI 时间码；同一个文件换参数还负责动作 MIDI 输出、MIDI 输入和设备列表。主进程经 `native-playback-client.ts`、`native-midi-output.ts`、`native-midi-input.ts` 各起各的进程 |
 | 领域规则 | `packages/core/src/` | 不依赖 Electron 和 Node 的纯规则：命令、时间线、Cue、时间码、画面该是什么、恢复次数、演出状态。主进程和界面都用它 |
 | 契约 | `packages/schema/src/` | `.tblink` 工程格式、本机设置、IPC 传的每一种数据的 Zod 定义 |

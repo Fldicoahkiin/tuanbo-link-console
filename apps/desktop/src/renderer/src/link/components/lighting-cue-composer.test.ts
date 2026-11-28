@@ -118,7 +118,7 @@ it('组合在同一时刻生成同组事件，拒绝冲突执行器和音频范�
     expect.objectContaining({ effectGroupId: 'group', at: 1000 })
   ]);
   expect(() => saveCueIngredients(document, [ingredients[0]!, ingredients[0]!], '冲突', 0, 10000)).toThrow('同一个序列或执行器');
-  expect(() => saveCueIngredients(document, ingredients, '结尾', 10000, 10000)).toThrow('音频范围');
+  expect(() => saveCueIngredients(document, ingredients, '结尾', 10000, 10000)).toThrow('时间线范围');
 });
 
 it('编辑原有 Cue 和扩展组合保留轨道输出、静音、片段及原事件编号', () => {

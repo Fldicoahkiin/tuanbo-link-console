@@ -1,4 +1,4 @@
-import { Field, IconButton, Select, Switch, TextInput, WithUnit } from '../ui';
+import { Button, Field, IconButton, Select, Switch, TextInput, WithUnit } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { ArrowDown, ArrowUp, Play, Trash2 } from 'lucide-react';
 import { moveActionCommand, removeActionCommand, replaceActionCommand } from '@tb/core/link';
@@ -49,20 +49,20 @@ export function ActionEditor({ itemId, cueId, action, index, actionCount, onTest
     <article className="action-card">
       <div className="action-card-header">
         {actionCount > 1 ? <span className="action-order">{String(index + 1).padStart(2, '0')}</span> : null}
-        <Select className="action-kind" aria-label="动作类型" value={action.kind} onChange={(event) => replace(changeActionKind(action, event.currentTarget.value as LinkAction['kind']))}>
+        <Field stacked label="动作类型">{field => <Select {...field} className="action-kind" aria-label="动作类型" value={action.kind} onChange={(event) => replace(changeActionKind(action, event.currentTarget.value as LinkAction['kind']))}>
           {!supported ? <option value={action.kind} disabled>旧版来源动作，请改用“切换场景”</option> : null}
           {availableKinds.map((option) => <option value={option.kind} key={option.kind}>{option.label}</option>)}
-        </Select>
-        <TextInput className="action-name" aria-label="动作名称" title="动作名称" key={action.label} defaultValue={action.label} onBlur={(event) => { if (event.currentTarget.value !== action.label) replace({ ...action, label: event.currentTarget.value }); }} />
-        <div className="action-tools">
-          {actionCount > 1 ? <><IconButton size="sm" label="上移" icon={ArrowUp} disabled={index === 0} onClick={() => execute(moveActionCommand(itemId, cueId, action.id, index - 1))} />
-          <IconButton size="sm" label="下移" icon={ArrowDown} disabled={index === actionCount - 1} onClick={() => execute(moveActionCommand(itemId, cueId, action.id, index + 1))} /></> : null}
-          <IconButton size="sm" label="单步测试" icon={Play} disabled={!supported} onClick={() => void onTest(action)} />
-          <IconButton size="sm" label="删除" className="action-delete" icon={Trash2} onClick={() => execute(removeActionCommand(itemId, cueId, action.id))} />
-        </div>
+        </Select>}</Field>
+        <Field stacked label="动作名称">{field => <TextInput {...field} className="action-name" aria-label="动作名称" title="动作名称" key={action.label} defaultValue={action.label} onBlur={(event) => { if (event.currentTarget.value !== action.label) replace({ ...action, label: event.currentTarget.value }); }} />}</Field>
       </div>
       <div className="form-grid compact">
         {renderActionFields(action, replace, text, number)}
+      </div>
+      <div className="action-tools">
+        {actionCount > 1 ? <><IconButton size="sm" label="上移" icon={ArrowUp} disabled={index === 0} onClick={() => execute(moveActionCommand(itemId, cueId, action.id, index - 1))} />
+        <IconButton size="sm" label="下移" icon={ArrowDown} disabled={index === actionCount - 1} onClick={() => execute(moveActionCommand(itemId, cueId, action.id, index + 1))} /></> : null}
+        <Button size="sm" variant="secondary" icon={Play} disabled={!supported} onClick={() => void onTest(action)}>单步测试</Button>
+        <IconButton size="sm" label="删除" className="action-delete" icon={Trash2} onClick={() => execute(removeActionCommand(itemId, cueId, action.id))} />
       </div>
     </article>
   );

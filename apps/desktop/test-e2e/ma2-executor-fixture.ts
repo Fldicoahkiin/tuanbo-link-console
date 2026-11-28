@@ -9,7 +9,7 @@ import {
   type Ma2ExecutorUpdateRequest, type Ma2ExecutorUpdateResult
 } from '@tb/schema';
 
-export async function launchExecutorFixture(info: TestInfo, timelines: boolean | number = false) {
+export async function launchExecutorFixture(info: TestInfo, timelines: boolean | number = false, openConsole = true) {
   const source = { show: '三层执行器验收', generation: 'executor-fixture', version: '3.7.0.5' };
   const names = ['xws', 'Sequ', '定点', '蓝色', '轮廓', '前区', '双色', '面光_Long_Sequence_Name', '摇头', '收光'];
   const sequences = names.map((name, index) => ({
@@ -41,8 +41,8 @@ export async function launchExecutorFixture(info: TestInfo, timelines: boolean |
   project.ma2MaterialLibrary = { version: 1, source: '192.0.2.1:30000', library };
   if (timelines) project.ma2ReadState = reconcileMa2ReadState(project, '192.0.2.1:30000', {
     directory: { ...source, entries: Array.from({ length: typeof timelines === 'number' ? timelines : 2 }, (_, index) => ({ target: 901 + index, name: index === 0 ? '已读取时间线' : index === 1 ? '未读取时间线' : `演出灯光时间线 ${index + 1}` })) }, readAt: library.readAt,
-    entries: [{ target: 901, name: '已读取时间线', eventCount: 0, frameFormat: '30 FPS', slot: 'TC Slot 1', offset: '1800', events: [], warnings: [], error: null,
-      preview: { target: 901, name: '已读取时间线', readAt: library.readAt, document: createLightingDocument(), sourceXml: '<MA/>', mappings: [], warnings: [], unconverted: [], timeOriginMs: 60000 } }]
+    entries: [{ target: 901, name: '已读取时间线', eventCount: 1, frameFormat: '30 FPS', slot: 'TC Slot 1', offset: '1800', events: [], warnings: [], error: null,
+      preview: { target: 901, name: '已读取时间线', readAt: library.readAt, document: createLightingDocument(), sourceXml: '<MA/>', mappings: [{ eventId: 'step3', clipId: 'clip', trackId: 'track', path: '0', sequence: 81, cueIndex: 3, executor: '4.103' }], cueCatalog: [sequences[2]!], warnings: [], unconverted: [], timeOriginMs: 60000 } }]
   });
   const file = info.outputPath('executor.tblink'); await writeFile(file, JSON.stringify(parseLinkProject(project)));
   // Keep Windows Chromium profiles short and unique; long test names can exceed native path limits.
@@ -79,8 +79,13 @@ export async function launchExecutorFixture(info: TestInfo, timelines: boolean |
       ...source, buttonPage: 4, faderPage: 100,
       pages: Object.values(pages).map(value => ({ page: value.page, name: value.name }))
     }));
-    replace('link:ma2-executor-page', (_event, request: Ma2ExecutorPageRequest): Ma2ExecutorPage => {
+    replace('link:ma2-executor-page', async (_event, request: Ma2ExecutorPageRequest): Promise<Ma2ExecutorPage> => {
       append('TBLINK_EXECUTOR_READS', request.page);
+      const deadline = Date.now() + 10000;
+      while (process.env.TBLINK_EXECUTOR_HOLD_READ) {
+        if (Date.now() > deadline) throw new Error('验收：页面读取等待超时');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
       if (process.env.TBLINK_EXECUTOR_READ_FAILURE === String(request.page)) throw new Error('验收：此页暂未读回');
       if (process.env.TBLINK_EXECUTOR_MISSING_PAGE === String(request.page)) return { page: request.page, name: '', readAt: new Date().toISOString(), source, exists: false, items: [], sequences: [] };
       const value = snapshot(request.page);
@@ -101,6 +106,10 @@ export async function launchExecutorFixture(info: TestInfo, timelines: boolean |
       if (process.env.TBLINK_EXECUTOR_REMOTE_NAME && request.page === 100 && value.items[0]) {
         value.items[0].name = process.env.TBLINK_EXECUTOR_REMOTE_NAME;
       }
+      if (request.detail === 'surface') {
+        value.sequences = [];
+        for (const item of value.items) delete item.color;
+      }
       return value;
     });
     replace('link:ma2-executor-update', async (_event, request: Ma2ExecutorUpdateRequest): Promise<Ma2ExecutorUpdateResult> => {
@@ -116,11 +125,11 @@ export async function launchExecutorFixture(info: TestInfo, timelines: boolean |
       const found = current?.items.find(value => value.slot === request.slot);
       if (!current || !found) throw new Error('验收：源格子已经变化');
       const touched = [request.page];
-      if (request.action.kind === 'move') {
+      if (request.action.kind === 'move' || request.action.kind === 'copy') {
         const action = request.action;
         const destination = pages[action.page] ?? { page: action.page, name: '', source, readAt: new Date().toISOString(), sequences: current.sequences, items: [] };
         if (destination.items.some(value => value.slot < action.slot + found.width && value.slot + value.width > action.slot)) throw new Error('验收：目标格子已占用');
-        current.items = current.items.filter(value => value.slot !== request.slot);
+        if (action.kind === 'move') current.items = current.items.filter(value => value.slot !== request.slot);
         destination.items.push({ ...found, slot: action.slot });
         pages[action.page] = destination;
         if (action.page !== request.page) touched.push(action.page);
@@ -148,6 +157,6 @@ export async function launchExecutorFixture(info: TestInfo, timelines: boolean |
   await page.getByRole('button', { name: '打开工程', exact: true }).click();
   await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '灯光工作台', exact: true }).click();
   const pool = page.getByRole('region', { name: 'MA2 序列预览' });
-  await pool.getByRole('button', { name: '控台页面', exact: true }).click();
+  if (openConsole) await pool.getByRole('button', { name: '控台页面', exact: true }).click();
   return { app, page, pool, errors };
 }

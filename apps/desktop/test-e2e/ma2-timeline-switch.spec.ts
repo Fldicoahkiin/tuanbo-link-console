@@ -51,13 +51,12 @@ test('改了 MTC 起始码，灯光自动换到同起点的控台时间线；控
     await page.getByRole('button', { name: '查看控台时间线', exact: true }).click();
     const browser = page.getByRole('region', { name: '控台时间线与歌曲', exact: true });
     const timeline = (target: number) => browser.getByRole('option', { name: `Timecode ${target} · 灯光 ${target}` });
-    await expect(timeline(121)).toContainText('当前节目');
+    await expect(timeline(121)).toHaveAttribute('aria-current', 'true');
     await expect(timeline(121)).toContainText('00:01:10');
-    await browser.getByRole('button', { name: /全部时间线/ }).click();
     await timeline(112).click();
     await expect(browser.getByRole('status', { name: '时间线状态' })).toContainText('未关联当前节目');
     await browser.getByRole('button', { name: '用于当前节目', exact: true }).click();
-    await expect(timeline(112)).toContainText('当前节目');
+    await expect(timeline(112)).toHaveAttribute('aria-current', 'true');
     await expect(timeline(112)).toContainText('00:01:00');
     await expect(browser.getByRole('status', { name: '时间线状态' })).toContainText('已匹配当前节目');
     await page.screenshot({ path: info.outputPath('timeline-switch.png') });
@@ -70,13 +69,13 @@ test('改了 MTC 起始码，灯光自动换到同起点的控台时间线；控
     await expect(badge).toHaveAttribute('aria-pressed', 'false');
     await badge.click();
     await expect(browser).toBeVisible();
-    // So does 控台时间线 in the workbench menu; 控台素材 goes back to the library.
     const menu = page.getByRole('navigation', { name: '灯光素材主菜单' });
-    await expect(menu.getByRole('button', { name: '控台时间线', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(menu.getByRole('button', { name: '控台时间线', exact: true })).toHaveCount(0);
+    await expect(menu.getByRole('button', { name: '控台素材', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await menu.getByRole('button', { name: '控台素材', exact: true }).click();
     await expect(browser).toHaveCount(0);
     await expect(menu.getByRole('button', { name: '控台素材', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await menu.getByRole('button', { name: '控台时间线', exact: true }).click();
+    await page.getByRole('group', { name: '素材分类' }).getByRole('button', { name: '控台时间线', exact: true }).click();
     await expect(browser).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await closeDiscarding(app); }

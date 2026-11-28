@@ -2,7 +2,7 @@ import { linkActionSchema, linkManagedMediaExecutionPayloadSchema, ma2PlaybackRe
 import { nativePlayerControlSchema, p1FollowRequestSchema } from '@tb/schema';
 
 const publicCalls = new Set([
-  'link:ma2-audition-control', 'link:ma2-play-cancel',
+  'link:ma2-stage-stop', 'link:ma2-audition-control', 'link:ma2-play-cancel',
   'link:native-obs-status', 'link:native-obs-stop', 'link:native-obs-preload-cancel',
   'link:native-player-status',
   'link:log-record', 'link:log-query', 'link:log-export', 'link:log-open-folder', 'link:diagnostic-export', 'link:feedback-submit', 'link:feedback-save',
@@ -25,7 +25,7 @@ const publicCalls = new Set([
   'link:p1-follow-state-get'
 ]);
 
-const workspaceSaveCalls = new Set(['link:save-project', 'link:write-recovery-copy', 'link:discard-recovery-copy',
+const workspaceSaveCalls = new Set(['link:save-project', 'link:save-lighting-file', 'link:write-recovery-copy', 'link:discard-recovery-copy',
   'link:project-document-worker', 'link:restart-project-document-worker']);
 
 /** Stopping never waits for a license: stop, pause, Off, mute and hide end what a checked run started (2026-11-09,

@@ -13,6 +13,7 @@ export function useDragSession<T>(heard?: (value: T | null) => void): {
   drag: T | null;
   current: () => T | null;
   begin: (event: PointerEvent<Element>, value: T, element?: Element) => void;
+  lostCapture: (event: PointerEvent<Element>) => void;
   update: (value: T) => void;
   end: () => void;
 } {
@@ -27,6 +28,7 @@ export function useDragSession<T>(heard?: (value: T | null) => void): {
   const [actions] = useState(() => ({
     current: () => session.current(),
     begin: (event: PointerEvent<Element>, value: T, element: Element = event.currentTarget) => session.begin(element, event.pointerId, value),
+    lostCapture: (event: PointerEvent<Element>) => session.lostCapture(event.target, event.pointerId),
     update: (value: T) => session.update(value),
     end: () => session.end()
   }));

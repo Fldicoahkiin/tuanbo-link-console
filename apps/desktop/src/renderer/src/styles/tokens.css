@@ -62,6 +62,20 @@
     --color-beat: #eabb68;
     --color-beat-detected: #68c9ed;
     --color-section: #bb91e8;
+    /* grandMA2 Action Buttons and Playback Small retain their console colours in both themes. */
+    --color-ma2-frame: #090b0e;
+    --color-ma2-key: #090a0c;
+    --color-ma2-level: #e6b035;
+    --color-ma2-title: #103c9d;
+    --color-ma2-selection: #9f5407;
+    --color-ma2-gold: #ffe267;
+    --color-ma2-sequence: #efd572;
+    --color-ma2-cue: #383814;
+    --color-ma2-idle: #14161a;
+    --color-ma2-idle-label: #272a30;
+    --color-ma2-idle-number: #b9bfc8;
+    --color-ma2-line: #454a52;
+    --color-ma2-label: #ffffff;
     /* The preview canvas stays dark in both themes, like the video it shows. */
     --color-canvas: #101114;
     --color-canvas-text: #f0f2f6;

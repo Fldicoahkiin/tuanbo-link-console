@@ -1,4 +1,4 @@
-import { AudioLines, Cable, MonitorUp, Palette, Monitor, SlidersHorizontal, Wrench, Play, Keyboard, Gauge, Film, Timer, Layers, Download, KeyRound, FileText, ListMusic, FolderArchive, LifeBuoy, MessageSquareWarning, FolderOpen, type LucideIcon } from 'lucide-react';
+import { AudioLines, Cable, MonitorUp, Palette, Monitor, SlidersHorizontal, Wrench, Play, Keyboard, Timer, Download, KeyRound, FileText, ListMusic, FolderArchive, LifeBuoy, MessageSquareWarning, FolderOpen, type LucideIcon } from 'lucide-react';
 
 /**
  * Where each setting is saved decides its group (2026-10-30 rework): devices, playing and picture are
@@ -13,8 +13,8 @@ export const SETTINGS_GROUPS = [
   { id: 'support', name: '帮助与反馈', icon: LifeBuoy }
 ] as const;
 
-/** machine: saved on this computer. project: saved in the project file. guide: explanations only. help: support tools. */
-export type SettingsScope = 'machine' | 'project' | 'guide' | 'help';
+/** machine: saved on this computer. project: saved in the project file. help: support tools. */
+export type SettingsScope = 'machine' | 'project' | 'help';
 
 export const SETTINGS_SECTIONS = [
   { id: 'audio', group: 'devices', scope: 'machine', name: '音频与 MIDI', detail: '声音从哪个设备放出来，时间码和 MIDI 走哪个接口', icon: AudioLines },
@@ -28,9 +28,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'archives', group: 'project', scope: 'machine', name: '工程存档', detail: '同步前自动存档、存档位置与保留份数', icon: FolderArchive },
   { id: 'preferences', group: 'playback', scope: 'machine', name: '播放习惯', detail: '快捷操作、预载和淡入淡出', icon: Keyboard },
   { id: 'shortcuts', group: 'playback', scope: 'machine', name: '快捷键', detail: '灯光时间线快捷键设置、添加和修改', icon: Keyboard },
-  { id: 'performance', group: 'picture', scope: 'machine', name: '监看与性能', detail: '预览与低功率运行', icon: Gauge },
-  { id: 'seeking', group: 'picture', scope: 'machine', name: '视频定位', detail: '素材定位缓存', icon: Film },
-  { id: 'workflow', group: 'picture', scope: 'guide', name: '场景工作方式', detail: '机位与素材的 OBS 场景关系', icon: Layers },
+  { id: 'picture', group: 'picture', scope: 'machine', name: '画面', detail: '画面预览、低功耗模式和视频定位缓存', icon: MonitorUp },
   { id: 'theme', group: 'appearance', scope: 'machine', name: '界面外观', detail: '深色、浅色或跟随系统', icon: Palette },
   { id: 'updates', group: 'appearance', scope: 'machine', name: '软件更新', detail: '版本检查与更新', icon: Download },
   { id: 'license', group: 'appearance', scope: 'machine', name: '本机授权', detail: '购买、订单与联网激活', icon: KeyRound },

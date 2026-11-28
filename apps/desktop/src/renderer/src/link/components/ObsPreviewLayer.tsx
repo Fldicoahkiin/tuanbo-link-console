@@ -58,10 +58,13 @@ export function ObsPreviewLayer(props: {
           setError(preparing ? null : `“${props.sourceName}”的预览是空白的。请检查这个场景里的来源是否可见，采集的设备或窗口是否还在。`);
         } else { emptySince = null; setWarming(false); setImageData(next); setError(null); }
       } catch (reason) {
-        if (!cancelled) { setImageData(null); setWarming(false); setError(toMessage(reason)); }
-      } finally {
-        if (!cancelled) timer = setTimeout(() => void refresh(), Math.max(16, 100 - (performance.now() - startedAt)));
+        if (!cancelled) {
+          setImageData(null); setWarming(false); setError(toMessage(reason));
+          void linkDesktopViewModel.recordLog({ level: 'warning', category: 'device', device: 'obs', message: '无法读取场景预览', details: { sceneName: props.sourceName, reason: toMessage(reason) } }).catch(console.error);
+        }
+        return;
       }
+      if (!cancelled) timer = setTimeout(() => void refresh(), Math.max(16, 100 - (performance.now() - startedAt)));
     };
     void refresh();
     return () => { cancelled = true; if (timer) clearTimeout(timer); };

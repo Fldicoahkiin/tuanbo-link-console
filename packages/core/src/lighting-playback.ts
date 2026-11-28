@@ -1,4 +1,6 @@
 import { planLightingCueRuns } from './lighting-cue-run';
+import { songCueGroups } from './ma2-song-sequence';
+import { lightingTrackEnabled } from './lighting-track-state';
 import { ma2PlaybackActionSchema, type Ma2PlaybackAction } from '@tb/schema';
 import type { LightingClip, LightingDocument, LightingEvent, LightingTrack } from '@tb/schema';
 import { LightingTempoMap, lightingEventTime, lightingCurveValue } from './lighting-edit';
@@ -85,7 +87,35 @@ function appendEvent(packets: LightingPacket[], track: LightingTrack, clip: Ligh
 export type LightingNetworkAction = { atMs: number; action: Ma2PlaybackAction };
 export function compileLightingNetworkActions(document: LightingDocument): LightingNetworkAction[] {
   selectedLightingTracks(document);
-  return planLightingCueRuns(document).map(({ atMs, event }) => ({ atMs,
+  return planLightingCueRuns(document).map(networkAction);
+}
+function networkAction({ atMs, event }: ReturnType<typeof planLightingCueRuns>[number]): LightingNetworkAction {
+  return { atMs,
     action: ma2PlaybackActionSchema.parse(event.executor ? { target: 'executor', executor: event.executor, action: event.action, ...(event.cue ? { cue: event.cue } : {}) } : { target: 'sequence', sequence: event.sequence, cue: event.cue, action: event.action })
-  }));
+  };
+}
+
+/** Preview the workbench's visible Cue points at their edited times. A confirmed song Cue
+ * already contains its ingredients, including any lights the operator stored on an empty point. */
+export function workbenchNetworkActions(document: LightingDocument): LightingNetworkAction[] {
+  const local = { ...document, tracks: document.tracks.filter(track => lightingTrackEnabled(document, track)) };
+  const song = document.consoleSong;
+  const confirmed = new Map(song?.points.map(point => [point.id, point.cue]));
+  const placed = new Set<string>();
+  const actions: LightingNetworkAction[] = [];
+  if (song && confirmed.size) {
+    for (const group of songCueGroups(local, 'preview')) {
+      const cue = confirmed.get(group.id);
+      if (!cue || !group.enabled) continue;
+      for (const member of group.members) placed.add(member.event.id);
+      const action: Ma2PlaybackAction = song.executor && song.assignment !== 'unassigned'
+        ? { target: 'executor', executor: song.executor, action: 'goto', cue }
+        : { target: 'sequence', sequence: song.sequence, action: 'goto', cue };
+      actions.push({ atMs: group.atMs, action });
+    }
+  }
+  for (const run of planLightingCueRuns(local)) {
+    if (!placed.has(run.event.id)) actions.push(networkAction(run));
+  }
+  return actions.sort((a, b) => a.atMs - b.atMs);
 }
