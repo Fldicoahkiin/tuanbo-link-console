@@ -1,3 +1,4 @@
+import { localMidiWiringSchema } from '@tb/schema';
 import { spawn } from 'node:child_process';
 import { windowsPowerShellExecutable } from './windows-powershell';
 import type { LinkDetectedApplication, LinkLocalIntegrationDetection, LinkProcessSnapshot } from '@tb/core/link';
@@ -44,7 +45,7 @@ function parseDetection(value: unknown): LinkLocalIntegrationDetection {
     if (!isDetectedApplication(candidate, id)) throw new Error(`Windows 本机集成检测目标无效：${id}`);
     applications[id] = id === 'ma2' && !candidate.version ? { ...candidate, version: onpcFolderVersion(candidate.executablePath) } : candidate;
   }
-  return { detectedAt: value.detectedAt, applications };
+  return { detectedAt: value.detectedAt, applications, ...(value.midiWiring === undefined ? {} : { midiWiring: localMidiWiringSchema.parse(value.midiWiring) }) };
 }
 
 function isDetectedApplication(value: unknown, id: LinkProcessSnapshot['id']): value is LinkDetectedApplication {
@@ -182,7 +183,13 @@ function Find-MaApp([string]$id, [string]$displayPattern, [string]$exePattern) {
   return App $id $null $null $null
 }
 
+$onpcMidiKey = 'HKCU:\Software\MA Lighting Technologies\grandMA2 onPC\Settings\Midi'
+$loopPortsKey = 'HKCU:\Software\Tobias Erichsen\loopMIDI\Ports'
+$onpcInput = if (Test-Path -LiteralPath $onpcMidiKey) { (Get-Item -LiteralPath $onpcMidiKey).GetValue('MidiInDeviceName') }
+$loopPorts = @(if (Test-Path -LiteralPath $loopPortsKey) { (Get-Item -LiteralPath $loopPortsKey).GetValueNames() | Where-Object { $_ } })
+
 [PSCustomObject]@{
+  midiWiring = @{ onpcInput = $onpcInput; loopPorts = $loopPorts }
   detectedAt = [DateTime]::UtcNow.ToString('o')
   applications = @(
     (App 'obs' $obsPath $obsProcess $obsEntry)

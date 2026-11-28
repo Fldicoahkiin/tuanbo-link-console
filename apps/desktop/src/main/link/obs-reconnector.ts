@@ -31,6 +31,7 @@ export class ObsReconnector {
   private readonly recovery = new OutputRecovery();
   /** The operator connected OBS and has not disconnected it since. */
   private armed = false;
+  private disconnectGeneration = 0;
   /** The operator's own connects in flight: they own every OBS state change meanwhile. */
   private manualRuns = 0;
   /** The automatic attempt in flight, if any. */
@@ -58,31 +59,41 @@ export class ObsReconnector {
   /** The operator's connect (the 连接 button, one-click connect, a repair's reconnect): attempted alone, waiting for an
    * automatic attempt already in flight. Connected, OBS is reconnected after a later loss and the count starts again. */
   async manual<T>(connect: () => Promise<T>): Promise<T> {
+    const generation = this.disconnectGeneration;
     this.manualRuns++;
     this.stopTimer();
     const resume = this.current?.state === 'waiting' || this.current?.state === 'connecting';
     try {
       await Promise.allSettled(this.attempt ? [this.attempt] : []);
+      if (generation !== this.disconnectGeneration) throw new Error('本次 OBS 连接已取消');
       const result = await connect();
+      if (generation !== this.disconnectGeneration) throw new Error('本次 OBS 连接已取消');
       this.armed = true; this.outage++;
       this.recovery.endOutage('obs.reconnect', KEY); this.set(null);
       return result;
     } catch (error) {
       // The operator's attempt failed: an outage in progress goes on from the attempt it was at; one that had given up
       // stays given up, and the operator's own error says why.
-      if (!resume) this.set(null);
+      if (generation === this.disconnectGeneration && !resume) this.set(null);
       throw error;
     } finally {
       this.manualRuns--;
-      if (this.manualRuns === 0 && resume && this.current) this.next();
+      if (generation === this.disconnectGeneration && this.manualRuns === 0 && resume && this.current) this.next();
     }
   }
 
   /** The operator's disconnect: OBS is not reconnected until they connect again. */
   async manualDisconnect<T>(disconnect: () => Promise<T>): Promise<T> {
-    this.armed = false; this.outage++; this.stopTimer(); this.set(null);
+    this.disarm();
     await Promise.allSettled(this.attempt ? [this.attempt] : []);
     return disconnect();
+  }
+
+  /** Invalidate outstanding work without waiting for a WebSocket reply. A healthy
+   * socket stays usable for the stream/recording check before closing owned OBS. */
+  disarm(): void {
+    this.disconnectGeneration++;
+    this.armed = false; this.outage++; this.stopTimer(); this.set(null);
   }
 
   /** The next attempt after its wait, or the limit. */

@@ -2,6 +2,7 @@ import type { ObsLiveScene, ObsLiveEdit, AudioBeatAnalysis, AudioSegment, AudioT
 import type { ObsSourceDraft, ObsSourceKind, ObsSourceOption, ObsSourceSettings } from '@tb/schema';
 import type {
   IntegrationProfile,
+  LocalMidiWiring,
   LinkAction,
   LinkMediaAsset,
   LinkMediaKind,
@@ -161,6 +162,7 @@ export type LinkDetectedApplication = {
 };
 
 export type LinkLocalIntegrationDetection = {
+  midiWiring?: LocalMidiWiring;
   detectedAt: string;
   applications: Record<'obs' | 'p1', LinkDetectedApplication> & Partial<Record<'ma2' | 'ma3d', LinkDetectedApplication>>;
 };

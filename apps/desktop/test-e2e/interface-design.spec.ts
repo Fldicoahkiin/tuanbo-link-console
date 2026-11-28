@@ -9,15 +9,12 @@ import { createEmptyLinkProject, createLightingUserLibrary, parseLinkProject } f
 
 const presetTestMain = join(process.env.TBLINK_E2E_OUT_DIR ?? join(process.cwd(), 'out'), 'main/index.cjs');
 
-test('AI 编灯保留空页；在灯光工作台可打开预设效果', async ({}, info) => {
+test('侧栏不显示 AI 编灯，在灯光工作台可打开预设效果', async ({}, info) => {
   const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, presetTestMain] });
   try {
     const page = await app.firstWindow();
     const nav = page.getByRole('navigation', { name: '主要工作区' });
-    await nav.getByRole('button', { name: 'AI 编灯', exact: true }).click();
-    const blank = page.getByRole('main', { name: 'AI 编灯' });
-    await expect(blank).toBeVisible();
-    expect((await blank.innerText()).trim()).toBe('');
+    await expect(nav.getByRole('button', { name: 'AI 编灯', exact: true })).toHaveCount(0);
     await nav.getByRole('button', { name: '灯光工作台', exact: true }).click();
     await page.getByRole('button', { name: '单独编灯', exact: true }).click();
     await page.getByRole('button', { name: '预设效果', exact: true }).click();
@@ -211,7 +208,7 @@ test('首页编辑栏常驻且分区对齐，编辑器可从分隔线两侧拖�
       const lineY = () => page.locator('.sidebar-context').evaluate(el => el.getBoundingClientRect().top);
       const homeLine = await lineY();
       await page.screenshot({ path: info.outputPath(`home-${width}.png`) });
-      for (const label of ['灯光工作台', 'AI 编灯', '设置', '编辑器']) {
+      for (const label of ['灯光工作台', '设置', '编辑器']) {
         const tab = nav.getByRole('button', { name: label, exact: true });
         await tab.click();
         await expect(tab).toHaveAttribute('aria-current', 'page');
@@ -296,7 +293,7 @@ test('全工作区外观、最小窗口和键盘入口', async ({}, info) => {
       for (const pair of contrasts) expect(pair.ratio, `${theme} ${pair.foreground} on ${pair.background}`).toBeGreaterThanOrEqual(4.5);
       for (const [width, height] of [[1920, 1080], [1540, 960], [1180, 720]]) {
         await app.evaluate(({ BrowserWindow }, size) => { const window = BrowserWindow.getAllWindows()[0]; window?.setSize(size[0]!, size[1]!); }, [width!, height!]);
-        for (const name of ['节目单', '编辑器', '灯光工作台', 'AI 编灯', '设置']) {
+        for (const name of ['节目单', '编辑器', '灯光工作台', '设置']) {
           await nav.getByRole('button', { name, exact: true }).click();
           await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
           const workspace = await page.locator('.app-workspace').boundingBox();

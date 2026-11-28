@@ -9,6 +9,13 @@ import {
 } from './external-process-manager';
 
 describe('ExternalProcessManager', () => {
+  it('组件准备好了但联动台正在退出，不再创建新的 OBS 进程', async () => {
+    const tools = fakeTools([]);
+    const manager = new ExternalProcessManager(tools, idleObs(), () => { throw new Error('正在退出'); });
+    await expect(manager.start('obs', configuration())).rejects.toThrow('正在退出');
+    expect(tools.launchCount).toBe(0);
+    expect(manager.getSnapshot('obs').pid).toBeNull();
+  });
   it.each(['ma2', 'ma3d'] as const)('%s 已换安装位置，刷新和启动都复用实际窗口，保留原先的启动设置', async id => {
     const live = { ...processInfo(100), executablePath: 'D:\\3.3.4\\' + (id === 'ma2' ? 'gma2onpc.exe' : 'MA3D.exe') };
     const tools = fakeTools([]);

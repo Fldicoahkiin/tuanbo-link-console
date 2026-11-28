@@ -18,8 +18,8 @@ export function MtcPortField({ connections, disabled }: { connections: PlayerCon
   const { portName, outputs, saving, saved } = connections;
   const found = new Set(outputs.available).size;
   const help = saved === 'mtc' ? '已保存，下次播放时打开这个接口'
-    : found ? `发给灯光控台，支持 loopMIDI 和 USB MIDI。已找到 ${found} 个输出接口` : '现在没有找到 MIDI 输出接口。插好接口或打开 loopMIDI 后点“刷新接口”';
-  return <Field label="时间码输出" help={help}>{props => <Select {...props} aria-label="灯光 MIDI 输出" disabled={disabled || saving} value={portName} onChange={event => void connections.setMtcPort(event.currentTarget.value)}>
+    : found ? `选接到灯控台的线，播放音乐时从这里发送时间码。已找到 ${found} 个输出接口` : '现在没有找到 MIDI 输出接口。插好接口或打开 loopMIDI 后点“刷新接口”';
+  return <Field label="MIDI 输出（到灯控台）" help={help}>{props => <Select {...props} aria-label="灯光 MIDI 输出" disabled={disabled || saving} value={portName} onChange={event => void connections.setMtcPort(event.currentTarget.value)}>
     <option value="">自动检测控台接口</option>
     {outputs.options.map(option => <option key={option.name} value={option.name} disabled={!option.available}>{option.name}{option.reason ? `（${option.reason}）` : ''}</option>)}
   </Select>}</Field>;

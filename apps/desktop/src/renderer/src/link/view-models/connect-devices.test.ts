@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
 import type { LinkDesktopApi, LinkProcessSnapshot } from '@tb/core/link';
 import { connectDevices, type DeviceConnectionOptions } from './connect-devices';
+import { useMa2NetworkStatusStore } from '../stores/ma2-network-status-store';
 import { useShowStateStore } from '../stores/show-state-store';
 import { createDefaultIntegrationProfile } from './local-integration-profile';
 import { useConnectionCheckStore } from '../stores/connection-check-store';
@@ -143,6 +144,7 @@ it('onPC 启动失败即停止：不登录控台、不启动 MA 3D，之前的 O
 beforeEach(() => {
   vi.resetAllMocks();
   api.method.mockReturnValue('network');
+  useMa2NetworkStatusStore.setState({ status: null, error: null });
   api.prepareEditing.mockResolvedValue('2 条已关联，节目 Cue 已读取');
   useDocumentStore.setState({ project: null });
   api.checkNativeMidiOutput.mockResolvedValue();
@@ -218,6 +220,38 @@ it('USB 打开失败不重复检查、不换成 Babyface，保留用户选定接
   expect(useConnectionCheckStore.getState().checks['port:internal-mtc-output']?.detail).toContain('Windows 错误 4');
   expect(useIntegrationStore.getState().profile?.midiPortProfiles.find(port => port.id === 'internal-mtc-output')?.portName).toBe('USB MIDI Interface');
 });
+it('本机 onPC 的实际输入决定 MTC 线路，纠正可打开但接错的线，独立动作输出保持原选项', async () => {
+  const config = options();
+  api.method.mockReturnValue('local');
+  const inputName = '团播联动台 P1 MTC';
+  api.detectLocalIntegrations.mockResolvedValue({ ...nothingDetected(), midiWiring: { onpcInput: inputName, loopPorts: [inputName] } });
+  config.draft.internalPlayer = { audioOutputDeviceId: 'default', mtcOutputPortProfileId: 'mtc' };
+  config.draft.midiPortProfiles.push({ id: 'mtc', direction: 'output', portName: 'Default App Loopback (A)' },
+    { id: 'lighting-events-output', direction: 'output', portName: '动作口' });
+  const native = { protocol: 4 as const, audio: [], midiInputs: [], midiOutputs: [inputName, 'Default App Loopback (A)', '动作口'].map((name, id) => ({ id, name })) };
+  useIntegrationStore.getState().setNativeDevices(native, null);
+  await connectDevices(config);
+  const saved = api.saveIntegrationProfile.mock.calls[0]?.[0].profile;
+  expect(saved?.midiPortProfiles.find(port => port.id === 'mtc')?.portName).toBe(inputName);
+  expect(saved?.midiPortProfiles.find(port => port.id === 'lighting-events-output')?.portName).toBe('动作口');
+});
+
+it('只有本机回环时指出没有直连远端的线，网络控台仍能登录', async () => {
+  const config = options();
+  const network = await api.getMa2NetworkStatus();
+  useMa2NetworkStatusStore.setState({ status: network });
+  const name = 'Default App Loopback (A)';
+  config.draft.internalPlayer = { audioOutputDeviceId: 'default', mtcOutputPortProfileId: 'mtc' };
+  config.draft.midiPortProfiles.push({ id: 'mtc', direction: 'output', portName: name });
+  api.detectLocalIntegrations.mockResolvedValue({ ...nothingDetected(), midiWiring: { onpcInput: 'P1 MTC', loopPorts: ['P1 MTC'] } });
+  useIntegrationStore.getState().setNativeDevices({ protocol: 4, audio: [], midiInputs: [], midiOutputs: [{ id: 1, name }] }, null);
+  await connectDevices(config);
+  expect(useConnectionCheckStore.getState().checks['port:mtc']?.detail).toContain('没有找到可直连控台');
+  expect(api.checkNativeMidiOutput).not.toHaveBeenCalled();
+  expect(useConnectionCheckStore.getState().checks.ma2?.state).toBe('ready');
+  expect(config.onIssues).toHaveBeenLastCalledWith([expect.stringContaining('USB-MIDI')]);
+});
+
 function options(): DeviceConnectionOptions {
   const draft = createDefaultIntegrationProfile();
   draft.obs.connectionMethod = 'manual';

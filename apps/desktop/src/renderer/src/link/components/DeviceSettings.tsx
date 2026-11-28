@@ -6,7 +6,7 @@ import { useIntegrationStore } from '../stores/integration-store';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
 import { useMa2ModeStore } from '../stores/ma2-mode-store';
 import { legacyAudioDeviceNotice, playerEngineLabel } from '../view-models/internal-audio-engine';
-import { Button, Card, Field, Notice, Select, Switch } from '../ui';
+import { Button, Card, Disclosure, Field, Notice, Select, Switch } from '../ui';
 import { IntegrationFooter } from './IntegrationOverview';
 import { LightingPortField, MscDeviceField } from './LightingMidiSettings';
 import { Ma2ConnectionSettings, type Ma2SettingsPane } from './Ma2ConnectionSettings';
@@ -50,12 +50,14 @@ export function AudioMidiSettings({ internal, disabled, notify, onBusy, onRefres
     <Card title="MIDI 接口" description={internal ? undefined : '跟随 P1 播放，从 P1 接收时间码。'}
       actions={<Button variant="secondary" size="sm" icon={RefreshCw} loading={refreshing} disabled={disabled || refreshing} onClick={() => void refresh()}>刷新接口</Button>}>
       {internal ? <MtcPortField connections={connections} disabled={disabled} /> : <LightingPortField id="p1-mtc" disabled={disabled} notify={notify} onBusy={onBusy} />}
-      <LightingPortField id="lighting-events-output" disabled={disabled} notify={notify} onBusy={onBusy} />
-      {internal ? <Field label="遥控输入" help={saved === 'remote' ? '已保存' : '外接 MIDI 键盘或按键盒控制播放；不用就关闭'}>{props => <Select {...props} aria-label="播放控制 MIDI 输入" disabled={disabled || saving} value={connections.controlName} onChange={event => void connections.setControlInput(event.currentTarget.value)}>
-        <option value="">关闭遥控</option>
-        {connections.controlInputs.map(input => <option key={input.name} value={input.name}>{input.name}{input.available ? '' : '（当前不可用）'}</option>)}
-      </Select>}</Field> : null}
-      <LightingPortField id="lighting-record-input" disabled={disabled} notify={notify} onBusy={onBusy} />
+      <Disclosure title="更多 MIDI 设置">
+        <LightingPortField id="lighting-events-output" disabled={disabled} notify={notify} onBusy={onBusy} />
+        {internal ? <Field label="遥控输入" help={saved === 'remote' ? '已保存' : '外接 MIDI 键盘或按键盒控制播放；不用就关闭'}>{props => <Select {...props} aria-label="播放控制 MIDI 输入" disabled={disabled || saving} value={connections.controlName} onChange={event => void connections.setControlInput(event.currentTarget.value)}>
+          <option value="">关闭遥控</option>
+          {connections.controlInputs.map(input => <option key={input.name} value={input.name}>{input.name}{input.available ? '' : '（当前不可用）'}</option>)}
+        </Select>}</Field> : null}
+        <LightingPortField id="lighting-record-input" disabled={disabled} notify={notify} onBusy={onBusy} />
+      </Disclosure>
       {connections.nativeError ? <Notice tone="error">Windows 设备检测失败：{connections.nativeError}</Notice> : null}
       {error ? <p className="settings-error" role="alert">{error}</p> : null}
     </Card>

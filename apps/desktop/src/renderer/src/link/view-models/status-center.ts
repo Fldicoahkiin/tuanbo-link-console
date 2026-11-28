@@ -36,6 +36,7 @@ export type StatusCenterInput = {
   lightingOff?: LightingOffCheck;
   /** The picture of the song a P1 follow holds (0.5.9): shown as the playing song's picture when the player has none. */
   p1Picture?: P1FollowPicture | null;
+  p1Signal?: { portName: string | null; closedReason: string | null; receiving: boolean };
 };
 export type StatusCenter = { rows: StatusRow[]; overview: StatusOverview[]; midiTrigger: ConnectionStatus; midiTargets: ReturnType<typeof midiConnectionTargets> };
 /** The details panel lists the rows by device, in the order of the top bar (音频, 视频, 灯光). */
@@ -52,10 +53,10 @@ function checked(row: StatusRow, check: ConnectionCheck | undefined): StatusRow 
 export function consoleFollowStatus(follow: ConsoleFollow): ConnectionStatus {
   switch (follow.state) {
     case 'following': return { state: 'ready', value: '控台在跟', detail: `时间码已发出。最近一次控台读回：${follow.detail}` };
-    case 'not-following': return { state: 'error', value: '控台没在跟', detail: `时间码已发出，但控台没有跟着跑：${follow.detail}。音乐照常播放；请看控台的时间码窗口和 TC Slot 设置` };
+    case 'not-following': return { state: 'error', value: '灯光未按节目触发', detail: `音乐照常播放。控台显示：${follow.detail}。请查看控台的时间码槽。时间码没走时检查 MIDI 线，时间码在走时检查这首歌的灯光时间线。` };
     case 'checking': return { state: 'ready', value: '时间码已发出', detail: `正在核对控台在不在跟：${follow.detail}` };
     case 'past-end': return { state: 'ready', value: '已过灯光结尾', detail: follow.detail };
-    case 'unknown': return { state: 'ready', value: '时间码已发出', detail: `控台有没有跟着跑无法确认：${follow.detail}` };
+    case 'unknown': return { state: 'warning', value: '灯光无法确认', detail: `时间码已发出，控台有没有跟着跑无法确认：${follow.detail}` };
   }
 }
 
@@ -67,6 +68,7 @@ function midiTriggerStatus(input: StatusCenterInput, port: StatusRow | undefined
     if (matches.length !== 1) return { state: 'error', value: '未连接', detail: matches.length ? `有多个接口叫「${portName}」，请检查 MIDI 设置` : `找不到 MIDI 接口「${portName}」，请检查连接` };
   }
   if (input.player.status === 'playing' && input.player.mtcSending) return consoleFollowStatus(input.follow);
+  if (!portName && port?.state === 'error') return port;
   if (!portName) return { state: 'error', value: '未连接', detail: '还没选择 MIDI 时间码输出。请到「设置 → 音频与 MIDI」选择接口' };
   if (input.previewMtc?.portName === portName) return input.previewMtc.error
     ? { state: 'error', value: '没发出', detail: input.previewMtc.error }
@@ -123,7 +125,19 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
   const playing = input.player.status === 'playing';
   const lightingPort = find(`port:${profile?.internalPlayer?.mtcOutputPortProfileId ?? 'internal-mtc-output'}`);
   const midiTrigger = midiTriggerStatus(input, lightingPort);
-  const lighting = !playing && offRunning && midiTrigger.state !== 'error' ? offRunning : midiTrigger;
+  let trigger = midiTrigger;
+  if (project && !internal && !playing && !input.previewMtc) {
+    const id = profile?.p1.mtcInputPortProfileId ?? 'p1-mtc';
+    const inputName = profile?.midiPortProfiles.find(port => port.id === id && port.direction === 'input')?.portName;
+    const signal = input.p1Signal?.portName === inputName ? input.p1Signal : null;
+    const inputRow = find(`port:${id}`);
+    if (signal?.closedReason) trigger = { state: 'error', value: '输入已断开', detail: signal.closedReason };
+    else if (signal?.receiving) trigger = { state: 'ready', value: '已收到 P1', detail: `「${inputName}」已收到 P1 的时间码。控台是否触发灯光，请看控台上的 Cue。` };
+    else if (inputRow?.state === 'error') trigger = inputRow;
+    else if (!inputName) trigger = { state: 'error', value: '未连接', detail: '点“一键连接”选择来自 P1 的 MIDI 输入。' };
+    else trigger = { state: 'idle', value: '等 P1 发码', detail: `等「${inputName}」收到时间码。如果 P1 已在播放，请检查 P1 的 MIDI 输出和“发送 MTC”。` };
+  }
+  const lighting = !playing && offRunning && trigger.state !== 'error' ? offRunning : trigger;
   const audio = internal && playing ? { state: 'ready' as const, value: '播放中', detail: '联动台正在播放音乐' } : internal || !project ? find('audio') : find('p1');
   const overview: StatusOverview[] = [
     { name: '音频', status: audio, destination: internal || !project ? { category: 'audio', focus: 'audio-output' } : { category: 'source' } },

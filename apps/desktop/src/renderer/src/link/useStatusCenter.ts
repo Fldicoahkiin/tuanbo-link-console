@@ -51,9 +51,12 @@ export function useStatusCenter(player: ProjectPlayer): StatusCenter {
   const lightingOff = useShowStateStore(state => state.lightingOff);
   // The picture of the song a P1 follow holds, from the main process (0.5.9): the follow has no player of the window.
   const p1Picture = useP1FollowStore(state => state.follow?.outputs.picture ?? null);
+  const p1Port = useP1FollowStore(state => state.follow?.input?.portName ?? null);
+  const p1Closed = useP1FollowStore(state => state.follow?.input?.state === 'closed' ? state.follow.input.reason ?? 'P1 输入已断开' : null);
+  const p1Receiving = useP1FollowStore(state => state.follow?.mtc?.receiving === true);
   const { status, mtcSending, mtcConnectionFailed, pictureItems, pictureFollow } = player.state;
   return useMemo(() => statusCenter({ project, profile, method, local: { status: localStatus, error: localError }, obs, processes: { p1, ma2, ma3d },
     midiPorts, midiPortsObserved, previewMtc, nativeDevices, nativeDeviceError, checks, network, networkError,
-    player: { status, mtcSending, mtcConnectionFailed, pictureItems: pictureItems ?? [], pictureFollow: pictureFollow ?? null }, follow, lightingOff, p1Picture }),
-  [project, profile, method, localStatus, localError, obs, p1, ma2, ma3d, midiPorts, midiPortsObserved, previewMtc, nativeDevices, nativeDeviceError, checks, network, networkError, status, mtcSending, mtcConnectionFailed, pictureItems, pictureFollow, follow, lightingOff, p1Picture]);
+    player: { status, mtcSending, mtcConnectionFailed, pictureItems: pictureItems ?? [], pictureFollow: pictureFollow ?? null }, follow, lightingOff, p1Picture, p1Signal: { portName: p1Port, closedReason: p1Closed, receiving: p1Receiving } }),
+  [project, profile, method, localStatus, localError, obs, p1, ma2, ma3d, midiPorts, midiPortsObserved, previewMtc, nativeDevices, nativeDeviceError, checks, network, networkError, status, mtcSending, mtcConnectionFailed, pictureItems, pictureFollow, follow, lightingOff, p1Picture, p1Port, p1Closed, p1Receiving]);
 }

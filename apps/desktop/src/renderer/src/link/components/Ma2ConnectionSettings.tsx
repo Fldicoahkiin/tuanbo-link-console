@@ -76,7 +76,7 @@ export function Ma2ConnectionSettings({ pane, onConnection, disabled, notify, ma
       {networkVisited.current ? <div hidden={method !== 'network'}><Ma2NetworkSettings onInvalidDraft={onConnection} onStatus={setNetwork} onBusy={setNetworkBusy} disabled={disabled || method !== 'network'} notify={notify} maintenanceHost={method === 'network' ? maintenanceHost : null} onMaintenance={onMaintenance} /></div> : null}
     </Card>
     {method === 'midi' && pane === 'songs' ? <Card title="MIDI 连接说明" description="控台接收设置与 P1 歌曲导入">
-      <p>联动台播放时，在“时间码输出”选择发给控台的 MIDI 接口。跟随 P1 时，让控台接收 P1 发出的时间码。播放后查看控台的时码槽是否在走，再打开起始码相同的 Timecode，查看执行器是否按顺序切换 Cue。</p>
+      <p>联动台播放时，在“MIDI 输出（到灯控台）”选择发给控台的 MIDI 接口。跟随 P1 时，让控台接收 P1 发出的时间码。播放后查看控台的时码槽是否在走，再打开起始码相同的 Timecode，查看执行器是否按顺序切换 Cue。</p>
       <p>只用 MIDI 时不需要 IP、登录账号或联动插件。接口可用只说明电脑这边正常，控台有没有收到时间码，要在控台上看。</p>
       <P1ProjectSyncPanel purpose="audio" disabled={locked} notify={notify} />
     </Card> : null}

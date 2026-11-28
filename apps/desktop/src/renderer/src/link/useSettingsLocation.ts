@@ -3,7 +3,7 @@ import { type SettingsCategory, type SettingsLocation } from './components/setti
 
 const fields = {
   'audio-output': '[aria-label="音乐监听设备"]',
-  'lighting-mtc': '[aria-label="灯光 MIDI 输出"]',
+  'lighting-mtc': '[aria-label="灯光 MIDI 输出"], [aria-label="P1 时间码输入"]',
   'lighting-actions': '[aria-label="灯光事件输出端口"]',
   'obs-connection': '[aria-label="OBS 连接设置"]',
   'ma2-connection': '[aria-label="MA2 连接设置"]'

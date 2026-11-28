@@ -65,7 +65,7 @@ function SongMtcDraftInput({ item, notify, ...props }: MtcStartInputProps): JSX.
         if (save({ mtcOffsetMs: parseMtcStart(input.value, frameRate) })) { draft.end(); setError(''); }
         else setError('起始时间没有保存，请停止播放后再按回车保存。');
       } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    }} />{error ? <small role="alert">{error}</small> : waiting ? <small role="status">{waiting}</small> : null}</>;
+    }} />{error ? <small role="alert">{error}</small> : null}</>;
 }
 
 /**

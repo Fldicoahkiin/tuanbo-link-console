@@ -18,7 +18,6 @@ import {
   ListMusic,
   Settings,
   SlidersHorizontal,
-  WandSparkles,
   X
 } from 'lucide-react';
 import type { SettingsCategory, SettingsLocation } from './components/settings-navigation';
@@ -57,14 +56,13 @@ import { type MtcConflict, useAppNotices } from './useAppNotices';
 import { showMainProcessErrors } from './notice-text';
 import { useKeyOverlay, useKeyRouter, usePageScope } from './keys/useKeyCommands';
 
-type Page = 'project' | 'cues' | 'lighting' | 'ai-lighting';
+type Page = 'project' | 'cues' | 'lighting';
 type NavigationItem = { id: Page; label: string; caption: string; icon: typeof ListMusic };
 
 const NAVIGATION: NavigationItem[] = [
   { id: 'project', label: '节目单', caption: '安排节目与素材', icon: ListMusic },
   { id: 'cues', label: '编辑器', caption: '编排画面与动作', icon: SlidersHorizontal },
-  { id: 'lighting', label: '灯光工作台', caption: '音频分段与灯光编排', icon: Lightbulb },
-  { id: 'ai-lighting', label: 'AI 编灯', caption: 'AI 编灯', icon: WandSparkles }
+  { id: 'lighting', label: '灯光工作台', caption: '音频分段与灯光编排', icon: Lightbulb }
 ];
 
 export function LinkApp(): JSX.Element {
@@ -110,9 +108,7 @@ export function LinkApp(): JSX.Element {
   // The window's one key listener (keys/key-router.ts). While the connection and settings page is open, the window's
   // playback keys wait and Escape there only closes the page (0.5.9; useKeyOverlay below).
   useKeyRouter();
-  const stageOpen = page === 'ai-lighting' && !connectionsOpen;
-  usePageScope(page === 'ai-lighting' ? 'lighting' : page);
-  useKeyOverlay(stageOpen, { close: () => setPage('lighting'), blocks: true });
+  usePageScope(page);
 
   const midiMonitor = useDesktopIntegrationEvents(notify); useEffect(() => { try { useDisplayPreferences.getState().load(); } catch (error) { notify(`显示设置读取失败：${String(error)}`, 'error'); } }, [notify]);
   useMa2Sync(notify);

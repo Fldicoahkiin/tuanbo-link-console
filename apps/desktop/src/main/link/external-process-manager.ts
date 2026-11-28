@@ -64,7 +64,8 @@ export class ExternalProcessManager {
 
   constructor(
     private readonly tools: ExternalProcessTools,
-    private readonly obsActivity: ObsActivityReader
+    private readonly obsActivity: ObsActivityReader,
+    private readonly beforeLaunch?: (id: ExternalApplicationId) => void
   ) {
     for (const id of ['obs', 'p1', 'ma2', 'ma3d'] as const) {
       this.entries.set(id, {
@@ -111,6 +112,7 @@ export class ExternalProcessManager {
     }
     await this.assertNoUnverifiableInstance(id, executablePath);
 
+    this.beforeLaunch?.(id);
     this.setEntry(id, {
       ...emptySnapshot(id),
       status: current.snapshot.status === 'error' ? 'reconnecting' : 'starting',

@@ -4,10 +4,11 @@ import type { MidiPortSnapshot } from '../../registry/link-midi-adapter';
 import { useIntegrationStore } from '../stores/integration-store';
 import { useConnectionCheckStore } from '../stores/connection-check-store';
 import { connectSavedMa2, connectLocalMa2 } from '../stores/ma2-connection-store';
+import { currentShowWait } from '../stores/show-state-store';
 import { readMa2Method } from '../stores/ma2-mode-store';
 import { useMa2NetworkStatusStore } from '../stores/ma2-network-status-store';
 import { linkDesktopViewModel as desktop } from './link-desktop-view-model';
-import { applyDetectedLightingMidiPorts, applyDetectedP1MidiPorts } from './local-integration-midi';
+import { selectConnectionMidiPorts } from './local-integration-midi';
 import { midiConnectionTargets, usesNativeMidiOutput } from './connection-targets';
 import { obsPreviewSession } from './obs-preview-session';
 import { assertAudioOutputAvailable } from './audio-output-route';
@@ -89,6 +90,7 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
   const issues: string[] = [];
   let stoppedBy: string | null = null;
   let pictureStoppedBy: string | null = null;
+  let unresolvedMidiLine: string | null = null;
   const blockedBy = (id: string): string | null => stoppedBy ?? (pictureTasks.has(id) ? pictureStoppedBy : null);
   const skip = (id: string, detail: string): void => {
     const blocker = blockedBy(id);
@@ -105,14 +107,14 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
       const message = `${label}：${toUserErrorMessage(technicalError)}`;
       checks.finish(id, 'error', message); issues.push(message); options.onIssues([...issues]);
       if (pictureTasks.has(id)) pictureStoppedBy = label;
-      else stoppedBy = label;
+      else if (id !== unresolvedMidiLine) stoppedBy = label;
       await desktop.recordLog({ level: 'warning', category: 'device', message, result: 'failed', details: { step: id, technicalError } }).catch(console.error);
       return null;
     }
   };
   let profile = options.draft;
   const detectedMaPrograms: Partial<Record<'ma2' | 'ma3d', { path: string; running: boolean }>> = {};
-  const internal = options.project?.playbackSource === 'internal';
+  const internal = !options.project || options.project.playbackSource === 'internal';
 
   try {
     const detection = await run('discovery', '程序识别', () => desktop.detectLocalIntegrations());
@@ -139,24 +141,25 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
     }, 'loopMIDI 已运行，端口另外检查');
     if (loop?.value === false) skip('loop', '没有安装虚拟 MIDI；用实体 MIDI 接口不受影响');
     const midi = await run('midi', '系统 MIDI', options.readMidiPorts, '系统 MIDI 检测通过');
-    const nativeMtc = usesNativeMidiOutput(options.project, 'output');
     const nativeDevices = useIntegrationStore.getState().nativeDevices;
-    if (nativeMtc && nativeDevices) {
-      profile = applyDetectedLightingMidiPorts(profile, nativeDevices.midiOutputs.map(port => ({ id: String(port.id), name: port.name,
-        manufacturer: '', direction: 'output', state: 'connected', connection: 'closed' })), true).profile;
-    }
-    if (midi) {
-      if (!nativeMtc) profile = applyDetectedLightingMidiPorts(profile, midi.value, internal).profile;
-      if (options.project && !internal) profile = applyDetectedP1MidiPorts(profile, midi.value).profile;
-    }
+    const route = selectConnectionMidiPorts(profile, options.project, midi?.value ?? [], nativeDevices,
+      detection?.value, readMa2Method(), useMa2NetworkStatusStore.getState().status?.settings?.host);
+    profile = route.profile;
+    // The desk can still log in over Ethernet while its separate MIDI route is unresolved.
+    if (route.problem) unresolvedMidiLine = `port:${route.primaryId}`;
     profile = { ...profile, updatedAt: new Date().toISOString() };
+    const wait = currentShowWait('connections.check');
+    if (wait) { checks.waitForShow('profile', wait); return; }
     await run('profile', '连接配置', async () => {
       const address = obsWebSocketUrlSchema.safeParse(profile.obs.webSocketUrl);
       if (!address.success && profile.obs.connectionMethod === 'manual') throw new Error(address.error.issues.map(issue => issue.message).join('；'));
       profile = { ...profile, obs: { ...profile.obs, webSocketUrl: address.success ? address.data : 'ws://127.0.0.1:4455' } };
       await desktop.saveIntegrationProfile({ profile, ...(options.password ? { obsPassword: options.password } : {}) });
       useIntegrationStore.getState().setProfile(profile); options.onProfile(profile);
-    });
+    }, route.detail);
+    if (route.changed && !route.problem && !stoppedBy) {
+      await desktop.recordLog({ level: 'info', category: 'device', device: 'MIDI', message: `一键连接：${route.detail}` }).catch(console.error);
+    }
     const obsTask = async (): Promise<void> => {
       const obs = detection?.value.applications.obs;
       const project = options.project;
@@ -206,11 +209,12 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
       for (const target of midiConnectionTargets(profile, options.project)) {
         const key = `port:${target.id}`;
         checks.checking(key);
-        if (!target.required) { skip(key, '未启用此接口'); continue; }
+        if (!target.required && !(target.id === route.primaryId && route.problem)) { skip(key, '未启用此接口'); continue; }
         const mapped = profile.midiPortProfiles.find(port => port.id === target.id && port.direction === target.direction);
         // P1's timecode input is the main process's (0.5.9 P4, p1-follow-host.ts): only checked here, opened by the P1 step.
         const nativeOutput = usesNativeMidiOutput(options.project, target.direction), p1Input = target.direction === 'input' && target.id === profile.p1.mtcInputPortProfileId;
         await run(key, target.name, async () => {
+          if (target.id === route.primaryId && route.problem) throw new Error(route.problem);
           if (!mapped?.portName) throw new Error('还没设置接口，请在“音频与 MIDI”里选择');
           if (nativeOutput) {
             if (!nativeDevices) throw new Error(useIntegrationStore.getState().nativeDeviceError ?? '还没检测 Windows 设备，请刷新端口');

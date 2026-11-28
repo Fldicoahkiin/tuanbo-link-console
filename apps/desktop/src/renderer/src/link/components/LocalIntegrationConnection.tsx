@@ -4,6 +4,7 @@ import type { IntegrationProfile } from '@tb/schema';
 import { toUserErrorMessage, type LinkLocalIntegrationDetection } from '@tb/core/link';
 import type { MidiPortSnapshot } from '../../registry/link-midi-adapter';
 import { useIntegrationStore } from '../stores/integration-store';
+import { useConnectionCheckStore } from '../stores/connection-check-store';
 import { useDocumentStore } from '../stores/document-store';
 import { connectDevices } from '../view-models/connect-devices';
 
@@ -31,9 +32,14 @@ export function useLocalIntegrationConnection(options: LocalConnectionOptions): 
   const connect = async (): Promise<void> => {
     if (connecting.current) return;
     connecting.current = true; setIssues([]); options.onBusyChange(true);
+    let problems: string[] = [];
     await connectDevices({ ...options, project: useDocumentStore.getState().project,
-      onDetection: setDetection, onIssues: setIssues,
+      onDetection: setDetection, onIssues: value => { problems = value; setIssues(value); },
       onProfile: profile => { options.onDraft(profile); options.onPasswordCleared(); }
+    }).then(() => {
+      const saved = useConnectionCheckStore.getState().checks.profile;
+      if (problems.length) options.notify(problems.join('；'), 'error');
+      else if (saved?.state === 'ready' || saved?.state === 'waiting') options.notify(saved.detail);
     }).catch((error: unknown) => { const message = toUserErrorMessage(error); setIssues(previous => [...previous, message]); options.notify(message, 'error'); })
       .finally(() => { connecting.current = false; options.onBusyChange(false); });
   };

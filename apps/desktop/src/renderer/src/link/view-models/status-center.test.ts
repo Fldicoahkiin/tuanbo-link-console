@@ -39,12 +39,24 @@ it('播放发时间码时，灯光一栏写控台在不在跟；没在跟标红�
   expect(lighting(input({ player: playing, follow: { state: 'following', detail: '执行器 1000.101 在 Cue 3，和时间线一致', misses: 0 } })))
     .toEqual({ state: 'ready', value: '控台在跟', detail: '时间码已发出。最近一次控台读回：执行器 1000.101 在 Cue 3，和时间线一致' });
   const missing = lighting(input({ player: playing, follow: { state: 'not-following', detail: '执行器 1000.101 没在跑', misses: 2 } }));
-  expect(missing).toMatchObject({ state: 'error', value: '控台没在跟' });
+  expect(missing).toMatchObject({ state: 'error', value: '灯光未按节目触发' });
   expect(missing.detail).toContain('音乐照常播放');
     expect(lighting(input({ player: playing, follow: { state: 'past-end', detail: '音乐已播过控台时间线的结尾', misses: 0 } })))
       .toEqual({ state: 'ready', value: '已过灯光结尾', detail: '音乐已播过控台时间线的结尾' });
   expect(lighting(input({ player: playing, follow: { state: 'unknown', detail: '只接了 MIDI 线', misses: 0 } })))
-    .toMatchObject({ state: 'ready', value: '时间码已发出', detail: '控台有没有跟着跑无法确认：只接了 MIDI 线' });
+    .toMatchObject({ state: 'warning', value: '灯光无法确认', detail: '时间码已发出，控台有没有跟着跑无法确认：只接了 MIDI 线' });
+});
+
+it('跟随 P1 只看当前输入线上实际收到的时间码，没有输出也能接收', () => {
+  const state = configuredMidi();
+  state.project!.playbackSource = 'p1';
+  const name = 'P1 专线';
+  state.profile!.midiPortProfiles = [{ id: state.profile!.p1.mtcInputPortProfileId, direction: 'input', portName: name }];
+  state.midiPorts = [{ id: '1', direction: 'input', name, state: 'connected' }];
+  const signal = (portName: string, receiving: boolean) => lighting({ ...state, p1Signal: { portName, receiving, closedReason: null } });
+  expect(signal(name, false).value).toBe('等 P1 发码');
+  expect(signal('旧线', true).value).toBe('等 P1 发码');
+  expect(signal(name, true).value).toBe('已收到 P1');
 });
 
 it('时间码没发出时写没发出；停着时看时间码接口', () => {
@@ -126,7 +138,7 @@ it('M8 关灯读回：还在运行的标黄（详情一行，停着时灯光一�
     detail: '关灯已发出，但控台读回「开场」的执行器 1000.101 还在运行（也可能是关灯的渐变还没走完）。再按一次停止会重发。' });
   expect(lighting(running)).toMatchObject({ state: 'warning', value: '还在运行' });
   // While a song plays the lighting column says whether the console follows it, as before.
-  expect(lighting({ ...running, player: { status: 'playing', mtcSending: true, mtcConnectionFailed: false } })).toMatchObject({ value: '时间码已发出' });
+  expect(lighting({ ...running, player: { status: 'playing', mtcSending: true, mtcConnectionFailed: false } })).toMatchObject({ value: '灯光无法确认' });
   const unconfirmed = input({ lightingOff: { running: [], unconfirmed: [{ executor: '1000.1', song: null, reason: '实时推杆读取超时，请重新连接' }, { executor: '1000.2', song: null, reason: '实时推杆读取超时，请重新连接' }] } });
   expect(offRow(unconfirmed)).toMatchObject({ state: 'idle', value: '无法确认', detail: '控台已收到关灯指令；执行器 1000.1、1000.2 有没有真的关掉无法确认。原因：实时推杆读取超时，请重新连接。' });
   expect(lighting(unconfirmed)).toEqual(lighting(input()));

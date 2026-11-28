@@ -926,6 +926,7 @@ test('设备地址草稿不会被独立 MIDI 设置覆盖，保存后两项均�
   await expect(page.locator('.device-program-card.obs').getByLabel('启动文件夹', { exact: true })).toHaveValue('C:/unsaved-maintenance');
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
   await openSettingsSection('音频与 MIDI');
+  await page.getByText('更多 MIDI 设置', { exact: true }).click();
   await page.getByLabel('灯光事件输出端口').selectOption('');
   await expect.poll(() => page.evaluate(async () => (await window.tbLink.loadIntegrationProfile())?.midiPortProfiles.some((port) => port.id === 'lighting-events-output'))).toBe(false);
   await openSettingsSection('OBS Studio');
@@ -1384,7 +1385,7 @@ test('设置分类清晰，首页无重复入口，场景在原编辑器编排',
   const submenu = await page.locator('.settings-submenus').boundingBox();
   expect(submenu!.x).toBeGreaterThanOrEqual(sidebar!.x);
   expect(submenu!.x + submenu!.width).toBeLessThanOrEqual(sidebar!.x + sidebar!.width);
-  await expect(page.getByRole('navigation', { name: '主要工作区' }).getByRole('button')).toHaveText(['节目单', '编辑器', '灯光工作台', 'AI 编灯', '设置']);
+  await expect(page.getByRole('navigation', { name: '主要工作区' }).getByRole('button')).toHaveText(['节目单', '编辑器', '灯光工作台', '设置']);
   await page.screenshot({ path: testInfo.outputPath('settings-devices.png') });
   await closeSettingsDialog();
   await addEmptyProgram();
@@ -2381,6 +2382,8 @@ test('内部主控可直接批量导入音乐，保存模式并保留 P1 跟随�
   await page.getByLabel('音频采样率').selectOption('48000');
   await expect.poll(() => page.evaluate(async () => (await window.tbLink.loadIntegrationProfile())?.internalPlayer?.audioSampleRate)).toBe(48000);
   await expect(page.getByLabel('音乐监听设备')).toBeVisible();
+  await expect(page.getByLabel('灯光事件输出端口')).toBeHidden();
+  await page.getByText('更多 MIDI 设置', { exact: true }).click();
   await expect(page.getByLabel('灯光事件输出端口')).toBeVisible();
   await closeSettingsDialog();
   await expect(page.locator('.home-card')).toHaveCount(1);
@@ -3691,7 +3694,7 @@ test('顶部连接状态跨主菜单显示，详细面板在标题栏下方且�
     await application.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setSize(size.width, size.height), { width, height });
     let anchors: number[][] | undefined;
     let editButtons: number[] | undefined;
-    for (const name of ['节目单', '编辑器', '灯光工作台', 'AI 编灯', '设置']) {
+    for (const name of ['节目单', '编辑器', '灯光工作台', '设置']) {
       await main.getByRole('button', { name, exact: true }).click();
       await expect(main.getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'page');
       if (name === '设置') {

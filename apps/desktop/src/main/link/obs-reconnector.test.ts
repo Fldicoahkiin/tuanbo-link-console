@@ -33,6 +33,23 @@ function setup() {
 
 const max = OUTPUT_RECOVERY_RULES['obs.reconnect'].limit.max;
 
+it('退出不等重连，迟到的结果和排队的手动连接不能再启动重连', async () => {
+  const test = setup(); await test.connected(); test.connect.mockClear();
+  let finish!: (value: boolean) => void;
+  test.results.push(new Promise(resolve => { finish = resolve; }));
+  test.drop(); await test.advance(1000);
+  const queued = vi.fn(() => Promise.resolve(snapshot('connected')));
+  const manual = test.reconnector.manual(queued);
+  test.reconnector.disarm();
+  expect(test.reconnector.state).toBeNull();
+  finish(true);
+  await expect(manual).rejects.toThrow('已取消');
+  test.drop(); await test.advance(60_000);
+  expect(queued).not.toHaveBeenCalled();
+  expect(test.connect).toHaveBeenCalledOnce();
+  expect(test.reconnector.state).toBeNull();
+});
+
 it('操作员连上过的 OBS 自己断了：按 output-recovery.ts 的 1、2、4、8 秒，之后每 15 秒重连，最多 10 次；每次记一条带第几次和上限的日志（R7）', async () => {
   const test = setup(); await test.connected(); test.connect.mockClear();
   test.drop();

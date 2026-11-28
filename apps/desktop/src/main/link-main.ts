@@ -259,6 +259,9 @@ const programFaults = closedProgramFaultReporter(entry => ipcLogger ? ipcLogger.
 let allowWindowClose = false;
 let stopAuditionForQuit: (() => Promise<void>) | null = null;
 let quitFlowRunning = false;
+function checkObsStartupAllowed(): void {
+  if (quitFlowRunning || allowWindowClose) throw new Error('正在退出联动台，已取消启动或连接 OBS');
+}
 let restoreMainWindow: (() => void) | null = null;
 let nativePlayer: NativePlayerService | null = null;
 let musicMonitor: MusicMonitorService | null = null;
@@ -370,7 +373,9 @@ async function bootstrap(): Promise<void> {
   const obs = new ObsWebSocketAdapter(join(app.getPath('documents'), '团播联动台', 'screenshots'), undefined, undefined,
     new ObsEditorPreview(join(app.getPath('documents'), '团播联动台', 'OBS预览'), locateLocalObs),
     new FileMaterialOwnLooks(join(app.getPath('userData'), 'link-integrations', 'obs-material-own-looks.json')));
-  const processManager = new ExternalProcessManager(new WindowsProcessTools(identityHelper), obs);
+  const processManager = new ExternalProcessManager(new WindowsProcessTools(identityHelper), obs, id => {
+    if (id === 'obs') checkObsStartupAllowed();
+  });
   const integrationDetector = new WindowsIntegrationDetector();
   const logger = new LinkRunLogger(join(app.getPath('userData'), 'link-logs'), () => [...knownSecrets]);
   ipcLogger = logger;
@@ -467,8 +472,17 @@ async function bootstrap(): Promise<void> {
       recordQuitStep('未保存修改已处理', { decision, reason });
       if (decision === 'cancelled') return false;
       discardOnQuit = decision === 'discarded';
-      await obs.sources.discardPending();
-      return await runQuitFlow(profileStore, processManager, finish);
+      try { await obs.sources.discardPending(); }
+      catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        recordQuitStep('OBS 临时来源未清理', { error: detail });
+        const options: Electron.MessageBoxOptions = { type: 'warning', title: 'OBS 来源未清理',
+          message: 'OBS 未确认移除正在添加的来源。仍然退出后，请在 OBS 里检查这些来源。',
+          detail, buttons: ['返回软件', '仍然退出'], defaultId: 0, cancelId: 0, noLink: true };
+        const decision = mainWindow && !mainWindow.isDestroyed() ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
+        if (decision.response !== 1) return false;
+      }
+      return await runQuitFlow(profileStore, processManager, obs, finish);
     } finally {
       quitFlowRunning = false;
       // A cancelled quit keeps the edits, and their recovery copy, as they are.
@@ -2187,6 +2201,7 @@ function registerIpc(
     try {
       const password = await profileStore.loadObsPassword(profile.obs.credentialId);
       knownSecrets.add(password);
+      checkObsStartupAllowed();
       connected = await obs.connect(profile.obs.webSocketUrl, password, profile.obs.startupTimeoutMs);
     } catch (error) {
       if (logFailure) await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed',
@@ -2357,6 +2372,7 @@ function registerIpc(
   let bridgeMaintenanceTask: Promise<void> | null = null;
   const bridgeSetup = new ObsBridgeSetup({
     install: async (allowElevation) => {
+      checkObsStartupAllowed();
       const result = await installObsLiveBridge(app.isPackaged
         ? join(process.resourcesPath, 'obs/tblink-realtime-preview.dll')
         : join(__dirname, '../../../../tools/obs/native-preview/tblink-realtime-preview.dll'),
@@ -2632,7 +2648,7 @@ function registerAssetProtocol(access: Pick<ProjectAccess, 'assetPath'>): void {
 }
 
 /** Resolves true once `finish` ran, false when the operator returned to the app. The order is quitInOrder's. */
-async function runQuitFlow(profileStore: SecureProfileStore, processManager: ExternalProcessManager, finish: () => void): Promise<boolean> {
+async function runQuitFlow(profileStore: SecureProfileStore, processManager: ExternalProcessManager, obs: ObsWebSocketAdapter, finish: () => void): Promise<boolean> {
   const ask = (options: Electron.MessageBoxOptions) => mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options);
   return quitInOrder({
     stopAudition: async () => {
@@ -2698,7 +2714,12 @@ async function runQuitFlow(profileStore: SecureProfileStore, processManager: Ext
     },
     finish: async closeIds => {
       // Quitting: OBS is not reconnected any more, whether it is closed now or kept.
-      await obsReconnector?.manualDisconnect(() => Promise.resolve());
+      obsReconnector?.disarm();
+      const status = obs.getSnapshot().status;
+      if (status === 'connecting' || status === 'reconnecting') {
+        recordQuitStep('停止等待 OBS 连接');
+        void obs.disconnect().catch((error: unknown) => recordQuitStep('结束 OBS 连接时出错', { error: String(error) }));
+      }
       if (closeIds.length > 0) {
         const profile = await requireProfile(profileStore);
         const failures: string[] = [];

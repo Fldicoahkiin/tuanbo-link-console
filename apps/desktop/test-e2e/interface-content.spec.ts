@@ -82,7 +82,7 @@ test('重设计工作区的长节目单、真实波形、素材与放大布局',
     }
     for (const zoom of [1.25, 1.5, 2]) {
       await app.evaluate(({ BrowserWindow }, value) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(value), zoom);
-      for (const name of ['节目单', '编辑器', '灯光工作台', 'AI 编灯', '设置']) {
+      for (const name of ['节目单', '编辑器', '灯光工作台', '设置']) {
         await nav.getByRole('button', { name, exact: true }).click();
         const shell = await page.locator('.app-shell').evaluate(element => ({ width: element.clientWidth, scrollWidth: element.scrollWidth,
           overflow: [...element.querySelectorAll('*')].filter(child => child.getBoundingClientRect().right > element.getBoundingClientRect().right + 1).slice(0, 24).map(child => ({ tag: child.tagName, classes: child.className, right: child.getBoundingClientRect().right })) }));

@@ -131,10 +131,13 @@ test('声音设备与采样率同组，MIDI 接口在同一列选择', async ({}
     await expect.poll(() => page.evaluate(async () => (await window.tbLink.loadIntegrationProfile())?.internalPlayer)).toMatchObject({
       nativeAudioOutputDeviceId: 'studio', audioSampleRate: 44100
     });
+    await expect(midi.getByRole('combobox')).toHaveCount(1);
+    await expect(midi.getByLabel('灯光事件输出端口')).toBeHidden();
+    await midi.getByText('更多 MIDI 设置', { exact: true }).click();
     await expect(midi.getByRole('combobox')).toHaveCount(4);
     for (const width of [1280, 1920]) {
       await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setSize(w, w === 1280 ? 720 : 1080), width);
-      const controls = await midi.getByRole('combobox').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().left));
+      const controls = await midi.locator('details').getByRole('combobox').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().left));
       expect(Math.max(...controls) - Math.min(...controls)).toBeLessThanOrEqual(1);
       expect(await audit(page)).toMatchObject({ overflow: [], pageOverflow: false });
       await page.screenshot({ path: info.outputPath(`audio-${width}.png`) });

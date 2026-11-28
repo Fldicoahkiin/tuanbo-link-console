@@ -7,7 +7,7 @@ type Notify = (message: string, tone?: 'info' | 'error') => void;
 export type LightingPortId = 'p1-mtc' | 'lighting-events-output' | 'lighting-record-input';
 
 const ports: Record<LightingPortId, { label: string; name: string; direction: 'input' | 'output'; help: string }> = {
-  'p1-mtc': { label: 'P1 时间码输入', name: 'P1 时间码输入', direction: 'input', help: '跟随 P1 时，从这个接口接收 P1 发来的时间码' },
+  'p1-mtc': { label: 'MIDI 输入（来自 P1）', name: 'P1 时间码输入', direction: 'input', help: '跟随 P1 时，从这个接口接收 P1 发来的时间码' },
   'lighting-events-output': { label: '灯光动作输出', name: '灯光事件输出端口', direction: 'output', help: '时间线上的 MIDI 灯光动作从这里发给控台' },
   'lighting-record-input': { label: '操作录制输入', name: '灯光录制反馈端口', direction: 'input', help: '录制控台推杆和按键时，从这里接收' }
 };
@@ -21,15 +21,16 @@ export function LightingPortField({ id, disabled, notify, onBusy }: { id: Lighti
   const [error, setError] = useState('');
   useEffect(() => { if (!saved) return; const timer = setTimeout(() => setSaved(false), 2000); return () => clearTimeout(timer); }, [saved]);
   const { label, name, direction, help } = ports[id];
-  const current = profile?.midiPortProfiles.find(port => port.id === id)?.portName ?? '';
+  const profileId = id === 'p1-mtc' ? profile?.p1.mtcInputPortProfileId ?? id : id;
+  const current = profile?.midiPortProfiles.find(port => port.id === profileId && port.direction === direction)?.portName ?? '';
   const connected = available.filter(port => port.direction === direction && port.state === 'connected').map(port => port.name);
   const save = async (portName: string): Promise<void> => {
     if (saving || disabled) return;
     setSaving(true); onBusy(true); setError('');
     const latest = useIntegrationStore.getState().profile ?? createDefaultIntegrationProfile();
     try {
-      const next = { ...latest, updatedAt: new Date().toISOString(), ...(id === 'p1-mtc' ? { p1: { ...latest.p1, mtcInputPortProfileId: id } } : {}),
-        midiPortProfiles: [...latest.midiPortProfiles.filter(port => port.id !== id), ...(portName ? [{ id, direction, portName }] : [])] };
+      const next = { ...latest, updatedAt: new Date().toISOString(),
+        midiPortProfiles: [...latest.midiPortProfiles.filter(port => port.id !== profileId), ...(portName ? [{ id: profileId, direction, portName }] : [])] };
       await window.tbLink.saveIntegrationProfile({ profile: next }); useIntegrationStore.getState().setProfile(next); setSaved(true);
     } catch (failure) { const message = failure instanceof Error ? failure.message : String(failure); setError(message); notify(message, 'error'); }
     finally { setSaving(false); onBusy(false); }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { IntegrationProfile } from '@tb/schema';
+import { createEmptyLinkProject, type IntegrationProfile, type NativePlaybackDevices } from '@tb/schema';
 import type { MidiPortSnapshot } from '../../registry/link-midi-adapter';
-import { applyDetectedP1MidiPorts, applyDetectedLightingMidiPorts, internalMidiConnectionIssues, isMtcSignalReady } from './local-integration-midi';
+import { applyDetectedP1MidiPorts, applyDetectedLightingMidiPorts, selectConnectionMidiPorts, internalMidiConnectionIssues, isMtcSignalReady } from './local-integration-midi';
 
 it('本机一键连接检查配置的输出，不将缺失、错误方向或同名重复报告为正常', () => {
   const configured = { ...profile('', 'MA2'), internalPlayer: { mtcOutputPortProfileId: 'p1-output', audioOutputDeviceId: 'default' } };
@@ -153,5 +153,51 @@ describe('灯光一键检测与配置', () => {
     const configured = profile('', ''); configured.midiPortProfiles.push({ id: 'lighting-events-output', direction: 'output', portName: 'USB B' });
     const result = applyDetectedLightingMidiPorts(configured, [port('output', 'USB A'), port('output', 'USB B')], false);
     expect(result.issues).toEqual([]); expect(result.profile.internalPlayer).toBeUndefined();
+  });
+});
+
+describe('一键连接根据接收端配线', () => {
+  const onpcInput = 'Default App Loopback (B)';
+  const partner = 'Default App Loopback (A)';
+  const loopPorts = ['团播联动台 P1 MTC'];
+  const app = { executablePath: null, workingDirectory: null, processName: null, windowTitle: null, version: null, running: true };
+  const detected = { detectedAt: '', applications: { obs: { ...app, id: 'obs' as const }, p1: { ...app, id: 'p1' as const }, ma2: { ...app, id: 'ma2' as const } }, midiWiring: { onpcInput, loopPorts } };
+  function devices(names: string[]): NativePlaybackDevices {
+    return { protocol: 4, audio: [], midiInputs: [], midiOutputs: names.map((name, id) => ({ id, name })) };
+  }
+  const p = profile('', '');
+  const external = { ...createEmptyLinkProject('P1 播放'), playbackSource: 'p1' as const };
+  it('Windows 回环从 A 到 B，仅 MIDI 且只有本机虚拟线时也识别运行中的 onPC', () => {
+    const selected = selectConnectionMidiPorts(p, null, [], devices([onpcInput, partner, ...loopPorts]), detected, 'midi', undefined);
+    expect(selected.detail).toContain(`输出已选「${partner}」`); expect(selected.problem).toBeNull();
+  });
+  it('不把已保存但接错的口当成功，对端缺失或重名时保留原设置并明确原因', () => {
+    for (const names of [[onpcInput], [onpcInput, partner, partner]]) {
+      const saved = { ...p, internalPlayer: { audioOutputDeviceId: 'default', mtcOutputPortProfileId: 'mtc' },
+        midiPortProfiles: [{ id: 'mtc', direction: 'output' as const, portName: onpcInput }] };
+      const result = selectConnectionMidiPorts(saved, null, [], devices(names), detected, 'local', undefined);
+      expect(result.problem).toContain(`找不到唯一对应的输出「${partner}」`);
+      expect(result.changed).toBe(false);
+    }
+  });
+  it('远程控台不套用本机接线，只剩一根外部 MIDI 线时选它，多根时等人选择', () => {
+    const names = [onpcInput, partner, ...loopPorts, 'USB MIDI'];
+    const result = (available: string[]) => selectConnectionMidiPorts(p, null, [], devices(available), detected, 'network', '192.0.2.20');
+    expect(result(names).detail).toContain('输出已选「USB MIDI」');
+    expect(result([...names, 'USB B']).profile.internalPlayer).toBeUndefined();
+    expect(result([onpcInput, partner, ...loopPorts]).problem).toContain('没有找到可直连控台 192.0.2.20 的 MIDI 输出');
+    const saved = { ...p, internalPlayer: { audioOutputDeviceId: 'default', mtcOutputPortProfileId: 'previous' },
+      midiPortProfiles: [{ id: 'previous', direction: 'output' as const, portName: partner }] };
+    const repaired = selectConnectionMidiPorts(saved, null, [], devices(names), detected, 'network', '192.0.2.20');
+    expect(repaired.profile.midiPortProfiles.find(port => port.id === 'previous')?.portName).toBe('USB MIDI');
+    expect(selectConnectionMidiPorts(saved, null, [], devices([partner]), detected, 'network', '192.0.2.20').changed).toBe(false);
+  });
+  it('跟随 P1 只需要输入；和 onPC 共用 B 端，也允许 P1 独立送一根线', () => {
+    const ports = [port('input', onpcInput), port('input', 'P1 单独发码')];
+    const select = (saved: IntegrationProfile) => selectConnectionMidiPorts(saved, external, ports, null, detected, 'local', undefined);
+    const result = select(p);
+    expect(result.detail).toContain(`输入已选「${onpcInput}」`);
+    expect(result.profile.midiPortProfiles.filter(item => item.portName)).toEqual([{ id: 'p1-mtc', direction: 'input', portName: onpcInput }]);
+    expect(select(profile('P1 单独发码', '')).detail).toContain('输入已选「P1 单独发码」');
   });
 });
