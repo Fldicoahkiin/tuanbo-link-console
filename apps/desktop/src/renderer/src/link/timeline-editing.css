@@ -76,6 +76,7 @@
 @media (prefers-reduced-motion: reduce) { .reference-timeline :is(.timeline-clip, .timeline-cue, .timeline-trim-handle) { transition: none; } }
 
 .obs-live-canvas, .obs-live-selection { position: absolute; inset: 0; }
+.obs-live-canvas > .obs-preview-snapshot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .obs-live-canvas > canvas { display: block; width: 100%; height: 100%; }
 .obs-live-selection { pointer-events: none; }
 .obs-live-source { position: absolute; pointer-events: auto; touch-action: none; cursor: move; }

@@ -34,6 +34,9 @@ export const OBS_RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15_000, 15_000, 
  */
 export const MA2_RELOGIN_DELAYS_MS = [1000, 2000, 4000, 8000, 15_000, 30_000] as const;
 
+/** Reopen only the editor's preview pipe. Program output is never restarted. */
+export const OBS_PREVIEW_REOPEN_MS = [250, 1000, 3000] as const;
+
 export const OUTPUT_RECOVERY_RULES = {
   /** Each picture element once per wanted state; the key carries the state, so a cut point starts afresh. */
   'picture.element': { channel: 'obs', counts: 'attempts', limit: { kind: 'count', max: 1 }, reset: 'song', atLimit: 'no-more-repair',

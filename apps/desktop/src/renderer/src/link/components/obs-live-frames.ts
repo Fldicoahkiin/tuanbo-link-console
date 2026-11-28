@@ -1,3 +1,4 @@
+import { OBS_PREVIEW_REOPEN_MS } from '@tb/core/link';
 import { animationFrames, type FrameScheduler } from './drag-preview';
 import { timelineMotion } from './timeline-motion';
 
@@ -11,6 +12,8 @@ import { timelineMotion } from './timeline-motion';
 
 export const LIVE_FRAME_MS = 1_000 / 30;
 export const MOVING_FRAME_MS = 100;
+/** OBS scene screenshots while the native preview recovers. */
+export const SCENE_SNAPSHOT_MS = 500;
 /** A due frame may come this much early: animation frames do not land on the exact millisecond. */
 const EARLY_MS = 1;
 
@@ -82,11 +85,6 @@ export class LiveFrameLoop<F> {
   };
 }
 
-/** Whether the canvas asks for frames at all: not while the window is hidden, the preview is put aside for a repair, or after a failure (until 修复 or 刷新). */
-export function livePreviewWanted(state: { visible: boolean; suspended: boolean; failed: boolean }): boolean {
-  return state.visible && !state.suspended && !state.failed;
-}
-
 /** The shared preview session (obs-preview-session), as the canvas uses it. */
 export type LivePreview<F> = { next: () => Promise<F>; close: () => Promise<void> };
 
@@ -107,6 +105,31 @@ export function livePreviewRun<F>(preview: LivePreview<F>, work: Omit<LiveFrameW
       } finally { await preview.close(); }
     },
     stop: () => { stopped = true; loop?.stop(); ended?.(); }
+  };
+}
+
+/** One visible canvas owns the recovery timer and at most one preview lease. */
+export function recoveringLivePreview<F>(open: () => LivePreview<F>, work: Omit<LiveFrameWork<F>, 'fetch'>, clock: LiveFrameClock = browserClock) {
+  let stopped = false;
+  let current: ReturnType<typeof livePreviewRun<F>> | undefined;
+  let resume: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    async run(): Promise<void> {
+      let failures = 0;
+      while (!stopped) {
+        current = livePreviewRun(open(), {
+          ...work,
+          draw: frame => { work.draw(frame); failures = 0; }
+        }, clock);
+        await current.run();
+        if (stopped) return;
+        const delay = OBS_PREVIEW_REOPEN_MS[failures++];
+        if (delay === undefined) return;
+        await new Promise<void>(resolve => { resume = resolve; timer = setTimeout(resolve, delay); });
+      }
+    },
+    stop(): void { stopped = true; current?.stop(); clearTimeout(timer); resume?.(); }
   };
 }
 

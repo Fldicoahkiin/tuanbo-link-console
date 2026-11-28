@@ -6,7 +6,7 @@
 
 ## 实时画布多久取一帧
 
-`apps/desktop/src/renderer/src/link/components/obs-live-frames.ts`（2026-11-11）：平时每秒 30 帧，时间线上在拖动、修剪、滚动、缩放时约 10 帧，停手 300 ms 后恢复，在画布上拖来源时不设上限；一次只有一个请求在路上，失败不自己重试。时间线在不在动只由 `timeline-motion.ts` 记，别处要让画布降帧就向它报告，不另做一套节流
+`apps/desktop/src/renderer/src/link/components/obs-live-frames.ts`（2026-11-11）：平时每秒 30 帧，时间线上在拖动、修剪、滚动、缩放时约 10 帧，停手 300 ms 后恢复，在画布上拖来源时不设上限；一次只有一个请求在路上。2026-11-29：实时预览中断时保留最后一帧，能读取当前 OBS 场景时用低频图像更新。按 `output-recovery.ts` 的 `OBS_PREVIEW_REOPEN_MS` 有限次重连，收到真实帧后恢复实时画布。故障和修复入口在设备连接设置里；预览超时不能让警告框盖住画布。时间线在不在动只由 `timeline-motion.ts` 记，别处要让画布降帧就向它报告，不另做一套节流
 
 ## 某一帧该显示什么
 

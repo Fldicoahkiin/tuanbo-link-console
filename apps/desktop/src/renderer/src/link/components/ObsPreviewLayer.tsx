@@ -40,7 +40,7 @@ export function ObsPreviewLayer(props: {
       if (props.status !== 'connected') {
         setImageData(null);
         setWarming(false);
-        setError('OBS 还没连接，无法读取画面');
+        setError(null);
         return;
       }
       try {

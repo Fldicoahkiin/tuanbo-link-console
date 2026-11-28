@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { FrameScheduler } from './drag-preview';
-import { LIVE_FRAME_MS, LiveFrameLoop, LiveFramePainter, MOVING_FRAME_MS, liveFrameInterval, livePreviewRun, livePreviewWanted, type LiveFrame, type LiveFrameClock } from './obs-live-frames';
+import { LIVE_FRAME_MS, LiveFrameLoop, LiveFramePainter, MOVING_FRAME_MS, liveFrameInterval, livePreviewRun, recoveringLivePreview, type LiveFrame, type LiveFrameClock } from './obs-live-frames';
 import { TIMELINE_REST_MS, TimelineMotion } from './timeline-motion';
 
 /** A display at `hz` frames a second, a clock and a timeline that the test moves by hand. */
@@ -178,11 +178,41 @@ describe('OBS 实时画布的帧数上限', () => {
 });
 
 describe('画面会话', () => {
-  it('窗口隐藏、修复中或失败过就不请求画面', () => {
-    expect(livePreviewWanted({ visible: true, suspended: false, failed: false })).toBe(true);
-    expect(livePreviewWanted({ visible: false, suspended: false, failed: false })).toBe(false);
-    expect(livePreviewWanted({ visible: true, suspended: true, failed: false })).toBe(false);
-    expect(livePreviewWanted({ visible: true, suspended: false, failed: true })).toBe(false);
+  it('预览超时后释放旧会话，重新收到帧；隐藏时取消后续重连', async () => {
+    vi.useFakeTimers();
+    try {
+      const display = testDisplay(), draw = vi.fn(), failed = vi.fn(), close = vi.fn(() => Promise.resolve());
+      const open = vi.fn<() => { next: () => Promise<LiveFrame>; close: () => Promise<void> }>().mockImplementationOnce(() => ({ next: () => Promise.reject(new Error('超时')), close }))
+        .mockImplementation(() => ({ next: () => Promise.resolve(frame()), close }));
+      const session = recoveringLivePreview(open, { editingCanvas: () => false, draw, failed }, display.clock);
+      const running = session.run();
+      await display.run(100);
+      expect(failed).toHaveBeenCalledTimes(1); expect(close).toHaveBeenCalledTimes(1);
+      await vi.runOnlyPendingTimersAsync();
+      await display.run(100);
+      expect(open).toHaveBeenCalledTimes(2); expect(draw).toHaveBeenCalled();
+      session.stop(); await running;
+      expect(close).toHaveBeenCalledTimes(2);
+      const broken = vi.fn(() => ({ next: () => Promise.reject(new Error('超时')), close }));
+      const hidden = recoveringLivePreview(broken, { editingCanvas: () => false, draw, failed }, display.clock);
+      const closing = hidden.run();
+      await display.run(100); hidden.stop(); await closing;
+      await vi.runAllTimersAsync(); expect(broken).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('连续失败用完预览重连次数就停止请求', async () => {
+    vi.useFakeTimers();
+    try {
+      const display = testDisplay(), open = vi.fn(() => ({
+        next: () => Promise.reject(new Error('超时')), close: () => Promise.resolve()
+      }));
+      const session = recoveringLivePreview(open, { editingCanvas: () => false, draw: vi.fn(), failed: vi.fn() }, display.clock);
+      const running = session.run();
+      for (let i = 0; i < 5; i++) { await display.run(100); await vi.runOnlyPendingTimersAsync(); }
+      await running;
+      expect(open).toHaveBeenCalledTimes(4);
+    } finally { vi.useRealTimers(); }
   });
 
   it('隐藏或卸载（stop）后不再请求，会话关掉，run 结束', async () => {

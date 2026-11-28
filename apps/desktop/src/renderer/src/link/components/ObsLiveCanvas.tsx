@@ -2,9 +2,11 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toUserErrorMessage } from '@tb/core/link';
 import { obsLiveSceneSchema, type ObsLiveEdit, type ObsLiveItem, type ObsLiveScene } from '@tb/schema';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
+import { obsPreviewRequestSize } from './obs-source-geometry';
+import { useConnectionCheckStore } from '../stores/connection-check-store';
 import { ObsLiveSelection } from './ObsLiveSelection';
 import { obsPreviewSession } from '../view-models/obs-preview-session';
-import { LiveFramePainter, livePreviewRun, livePreviewWanted } from './obs-live-frames';
+import { LiveFramePainter, recoveringLivePreview, SCENE_SNAPSHOT_MS } from './obs-live-frames';
 
 let liveSession: Promise<void> = Promise.resolve();
 
@@ -31,8 +33,7 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
   const editing = useRef(false);
   const editRevision = useRef(0);
   const [restart, setRestart] = useState(0);
-  const [repairing, setRepairing] = useState(false);
-  const [suspended, setSuspended] = useState(false);
+  const [snapshot, setSnapshot] = useState<{ scene: string; url: string } | null>(null);
   const [visible, setVisible] = useState(false);
   const previewFailed = useRef(false);
   const [painter] = useState(() => new LiveFramePainter(() => canvas.current));
@@ -51,11 +52,13 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
     void desktop.getWindowVisible().then((value) => {
       if (typeof value !== 'boolean') throw new Error('窗口可见状态无效');
       if (active && !received) setVisible(value);
-    }).catch((reason: unknown) => { if (active) setError(String(reason)); });
+    }).catch((reason: unknown) => {
+      if (active) useConnectionCheckStore.getState().finish('preview', 'error', toUserErrorMessage(reason));
+    });
     return () => { active = false; unsubscribe(); };
   }, []);
   useEffect(() => {
-    if (suspended || !visible) return;
+    if (!visible) return;
     let active = true;
     let busy = false, dirty = false;
     const refresh = async (): Promise<void> => {
@@ -66,41 +69,67 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
       busy = true;
       const revision = editRevision.current;
       try { const next = obsLiveSceneSchema.parse(await desktop.readObsLiveScene()); if (active && revision === editRevision.current && !editing.current && !sending.current) acceptScene(next); }
-      catch (reason) { if (active && revision === editRevision.current) setEditError(toUserErrorMessage(reason)); }
+      catch (reason) {
+        if (active && revision === editRevision.current) {
+          setScene(null);
+          sceneName.current = null;
+          useConnectionCheckStore.getState().finish('obs-inventory', 'error', toUserErrorMessage(reason));
+        }
+      }
       finally { busy = false; if (dirty && active) { dirty = false; void refresh(); } }
     };
     const unsubscribe = desktop.onObsLiveChanged(() => { void refresh(); });
     void refresh();
     return () => { active = false; unsubscribe(); };
-  }, [restart, suspended, visible, acceptScene]);
+  }, [restart, visible, acceptScene]);
   useEffect(() => {
-    if (!livePreviewWanted({ visible, suspended, failed: previewFailed.current })) return;
+    if (!visible) return;
     let active = true;
-    const preview = obsPreviewSession.open();
-    setError(null);
-    // Frames at a cap (obs-live-frames.ts): 30 a second, about 10 while the timeline moves, uncapped while a source is moved here.
-    const frames = livePreviewRun(preview, {
-      draw: (frame) => { if (active) painter.draw(frame); },
+    const failed = (reason: unknown): void => {
+      if (!active) return;
+      previewFailed.current = true;
+      setError(toUserErrorMessage(reason));
+    };
+    const frames = recoveringLivePreview(() => obsPreviewSession.open(), {
+      draw: frame => {
+        if (!active) return;
+        painter.draw(frame);
+        if (previewFailed.current) { previewFailed.current = false; setError(null); setSnapshot(null); }
+      },
       editingCanvas: () => editing.current,
-      failed: (reason) => { if (active) { previewFailed.current = true; setError(toUserErrorMessage(reason)); } }
+      failed
     });
-    liveSession = liveSession.then(async () => { if (active) await frames.run(); }).catch((reason: unknown) => { if (active) setError(toUserErrorMessage(reason)); console.error('OBS 预览会话失败', reason); });
-    return () => { active = false; frames.stop(); void preview.close().catch((reason: unknown) => { console.error('关闭 OBS 预览失败', reason); }); };
-  }, [restart, suspended, visible, painter]);
-  const repair = async (): Promise<void> => {
-    if (repairing) return;
-    setRepairing(true);
-    setSuspended(true);
-    try {
-      await desktop.closeObsLivePreview();
-      await desktop.repairObsBridge();
-      previewFailed.current = false;
-      setError(null);
-      setSuspended(false);
-      setRestart((value) => value + 1);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setRepairing(false); }
-  };
+    liveSession = liveSession.then(async () => { if (active) await frames.run(); }).catch(failed);
+    return () => { active = false; frames.stop(); };
+  }, [restart, visible, painter]);
+  // During a pipe outage show OBS's current scene using its normal low-priority screenshot request.
+  const programName = scene?.sceneName, width = scene?.width, height = scene?.height;
+  useEffect(() => {
+    if (!error || !visible || !programName || !width || !height) return;
+    let alive = true, reported = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async (): Promise<void> => {
+      try {
+        const url = await desktop.getObsSourceScreenshot({ sourceName: programName, ...obsPreviewRequestSize({ width, height }) });
+        if (!alive || !previewFailed.current) return;
+        if (!reported) {
+          reported = true;
+          useConnectionCheckStore.getState().finish('preview', 'error', `实时预览中断，画布正在显示 OBS 场景快照。${error}`);
+        }
+        setSnapshot({ scene: programName, url });
+        timer = setTimeout(() => void refresh(), SCENE_SNAPSHOT_MS);
+      } catch (reason) {
+        if (alive && previewFailed.current) {
+          const detail = toUserErrorMessage(reason);
+          useConnectionCheckStore.getState().finish('preview', 'error', `实时预览和场景快照都未能更新。${detail}`);
+          void desktop.recordLog({ level: 'warning', category: 'device', device: 'obs', message: '无法读取当前场景的预览快照',
+            details: { sceneName: programName, reason: detail } }).catch(console.error);
+        }
+      }
+    };
+    void refresh();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [error, visible, programName, width, height]);
   const send = async (): Promise<void> => {
     if (sending.current) return;
     sending.current = true;
@@ -137,13 +166,13 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
   return <div className="obs-live-container">
     <div className="obs-live-canvas" style={{ aspectRatio: scene ? `${scene.width} / ${scene.height}` : '16 / 9', width: `min(calc(100cqw - 40px), calc((100cqh - 40px) * ${scene ? scene.width / scene.height : 16 / 9}))` }}>
     <canvas ref={canvas} aria-label="OBS 实时画面" />
+    {error && snapshot && snapshot.scene === programName ? <img className="obs-preview-snapshot" src={snapshot.url} alt="OBS 场景预览" /> : null}
     {editable && scene && !error ? <ObsLiveSelection key={scene.sceneName} scene={scene} selected={selected} onSelect={setSelected} onEdit={edit}
       refuse={material ? (item) => { const reason = material.refuse(item); setMaterialError(reason); return reason; } : undefined}
       onReleased={material ? (item, transform) => { try { material.released(item, transform, scene); } catch (reason) { setMaterialError(toUserErrorMessage(reason)); } } : undefined} /> : null}
     {editError ? <div className="obs-edit-notice" role="status">{editError}<button onClick={() => { setEditError(null); setRestart(value => value + 1); }}>刷新编辑目标</button></div>
       : materialError ? <div className="obs-edit-notice" role="status">{materialError}<button onClick={() => setMaterialError(null)}>知道了</button></div> : null}
 
-    {error || repairing ? <div className="stage-error" role="alert">{repairing ? '正在检查 OBS 组件。如果弹出 Windows 授权或重启 OBS 的提示，请按提示完成。' : error}<button disabled={repairing} onClick={() => { void repair(); }}>检查并修复组件</button><button disabled={repairing} onClick={() => { previewFailed.current = false; setSuspended(false); setRestart((value) => value + 1); }}>重新连接预览</button></div> : null}
     </div>
   </div>;
 });
