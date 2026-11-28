@@ -71,6 +71,12 @@ local function export_selector(object)
   return table.concat(xml)..'</Sequ></MA>'
 end
 local function cmd(command)
+  if command:match('^Export ') or command:match('^Import ') then
+    local target = command:match(' /p="([^"]+)"$')
+    if target and target ~= FAKE.vars.PATH .. '/importexport' then error('unexpected exchange directory') end
+    if FAKE.external_drive and not target then return end
+    command = command:gsub(' /p="[^"]+"$', '')
+  end
   FAKE.log[#FAKE.log + 1] = command
   local draft, count = command:match('^Store (Sequence %d+) Cue 1 Thru (%d+) /values=false /valuetimes=false /effects=false /keepactive /nc$')
   if draft then
@@ -111,6 +117,7 @@ local function cmd(command)
   end
   local selection, filename = command:match('^Export Timecode ([%d +]+) "([%w_]+)" /o$')
   if selection and selection:find('+', 1, true) then
+    if FAKE.single_export then return end
     local parts, envelope = {}, nil
     for number in selection:gmatch('%d+') do
       local native = assert(FAKE.objects['Timecode ' .. number]).xml

@@ -10,7 +10,7 @@ return function(show, generation, version, sequence, backup, cues)
   local path = gma.show.getvar('PATH') .. '/importexport/' .. backup
   local check = backup .. '_check'
   local current = path .. '_check.xml'
-  gma.cmd('Export ' .. address .. ' "' .. check .. '" /o')
+  gma.cmd('Export ' .. address .. ' "' .. check .. '" /o /p="' .. gma.show.getvar('PATH') .. '/importexport"')
   local original, fresh
   local block = 65536
   local function first(file)

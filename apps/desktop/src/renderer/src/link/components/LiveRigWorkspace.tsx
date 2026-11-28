@@ -7,7 +7,7 @@ import { Lightbulb, Play, Save } from 'lucide-react';
 import { Button, Select, TextInput, IconButton, Popover } from '../ui';
 import { useShowGate } from '../stores/show-state-store';
 import { useMa2NetworkStatusStore } from '../stores/ma2-network-status-store';
-import { connectDiscoveredMa2 } from '../stores/ma2-connection-store';
+import { connectSavedMa2 } from '../stores/ma2-connection-store';
 import { useConsoleStop } from '../stores/ma2-audition-store';
 import { LightingMaterialToolbar } from './LightingAuditionStop';
 import { EffectLineEditor } from './EffectLineEditor';
@@ -218,7 +218,7 @@ export function LiveRigWorkspace({children}:{children?:ReactNode}) {
       <div className="fx-toolbar-actions">
         <Button icon={Save} variant="primary" onClick={()=>{setError('');setChoosing(true);}}>保存为 Cue</Button>
         <EffectHelp issue={issue} status={status} connected={connected} waiting={!!wait} busy={busy}
-          connect={()=>void perform(async()=>{const next=await connectDiscoveredMa2();useMa2NetworkStatusStore.setState({status:next});})}
+          connect={()=>void perform(async()=>{const next=await connectSavedMa2();useMa2NetworkStatusStore.setState({status:next});})}
           selection={selection} available={available} total={bank.length} canRefresh={canPrepare && bank.length>0}
           refresh={()=>{setError('');setRefresh(v=>v+1);}} showAll={showAll} toggleAll={()=>setShowAll(!showAll)}
           lastSave={last ? '上次保存「'+last.name+'」 · '+cueLocation(last)+' · Sequence '+last.sequence+' · Cue 1' : ''}/>

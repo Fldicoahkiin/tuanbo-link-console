@@ -65,6 +65,7 @@ jobs:
       - name: Install exact dependencies
         run: pnpm install --frozen-lockfile
 
+      - uses: ./.github/actions/release-feed
       - name: Tag the commit to release
         id: tag
         env:
@@ -101,17 +102,19 @@ jobs:
       - name: Install exact dependencies
         run: pnpm install --frozen-lockfile
 
+      - uses: ./.github/actions/release-feed
       - name: Release version is new
         shell: pwsh
         run: |
           node scripts/verify-release-version.mjs --release "$env:RELEASE_TAG"
           if ($LASTEXITCODE -ne 0) { throw 'Release version check failed' }
 
-      - name: Typecheck, test and lint
-        run: |
-          pnpm typecheck
-          pnpm test
-          pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Unit tests
+        run: pnpm test --maxWorkers=2
+      - name: Lint
+        run: pnpm lint
 
   build:
     needs: tag
@@ -146,6 +149,7 @@ jobs:
       - name: Install exact dependencies
         run: pnpm install --frozen-lockfile
 
+      - uses: ./.github/actions/release-feed
       - name: Release version is still new
         # Checked again here: a re-run of this job alone must not rebuild a version the feed already serves.
         shell: pwsh

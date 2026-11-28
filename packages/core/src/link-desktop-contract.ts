@@ -201,7 +201,7 @@ export type LinkDesktopApi = {
   getNativeObsStatus(): Promise<import('@tb/schema').NativeObsStatus | null>;
   onNativeObsStatus(listener: (status: import('@tb/schema').NativeObsStatus) => void): () => void;
   onObsMediaPreparation(listener: (progress: import('@tb/schema').ObsMediaPreparation) => void): () => void;
-  getNativePlaybackDevices(scope?: import('@tb/schema').NativeDeviceQueryRequest['scope']): Promise<import('@tb/schema').NativePlaybackDevices>;
+  getNativePlaybackDevices(scope?: import('@tb/schema').NativeDeviceQueryRequest['scope'], recheck?: boolean): Promise<import('@tb/schema').NativePlaybackDevices>;
   checkNativeMidiOutput(request: import('@tb/schema').NativeMidiCheck): Promise<void>;
   prepareNativePlayback(request: import('@tb/schema').NativePlayerPrepare): Promise<import('@tb/schema').NativePlayerStatus>;
   controlNativePlayback(request: import('@tb/schema').NativePlayerControl): Promise<import('@tb/schema').NativePlayerStatus>;
@@ -239,6 +239,7 @@ export type LinkDesktopApi = {
   applyMa2NetworkSetup(id: string): Promise<import('@tb/schema').Ma2NetworkSetupState>;
   restoreMa2NetworkSetup(id: string): Promise<import('@tb/schema').Ma2NetworkSetupState>;
   cancelMa2Discovery(): Promise<void>;
+  startMa2Reading(target: import('@tb/schema').Ma2NetworkTarget): Promise<void>;
   checkMa2Capabilities(): Promise<import('@tb/schema').Ma2NetworkStatus>;
   playMa2Cue(payload: import('@tb/schema').Ma2PlaybackRequest): Promise<void>;
   cancelMa2Playback(sessionId: string): Promise<void>;

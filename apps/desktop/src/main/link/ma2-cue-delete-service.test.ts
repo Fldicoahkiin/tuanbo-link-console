@@ -12,7 +12,7 @@ import { SHOW_WAIT_CLOCK_MOVING } from '@tb/core/link';
 import { Ma2LuaConsole } from './fixtures/ma2-lua-console';
 import nativeDelete from './ma2-cue-delete.lua?raw';
 
-vi.mock('./ma2-lua-command', () => ({ ma2LuaString: (value: string) => JSON.stringify(value), runMa2GuardedLua: vi.fn() }));
+vi.mock('./ma2-lua-command', async original => ({ ...await original<typeof import('./ma2-lua-command')>(), ma2LuaString: (value: string) => JSON.stringify(value), runMa2GuardedLua: vi.fn() }));
 const source = { show: 'fixture', generation: 'g', version: '3.7.0.5' };
 const body = '<Cue index="1"><Number number="1" sub_number="0"/><CueDatas/><CuePart index="0"/></Cue><Cue index="2"><Number number="2" sub_number="0"/><CueDatas/><CuePart index="0"/></Cue>';
 const xml = (content = body): string => `<MA xmlns="http://schemas.malighting.de/grandma2/xml/MA" major_vers="3" minor_vers="7" stream_vers="0"><Sequ index="0">${content}</Sequ></MA>`;
@@ -144,4 +144,17 @@ it.each(['确认删除','末尾变更','控台备份缺失','更换 Show'] as co
     expect(desk.commands().some(cmd=>cmd.startsWith('Delete'))).toBe(false);
   }
   expect(desk.exportFiles()).toEqual(scenario==='控台备份缺失'?[]:['backup.xml']);
+});
+
+it('允许清理已确认所有灯具数值为零的 Cue，非零、效果与命令仍保留', async () => {
+  const f = await setup();
+  const zero = '<CueDatas><CueData><Channel fixture_id="1" attribute_name="DIM"/><Value>0.000</Value></CueData></CueDatas>';
+  f.setXml(xml(body.replace('<CueDatas/>', zero)));
+  expect((await f.service.prepare(f.bridge, f.input)).items[0]?.eligible).toBe(true);
+  for (const extra of [zero.replace('0.000', '0.001'), zero.replace('</Value>', '</Value><Effect><Speed>0</Speed></Effect>')]) {
+    f.setXml(xml(body.replace('<CueDatas/>', extra)));
+    expect((await f.service.prepare(f.bridge, f.input)).items[0]?.eligible).toBe(false);
+  }
+  f.setXml(xml(body.replace('<CueDatas/>', zero).replace('<CuePart index="0"/>', '<CuePart index="0"><macro_text>Go Macro 1</macro_text></CuePart>')));
+  expect((await f.service.prepare(f.bridge, f.input)).items[0]?.eligible).toBe(false);
 });

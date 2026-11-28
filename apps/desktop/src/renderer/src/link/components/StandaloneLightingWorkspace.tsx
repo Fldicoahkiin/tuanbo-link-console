@@ -5,7 +5,7 @@ import { Cable, FilePlus2, FolderOpen, ListMusic, Redo2, Undo2, WandSparkles } f
 import { createLightingDocument } from '@tb/schema';
 import { useKeyCommands } from '../keys/useKeyCommands';
 import { useShowGate } from '../stores/show-state-store';
-import { connectDiscoveredMa2 } from '../stores/ma2-connection-store';
+import { connectSavedMa2 } from '../stores/ma2-connection-store';
 import { useMa2NetworkStatusStore } from '../stores/ma2-network-status-store';
 import { loadLightingDraft, lightingHistory, markLightingSaved, replaceLightingFile, useStandaloneLighting } from '../stores/standalone-lighting-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -75,7 +75,7 @@ export function StandaloneLightingWorkspace({ sidebar, toolbar, notify }: {
     <Button icon={WandSparkles} aria-pressed={presets} onClick={() => setPresets(true)}>预设效果</Button>
     <Button icon={Cable} variant="ghost" disabled={busy || !file.ready || status?.state === 'connected' || connectGate.kind === 'wait'}
       title={connectGate.kind === 'wait' ? connectGate.message : undefined}
-      onClick={() => void run(async () => { const next = await connectDiscoveredMa2(); useMa2NetworkStatusStore.setState({ status: next }); })}>
+      onClick={() => void run(async () => { const next = await connectSavedMa2(); useMa2NetworkStatusStore.setState({ status: next }); })}>
       {status?.state === 'connected' ? 'MA2 已连接' : '连接 MA2'}</Button>
   </nav></div>;
   return <>{sidebar ? createPortal(navigation, sidebar) : navigation}

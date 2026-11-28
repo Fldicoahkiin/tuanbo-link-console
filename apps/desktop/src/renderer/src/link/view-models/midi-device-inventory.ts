@@ -5,11 +5,16 @@ import { useConnectionCheckStore } from '../stores/connection-check-store';
 import { linkDesktopViewModel as desktop } from './link-desktop-view-model';
 
 let pendingNative: Promise<NativePlaybackDevices> | null = null;
+let pendingRecheck = false;
 
 /** Enumeration only: never opens an output or sends a MIDI message. */
-export function readNativeDevices(): Promise<NativePlaybackDevices> {
-  if (pendingNative) return pendingNative;
-  const task = desktop.getNativePlaybackDevices().then(devices => {
+export function readNativeDevices(recheck = false): Promise<NativePlaybackDevices> {
+  if (pendingNative && (!recheck || pendingRecheck)) return pendingNative;
+  const read = () => desktop.getNativePlaybackDevices('all', recheck);
+  // A user refresh arriving during a background read must get a fresh attempt after it settles.
+  const result = pendingNative ? pendingNative.then(read, read) : read();
+  pendingRecheck = recheck;
+  const task = result.then(devices => {
     useIntegrationStore.getState().setNativeDevices(devices, null);
     return devices;
   }, (error: unknown) => {
@@ -23,12 +28,13 @@ export function readNativeDevices(): Promise<NativePlaybackDevices> {
 export async function readAndStoreMidiPorts(monitor: LinkMidiAdapter): Promise<MidiPortSnapshot[]> {
   const [web, native] = await Promise.allSettled([
     desktop.recheckMidi().then(() => monitor.refreshPorts()),
-    readNativeDevices()
+    readNativeDevices(true)
   ]);
   const ports = web.status === 'fulfilled' ? web.value : [];
   useIntegrationStore.getState().setMidiPorts(ports);
   const webError = web.status === 'rejected' ? message(web.reason) : null;
-  if (!useConnectionCheckStore.getState().running) useConnectionCheckStore.getState().finish('midi', webError ? 'error' : 'ready', webError ?? '系统 MIDI 检测通过');
+  const inventoryError = webError ?? (native.status === 'rejected' ? `时间码输出端口读取失败：${message(native.reason)}` : null);
+  if (!useConnectionCheckStore.getState().running) useConnectionCheckStore.getState().finish('midi', inventoryError ? 'error' : 'ready', inventoryError ?? '系统 MIDI 检测通过');
   await desktop.recordLog({ level: webError || native.status === 'rejected' ? 'warning' : 'info', category: 'device', device: 'midi',
     message: 'MIDI 端口已重新检测（只列出端口，没有发送时间码）', details: {
       browserPorts: ports, browserError: webError,
