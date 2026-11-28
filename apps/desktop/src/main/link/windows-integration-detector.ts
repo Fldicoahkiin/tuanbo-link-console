@@ -10,8 +10,9 @@ const MANAGED_APPLICATION_IDS = ['obs', 'p1'] as const;
 export class WindowsIntegrationDetector {
   constructor(private readonly runPowerShell: PowerShellRunner = executePowerShell) {}
 
-  async detect(): Promise<LinkLocalIntegrationDetection> {
-    const output = await this.runPowerShell(DISCOVERY_SCRIPT, 15_000);
+  async detect(savedObsPath = ''): Promise<LinkLocalIntegrationDetection> {
+    const pathArgument = Buffer.from(savedObsPath, 'utf8').toString('base64');
+    const output = await this.runPowerShell(`$savedObs = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${pathArgument}'))\n` + DISCOVERY_SCRIPT, 15_000);
     let value: unknown;
     try {
       value = parseJson(output);
@@ -151,7 +152,9 @@ function App([string]$id, [string]$path, $process, $entry) {
 
 $obsEntry = Find-Entry '^OBS Studio'
 $obsProcess = Find-Process 'obs64.exe'
-$obsPath = if ($obsProcess) { $obsProcess.path } else { Icon-Path $obsEntry }
+$obsPath = if ($obsProcess) { $obsProcess.path }
+  elseif ($savedObs -and [IO.Path]::GetFileName($savedObs) -ieq 'obs64.exe' -and (Test-Path -LiteralPath $savedObs -PathType Leaf)) { $savedObs }
+  else { Icon-Path $obsEntry }
 
 $p1Entry = Find-Entry '^Hirender P1'
 $p1Process = Find-Process 'HirenderP1.exe'

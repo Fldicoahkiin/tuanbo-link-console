@@ -1689,7 +1689,7 @@ function registerIpc(
     } else targetWindow.close();
   });
   handle('link:detect-local-integrations', async () => {
-    const detection = await integrationDetector.detect();
+    const detection = await integrationDetector.detect((await profileStore.loadProfile())?.obs.executablePath);
     await Promise.all((['obs', 'p1', 'ma2', 'ma3d'] as const).map(async (id) => {
       const application = detection.applications[id];
       if (!application?.executablePath || !application.workingDirectory) return;
@@ -2278,7 +2278,7 @@ function registerIpc(
       let process = await processManager.refresh('obs', processConfiguration(profile, 'obs'));
       let obsVersion = process.fileVersion;
       if (process.pid === null) {
-        const detection = await integrationDetector.detect();
+        const detection = await integrationDetector.detect(profile.obs.executablePath);
         const detected = detection.applications.obs;
         if (detected.executablePath && detected.workingDirectory) {
           profile = { ...profile, obs: { ...profile.obs, executablePath: detected.executablePath, workingDirectory: detected.workingDirectory } };
