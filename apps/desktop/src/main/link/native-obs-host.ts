@@ -87,6 +87,8 @@ export class NativeObsHost {
   private displayed: NativeObsStatus | null = null;
   private displayedAt = -Infinity;
   private preparing = 0;
+  private audioStart: { sessionId: string; itemId: string; prepared: number; transport: number; positionMs: number } | null = null;
+  private lastAudioClock: ProgramClock | null = null;
   /** Counts OBS going away: a preparation that saw it was lost to it, not failed. */
   private outages = 0;
   /** Stopped songs whose picture stays on its last frame (R14), until the next song's picture is on, the program
@@ -261,6 +263,15 @@ export class NativeObsHost {
   /** Called after audio request validation, before it waits behind in-flight
    * native work. Queue cancellation cannot wait for the eventual acknowledgement. */
   interrupt(request: NativePlayerControl): void {
+    if (request.kind === 'play' || request.kind === 'pause') {
+      const audio = this.dependencies.audio();
+      if (audio?.sessionId === request.sessionId && this.audioStart?.sessionId === audio.sessionId
+        && this.audioStart.itemId === audio.itemId && this.audioStart.transport === audio.generation) {
+        this.audioStart.transport = request.generation;
+      } else if (request.kind === 'play' && audio?.sessionId === request.sessionId && audio.status === 'ready') {
+        this.audioStart = { sessionId: audio.sessionId, itemId: audio.itemId, prepared: audio.generation, transport: request.generation, positionMs: audio.positionMs };
+      } else this.audioStart = null;
+    } else if (request.kind === 'stop' || request.kind === 'seek') this.audioStart = null;
     const entry = this.entry;
     // The player's controls reach only the player's song.
     if (!entry || entry.source || request.sessionId !== entry.request.sessionId || request.generation < entry.state.generation
@@ -335,11 +346,15 @@ export class NativeObsHost {
       if (epoch !== this.epoch || this.entry !== entry) throw new Error('画面准备已取消');
       // The music may have started meanwhile (design 01 §3.2 row 13): the picture joins at the current position.
       const now = this.playingSong(request, source);
-      if (now.status === 'playing' || now.generation !== request.generation) entry.rejoin ??= { restore: NOTHING, late: true };
+      const atStart = !source && this.audioStart?.prepared === request.generation && now.positionMs === audio.positionMs;
+      if (atStart && entry.rejoin?.late) entry.rejoin = null;
+      if (!atStart && (now.status === 'playing' || now.generation !== request.generation)) entry.rejoin ??= { restore: NOTHING, late: true };
       if (session.error) throw session.error;
       this.patch({ state: 'ready', nextCueId: session.nextCueId, notice: outputs.outputNotice?.() ?? null });
       // Prepared at a position, its frame is on now (a seek while paused): the last frame before it goes (R14).
       if (session.showsPicture()) void this.releaseHolds(entry);
+      const clock = this.lastAudioClock;
+      if (atStart && now.status === 'playing' && clock?.sessionId === now.sessionId && clock.itemId === now.itemId && clock.generation === now.generation) this.observe(clock);
       return entry.state;
     } catch (error) {
       // OBS went away while this was prepared (row 10): the song plays without its picture, prepared again once OBS is back.
@@ -412,6 +427,9 @@ export class NativeObsHost {
 
   /** The admitted audio, P1 or editor clock advances only its own picture. */
   observe(clock: Omit<ProgramClock, 'source'> & { source: ProgramClock['source'] | 'preview' }): void {
+    if (clock.source === 'internal' && (clock.state !== 'running' || clock.observedAtMs !== null)) {
+      this.lastAudioClock = clock.state === 'running' ? { ...clock, source: 'internal' } : null;
+    }
     const entry = this.entry;
     if (!entry) return;
     if (entry.state.state === 'failed' || entry.state.state === 'stopped') {
@@ -420,7 +438,9 @@ export class NativeObsHost {
       // A source's songs share one session: a later pass of the same song is not that song's late clock.
       const own = clock.sessionId === entry.request.sessionId && clock.itemId === entry.request.snapshot.item.id
         && (entry.source === null || clock.generation <= entry.state.generation);
-      if (clock.state === 'running') void this.releaseHolds(own ? entry : null);
+      const takingOver = this.preparing > 0 && this.requested?.sessionId === clock.sessionId
+        && this.requested.snapshot.item.id === clock.itemId;
+      if (clock.state === 'running' && !takingOver) void this.releaseHolds(own ? entry : null);
       return;
     }
     // A song of one clock hears only that clock: the player's clocks never reach a P1 song's picture, nor P1's the player's.
@@ -649,12 +669,15 @@ export class NativeObsHost {
       ? `OBS 的画面正在跟随 P1（${holder.source.owner}），这首歌不联动画面，音乐和时间码照常。停止跟随 P1 以后再放就有画面`
       : 'OBS 的画面正在给联动台播放的节目用，跟随 P1 的这首歌不联动画面，动作 MIDI 和灯光照常。节目停下以后，P1 下一首歌就有画面');
   }
-  /** A program's song waits, ready or paused, for its picture; a source's song may already play (P1 starts it). */
+  /** Admit the exact placement or its verified transition to playing while OBS authorization was in flight. */
   private assertAdmission(request: NativeObsPrepare, source: PictureClockSource | null): SongNow {
     const audio = this.songNow(source);
-    if (!audio || audio.sessionId !== request.sessionId || audio.generation !== request.generation || audio.itemId !== request.snapshot.item.id
-      || !(source ? ['ready', 'paused', 'playing'] : ['ready', 'paused']).includes(audio.status) || audio.audioError) throw new Error('画面准备的不是当前这首歌，这一首不联动画面，也不会中途加入');
-    return audio;
+    const start = !source && this.audioStart;
+    const starting = start && audio && start.sessionId === request.sessionId && start.itemId === request.snapshot.item.id
+      && start.prepared === request.generation && audio.generation === start.transport && ['playing', 'ready', 'paused'].includes(audio.status);
+    const exact = audio?.generation === request.generation && (source ? ['ready', 'paused', 'playing'] : ['ready', 'paused']).includes(audio.status);
+    if (!audio || audio.sessionId !== request.sessionId || audio.itemId !== request.snapshot.item.id || (!exact && !starting) || audio.audioError) throw new Error('画面准备的不是当前这首歌，这一首不联动画面，也不会中途加入');
+    return starting ? { ...audio, positionMs: start.positionMs } : audio;
   }
   /** This song's audio, also once it plays: a preparation joining the music (R7). */
   private playingSong(request: NativeObsPrepare, source: PictureClockSource | null): SongNow {

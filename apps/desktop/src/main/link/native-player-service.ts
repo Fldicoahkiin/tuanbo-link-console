@@ -1,5 +1,5 @@
 import { nativePlayerControlSchema, nativePlayerNextSchema, nativePlayerPrepareSchema, nativePlayerStatusSchema,
-  type NativePlayerControl, type NativePlayerNext, type NativePlayerPrepare, type NativePlayerStatus, type NativePlaybackEvent, type NativeDeviceQueryRequest, type NativePlaybackDevices } from '@tb/schema';
+  type PlaybackSnapshot, type NativePlayerControl, type NativePlayerNext, type NativePlayerPrepare, type NativePlayerStatus, type NativePlaybackEvent, type NativeDeviceQueryRequest, type NativePlaybackDevices } from '@tb/schema';
 import { NativeAudioCache, type NativeAudioLease } from './native-audio-cache';
 import type { MeasureAhead } from './preparation-log';
 import { NativeEngineRejection, NativePlaybackClient, type NativeClockState } from './native-playback-client';
@@ -54,6 +54,10 @@ type Options = {
  * No renderer timer participates in WASAPI playback or MIDI scheduling. */
 export class NativePlayerService {
   private client: NativePlaybackClient | null = null;
+  private startingEngine: Promise<void> | null = null;
+  private readonly warmedQueries = new Set<NativeDeviceQueryRequest['scope']>();
+  private engineFailed = false;
+  private standby: { projectPath: string; itemId: string; audioDeviceId: string } | null = null;
   private lease: NativeAudioLease | null = null;
   private abort: AbortController | null = null;
   private pending: Promise<void> = Promise.resolve();
@@ -144,12 +148,41 @@ export class NativePlayerService {
     return query.read();
   }
 
+  async selectAudio(projectPath: string, snapshot: PlaybackSnapshot | null, audioDeviceId = 'default', checkMidi = false): Promise<void> {
+    if (this.closing || (this.state && !['stopped', 'ended', 'error'].includes(this.state.status))) return;
+    const previous = this.standby;
+    const selected = snapshot ? { projectPath, itemId: snapshot.itemId, audioDeviceId } : null;
+    this.standby = selected;
+    // Prime the Windows query process once. Formal preparation always reads the current device list again.
+    const scope = checkMidi ? 'all' : 'audio';
+    const warmDevices = snapshot && !this.warmedQueries.has(scope);
+    if (warmDevices) this.warmedQueries.add(scope);
+    const endpoint = snapshot || (previous && this.client) ? this.openEngine().then(async client => {
+      if (this.standby !== selected || this.closing) return;
+      await client.command({ protocol: 4, requestId: ++this.requestId, generation: Math.max(1, this.nativeGeneration),
+        kind: 'standby-output', audioDeviceId: selected?.audioDeviceId ?? null, sampleRate: snapshot?.sampleRate ?? 48000 });
+    }) : undefined;
+    await Promise.all([this.preload.select(projectPath, snapshot), endpoint, warmDevices ? this.devices(scope).catch((error: unknown) => {
+      this.options.preloadError(`没能提前检查${checkMidi ? '声卡和 MIDI 设备' : '声卡'}，播放时会重新核对设备。原因：${error instanceof Error ? error.message : String(error)}`);
+    }) : undefined]);
+  }
+
+  async standbyCapture(projectPath: string, itemId: string): Promise<NativePlayerService['audioCaptureIdentity'] | null> {
+    const selected = this.standby;
+    if (!selected || selected.projectPath !== projectPath || selected.itemId !== itemId) return null;
+    await this.startingEngine;
+    const identity = this.client?.identity;
+    if (!identity || this.closing || this.standby !== selected || this.engineFailed) return null;
+    return { executable: basename(this.options.executable), title: identity.title, windowClass: identity.windowClass, audioDeviceId: selected.audioDeviceId };
+  }
+
   prepare(input: NativePlayerPrepare): Promise<NativePlayerStatus> {
     const request = nativePlayerPrepareSchema.parse(input);
     if (this.closing) return Promise.reject(new Error('音频服务正在关闭'));
     if (this.queued >= 32) return Promise.reject(new Error('音频控制排队已满，这次操作没有执行'));
     if (request.sessionId === this.state?.sessionId && request.generation <= this.state.generation) return Promise.reject(new Error('这次播放准备已过期'));
-    const failedClient = this.state?.status === 'error' ? this.client : null;
+    this.standby = null;
+    const failedClient = this.state?.status === 'error' || this.engineFailed ? this.client : null;
     const epoch = ++this.epoch;
     this.stopRecovery();
     this.abort?.abort();
@@ -168,7 +201,7 @@ export class NativePlayerService {
       this.requireEpoch(epoch);
       if (failedClient && this.client === failedClient) { await failedClient.close(); this.client = null; this.releaseMtc(); }
       this.requireEpoch(epoch);
-      if (this.client) await this.send({ kind: 'stop' });
+      if (this.client && this.lease) await this.send({ kind: 'stop' });
       this.requireEpoch(epoch);
       await this.releaseLease();
       const scope = request.midiPortName || request.autoDetectMtc ? 'all' : 'audio';
@@ -197,7 +230,7 @@ export class NativePlayerService {
         : midi.length > 1 ? request.midiPortName ? `电脑上有 ${midi.length} 个叫「${request.midiPortName}」的 MIDI 输出，分不清用哪个。请拔掉多余的一个，再重新播放。`
           : `还没选时间码输出，电脑上有 ${midi.length} 个 MIDI 输出（${midi.map(port => port.name).join('、')}），不知道该用哪个。请到「设置 → 音频与 MIDI」选好“时间码输出”。`
           : '选择的 MIDI 时间码输出没有连接，接口接上后会自动开始发送' });
-      const warmed = await this.preload.take(request.projectPath, request.snapshot);
+      const warmed = await this.preload.take(request.projectPath, request.snapshot, abort.signal);
       if (epoch !== this.epoch) { await warmed?.release(); throw new Error('音频准备已取消'); }
       const lease = warmed ?? await this.options.cache.prepare({ sourcePath: this.options.resolveAudio(request.projectPath, request.snapshot.audio.relativePath),
         sourceSha256: request.snapshot.audio.sha256, expectedDurationMs: request.snapshot.audio.durationMs,
@@ -208,17 +241,7 @@ export class NativePlayerService {
       this.requireEpoch(epoch);
       const endMs = playableEndMs({ startMs: request.snapshot.positionMs, endMs: request.snapshot.endMs, availableMs: lease.availableMs, frameRate: request.snapshot.frameRate });
       this.playEndMs = endMs;
-      if (!this.client) {
-        const client = new NativePlaybackClient(this.options.executable, event => {
-          if (this.client === client && event.kind === 'clock') { this.engineReopens = event.midiReopens; this.receive(event); }
-        }, error => { if (this.client === client) this.fail(error); }, delayed => {
-          if (this.client !== client) return;
-          const message = '播放设备超过 1 秒没有更新状态，正在等待实际播放位置';
-          if (delayed) { this.options.error(message); this.patch({ outputFault: message }); }
-          else if (this.state?.outputFault === message) this.patch({ outputFault: null });
-        });
-        this.client = client; await client.start();
-      }
+      const client = await this.openEngine();
       measured('原生进程准备');
       this.requireEpoch(epoch);
       const snapshot = request.snapshot;
@@ -226,17 +249,17 @@ export class NativePlayerService {
       const previous = await this.holdMtc(midiDevice === null ? null : midi[0]!.name);
       this.requireEpoch(epoch);
       try {
-        await this.client.command({ protocol: 4, requestId: ++this.requestId, generation: ++this.nativeGeneration, kind: 'prepare',
+        await client.command({ protocol: 4, requestId: ++this.requestId, generation: ++this.nativeGeneration, kind: 'prepare',
           pcmPath: lease.path, pcmBaseMs: lease.baseMs, streaming: false, audioDeviceId: request.audioDeviceId, sampleRate: snapshot.sampleRate, frameRate: snapshot.frameRate,
           midiDevice, ...(midiDevice === null ? {} : { midiPortName: midi[0]!.name }), quarterFramesOnly: request.mtcQuarterFramesOnly ?? false,
           startMs: snapshot.positionMs, endMs, offsetMs: snapshot.offsetMs, volume: snapshot.volume })
           .catch((error: unknown) => { throw explainRange(error, snapshot.positionMs, endMs, lease); });
       } finally { previous?.claim?.release(); }
-      const clock = await this.client.readClock(this.nativeGeneration, ['ready', 'error']);
+      const clock = await client.readClock(this.nativeGeneration, ['ready', 'error']);
       measured('音频设备与时钟准备');
       this.requireEpoch(epoch);
       if (clock.audioError || clock.state === 'error') throw new Error(`音频没有准备好：${audioErrorMessage(clock.audioError)}`);
-      this.patch({ status: 'ready', enginePid: this.client.identity!.pid, engineTitle: this.client.identity!.title,
+      this.patch({ status: 'ready', enginePid: client.identity!.pid, engineTitle: client.identity!.title,
         mtcPortName: midiDevice === null ? null : midi[0]!.name });
       this.receive(clock);
       // The configured port is missing: it opens as soon as that same port appears (authorised 2026-10-24).
@@ -364,6 +387,30 @@ export class NativePlayerService {
     // beside it, outside the two-decoder limit and the disk reserve.
     this.client = null; this.releaseMtc(); await this.preload.discard(); await this.releaseLease();
     if (this.state) this.patch({ status: 'stopped', enginePid: null, engineTitle: null });
+  }
+
+  private async openEngine(): Promise<NativePlaybackClient> {
+    if (!this.client) {
+      const client = new NativePlaybackClient(this.options.executable, event => {
+        if (this.client === client && event.kind === 'clock') { this.engineReopens = event.midiReopens; this.receive(event); }
+      }, error => {
+        if (this.client === client) { this.engineFailed = true; this.fail(error); }
+      }, delayed => {
+        if (this.client !== client || !this.lease) return;
+        const message = '播放设备超过 1 秒没有更新状态，正在等待实际播放位置';
+        if (delayed) { this.options.error(message); this.patch({ outputFault: message }); }
+        else if (this.state?.outputFault === message) this.patch({ outputFault: null });
+      });
+      this.client = client;
+      this.engineFailed = false;
+      this.startingEngine = client.start().catch((error: unknown) => {
+        if (this.client === client) this.engineFailed = true;
+        throw error;
+      });
+    }
+    const client = this.client;
+    await this.startingEngine;
+    return client;
   }
 
   private async releaseLease(): Promise<void> {

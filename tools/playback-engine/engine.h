@@ -20,7 +20,7 @@
 enum { EMPTY, READY, PLAYING, PAUSED, STOPPED, ENDED, FAILED };
 typedef struct {
   CRITICAL_SECTION lock, output_lock, midi_lock;
-  HANDLE quit, data_wake, audio_wake, telemetry_wake;
+  HANDLE quit, data_wake, prefill_wake, audio_wake, telemetry_wake;
   IAudioClient *client;
   IAudioRenderClient *render;
   IAudioClock *clock;
@@ -66,6 +66,7 @@ int print_devices(void);
 int serve_devices(bool include_midi);
 int serve_midi_output(void);
 int serve_midi_input(void);
+HRESULT audio_standby(const wchar_t *device_id, UINT32 rate);
 HRESULT audio_play(void);
 HRESULT audio_pause(void);
 HRESULT audio_stop(void);

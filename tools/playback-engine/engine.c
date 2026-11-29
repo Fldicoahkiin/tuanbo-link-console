@@ -131,7 +131,7 @@ static DWORD WINAPI commands(void *unused) {
     UINT32 length = read_u32(header + 4), request = read_u32(header + 8), generation = read_u32(header + 12);
     UINT32 op = read_u32(header + 16), bytes = read_u32(header + 72);
     UINT32 device_bytes = read_u32(header + 76), name_bytes = read_u32(header + 92);
-    if (read_u32(header) != 0x34504254 || bytes > PATH_BYTES || device_bytes > DEVICE_BYTES || name_bytes > PORT_NAME_BYTES || length != 96 + bytes + device_bytes + name_bytes || !request || !generation || op < 1 || op > 9 || (op != 1 && bytes) || (op != 1 && op != 9 && device_bytes) || (op != 1 && name_bytes)) break;
+    if (read_u32(header) != 0x34504254 || bytes > PATH_BYTES || device_bytes > DEVICE_BYTES || name_bytes > PORT_NAME_BYTES || length != 96 + bytes + device_bytes + name_bytes || !request || !generation || op < 1 || op > 10 || (op != 1 && bytes) || (op != 1 && op != 9 && op != 10 && device_bytes) || (op != 1 && name_bytes)) break;
     if (bytes && fread(path, 1, bytes, stdin) != bytes) break;
     path[bytes] = 0;
     if (device_bytes && fread(device_id, 1, device_bytes, stdin) != device_bytes) break;
@@ -156,6 +156,14 @@ static DWORD WINAPI commands(void *unused) {
         (rate == 44100 || rate == 48000) && (fps == 24 || fps == 25 || fps == 30 || fps == 2997) &&
         isfinite(start) && isfinite(end) && isfinite(offset) && isfinite(volume) && start >= 0 && end > start &&
         offset >= 0 && end + offset < 86400000 && volume >= 0 && volume <= 1;
+    }
+    if (op == 10) {
+      // A silent spare endpoint belongs to the command thread, outside transport and MIDI generations.
+      device_count = device_bytes ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)device_id, (int)device_bytes, device_wide, 1023) : 0;
+      valid = valid && (rate == 44100 || rate == 48000) && (!device_bytes || (device_count > 0 && !memchr(device_id, 0, device_bytes)));
+      device_wide[device_count] = 0;
+      acknowledge(request, generation, valid ? (int32_t)audio_standby(device_wide, rate) : (int32_t)E_INVALIDARG);
+      continue;
     }
     if (op == 9) {
       // Reopen the timecode port: the device index and the name the opened handle must carry.
@@ -231,8 +239,9 @@ int main(int argc, char **argv) {
   _setmode(_fileno(stdin), _O_BINARY);
   InitializeCriticalSection(&engine.lock); InitializeCriticalSection(&engine.output_lock); InitializeCriticalSection(&engine.midi_lock);
   engine.quit = CreateEventW(NULL, TRUE, FALSE, NULL); engine.data_wake = CreateEventW(NULL, FALSE, FALSE, NULL); engine.audio_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+  engine.prefill_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
   engine.telemetry_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-  if (!engine.quit || !engine.data_wake || !engine.audio_wake || !engine.telemetry_wake) return 2;
+  if (!engine.quit || !engine.data_wake || !engine.prefill_wake || !engine.audio_wake || !engine.telemetry_wake) return 2;
   wchar_t title[80]; swprintf_s(title, 80, L"TBLINK Audio %lu", GetCurrentProcessId());
   // OBS excludes WS_EX_TOOLWINDOW. An invisible owner keeps the non-activating,
   // offscreen capture identity out of the taskbar without excluding it from OBS.
@@ -253,7 +262,7 @@ int main(int argc, char **argv) {
   }
   for (unsigned i = 0; i < 6; i++) if (threads[i]) { WaitForSingleObject(threads[i], INFINITE); CloseHandle(threads[i]); }
   CoInitializeEx(NULL, COINIT_MULTITHREADED); audio_release(); MMRESULT released = midi_release(); CoUninitialize();
-  DestroyWindow(window); DestroyWindow(owner); CloseHandle(engine.audio_wake); CloseHandle(engine.data_wake); CloseHandle(engine.telemetry_wake); CloseHandle(engine.quit);
+  DestroyWindow(window); DestroyWindow(owner); CloseHandle(engine.audio_wake); CloseHandle(engine.data_wake); CloseHandle(engine.prefill_wake); CloseHandle(engine.telemetry_wake); CloseHandle(engine.quit);
   DeleteCriticalSection(&engine.lock); DeleteCriticalSection(&engine.output_lock); DeleteCriticalSection(&engine.midi_lock);
   return released == MMSYSERR_NOERROR ? 0 : 6;
 }

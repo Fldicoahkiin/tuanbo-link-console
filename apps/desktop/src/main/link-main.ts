@@ -691,6 +691,7 @@ function registerIpc(
         else console.error('已结束画面会话的运行日志未能落盘', error);
       },
       // A P1 follow's song: P1 plays the music, no music item of ours goes into OBS.
+      standbyAudio: music ? () => nativePlayer?.standbyCapture(request.projectPath, request.snapshot.item.id) ?? Promise.resolve(null) : null,
       audioIdentity: music ? () => { if (!nativePlayer) throw new Error('音频还没准备好'); return nativePlayer.audioCaptureIdentity; } : null }, positionMs),
     // Logged once and shown in red on the song playing; nativeObs is set just below, before any preparation runs.
     report: failure => nativeObs?.report(failure)
@@ -1240,6 +1241,8 @@ function registerIpc(
       closedFault: (message, itemId, kind) => callbacks.closedFault(message, itemId, kind),
       retargetPicture: value => obsRequests.retarget(value),
       api: {
+        selectNativeAudio: (path, snapshot, device, checkMidi) => snapshot ? player().selectAudio(path, snapshot, device, checkMidi) : nativePlayer?.selectAudio(path, null) ?? Promise.resolve(),
+        pictureConnected: () => obs.getSnapshot().status === 'connected',
         prepareNativePlayback: value => playbackRequests.prepare(value), controlNativePlayback: value => playbackRequests.control(value),
         getNativePlaybackDevices: scope => player().devices(scope), prepareNativeObs: value => obsRequests.prepare(value),
         stopNativeObs: value => obsRequests.stop(value), preloadNativeObs: value => obsPreload.preload(value),

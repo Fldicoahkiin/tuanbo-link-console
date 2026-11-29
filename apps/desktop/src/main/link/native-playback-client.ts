@@ -41,6 +41,7 @@ export class NativePlaybackClient {
   private terminalError: Error | null = null;
   private clockReceivedAt = 0;
   private clockStale = false;
+  private readonly clockWaiters = new Set<() => void>();
   private clockWatch: ReturnType<typeof setInterval> | null = null;
   private clockCheck: ReturnType<typeof setImmediate> | null = null;
 
@@ -91,7 +92,7 @@ export class NativePlaybackClient {
       const timer = setTimeout(() => {
         this.pending.delete(command.requestId);
         const error = new Error('播放引擎没有确认这个操作，结果不明，不会自动重发'); reject(error);
-        if (command.kind !== 'volume' && command.kind !== 'stop-mtc' && command.kind !== 'reopen-mtc') this.fail(error);
+        if (command.kind !== 'volume' && command.kind !== 'stop-mtc' && command.kind !== 'reopen-mtc' && command.kind !== 'standby-output') this.fail(error);
       }, command.kind === 'prepare' ? 10000 : 6000);
       this.pending.set(command.requestId, { resolve, reject, timer, generation: command.generation });
       child.stdin.write(bytes, error => { if (error) this.fail(error); });
@@ -112,7 +113,13 @@ export class NativePlaybackClient {
         // Play was acknowledged. A late observation cannot undo a running output.
         this.markClockDelayed();
       }
-      await new Promise(resolve => setTimeout(resolve, 10));
+      await new Promise<void>(resolve => {
+        const wake = (): void => {
+          clearTimeout(timer); this.clockWaiters.delete(wake); playing?.removeEventListener('abort', wake); resolve();
+        };
+        const timer = setTimeout(wake, this.clockStale ? 1000 : Math.max(1, deadline - Date.now()));
+        this.clockWaiters.add(wake); playing?.addEventListener('abort', wake, { once: true });
+      });
     }
     const error = new Error('没有收到声卡的确认，已停止这次输出');
     this.fail(error); throw error;
@@ -120,6 +127,7 @@ export class NativePlaybackClient {
 
   async close(): Promise<void> {
     this.closing = true;
+    for (const wake of this.clockWaiters) wake();
     this.clearClockWatch();
     this.child?.stdin.end();
     const exited = this.exited;
@@ -141,6 +149,7 @@ export class NativePlaybackClient {
         if (event.kind === 'clock') {
           if (this.clockStale) this.clockDelayed?.(false);
           this.clockStale = false; this.lastClock = event; this.clockReceivedAt = performance.now();
+          for (const wake of this.clockWaiters) wake();
           if (event.state !== 'playing') this.clearClockWatch();
           else if (!this.clockWatch && !this.closing) this.clockWatch = setInterval(() => {
             if (this.clockStale || performance.now() - this.clockReceivedAt < 1000 || this.clockCheck) return;
@@ -169,6 +178,7 @@ export class NativePlaybackClient {
   private fail(error: Error): void {
     if (this.terminalError) return;
     this.terminalError = error; this.clearClockWatch(); this.lastClock = null;
+    for (const wake of this.clockWaiters) wake();
     for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(error); }
     this.pending.clear(); this.failed(error); this.child?.stdin.end();
   }

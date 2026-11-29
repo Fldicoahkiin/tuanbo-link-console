@@ -59,8 +59,8 @@ export function useInternalPlayer(coordinator: LinkRuntimeCoordinator | null, re
   const [selectedItemId] = useSelectedProgram(notifySelection);
   useEffect(() => {
     // Also each time the program takes a newer version: the selected song is prepared as it is now.
-    if (obsStatus === 'connected' && selectedItemId) controller?.preloadSelected(selectedItemId);
-  }, [controller, obsStatus, selectedItemId, programVersion]);
+    if (selectedItemId) controller?.preloadSelected(selectedItemId);
+  }, [controller, obsStatus, selectedItemId, programVersion, profile?.internalPlayer?.audioSampleRate, profile?.internalPlayer?.nativeAudioOutputDeviceId, profile?.internalPlayer?.preload]);
   useEffect(() => {
     if (!controller) return;
     // The device settings changed: the program plays the next song with them (a song held keeps its sound card).

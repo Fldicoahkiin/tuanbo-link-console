@@ -13,6 +13,7 @@ function fixture() {
   let state = { ...emptyInternalPlayerState };
   const emit = (patch: Partial<NativePlayerStatus> = {}): NativePlayerStatus => { if (!status) throw new Error('没有准备音频'); status = { ...status, ...patch }; listener?.(status); return status; };
   const api = {
+    selectNativeAudio: vi.fn(() => Promise.resolve()), pictureConnected: vi.fn(() => true),
     preloadNativeObs: vi.fn<(request: NativeObsPreload) => Promise<void>>(() => Promise.resolve()),
     prepareNextNativePlayback: vi.fn(() => Promise.resolve()), prepareNextNativeObs: vi.fn(() => Promise.resolve()), cancelNativeObsPreload: vi.fn(() => Promise.resolve()),
     onNativeObsStatus: vi.fn<(_receive: (value: NativeObsStatus) => void) => () => void>(() => () => undefined),
@@ -387,7 +388,7 @@ describe('停止后马上改片段、重建播放器或关窗口，也关这首�
   });
 });
 
-it('有画面的歌等待画面准备完成（例如首次生成定位缓存）再开始，不因一秒窗口放弃画面', async () => {
+it('有画面的歌立即起播，后台继续准备首次定位缓存', async () => {
   vi.useFakeTimers();
   try {
     const f = fixture(); f.project.obsOutputMode = 'scenes';
@@ -397,7 +398,7 @@ it('有画面的歌等待画面准备完成（例如首次生成定位缓存）�
     f.api.prepareNativeObs.mockImplementationOnce(request => new Promise(resolve => { setTimeout(() => resolve(ready(request)), 3000); }));
     const playing = f.player.play('song-0');
     await vi.advanceTimersByTimeAsync(1500);
-    expect(f.state().status).toBe('preparing'); expect(f.api.stopNativeObs).not.toHaveBeenCalled();
+    expect(f.state().status).toBe('playing'); expect(f.api.stopNativeObs).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(2000); await playing;
     expect(f.state()).toMatchObject({ status: 'playing', error: null });
     expect(f.api.controlNativePlayback.mock.calls.map(([command]) => command.kind)).toContain('play');
@@ -420,6 +421,21 @@ it('引擎异常退出后再次播放不向已退出的引擎发 stop，直接�
   f.api.controlNativePlayback.mockClear();
   await f.player.dispose();
   expect(commands()).not.toContain('stop');
+});
+
+it('OBS 断开时选择节目仍提前准备音乐，选歌不启动输出，停止后可重播选中的歌', async () => {
+  const f = fixture();
+  f.api.pictureConnected.mockReturnValue(false);
+  f.player.preloadSelected('song-0');
+  expect(f.api.selectNativeAudio).toHaveBeenCalledWith('C:/test/project.tblink', expect.objectContaining({ itemId: 'song-0', positionMs: 500 }), 'default', true);
+  expect(f.api.preloadNativeObs).not.toHaveBeenCalled();
+  expect(f.api.prepareNativePlayback).not.toHaveBeenCalled();
+  await f.player.play('song-0');
+  f.player.preloadSelected('song-1');
+  expect(f.api.selectNativeAudio).toHaveBeenCalledOnce();
+  await f.player.stop();
+  expect(f.api.selectNativeAudio).toHaveBeenLastCalledWith('C:/test/project.tblink', expect.objectContaining({ itemId: 'song-1' }), 'default', true);
+  await f.player.dispose();
 });
 
 it('选择节目提前预备画面且不出声；重复选择不重做，播放中不能改准备目标', async () => {

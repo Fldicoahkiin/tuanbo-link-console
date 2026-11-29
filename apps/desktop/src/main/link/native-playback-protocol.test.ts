@@ -67,6 +67,14 @@ it('MIDI 调度分阶段诊断保留实测数据，拒绝负数与额外字段',
     expect(() => new NativePlaybackEventDecoder().push(`${JSON.stringify({ ...clock, midiTiming: { ...midiTiming, ...patch } })}\n`)).toThrow();
   }
 });
+it('静音待命只指定声卡和采样率，取消待命随同一条命令释放声卡', () => {
+  const command = { protocol: 4, requestId: 1, generation: 1, kind: 'standby-output', sampleRate: 48000, audioDeviceId: 'default' } as const;
+  const bytes = encodeNativePlaybackCommand(command);
+  expect(bytes.readUInt32LE(16)).toBe(10); expect(bytes.readUInt32LE(20)).toBe(48000);
+  expect(bytes.readUInt32LE(72)).toBe(0); expect(bytes.subarray(96).toString()).toBe('default');
+  expect(encodeNativePlaybackCommand({ ...command, audioDeviceId: null })).toHaveLength(96);
+});
+
 it('重新打开时间码端口：设备序号和端口名称分别写入，名称不超过 Windows 端口名长度', () => {
   const command = { protocol: 4, requestId: 9, generation: 4, kind: 'reopen-mtc', midiDevice: 6, midiPortName: '团播联动台 P1 MTC' } as const;
   const bytes = encodeNativePlaybackCommand(command);

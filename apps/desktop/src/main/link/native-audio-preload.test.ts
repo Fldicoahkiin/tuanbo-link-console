@@ -65,6 +65,21 @@ it('音频原文件在预热后发生变化，释放缓存并明确阻止使用�
   expect(f.release).toHaveBeenCalledOnce();
 });
 
+it('按播放接手在途预读后又按停止，取消同一份解码，迟到结果不能播放', async () => {
+  const f = await fixture();
+  f.prepare.mockImplementationOnce(async (_input, signal) => {
+    await once(signal, 'abort'); signal.throwIfAborted(); return f.lease;
+  });
+  await f.preload.select('p.tblink', f.snapshot);
+  await vi.waitFor(() => expect(f.prepare).toHaveBeenCalledOnce());
+  const controller = new AbortController();
+  const taking = f.preload.take('p.tblink', f.snapshot, controller.signal);
+  controller.abort();
+  await expect(taking).rejects.toBe(controller.signal.reason);
+  expect(f.preload.started).toBe(false);
+  expect(f.error).not.toHaveBeenCalled();
+});
+
 it('停止取消在途预填充，迟到完成只能释放，不能重新成为待播音源', async () => {
   const f = await fixture(); let complete: ((value: NativeAudioLease) => void) | undefined;
   f.prepare.mockImplementation(() => new Promise(resolve => { complete = resolve; }));

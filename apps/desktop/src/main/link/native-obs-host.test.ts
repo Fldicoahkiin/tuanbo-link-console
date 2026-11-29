@@ -293,6 +293,20 @@ it('新音频准备立即作废旧输出，不把切歌的时钟派给上一首'
   expect(test.host.status?.state).toBe('stopped');
 });
 
+it('画面授权慢于播放命令时只接这一遍，重新定位后拒绝原来的准备', async () => {
+  const f = setup();
+  const start = { version: 1 as const, sessionId: f.request.sessionId, generation: 2, kind: 'play' as const };
+  f.host.interrupt(start);
+  f.observe({ status: 'playing', generation: 2, positionMs: 500 }, 500);
+  await expect(f.host.prepare(f.request)).resolves.toMatchObject({ itemId: 'song', state: 'ready' });
+  f.observe({ positionMs: 1200 }, 1200);
+  await vi.waitFor(() => expect(f.host.status?.state).toBe('running'));
+  f.host.interrupt({ ...start, generation: 3, kind: 'seek', positionMs: 300 });
+  f.change({ generation: 3, status: 'paused', positionMs: 300 });
+  await expect(f.host.prepare(f.request)).rejects.toThrow('不是当前这首歌');
+  await f.host.close();
+});
+
 it('准备已经迟到不能中途加入播放，旧请求仍明确失败', async () => {
   const test = setup(); test.change({ status: 'playing', positionMs: 500 });
   await expect(test.host.prepare(test.request)).rejects.toThrow('不会中途加入');
@@ -749,8 +763,8 @@ it('OBS 卡住：上一首的画面没清理干净、这一首的画面也准备
   await t.player.play('a');
   await vi.waitFor(() => expect(t.ids()).toEqual(['scene-a']));
   await t.player.play('b');
-  expect(t.state()).toMatchObject({ status: 'playing', itemId: 'b',
-    fault: `上一首的画面没有清理干净，这一首照常播。原因：${LEFTOVER}；画面准备失败，音乐和时间码照常播放：OBS 请求超时（2000 ms）` });
+  await vi.waitFor(() => expect(t.state()).toMatchObject({ status: 'playing', itemId: 'b',
+    fault: `上一首的画面没有清理干净，这一首照常播。原因：${LEFTOVER}；画面准备失败，音乐和时间码照常播放：OBS 请求超时（2000 ms）` }));
   expect(t.failures).toEqual(['画面没有清理干净：OBS 无响应', 'OBS 请求超时（2000 ms）']);
   await t.player.dispose();
 });
@@ -874,7 +888,7 @@ it('自动下一首时上一首的画面清理失败、下一首接手的提前�
   failLookahead(new Error('OBS 预热素材静音 请求排队超时（2000 ms）；还没发送'));
   await vi.waitFor(() => expect(t.state()).toMatchObject({ status: 'playing', itemId: 'b' }));
   const red = `上一首的画面没有清理干净，这一首照常播。原因：${LEFTOVER}；提前准备的画面没能用上，已改为重新准备。原因：OBS 预热素材静音 请求排队超时（2000 ms）；还没发送`;
-  expect(t.state().fault).toBe(red);
+  await vi.waitFor(() => expect(t.state().fault).toBe(red));
   // The picture host repeats its red text with each status; it stays next to the failed cleanup.
   await t.playTo(0, 500);
   expect(t.state().fault).toBe(red);

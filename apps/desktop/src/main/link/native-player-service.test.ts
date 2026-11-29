@@ -12,6 +12,36 @@ import { probeWindowsMidi } from './windows-midi-health';
 
 const windowsTest = it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1');
 
+windowsTest('当前节目的音频在选歌时开始解码，播放复用同一次校验并得到真实声卡时钟', async () => {
+  const { options, request, failures } = await fixture();
+  const prepare = vi.fn(options.cache.prepare.bind(options.cache));
+  const ahead = vi.fn();
+  let pressedAt = 0, firstSampleMs: number | undefined;
+  const player = new NativePlayerService({ ...options, cache: { prepare }, measuredAhead: () => ({ add: () => undefined, done: ahead }),
+    changed: (status, qpc) => {
+      options.changed(status);
+      if (pressedAt && firstSampleMs === undefined && status.status === 'playing' && qpc && qpc !== '0' && status.positionMs > request.snapshot.positionMs) {
+        firstSampleMs = performance.now() - pressedAt;
+      }
+    } });
+  try {
+    await player.selectAudio(request.projectPath, request.snapshot);
+    await vi.waitFor(() => expect(ahead).toHaveBeenCalledOnce());
+    expect(player.status).toBeNull();
+    const capture = await player.standbyCapture(request.projectPath, request.snapshot.itemId);
+    expect(capture?.title).toMatch(/^TBLINK Audio \d+$/);
+    expect(await player.standbyCapture(request.projectPath, 'other')).toBeNull();
+    pressedAt = performance.now();
+    await player.prepare(request);
+    expect(player.audioCaptureIdentity).toEqual(capture);
+    await player.control({ version: 1, sessionId: request.sessionId, generation: 2, kind: 'play' });
+    await expect.poll(() => firstSampleMs).toBeDefined();
+    console.info(`当前节目从正式音频请求到首个前进的声卡读数：${firstSampleMs!.toFixed(1)} ms`);
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(failures).toEqual([]);
+  } finally { await player.close(); }
+}, 10000);
+
 windowsTest('工程多记 3 ms，准备后移走原文件仍播到真实曲尾', async () => {
   const { options, request, failures } = await fixture(8);
   request.snapshot.audio.durationMs = 8003;

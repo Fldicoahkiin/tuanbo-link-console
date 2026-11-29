@@ -6,7 +6,7 @@ import type { MeasureAhead } from './preparation-log';
 
 type Identity = { size: number; mtimeMs: number; ctimeMs: number; ino: number };
 type Prepared = { lease: NativeAudioLease; identity: Identity };
-type Task = { projectPath: string; sourcePath: string; snapshot: PlaybackSnapshot; abort: AbortController;
+type Task = { selected: boolean; projectPath: string; sourcePath: string; snapshot: PlaybackSnapshot; abort: AbortController;
   result: Prepared | null; promise: Promise<Prepared | null>; consumed: boolean; cleanup: Promise<void> | null };
 type Options = { cache: Pick<NativeAudioCache, 'prepare'>; resolveAudio: (projectPath: string, relativePath: string) => string;
   /** Whatever goes wrong with the next song in the background: its preparation or its decode failing on its own, or an
@@ -26,6 +26,13 @@ export class NativeAudioPreload {
   /** A next song is being prepared or is prepared, and not taken or let go yet. */
   get started(): boolean { return this.task !== null; }
 
+  select(projectPath: string, snapshot: PlaybackSnapshot | null): Promise<void> {
+    if (!snapshot) return this.discard();
+    if (this.task?.projectPath === projectPath && !this.task.abort.signal.aborted &&
+      nextAudioIdentity(this.task.snapshot) === nextAudioIdentity(snapshot)) return Promise.resolve();
+    return this.replace(projectPath, snapshot, true);
+  }
+
   start(projectPath: string, snapshot: PlaybackSnapshot): void {
     if (this.task) return; // A pause/resume cannot duplicate the one pending job.
     this.begin(projectPath, snapshot, null);
@@ -35,38 +42,45 @@ export class NativeAudioPreload {
    * instead, one decode at a time: the new one begins once the old one is let go. It is the pending job at once, so a
    * play meanwhile does not start another, and a stop, seek or another song lets it go like any other. Resolves once the
    * old one is let go; a failed cleanup of it is reported, as for discard. */
-  replace(projectPath: string, snapshot: PlaybackSnapshot): Promise<void> {
+  replace(projectPath: string, snapshot: PlaybackSnapshot, selected = false): Promise<void> {
     const previous = this.task;
     const letGo = previous ? this.release(previous).catch((error: unknown) => this.options.error(letGoFailure(error))) : null;
     this.task = null;
-    this.begin(projectPath, snapshot, letGo);
+    this.begin(projectPath, snapshot, letGo, selected);
     return letGo ?? Promise.resolve();
   }
 
   /** `after`: what it waits for before it reads the source (replace); with nothing to wait for it begins at once. */
-  private begin(projectPath: string, snapshot: PlaybackSnapshot, after: Promise<void> | null): void {
-    const task: Task = { projectPath, sourcePath: '', snapshot, abort: new AbortController(), result: null,
+  private begin(projectPath: string, snapshot: PlaybackSnapshot, after: Promise<void> | null, selected = false): void {
+    const task: Task = { selected, projectPath, sourcePath: '', snapshot, abort: new AbortController(), result: null,
       promise: Promise.resolve(null), consumed: false, cleanup: null };
     this.task = task;
     task.promise = (after ? after.then(() => this.prepare(task)) : this.prepare(task)).catch((error: unknown) => {
       // Only the cancellation itself is quiet. Any other failure is reported even after a cancel: a decoder that
       // would not stop, or a failure of the job's own that came just then. Either one came while letting it go.
-      if (!task.abort.signal.aborted) this.options.error(`下一首的音频没能提前准备好，播到这首时照常准备。原因：${reason(error)}`);
+      if (!task.abort.signal.aborted) this.options.error(`${task.selected ? '当前节目' : '下一首'}的音频没能提前准备好，播到这首时照常准备。原因：${reason(error)}`);
       else if (!isCancellation(error, task.abort.signal)) this.options.error(letGoFailure(error));
       return null;
     });
   }
 
-  async take(projectPath: string, snapshot: PlaybackSnapshot): Promise<NativeAudioLease | null> {
+  async take(projectPath: string, snapshot: PlaybackSnapshot, signal?: AbortSignal): Promise<NativeAudioLease | null> {
     const started = performance.now();
     const task = this.task;
     if (!task) return null;
     const matches = task.projectPath === projectPath && nextAudioIdentity(task.snapshot) === nextAudioIdentity(snapshot);
     // Held apart from the job: its background decode can fail, and clear the job's result, while the source is read below.
+    if (!matches) { await this.discard(); return null; }
+    // Keep the same decoder when play arrives during file verification or prefill.
+    const cancel = () => task.abort.abort();
+    if (!task.result) {
+      if (signal?.aborted) cancel();
+      signal?.addEventListener('abort', cancel, { once: true });
+      try { await task.promise; } finally { signal?.removeEventListener('abort', cancel); }
+    }
+    if (this.task !== task) return null;
     const result = task.result;
-    // Do not wait for an unfinished background decode at a user playback boundary. This song is then
-    // prepared as usual: it has not been prepared yet, so that is not a retry.
-    if (!matches || !result) { await this.discard(); return null; }
+    if (!result || task.abort.signal.aborted || signal?.aborted) { await this.discard(); signal?.throwIfAborted(); return null; }
     const actual = await stat(task.sourcePath).catch(async (error: unknown) => {
       if (this.task === task) await this.discard();
       throw error;
@@ -78,7 +92,7 @@ export class NativeAudioPreload {
       await this.discard(); throw new Error('预先准备好的音频原文件变了，请重新导入；旧音频不会被使用');
     }
     task.consumed = true; this.task = null;
-    this.options.measured?.('使用预先准备的下一首音频', performance.now() - started);
+    this.options.measured?.(task.selected ? '使用预先准备的当前节目音频' : '使用预先准备的下一首音频', performance.now() - started);
     return result.lease;
   }
 
@@ -108,7 +122,7 @@ export class NativeAudioPreload {
     task.abort.signal.throwIfAborted();
     task.sourcePath = this.options.resolveAudio(task.projectPath, task.snapshot.audio.relativePath);
     const started = performance.now(), before = await stat(task.sourcePath), snapshot = task.snapshot;
-    const steps = this.options.measuredAhead?.(snapshot.itemId) ?? { add: () => undefined, done: () => undefined };
+    const steps = this.options.measuredAhead?.(snapshot.itemId, task.selected) ?? { add: () => undefined, done: () => undefined };
     const lease = await this.options.cache.prepare({ sourcePath: task.sourcePath, sourceSha256: snapshot.audio.sha256,
       expectedDurationMs: snapshot.audio.durationMs, sampleRate: snapshot.sampleRate, positionMs: snapshot.positionMs }, task.abort.signal, steps.add);
     try {
@@ -119,7 +133,7 @@ export class NativeAudioPreload {
       steps.done(performance.now() - started);
       void lease.completion.then(outcome => {
         if (!outcome.ok && this.task === task && !task.abort.signal.aborted && !task.consumed) {
-          task.result = null; this.options.error(`下一首提前准备的音频解码失败，播到这首时照常准备。原因：${outcome.error.message}`);
+          task.result = null; this.options.error(`${task.selected ? '当前节目' : '下一首'}提前准备的音频解码失败，播到这首时照常准备。原因：${outcome.error.message}`);
         }
       });
       return result;

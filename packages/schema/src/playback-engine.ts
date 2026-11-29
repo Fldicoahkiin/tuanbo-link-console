@@ -28,6 +28,8 @@ export const nativePlaybackCommandSchema = z.discriminatedUnion('kind', [
     frameRate: timecodeRate, startMs: timeMs, endMs: timeMs,
     offsetMs: timeMs, volume: z.number().finite().min(0).max(1) }).strict().refine(value => (value.pcmBaseMs ?? 0) <= value.startMs && value.endMs > value.startMs && value.endMs + value.offsetMs < 86_400_000, '播放范围或时间码超过一天')
     .refine(value => (value.midiDevice === null) === (value.midiPortName === undefined), '时间码端口的编号和名字必须一起给出'),
+  z.object({ ...envelope, kind: z.literal('standby-output'), audioDeviceId: audioDeviceIdSchema.nullable(),
+    sampleRate: z.union([z.literal(44100), z.literal(48000)]) }).strict(),
   z.object({ ...envelope, kind: z.literal('play') }).strict(),
   z.object({ ...envelope, kind: z.literal('pause') }).strict(),
   z.object({ ...envelope, kind: z.literal('seek'), positionMs: timeMs }).strict(),

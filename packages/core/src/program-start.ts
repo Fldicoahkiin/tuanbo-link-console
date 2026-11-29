@@ -11,9 +11,8 @@ import { itemNeedsObs } from './obs-program-snapshot';
  * throws for it. Everything else is an output that joins or does not:
  * - `allowMtc`: send the song's MTC when its origin is valid and the known ranges allow it.
  *   The audio still plays when lighting is blocked; `warnings` explains how to correct it;
- * - `picture`: `wait` for a song with picture work, which waits for its picture to be prepared
- *   (a first play may build seek caches) and, when that fails, plays without it, shown in red;
- *   `optional` for any other song, whose picture gets one second;
+ * - `picture`: an authored picture ('wait') gets its full preparation and reports failure in red.
+ *   It can join music already playing. An optional picture gets one second;
  * - `warnings`: the start check, shown with the playing song.
  */
 export type ProgramStart = {

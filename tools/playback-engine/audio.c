@@ -19,7 +19,58 @@ static void release_locked(void) {
   engine.clock = NULL; engine.render = NULL; engine.client = NULL;
   engine.state = EMPTY; engine.epoch++;
 }
-void audio_release(void) { EnterCriticalSection(&engine.lock); release_locked(); LeaveCriticalSection(&engine.lock); }
+/* Only the command thread touches the spare until shutdown. It is never started and has no PCM or MIDI. */
+static IAudioClient *spare_client;
+static LPWSTR spare_id;
+static UINT32 spare_rate;
+static void release_spare(void) {
+  if (spare_client) IAudioClient_Release(spare_client);
+  spare_client = NULL;
+  CoTaskMemFree(spare_id); spare_id = NULL;
+}
+void audio_release(void) { EnterCriticalSection(&engine.lock); release_locked(); release_spare(); LeaveCriticalSection(&engine.lock); }
+
+static HRESULT resolve_endpoint(const wchar_t *id, IMMDevice **device) {
+  IMMDeviceEnumerator *enumerator = NULL;
+  HRESULT hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&enumerator);
+  if (SUCCEEDED(hr)) {
+    hr = wcscmp(id, L"default") == 0 ? IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eMultimedia, device)
+      : IMMDeviceEnumerator_GetDevice(enumerator, id, device);
+    IMMDeviceEnumerator_Release(enumerator);
+  }
+  return hr;
+}
+static HRESULT open_endpoint(IMMDevice *device, UINT32 rate, IAudioClient **client) {
+  HRESULT hr = IMMDevice_Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)client);
+  WAVEFORMATEX format = { WAVE_FORMAT_PCM, 2, rate, rate * 4, 4, 16, 0 };
+  if (SUCCEEDED(hr)) hr = IAudioClient_Initialize(*client, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+    100000, 0, &format, NULL);
+  if (SUCCEEDED(hr)) hr = IAudioClient_SetEventHandle(*client, engine.audio_wake);
+  return hr;
+}
+static BOOL spare_matches(IMMDevice *device, UINT32 rate) {
+  if (!spare_client || !spare_id || spare_rate != rate) return FALSE;
+  LPWSTR id = NULL; UINT32 padding = 0;
+  BOOL match = SUCCEEDED(IMMDevice_GetId(device, &id)) && wcscmp(id, spare_id) == 0 &&
+    SUCCEEDED(IAudioClient_GetCurrentPadding(spare_client, &padding));
+  CoTaskMemFree(id);
+  return match;
+}
+HRESULT audio_standby(const wchar_t *device_id, UINT32 rate) {
+  if (!*device_id) { release_spare(); return S_OK; }
+  IMMDevice *device = NULL;
+  HRESULT hr = resolve_endpoint(device_id, &device);
+  if (FAILED(hr)) { release_spare(); return hr; }
+  if (!spare_matches(device, rate)) {
+    release_spare();
+    hr = IMMDevice_GetId(device, &spare_id);
+    if (SUCCEEDED(hr)) hr = open_endpoint(device, rate, &spare_client);
+    if (FAILED(hr)) release_spare(); else spare_rate = rate;
+  }
+  IMMDevice_Release(device);
+  return hr;
+}
 void audio_volume(double volume, double duration_ms) {
   EnterCriticalSection(&engine.lock);
   UINT64 start = engine.origin + engine.submitted;
@@ -29,7 +80,6 @@ void audio_volume(double volume, double duration_ms) {
   LeaveCriticalSection(&engine.lock);
 }
 HRESULT audio_prepare(const wchar_t *path, UINT32 rate, double start_ms, double end_ms, const wchar_t *device_id, double base_ms, BOOL streaming) {
-  IMMDeviceEnumerator *enumerator = NULL;
   IMMDevice *device = NULL;
   HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
   if (file == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
@@ -41,16 +91,12 @@ HRESULT audio_prepare(const wchar_t *path, UINT32 rate, double start_ms, double 
       (!streaming && (size.QuadPart % 4 || end - base > (UINT64)size.QuadPart / 4))) return E_INVALIDARG;
   EnterCriticalSection(&engine.lock);
   release_locked();
-  HRESULT hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&enumerator);
-  if (SUCCEEDED(hr)) hr = wcscmp(device_id, L"default") == 0
-    ? IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eMultimedia, &device)
-    : IMMDeviceEnumerator_GetDevice(enumerator, device_id, &device);
-  if (SUCCEEDED(hr)) hr = IMMDevice_Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&engine.client);
-  WAVEFORMATEX format = { WAVE_FORMAT_PCM, 2, rate, rate * 4, 4, 16, 0 };
-  if (SUCCEEDED(hr)) hr = IAudioClient_Initialize(engine.client, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-    100000, 0, &format, NULL);
-  if (SUCCEEDED(hr)) hr = IAudioClient_SetEventHandle(engine.client, engine.audio_wake);
+  HRESULT hr = resolve_endpoint(device_id, &device);
+  if (SUCCEEDED(hr)) {
+    if (spare_matches(device, rate)) { engine.client = spare_client; spare_client = NULL; }
+    else hr = open_endpoint(device, rate, &engine.client);
+  }
+  release_spare();
   if (SUCCEEDED(hr)) hr = IAudioClient_GetBufferSize(engine.client, &engine.buffer_frames);
   if (SUCCEEDED(hr)) hr = IAudioClient_GetService(engine.client, &IID_IAudioRenderClient, (void **)&engine.render);
   if (SUCCEEDED(hr)) hr = IAudioClient_GetService(engine.client, &IID_IAudioClock, (void **)&engine.clock);
@@ -62,7 +108,6 @@ HRESULT audio_prepare(const wchar_t *path, UINT32 rate, double start_ms, double 
     wcscpy_s(engine.path, 4096, path); seek_locked(start); engine.state = READY;
   } else { release_locked(); engine.audio_error = (int32_t)hr; engine.state = FAILED; }
   if (device) IMMDevice_Release(device);
-  if (enumerator) IMMDeviceEnumerator_Release(enumerator);
   LeaveCriticalSection(&engine.lock);
   return hr;
 }
@@ -156,13 +201,22 @@ static HRESULT fill_locked(void) {
 HRESULT audio_play(void) {
   HRESULT hr = S_FALSE;
   // Only the control thread waits for disk prefill. Playback threads never do I/O.
-  for (unsigned i = 0; i < 500 && hr == S_FALSE; i++) {
+  HANDLE events[] = { engine.quit, engine.prefill_wake };
+  ULONGLONG deadline = GetTickCount64() + 5000;
+  while (hr == S_FALSE) {
     EnterCriticalSection(&engine.lock);
     if (engine.state != READY && engine.state != PAUSED) hr = E_UNEXPECTED;
     else hr = fill_locked();
     if (hr == S_OK) { hr = IAudioClient_Start(engine.client); if (SUCCEEDED(hr)) { engine.clock_qpc = 0; engine.state = PLAYING; } }
     LeaveCriticalSection(&engine.lock);
-    if (hr == S_FALSE) { if (WaitForSingleObject(engine.quit, 10) == WAIT_OBJECT_0) return E_ABORT; }
+    if (hr == S_FALSE) {
+      ULONGLONG now = GetTickCount64();
+      if (now >= deadline) break;
+      DWORD wait = WaitForMultipleObjects(2, events, FALSE, (DWORD)(deadline - now));
+      if (wait == WAIT_OBJECT_0) return E_ABORT;
+      if (wait == WAIT_FAILED) return HRESULT_FROM_WIN32(GetLastError());
+      if (wait == WAIT_TIMEOUT) break;
+    }
   }
   return hr == S_FALSE ? HRESULT_FROM_WIN32(ERROR_TIMEOUT) : hr;
 }
@@ -243,6 +297,7 @@ DWORD WINAPI reader_worker(void *unused) {
         UINT32 at = (UINT32)(engine.loaded++ % RING_FRAMES) * 2;
         engine.ring[at] = block[i * 2]; engine.ring[at + 1] = block[i * 2 + 1];
       }
+      if ((count || FAILED(engine.read_error)) && (engine.state == READY || engine.state == PAUSED)) SetEvent(engine.prefill_wake);
     }
     LeaveCriticalSection(&engine.lock);
     if (!ok && file != INVALID_HANDLE_VALUE) { CloseHandle(file); file = INVALID_HANDLE_VALUE; }

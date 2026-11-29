@@ -38,6 +38,7 @@ type Services = {
    * OBS (a P1 follow: P1 plays it, the operator's OBS takes it as before). Then no music item is added and the
    * read-back does not look for one. */
   audioIdentity: (() => NativePlayerService['audioCaptureIdentity']) | null;
+  standbyAudio?: (() => Promise<NativePlayerService['audioCaptureIdentity'] | null>) | null;
   logFailure: (error: Error) => void;
   /** Advisories and repeated warnings already recorded in this run of the software (preflightLogEntries, firstTimeWarning). */
   seenNotices: Set<string>;
@@ -295,6 +296,21 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     return [...new Set([...(item?.cues ?? []).filter(cue => cue.enabled).flatMap(cue => cue.actions.flatMap(action => action.kind === 'obs.setProgramScene' ? [action.sceneName] : [])),
       ...materialTargets.map(target => obsOutputSceneName(target.sceneName))])];
   };
+  const connectMusic = async (target: NativePlayerService['audioCaptureIdentity'], assertCurrent: () => void): Promise<void> => {
+    const scenes = songScenes();
+    capture = target;
+    for (const scene of scenes) musicScenes.add(scene);
+    try {
+      await obs.setInternalAudioCapture(true, target.executable, target.title, target.audioDeviceId, scenes, target.windowClass);
+      captureNotice = null;
+    } catch (error) {
+      assertCurrent();
+      captureNotice = `OBS 还没准备好接收音乐：${error instanceof Error ? error.message : String(error)}。本机音频和画面动作照常进行，请在 OBS 混音器里确认是否收到音乐。`;
+      await logger.record({ level: firstTimeWarning(services.seenNotices, captureNotice), category: 'device', device: 'OBS 音乐采集',
+        projectId: project.projectId, itemId: request.snapshot.item.id, message: captureNotice, result: 'failed' });
+    }
+    assertCurrent();
+  };
   const recordLog: NativeObsOutputs['recordLog'] = entry => logger.recordBuffered(entry.category === 'action' && entry.result === 'failed'
     ? { ...entry, details: { ...entry.details, obsRequests: obs.getRequestDiagnostics() } } : entry, services.logFailure);
   const pictureLog: PictureLog = { record: recordLog, projectId: project.projectId, itemId: request.snapshot.item.id };
@@ -370,6 +386,10 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       };
       assertCurrent();
       if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 没有连接，这一首不联动画面');
+      if (preparationPhase === 'idle' && services.standbyAudio) {
+        const target = await services.standbyAudio(); assertCurrent();
+        if (target) await connectMusic(target, assertCurrent);
+      }
       const profile = await profiles.loadProfile(); assertCurrent();
       if (!profile) throw new Error('本机连接设置还没保存');
       address = profile.obs.webSocketUrl;
@@ -503,20 +523,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
           throw new Error('准备好的素材有变化，请重新导入后再准备节目');
         }
       }
-      const scenes = songScenes();
-      // A P1 follow's song: P1 plays the music, OBS gets no music item of ours.
-      if (!services.audioIdentity) return;
-      capture = services.audioIdentity();
-      for (const scene of scenes) musicScenes.add(scene);
-      try { await obs.setInternalAudioCapture(true, capture.executable, capture.title, capture.audioDeviceId, scenes, capture.windowClass); }
-      catch (error) {
-        assertCurrent();
-        captureNotice = `OBS 还没准备好接收音乐：${error instanceof Error ? error.message : String(error)}。本机音频和画面动作照常进行，请在 OBS 混音器里确认是否收到音乐。`;
-        // Repeats song after song until fixed: a warning the first time, then info.
-        await logger.record({ level: firstTimeWarning(services.seenNotices, captureNotice), category: 'device', device: 'OBS 音乐采集',
-          projectId: project.projectId, itemId: request.snapshot.item.id, message: captureNotice, result: 'failed' });
-      }
-      assertCurrent();
+      if (services.audioIdentity) await connectMusic(services.audioIdentity(), assertCurrent);
     },
     prepareUpcoming: (frame, assertCurrent, spaced) => obs.preparePlaybackMedia(() => upcoming(frame, assertCurrent, spaced)),
     releaseOutputs: () => { released = true; return hold.release(); },

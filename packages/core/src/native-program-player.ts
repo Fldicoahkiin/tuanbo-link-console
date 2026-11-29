@@ -21,6 +21,8 @@ import { savedSongVolume } from './link-command';
 /** The program's own asks for the next song while one is held (0.5.9 S8b), in the main process beside the song's audio
  * and picture: never a control of theirs, so nothing of the song that plays is cancelled or sent again. */
 export type ProgramNextApi = {
+  selectNativeAudio?(projectPath: string, snapshot: PlaybackSnapshot | null, audioDeviceId?: string, checkMidi?: boolean): Promise<void>;
+  pictureConnected?(): boolean;
   /** The next song's audio prepared ahead again (NativePlayerService.prepareNext). */
   prepareNextNativePlayback(request: NativePlayerNext): Promise<void>;
   /** The next song's files and picture prepared ahead again (NativeObsHost.prepareNext). */
@@ -120,6 +122,7 @@ export class NativeProgramPlayer {
   private volumePending: { volume: number; durationMs: number } | null = null;
   private sendingVolume = false;
   private preloadGeneration = 0;
+  private selectedItemId: string | null = null;
   /** The selected song's preparation: its picture as this program's project had it at `revision`, in `projectPath`. */
   private selectedPreload: { request: NativeObsStop; itemId: string; revision: number; projectPath: string } | null = null;
   /** The selected song's preparation is made again once the edits pause (0.5.9 S7): a drag sends many versions. */
@@ -305,7 +308,23 @@ export class NativeProgramPlayer {
    * the project changed, it is prepared again with this version once the edits pause (0.5.9 S7): a song started then
    * takes over a preparation only of the very version it plays. */
   preloadSelected(itemId: string): void {
-    if (this.disposed || !this.projectPath || this.holding() || this.dependencies.configuration().preload === false) return;
+    this.selectedItemId = itemId;
+    if (this.disposed || !this.projectPath || this.holding()) return;
+    const config = this.dependencies.configuration();
+    const song = this.project.rundown.find(item => item.id === itemId);
+    const playable = song?.enabled && song.referenceAudio;
+    if (this.api.selectNativeAudio) {
+      try {
+        const snapshot = playable ? nativeProgramSnapshot(this.project, itemId, this.revision, undefined, config.audioSampleRate ?? 48000).snapshot : null;
+        const checkMidi = this.state.mtcEnabled && Boolean(config.mtcPortName || song?.lighting || song?.p1Media);
+        void this.api.selectNativeAudio(this.projectPath, snapshot, config.outputDeviceId, checkMidi).catch(error => this.reportUnavailable(`音乐没能提前准备好：${toUserErrorMessage(error)}`));
+      } catch (error) { this.reportUnavailable(`音乐没能提前准备好：${toUserErrorMessage(error)}`); }
+    }
+    if (!playable || config.preload === false || this.api.pictureConnected?.() === false) {
+      this.cancelPreloadRefresh();
+      void this.cancelPreload().catch(error => this.reportUnavailable(`节目准备没清理干净：${toUserErrorMessage(error)}`));
+      return;
+    }
     const selected = this.selectedPreload;
     if (selected?.itemId === itemId) {
       if (selected.revision !== this.revision || selected.projectPath !== this.projectPath) this.refreshPreload(itemId);
@@ -382,7 +401,7 @@ export class NativeProgramPlayer {
       if (!this.projectPath) throw new Error('请先保存工程，再播放');
       // An engine in error has exited and rejects every command; prepare replaces it.
       if (this.native && this.native.status !== 'stopped' && this.native.status !== 'ended' && this.native.status !== 'error') await this.command({ kind: 'stop' });
-      await this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '上一次的画面没清理干净'));
+      void this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '上一次的画面没清理干净'));
       await this.optionalRuntime(() => this.dependencies.stop(), '上一次的联动没清理干净');
       if (!this.current(token)) return;
       // Another song, or the same one from stopped, starts with the newest version.
@@ -422,12 +441,14 @@ export class NativeProgramPlayer {
       if (!this.current(token)) { await this.command({ kind: 'stop' }); return; }
       if (this.mtcSuppressed && result.mtcPortName) await this.command({ kind: 'stop-mtc' });
       if (!this.current(token)) return;
-      if (!this.current(token)) return;
       // The console runs the lighting from the timecode; nothing of it is prepared here.
       // WASAPI places audio on an actual sample (e.g. a fractional millisecond
       // seek at 44.1 kHz). All outputs start from that confirmed position, not
       // the unrounded request that would fail the MIDI host's identity check.
-      await Promise.all([this.prepareRuntime(itemId, result.positionMs, reuseSession, token, pass), this.prepareObs(itemId, token)]);
+      const runtime = this.prepareRuntime(itemId, result.positionMs, reuseSession, token, pass);
+      const picture = this.prepareObs(itemId, token);
+      if (paused || reuseSession && positionMs !== undefined) await picture;
+      await runtime;
       if (!this.current(token)) return;
       // The volume may have changed while the song was prepared: it starts at the volume it has now. A pause or resume
       // pressed while it was prepared decides whether it plays (0.5.9 S5), also one pressed while this is sent.
@@ -462,7 +483,7 @@ export class NativeProgramPlayer {
     // being lost (0.5.9 S5).
     if (this.state.status === 'preparing') { this.transportIntent = 'paused'; return this.tail; }
     if (this.state.status !== 'playing') return Promise.resolve();
-    const token = ++this.epoch; this.cancelScheduled(); this.transportIntent = 'paused';
+    const token = ++this.epoch; this.cancelScheduled(false); this.transportIntent = 'paused';
     return this.enqueue(token, () => this.pauseNow(token));
   }
   private async pauseNow(token: number): Promise<void> {
@@ -525,7 +546,9 @@ export class NativeProgramPlayer {
     return this.enqueue(token, async () => { await stopping; await this.releaseLighting('stop'); await this.optionalRuntime(() => this.cancelPreload(), '节目准备没清理干净');
       // The picture stays on its last frame (R14): nothing to wait for; the next song's picture takes it off.
       void this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '画面清理失败')); await this.dependencies.stop(); this.runtimePrepared = false;
-      if (this.current(token)) { this.boundary('pause'); this.update({ positionMs: 0, mtcSentPositionMs: null, error: null, errorTitle: null }); } });
+      if (this.current(token)) { this.boundary('pause'); this.update({ positionMs: 0, mtcSentPositionMs: null, error: null, errorTitle: null });
+        if (this.selectedItemId) this.preloadSelected(this.selectedItemId);
+      } });
   }
   /** The stop pressed tells the ledger once the timecode stopped: the song's executors go off, and every Off still owed
    * is sent once more. What did not go out stays owed in the ledger (it resends once after the console connects). */
@@ -728,7 +751,8 @@ export class NativeProgramPlayer {
     const preload = run(() => this.cancelPreload()).catch((error: unknown) => this.reportUnavailable(`关闭节目时提前准备的画面没清理干净：${toUserErrorMessage(error)}`));
     const picture = run(() => this.stopObs()).catch((error: unknown) => this.pictureNotStopped(error, '关闭节目时画面清理失败'));
     const midi = run(() => this.dependencies.stop()).catch((error: unknown) => this.dependencies.closedFault(actionMidiLeftOpen(error), this.state.itemId, 'leftOpen'));
-    const cleanup = [scheduled, audio, lighting, preload, picture, midi, run(() => this.tail)];
+    const selection = run(() => this.api.selectNativeAudio?.(this.projectPath, null));
+    const cleanup = [scheduled, audio, lighting, preload, picture, midi, selection, run(() => this.tail)];
     this.closing = Promise.allSettled(cleanup).then(results => {
       const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : []);
       if (failures.length) throw new AggregateError(failures, failures.map(toUserErrorMessage).join('；'));
@@ -807,12 +831,12 @@ export class NativeProgramPlayer {
       this.update({});
       const preparing = this.api.prepareNativeObs({ ...envelope, projectPath: this.projectPath,
         preciseSeeking: this.dependencies.preciseSeeking?.() ?? false, snapshot, ...(nextFiles ? { nextFiles } : {}) });
-      // A song that needs its picture waits for it (a first play may build seek
-      // caches); the operator can stop. Optional picture keeps the one-second window.
+      // Finish the authored picture even when its first seek cache takes time. Only placement waits for it.
+      // Optional picture keeps its separate one-second deadline.
       const start = this.start;
       const status = await (this.picture === 'wait' ? preparing : optionalOutputReady(preparing,
-        () => { void this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '取消画面准备失败', start)); }, '后台画面'));
-      if (this.current(token) && this.obsSession === envelope) {
+        () => { if (this.obsSession === envelope) void this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '取消画面准备失败', start)); }, '后台画面'));
+      if (!this.disposed && this.obsSession === envelope) {
         this.picturePrepared = envelope;
         // This preparation runs `version`: a retarget sent to an earlier session is over, a newer one wanted goes now.
         if (air && wanted && this.onAir === air) {
@@ -821,17 +845,16 @@ export class NativeProgramPlayer {
         }
         this.receiveObs(status);
       }
-      else await this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '取消画面准备失败'));
     } catch (error) {
       // Rule 9 (2026-10-26) replaces the decision of 2026-10-19: a song with picture work plays without
       // its picture, in red, instead of not starting; audio and timecode go on.
-      if (!this.current(token)) return;
+      if (!this.current(token) && this.obsSession !== envelope) return;
       if (this.picture === 'wait') this.startFault(`画面准备失败，音乐和时间码照常播放：${toUserErrorMessage(error)}`);
       else this.pictureUnavailable(toUserErrorMessage(error));
     }
     finally { if (this.obsSession === envelope) { this.obsPreparing = false; this.update({}); } }
     // A newer version wanted while the picture was prepared goes now that it is up (part 2).
-    this.retargetPicture();
+    this.retargetPicture(); this.followNext();
   }
   /** What is prepared ahead of `itemId`'s end: the song again for a loop, with the version it plays (`songVersion`);
    * another song with the newest version, as the newest version has it. The main process takes it at that start when

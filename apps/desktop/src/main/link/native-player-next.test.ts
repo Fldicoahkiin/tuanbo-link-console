@@ -61,10 +61,21 @@ async function fixture() {
   const request: NativePlayerPrepare = { version: 1, sessionId: randomUUID(), generation: 1, projectPath: 'C:/test.tblink', audioDeviceId: 'default',
     midiPortName: null, snapshot: snapshot('甲', 'a'), nextSnapshot: snapshot('乙', 'b') };
   const decoded = () => prepare.mock.calls.map(([input]) => input.sourceSha256.slice(0, 1));
-  const warm = () => measured.mock.calls.filter(([phase]) => phase === '使用预先准备的下一首音频').length;
+  const warm = (selected = false) => measured.mock.calls.filter(([phase]) => phase === (selected ? '使用预先准备的当前节目音频' : '使用预先准备的下一首音频')).length;
   const ready = (count: number) => vi.waitFor(() => expect(ahead).toHaveBeenCalledTimes(count));
   return { service, request, snapshot, prepare, error, decoded, warm, ready };
 }
+
+it('选中的首曲立即按播放只解码一次，提前准备期间没有设备输出', async () => {
+  const f = await fixture();
+  const selected = f.service.selectAudio(f.request.projectPath, f.request.snapshot);
+  expect(engine.commands).toEqual([]);
+  await f.service.prepare(f.request);
+  expect(f.decoded()).toEqual(['a']);
+  expect(f.warm(true)).toBe(1);
+  await selected;
+  await f.service.close();
+});
 
 // 0.5.9 S8b: the next song's audio follows the newest version while this one plays, beside it.
 it('播放中下一首换了：不给引擎发任何命令，放下旧的准备新的；接下一首时用的是新的（热启动）', async () => {

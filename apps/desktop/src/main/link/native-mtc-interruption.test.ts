@@ -32,6 +32,9 @@ it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实引擎：时间�
   const client = new NativePlaybackClient(executable, event => { if (event.kind === 'clock') clocks++; }, error => failures.push(error.message));
   try {
     await client.start();
+    await client.command({ protocol: 4, requestId: 3, generation: 1, kind: 'standby-output', sampleRate: 48000, audioDeviceId: 'default' });
+    const standby = await client.readClock(0, ['empty']);
+    expect(standby).toMatchObject({ midiSent: 0, qpc100ns: '0', bufferedFrames: 0 });
     await client.command({ protocol: 4, requestId: 1, generation: 1, kind: 'prepare', pcmPath: path, sampleRate: 48000, frameRate: 30,
       midiDevice: port[0]!.id, midiPortName: port[0]!.name, startMs: 0, endMs: 9000, offsetMs: 480000, volume: 1 });
     await client.command({ protocol: 4, requestId: 2, generation: 2, kind: 'play' });
