@@ -10,6 +10,8 @@
 
 `packages/core/src/program-start.ts`。只有没有音频的歌放不了，其余都只是某一路输出参不参加
 
+2026-11-29 空白节目可以直接进编辑器和灯光工作台。节目单用「待添加音频」标出缺少音频的节目；空白节目点选后即可编排。可在空音轨点「添加音频」，未保存的工程在导入时选择保存位置。空节目单也可以在这两个工作区新建第一个节目。回归见 `apps/desktop/test-e2e/project-save-model.spec.ts`。
+
 2026-11-17 用户再次确认：只需要音乐和灯光的电脑不要求安装、运行或连接 OBS。`view-models/connect-devices.ts` 的 OBS 控制、场景清单、预览失败只阻断依赖它的画面检查，音频、MIDI MTC、P1 和 MA2 继续检查；自动连接时无画面需求且未发现 OBS 则跳过画面步骤。设置页启动沿用同一个连接流程。P1 开播前检查通过 `link-preflight.ts` 的 `pictureRequirement: 'optional'` 将画面问题明确记为提示，读取场景或准备素材失败同样记录，不取消时间码监听；OBS 自身准备仍使用默认严格检查，不能把坏画面冒充就绪。音频、MIDI、P1 和工程本身的故障仍按原规则处理。回归：`connect-devices.test.ts`、`link-preflight-view-model.test.ts`、`packages/core/src/link-preflight.test.ts`；播放器输出隔离仍由 `native-program-player.test.ts` 守着。
 
 2026-11-14 修复编辑器入口：只用音乐和灯光的歌，停着时定位不检查 OBS（`runtime/editor-scene-preview.ts` 复用 `itemNeedsObs`）；有画面的歌定位失败仍显示、记录原因，但不能取消定位期间操作员按下的播放（`components/useEditorTransport.ts`）。暂停和停止照旧取消待执行的播放。节目单、编辑器和灯光工作台仍使用同一个后台播放器，不需要 OBS 才能放音乐、发时间码。回归：`apps/desktop/src/renderer/src/link/runtime/link-runtime-coordinator.test.ts`、`apps/desktop/test-e2e/editor-transport.browser.spec.ts`；后台画面失败继续播放由 `apps/desktop/src/renderer/src/link/runtime/native-program-player.test.ts` 守着。

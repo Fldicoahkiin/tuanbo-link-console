@@ -15,6 +15,10 @@ export function commitLightingPlacement(id: string, value: LightingDocument, lab
   const item = project?.rundown.find(entry => entry.id === id);
   if (!project || !item) throw new Error('歌曲已删除，请重新选择');
   if (item.lighting === value) return;
+  if (!item.referenceAudio) {
+    state.execute(setLightingCommand(id, value, label));
+    return;
+  }
   const create = !hasMa2SongSyncTarget(item.lighting);
   const settings = ma2SongSyncSettings(project, id);
   state.execute(create || wholeSequence ? addMa2SequenceCommand(id, value, { name: item.title, sequence: settings.nextSequence, timecode: settings.nextSequence, executor: `${settings.executorPage ?? 1000}.101` }, label) : setLightingCommand(id, value, label));

@@ -24,6 +24,8 @@ import { statusLabel, type ProjectPlayer } from './ProjectPlayerControls';
 import { useEditorProgram, useEditorTransport } from './useEditorTransport';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '../ui';
+import { chooseSongAudio } from './choose-song-audio';
+import { addBlankProgram } from './add-blank-program';
 import './inspector.css';
 import {
   addMediaFolderCommand,
@@ -98,9 +100,9 @@ type Props = {
 function LightingProjectEntry({ project, onShowProject, onOpenProject, onIndependent }: Pick<Props, 'onShowProject' | 'onOpenProject' | 'onIndependent'> & { project: LinkProject | null }) {
   return (
     <section className="empty-panel full">
-      <h3>{project ? '工程里还没有选中节目' : '打开工程，为节目编灯'}</h3>
+      <h3>{project ? project.rundown.length ? '工程里还没有选中节目' : '节目单里还没有节目' : '打开工程，为节目编灯'}</h3>
       <div className="home-welcome-actions">
-        {project && <Button variant="primary" onClick={onShowProject}>{project.rundown.length ? '去节目单选择节目' : '去节目单添加节目'}</Button>}
+        {project && <Button variant="primary" onClick={project.rundown.length ? onShowProject : () => addBlankProgram(project)}>{project.rundown.length ? '去节目单选择节目' : '新建节目'}</Button>}
         <Button variant={project ? 'secondary' : 'primary'} onClick={onOpenProject}>打开工程</Button>
         <Button variant="secondary" onClick={onIndependent}>单独编灯</Button>
       </div>
@@ -263,7 +265,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   </InspectorPanel>;
   return <div className={`cue-studio${lightingWorkspace ? ' lighting-workbench' : ''}${lowPower ? ' low-power-workspace' : ''}`} data-inspector={true}>
     {!lightingWorkspace && item && lightingTool && lightingTool !== 'tempo' ? <LightingTimelineTools key={item.id} tool={lightingTool} document={lightingDocument} programName={item.title} disabled={playing || runtimeState !== 'idle'} notify={notify} onChange={changeLighting} onClose={() => setLightingTool(null)} /> : null}
-    {toolbarHost ? createPortal(<CueRundownHeader lightingWorkspace={lightingWorkspace} item={item} notify={notify} documentActions={documentActions} />, toolbarHost) : null}
+    {toolbarHost ? createPortal(<CueRundownHeader lightingWorkspace={lightingWorkspace} item={item} onAddFirst={project.rundown.length ? undefined : () => addBlankProgram(project)} notify={notify} documentActions={documentActions} />, toolbarHost) : null}
     {lightingWorkspace && syncHost ? createPortal(<Ma2PendingChanges key={item?.id} lighting={lightingDocument} selectedEvent={lightingSelection?.eventId} notify={notify} {...sidebarPlayback} />, syncHost) : null}
     <div className={`cue-studio-grid${lightingSelection ? ' has-lighting-editor' : ''}`} style={workspaceLayout.style}>
       {sidebarHost && !lightingWorkspace ? createPortal(<ResourceLibrary
@@ -310,7 +312,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
           playhead={playhead}
           playing={playing} preparing={preparing}
           {...previewProps} previewPicture={pictureVisible && !lowPower && obs.status === 'connected'}
-          referenceAudio={timelineReferenceAudio} musicItem={item}
+          referenceAudio={timelineReferenceAudio} musicItem={item} onAddAudio={() => chooseSongAudio(item.id, notify)}
           selectedClipId={selectedClipId} selectedCueId={selectedCueId}
           onPlayheadChange={setPlayheadMs}
           onPlayingChange={setPlaying}
@@ -329,7 +331,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
           onDeleteLayer={(layerId) => { runCommand(removeVisualLayerCommand(item.id, layerId)); }}
           onDeleteClip={removeClip}
           onDeleteCue={removeCue}
-        /> : <div className="empty-panel studio-empty"><MonitorPlay /><h3>先选择当前节目</h3><p>然后把本地素材或 OBS 场景、来源拖到时间线上。</p></div>}
+        /> : <div className="empty-panel studio-empty"><MonitorPlay /><h3>{project.rundown.length ? '先选择当前节目' : '先新建节目'}</h3><p>然后把本地素材或 OBS 场景、来源拖到时间线上。</p></div>}
         {lightingWorkspace && item ? <LightingEffectDock pictureRef={pictureRef} picture={stage} pictureProperties={<>{inspectorSplitter}{inspector}</>} itemId={item.id} onCreated={selectCreatedCue} onAuditionTemplate={audition.selectTemplate} sidebarHost={sidebarHost} key={item.id} pointDetails={pointDetails} cueSelectionVersion={cueSelectionVersion} onLibrary={() => { setAnalysisOpen(false); setLightingTool(null); setPointDetails(false); }} externalPanel={analysisOpen ? <div className="music-analysis-host" ref={setAnalysisHost} /> : lightingTool && lightingTool !== 'tempo' ? <LightingTimelineTools inline tool={lightingTool} document={lightingDocument} programName={item.title} disabled={playing || runtimeState !== 'idle'} notify={notify} onChange={changeLighting} onClose={() => setLightingTool(null)} /> : null} eventId={lightingSelection?.eventId} playhead={playhead} durationMs={cueDuration} onNew={showCommonProperties} document={lightingDocument} disabled={false} onStamp={id => effectStamp.stamp(id, externalTransport && playing && clock?.read().ready ? clock.read().positionMs : playhead.read())} onChange={changeLighting} notify={notify} /> : null}
       </main>
 

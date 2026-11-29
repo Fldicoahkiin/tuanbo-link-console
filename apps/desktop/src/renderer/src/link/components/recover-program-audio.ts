@@ -1,8 +1,12 @@
 import { editReferenceAudioCommand, replaceReferenceMediaClipCommand, timecodeToMilliseconds, type LinkCommand } from '@tb/core/link';
-import { referenceAudioSchema, referenceAudioSourceSchema, type AudioTrack } from '@tb/schema';
+import { referenceAudioSchema, referenceAudioSourceSchema, type AudioTrack, type LinkProject, type RundownItem } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
+
+export function recoverableVideoClips(project: LinkProject, item: RundownItem) {
+  return item.referenceMediaClips.filter(clip => clip.embeddedAudioEnabled !== false && project.mediaAssets.some(asset => asset.id === clip.assetId && asset.kind === 'video'));
+}
 
 /** Explicit playback of an old video-only programme can recover its missing
  * sound. Muted/detached clips are excluded so deleting audio remains permanent. */
@@ -14,7 +18,7 @@ export async function recoverProgramAudio(itemId: string): Promise<void> {
   if (item.referenceAudio) return;
   if (!path) throw new Error('请先保存工程，再提取视频原声');
   if (useRuntimeStore.getState().state !== 'idle') throw new Error('请停止播放后恢复视频原声');
-  const clips = item.referenceMediaClips.filter(clip => clip.embeddedAudioEnabled !== false && project.mediaAssets.some(asset => asset.id === clip.assetId && asset.kind === 'video'));
+  const clips = recoverableVideoClips(project, item);
   if (!clips.length) throw new Error('这个节目没有音频，也没有能提取原声的视频。请添加音频或重新拖入视频（已删除或关闭的原声不会自动恢复）。');
   const directory = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
   const tracks: AudioTrack[] = [];

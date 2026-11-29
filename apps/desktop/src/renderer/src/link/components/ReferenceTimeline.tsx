@@ -6,7 +6,7 @@ import { usePlayheadTimeLabel } from './usePlayheadTimeLabel';
 import { useAudioRowHeight } from './useAudioRowHeight';
 import { useTimelineStamp } from './useTimelineStamp';
 import { TimelinePanelButton } from './TimelinePanelButton';
-import { Field, IconButton, Select } from '../ui';
+import { Button, Field, IconButton, Select } from '../ui';
 import { useTimelineWheelSeek } from './useTimelineWheelSeek';
 import { AudioRowResizeHandle } from './AudioRowResizeHandle';
 import { LightingTimelineControls, MusicAnalysisPanelPortal, type LightingTimelineDisplay } from './LightingTimelineControls';
@@ -120,6 +120,7 @@ type Props = {
   /** Moves every frame while a song plays; the line, the readout and the auto scroll follow it here without a render (0.5.9 E2). */
   playhead: EditorPlayhead;
   referenceAudio: ReferenceWaveformSource | null;
+  onAddAudio?: () => void;
   /** The song whose beats the lighting workspace shows and recognises (core songBeats, songMusicSource). */
   musicItem?: RundownItem | undefined;
   playing: boolean;
@@ -322,7 +323,7 @@ export function ReferenceTimeline(input: Props): JSX.Element {
     {props.transportStatus}</div><div className="timeline-shell">
       <div className="timeline-heading-viewport" ref={viewport.headingViewportRef} onWheel={viewport.onHeadingsWheel}><div className="timeline-track-headings" style={headingStyle}>
         <div className="track-heading time-heading"><span>时间</span><small>{props.frameRate} fps</small></div>
-        {props.audioEditor?.tracks.length ? props.audioEditor.tracks.map(track => <div className="track-heading" key={track.id}><Music2 />{props.lightingWorkspace ? <span>{track.title}</span> : <><button className="audio-track-edit" title={track.title} onClick={() => { props.audioEditor?.trackEditor(track).select(track.segments[0]!.id); props.onSelectAudio?.(track.segments[0]!.id); }}>{track.title}</button><button title={`删除音轨 ${track.title}`} disabled={props.audioEditor?.disabled} onClick={() => void props.audioEditor?.removeTrack(track.id)}><Trash2 /></button></>}</div>) : <TrackHeading icon={Music2} label="歌曲音频" onClick={props.lightingWorkspace ? undefined : () => props.onSelectAudio?.()} />}
+        {props.audioEditor?.tracks.length ? props.audioEditor.tracks.map(track => <div className="track-heading" key={track.id}><Music2 />{props.lightingWorkspace ? <span>{track.title}</span> : <><button className="audio-track-edit" title={track.title} onClick={() => { props.audioEditor?.trackEditor(track).select(track.segments[0]!.id); props.onSelectAudio?.(track.segments[0]!.id); }}>{track.title}</button><button title={`删除音轨 ${track.title}`} disabled={props.audioEditor?.disabled} onClick={() => void props.audioEditor?.removeTrack(track.id)}><Trash2 /></button></>}</div>) : props.onAddAudio && !props.musicItem?.referenceAudio ? <div className="track-heading"><Button size="sm" variant="secondary" icon={Music2} disabled={props.audioEditor?.disabled} onClick={props.onAddAudio}>添加音频</Button></div> : <TrackHeading icon={Music2} label="歌曲音频" onClick={props.lightingWorkspace ? undefined : () => props.onSelectAudio?.()} />}
         {props.layers.map((layer, index) => <TimelineLayerHeading key={layer.id} layer={layer} index={index}
           dragging={layerReorder.drag?.layerId === layer.id}
           dropTarget={layerReorder.drag !== null && layerReorder.drag.targetIndex === index}

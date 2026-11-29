@@ -54,7 +54,7 @@ export function ProjectPlaybackMonitor({ project, player, selectedItem, currentI
         {waveform}
         <P1FollowResync notify={notify} />
         <div className="home-player-controls">
-          {previewUrl ? <audio className="home-player-preview" controls src={previewUrl} aria-label="试听这首歌" /> : <p className="home-player-empty"><FileAudio aria-hidden="true" />{selectedItem ? '这首歌还没有音频，可以在右侧节目属性里点「更换音频」添加' : '先在节目单里选一首歌'}</p>}
+          {previewUrl ? <audio className="home-player-preview" controls src={previewUrl} aria-label="试听这首歌" /> : <p className="home-player-empty"><FileAudio aria-hidden="true" />{selectedItem ? '这首歌还没有音频，可以在编辑器里点“添加音频”' : '先在节目单里选一首歌'}</p>}
         </div>
       </section>}
     {showSpectrum ? <section className="home-spectrum" aria-label="实时音频频谱"><AudioSpectrum {...player} /></section> : null}

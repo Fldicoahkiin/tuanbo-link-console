@@ -139,6 +139,8 @@
 
 ## 整套 Cue 的首次放置
 
+2026-11-29 空白节目可以先打点、放置灯光素材。还没添加音频时，工作台把 Cue 存进当前节目。添加音频后保留原有 Cue 和时间位置，再按原有流程配对和同步。回归见 `apps/desktop/test-e2e/project-save-model.spec.ts`。
+
 2026-11-17：首次从素材放入一个控台 Cue（2026-11-19）或整套序列经 `packages/core/src/ma2-new-timeline.ts` 的 `addMa2SequenceCommand` 同时保留完整编排并预留控台目标，调用现有 `syncMa2Once(itemId)`；已有绑定不换位置。目标占用仍在同一新建分配规则内顺延，MTC 仍由逐首同步分配。素材点击和拖入都传入歌曲实际拍点，后续同步只取已编辑的 Cue 时间。`ma2-new-timeline.test.ts` 与 `lighting-sequence-placement.test.ts` 覆盖首次创建、重复添加、撤销、时间保留和真实入口触发同步。
 
 `packages/core/src/lighting-template-steps.ts` 统一展开整套序列，默认每步 1 拍；用户编辑后不再经过这个展开步骤。素材组合保留成员已编辑的相对时间。`apps/desktop/src/renderer/src/link/components/lighting-sequence-placement.test.ts` 检查完整展开、组合时间、逐步编辑和歌曲范围。

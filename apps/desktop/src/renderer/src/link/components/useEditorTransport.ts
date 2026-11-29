@@ -13,8 +13,9 @@ import { currentShowGate } from '../stores/show-state-store';
 
 export function useEditorProgram(player: ProjectPlayer, external: boolean, notify: (message: string, tone?: 'info' | 'error') => void): string | null {
   const [selected, select] = useSelectedProgram(notify);
-  useEffect(() => { if (external && player.state.itemId) select(player.state.itemId); }, [external, player.state.itemId, select]);
-  return songInPlayer(player.state, external) ?? selected;
+  const heldItemId = songInPlayer(player.state, external);
+  useEffect(() => { if (heldItemId) select(heldItemId); }, [heldItemId, select]);
+  return heldItemId ?? selected;
 }
 
 /** The editor owns only its stopped cursor; the formal player owns audio and output.

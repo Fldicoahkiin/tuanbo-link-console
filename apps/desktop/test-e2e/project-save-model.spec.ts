@@ -108,9 +108,8 @@ test('空节目单与独立灯光文件分别创建、保存和打开', async ({
     await expect.poll(async () => (await readdir(info.outputDir)).includes('空节目单.tblink')).toBe(true);
     await expect.poll(async () => parseLinkProject(JSON.parse(await readFile(show, 'utf8'))).rundown).toEqual([]);
     await button('灯光工作台').click();
-    await button('去节目单添加节目').click();
-    await button('新建节目').click();
-    await button('灯光工作台').click();
+    await page.locator('.empty-panel').getByRole('button', { name: '新建节目', exact: true }).click();
+    await expect(page.locator('.lighting-workbench .timeline-viewport')).toBeVisible();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 720));
     const mode = page.locator('.titlebar').getByRole('button', { name: '为节目编灯', exact: true });
     await expect(mode).toHaveCount(0);
@@ -126,6 +125,51 @@ test('空节目单与独立灯光文件分别创建、保存和打开', async ({
     await expect(page.getByRole('button', { name: /^修改节目名称/ })).toBeVisible();
     await button('节目单').click();
     await expect(page.locator('.home-card')).toHaveCount(1);
+  } finally { await closeWithoutSaving(app, page); }
+});
+
+test('新建空白节目可以编灯、在编辑器添加第一段音频并保存', async ({}, info) => {
+  const { app, page } = await launch(info.outputPath('profile'));
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const projectPath = info.outputPath('空白节目.tblink');
+  try {
+    await button('新建工程').click();
+    await page.getByLabel('工程名称').fill('空白节目');
+    await button('创建工程').click();
+    await button('编辑器').click();
+    await page.locator('.titlebar-document[data-page="editor"]').getByRole('button', { name: '新建节目', exact: true }).click();
+    await button('节目单').click();
+    await expect(page.locator('.home-card')).toContainText('待添加音频');
+    await page.locator('.home-card').click();
+    await button('灯光工作台').click();
+    await expect(page.locator('.lighting-workbench .timeline-viewport')).toBeVisible();
+    await button('打点').click();
+    await expect(page.locator('.waveform-cue-point')).toHaveCount(1);
+    await button('编辑器').click();
+    await expect(page.locator('.cue-studio .timeline-viewport')).toBeVisible();
+    const addAudio = page.locator('.cue-studio').getByRole('button', { name: '添加音频', exact: true });
+    await expect(addAudio).toBeVisible();
+    await answerDialogs(app, { '选择工程保存位置': [0] }, projectPath);
+    const audioPath = info.outputPath('第一段.wav');
+    await writeFile(audioPath, silentWav(1));
+    const chooser = page.waitForEvent('filechooser');
+    await addAudio.click();
+    await (await chooser).setFiles(audioPath);
+    await expect(page.locator('.audio-timeline-segment').first()).toBeVisible();
+    await button('保存工程').click();
+    await expect.poll(async () => parseLinkProject(JSON.parse(await readFile(projectPath, 'utf8'))).rundown[0]?.referenceAudio?.durationMs).toBe(1000);
+    await button('节目单').click();
+    await expect(page.locator('.home-card')).not.toContainText('待添加音频');
+    await button('灯光工作台').click();
+    await expect(page.locator('.waveform-cue-point')).toHaveCount(1);
+    await button('节目单').click();
+    await button('新建节目').click();
+    await button('编辑内容').click();
+    await expect(button('修改节目名称：节目 2')).toBeVisible();
+    await expect(addAudio).toBeVisible();
+    await button('灯光工作台').click();
+    await expect(button('修改节目名称：节目 2')).toBeVisible();
+    await expect(page.locator('.waveform-cue-point')).toHaveCount(0);
   } finally { await closeWithoutSaving(app, page); }
 });
 
@@ -439,12 +483,17 @@ test('打开旧格式工程：只在内存升级、标记未保存、不写回�
   } finally { await closeWithoutSaving(app, page); }
 });
 
-test('播放中按 Ctrl+S 写入工程文件，播放不中断', async ({}, info) => {
-  test.skip(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1', '需要真实 WASAPI；不占用 MIDI 端口');
-  const wav = Buffer.alloc(44 + 48000 * 4 * 10);
+function silentWav(seconds: number): Buffer {
+  const wav = Buffer.alloc(44 + 48000 * 4 * seconds);
   wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
   wav.writeUInt16LE(1, 20); wav.writeUInt16LE(2, 22); wav.writeUInt32LE(48000, 24); wav.writeUInt32LE(192000, 28);
   wav.writeUInt16LE(4, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+  return wav;
+}
+
+test('播放中按 Ctrl+S 写入工程文件，播放不中断', async ({}, info) => {
+  test.skip(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1', '需要真实 WASAPI；不占用 MIDI 端口');
+  const wav = silentWav(10);
   await mkdir(info.outputPath('assets/reference-audio'), { recursive: true });
   await writeFile(info.outputPath('assets/reference-audio/tone.wav'), wav);
   const sha256 = createHash('sha256').update(wav).digest('hex');
