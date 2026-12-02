@@ -93,6 +93,8 @@ export class TimelineStateIndex {
   private readonly clips: ResolvedTimelineClip[];
   private readonly visualObsCues: ResolvedTimelineObsCue[];
   private readonly clipOrder: number[];
+  private previewStarts?: ResolvedTimelineClip[];
+  private previewWindow?: { first: number; end: number; ids: readonly string[] };
   readonly output: SceneOutputTimeline;
   private readonly outsideOutput: ReadonlySet<string>;
   private readonly frameRate: MtcFrameRate;
@@ -169,6 +171,27 @@ export class TimelineStateIndex {
   /** Every time the state can change, sorted: clip and show cue starts and ends, and
    * where the picture changes (a camera's start and end, which covers or reveals clips). */
   boundariesMs(): readonly number[] { return this.boundaries; }
+
+  /** Offline preview preloads pictures starting in (positionMs, endMs]. Live OBS has its own decoder. */
+  upcomingVisualIds(positionMs: number, endMs: number): readonly string[] {
+    const starts = this.previewStarts ??= this.clips.filter(entry => entry.asset.kind !== 'audio' && entry.layer?.visible !== false)
+      .sort((a, b) => a.startMs - b.startMs);
+    const after = (ms: number): number => {
+      let low = 0, high = starts.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (starts[middle]!.startMs <= ms) low = middle + 1;
+        else high = middle;
+      }
+      return low;
+    };
+    const first = after(positionMs), end = after(endMs);
+    if (this.previewWindow?.first === first && this.previewWindow.end === end) return this.previewWindow.ids;
+    const ids = starts.slice(first, end).map(entry => entry.clip.id);
+    this.previewWindow = { first, end, ids };
+    return ids;
+  }
+
   /** The state at `playheadMs`. Between two boundaries nothing changes but `playheadMs`,
    * so a query in the stretch last asked about reuses that answer. */
   at(playheadMs: number): ResolvedTimelineState {

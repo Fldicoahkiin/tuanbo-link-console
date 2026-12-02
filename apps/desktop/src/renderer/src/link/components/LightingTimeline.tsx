@@ -11,13 +11,13 @@ import { useKeyCommands } from '../keys/useKeyCommands';
 import { commandKeyLabel, useKeyNames } from '../stores/shortcut-store';
 import { removeLightingPoints, timelineClipboard } from './timeline-commands';
 import { usePlayheadValue, type EditorPlayhead } from './editor-playhead';
+import { LightingEventIndex } from './lighting-event-index';
 
-function groupStackedEvents(tracks: LightingTrack[], map: LightingTempoMap, pixelsPerSecond: number, cueNumbers: ReadonlyMap<string, string> | undefined): Map<string, LightingEvent[]> {
+function groupStackedEvents(index: LightingEventIndex, pixelsPerSecond: number, cueNumbers: ReadonlyMap<string, string> | undefined): Map<string, LightingEvent[]> {
   const result = new Map<string, LightingEvent[]>();
-  const entries = tracks.flatMap(track => track.clips.flatMap(clip => clip.events.map(event => ({ event, ms: lightingEventTime(clip, event, map) })))).sort((a, b) => a.ms - b.ms);
   const groups = new Map<number, LightingEvent[]>();
   let anchor = -Infinity;
-  for (const { event, ms } of entries) {
+  for (const { event, ms } of index.ordered) {
     if (cueNumbers?.has(event.effectGroupId ?? event.id)) continue;
     const pixel = ms / 1000 * pixelsPerSecond;
     if (pixel - anchor >= 16) anchor = pixel;
@@ -106,7 +106,8 @@ export function LightingLanes(props: LightingTimelineProps & { cueNumbers?: Read
   const menuEvent = menuClip?.events.find((entry) => entry.id === context?.eventId);
   // While the point menu is open it follows the playhead every frame, as it did before.
   const menuPlayheadMs = usePlayheadValue(props.playhead, positionMs => menuEvent ? positionMs : 0);
-  const stackedEvents = useMemo(() => groupStackedEvents(props.document.tracks, map, props.pixelsPerSecond, props.cueNumbers), [props.document.tracks, props.pixelsPerSecond, props.cueNumbers, map]);
+  const eventIndex = useMemo(() => new LightingEventIndex(props.document.tracks, map), [props.document.tracks, map]);
+  const stackedEvents = useMemo(() => groupStackedEvents(eventIndex, props.pixelsPerSecond, props.cueNumbers), [eventIndex, props.pixelsPerSecond, props.cueNumbers]);
   const selectedIds = new Set(props.selectedEventIds ?? (props.selectedEventId ? [props.selectedEventId] : []));
   const menuIds = menuEvent && menuClip?.id === props.selectedClipId && selectedIds.has(menuEvent.id) ? selectedIds : new Set(menuEvent ? [menuEvent.id] : []);
   // A box selection draws its box once it moved; Escape, leaving the window and losing the clip end it (DragSession).
@@ -119,7 +120,9 @@ export function LightingLanes(props: LightingTimelineProps & { cueNumbers?: Read
   const pointMoved = useRef(false);
   const pointDrag = useFramedDrag<PointDrag, { x: number; y: number }>();
   const drag = pointDrag.drag;
-  const visibleEvents = useVisibleLightingEvents(props, map, drag);
+  const visibleEvents = useMemo(() => eventIndex.visible((props.scrollLeft - 160) / props.pixelsPerSecond * 1000,
+    (props.scrollLeft + props.viewportWidth + 160) / props.pixelsPerSecond * 1000, drag),
+  [eventIndex, props.scrollLeft, props.viewportWidth, props.pixelsPerSecond, drag]);
   const changeClip = (track: LightingTrack, candidate: LightingClip, label: string): void => { const clip = { ...candidate, duration: candidate.events.reduce((end, event) => Math.max(end, event.at + (event.kind === 'note' ? event.duration : 0.001)), candidate.duration) }; props.onChange({ ...props.document, tracks: props.document.tracks.map((entry) => entry.id === track.id ? { ...track, clips: track.clips.map((entry) => entry.id === clip.id ? clip : entry) } : entry) }, label); };
   const copy = (track: LightingTrack, clip: LightingClip, ids: ReadonlySet<string>, cut = false): void => {
     if (cut && track.locked) return;
@@ -268,24 +271,6 @@ function useStampCaption(stamps: boolean): string {
   return key ? `双击打点 · ${key}` : '双击打点';
 }
 
-function useVisibleLightingEvents(props: LightingTimelineProps & { scrollLeft: number; pixelsPerSecond: number; viewportWidth: number }, map: LightingTempoMap, drag: { ids: string[]; event: LightingEvent; clipId: string; deltaMs: number } | null): Map<string, LightingEvent[]> {
-  return useMemo(() => {
-    const result = new Map<string, LightingEvent[]>();
-    const startMs = (props.scrollLeft - 160) / props.pixelsPerSecond * 1000;
-    const endMs = (props.scrollLeft + props.viewportWidth + 160) / props.pixelsPerSecond * 1000;
-    const movingIds = new Set(drag?.ids ?? []);
-    for (const track of props.document.tracks) for (const clip of track.clips) {
-      result.set(clip.id, clip.events.filter((event) => {
-        // Keep the captured pointer's element mounted even beyond the viewport.
-        if (event.id === drag?.event.id) return true;
-        const ms = lightingEventTime(clip, event, map) + (clip.id === drag?.clipId && movingIds.has(event.id) ? drag.deltaMs : 0);
-        return ms >= startMs && ms <= endMs;
-      }));
-    }
-    return result;
-  }, [props.document.tracks, props.scrollLeft, props.viewportWidth, props.pixelsPerSecond, map, drag]);
-}
-
 function makeTimelineEvent(document: LightingDocument, track: LightingTrack, clip: LightingClip, ms: number, at: number, master: boolean): LightingEvent {
   const base = { id: crypto.randomUUID(), at };
   if (master) return { ...base, kind: 'ma2-fader', ...nextLightingMaster(document, track, ms) };
@@ -323,7 +308,9 @@ function draggedLightingEvent(clip: LightingClip, event: LightingEvent, current:
 
 function pointDragTarget(start: PointDrag, at: { x: number; y: number }, clip: LightingClip, map: LightingTempoMap, pixelsPerSecond: number, snapTime: LightingTimelineProps['snapTime'], cueEndMs?: number): PointDrag {
   if (start.valueDrag) return { ...start, deltaLevel: masterDragDelta(clip, start.ids, start.y - at.y) };
-  const earliest = Math.min(...clip.events.filter(entry => start.ids.includes(entry.id)).map(entry => lightingEventTime(clip, entry, map)));
+  const selected = new Set(start.ids);
+  let earliest = Infinity;
+  for (const entry of clip.events) if (selected.has(entry.id)) earliest = Math.min(earliest, lightingEventTime(clip, entry, map));
   const originMs = lightingEventTime(clip, start.event, map);
   const targetMs = originMs + (at.x - start.x) / pixelsPerSecond * 1000;
   const snappedMs = snapTime?.(targetMs) ?? targetMs;
@@ -334,8 +321,13 @@ function pointDragTarget(start: PointDrag, at: { x: number; y: number }, clip: L
 
 function masterDragDelta(clip: LightingClip, ids: string[], pixels: number): number {
   const selected = new Set(ids);
-  const levels = clip.events.flatMap((event) => event.kind === 'ma2-fader' && selected.has(event.id) ? [event.level] : []);
-  return levels.length ? Math.max(-Math.min(...levels), Math.min(1 - Math.max(...levels), Math.round(pixels) / 1000)) : 0;
+  let low = Infinity, high = -Infinity;
+  for (const event of clip.events) {
+    if (event.kind !== 'ma2-fader' || !selected.has(event.id)) continue;
+    low = Math.min(low, event.level);
+    high = Math.max(high, event.level);
+  }
+  return low === Infinity ? 0 : Math.max(-low, Math.min(1 - high, Math.round(pixels) / 1000));
 }
 
 function movedLightingTime(clip: LightingClip, event: LightingEvent, deltaMs: number, map: LightingTempoMap): number {

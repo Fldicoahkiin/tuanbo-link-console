@@ -16,6 +16,10 @@ describe('timeline state', () => {
   it('复用索引前进、回退和重新定位仍遵守边界，修改修订后重建索引', () => {
     const value = project();
     const index = new TimelineStateIndex(value, value.rundown[0]!);
+    const upcoming = index.upcomingVisualIds(0, 1000);
+    expect(upcoming).toEqual(['video-clip']);
+    expect(index.upcomingVisualIds(500, 1000)).toBe(upcoming);
+    expect(index.upcomingVisualIds(1000, 1000)).toEqual([]);
     const first = index.at(2_000);
     expect(first.activeVisualClipIds).toEqual(['video-clip']);
     expect(first.activeObsCueIds).toEqual(['obs-clip']);

@@ -158,7 +158,7 @@ function useWorkspacePicture(project: LinkProject | null, item: LinkProject['run
   // Worked out again only when the playhead crosses a clip's or camera's start or end, not every frame (0.5.9 E2).
   const timelineState = useTimelineSegment(playhead, timelineIndex);
   const sceneOutput = useSceneOutput(project, pictureVisible ? item?.id ?? null : null, playhead, obsConnected, player, playbackProject, timelineIndex?.output);
-  return { timelineState, sceneOutput };
+  return { timelineIndex, timelineState, sceneOutput };
 }
 
 function TimelineHeightSplitter({ layout }: { layout: ReturnType<typeof useWorkspaceLayout> }) {
@@ -232,7 +232,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
 
   useTimelinePlaybackClock({ playing: playing && !item?.referenceAudio && !externalTransport, playhead, durationMs, frameRate: project?.timebase.frameRate ?? '30', itemId: item?.id ?? null, onPlayheadChange: setPlayheadMs, onPlayingChange: setPlaying });
   const timelineReferenceAudio = useSongWaveformSource(item?.referenceAudio, projectPath, audioUrl);
-  const { timelineState, sceneOutput } = useWorkspacePicture(project, item, playhead, pictureVisible, obs.status === 'connected', player, playbackProject);
+  const { timelineIndex, timelineState, sceneOutput } = useWorkspacePicture(project, item, playhead, pictureVisible, obs.status === 'connected', player, playbackProject);
   const workspaceActions = useWorkspaceActions({ project, projectPath, documentId, item, cue, playhead, coordinator, execute, notify, setSelectedCueId, setSelectedClipId, setSelectedAssetId, setSelectedObsResource }), editRules = useContentEditRules(project, item);
   if (!project || !workspaceActions || (lightingWorkspace && !item)) return lightingWorkspace ? <LightingProjectEntry project={project} onIndependent={onIndependent} onOpenProject={onOpenProject} onShowProject={onShowProject} /> : <div className="empty-panel full"><Clock3 /><h3>还没打开工程</h3><p>新建或打开工程后，就可以添加素材和 OBS 场景、来源。</p></div>;
   const { importMedia, addAssetClip, addObsResource, moveClip, moveClipToTop, trim, splitClip, duplicateClip, pasteClip, duplicateCue, transformClip, sendClipLookToObs, keepObsClipLook, moveCue, removeClip, removeCue, setClipEmbeddedAudioEnabled, refreshObs, testAction } = workspaceActions;
@@ -241,7 +241,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   const stage = <ReferenceStage
     scenePreview={sceneOutput.preview?.scene ?? null}
     activeMediaClipIds={sceneOutput.preview?.mediaClipIds ?? null}
-    itemTitle={item?.title ?? null} timelineState={timelineState} outputCanvas={inventory?.videoSettings
+    itemTitle={item?.title ?? null} timelineIndex={timelineIndex} timelineState={timelineState} outputCanvas={inventory?.videoSettings
       ? { width: inventory.videoSettings.baseWidth, height: inventory.videoSettings.baseHeight } : project.outputCanvas}
     selectedAsset={selectedAsset} selectedClipId={selectedClipId} selectedCueId={selectedCueId}
     projectPath={projectPath} obsStatus={obs.status} obsSceneCount={inventory?.scenes.length ?? 0}

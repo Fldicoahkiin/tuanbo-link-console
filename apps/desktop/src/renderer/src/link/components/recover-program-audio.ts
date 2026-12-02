@@ -4,8 +4,23 @@ import { useDocumentStore } from '../stores/document-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
 
-export function recoverableVideoClips(project: LinkProject, item: RundownItem) {
-  return item.referenceMediaClips.filter(clip => clip.embeddedAudioEnabled !== false && project.mediaAssets.some(asset => asset.id === clip.assetId && asset.kind === 'video'));
+const videoIdsByAssets = new WeakMap<LinkProject['mediaAssets'], Set<string>>();
+
+function videoAssetIds(assets: LinkProject['mediaAssets']): Set<string> {
+  const cached = videoIdsByAssets.get(assets);
+  if (cached) return cached;
+  const ids = new Set(assets.filter(asset => asset.kind === 'video').map(asset => asset.id));
+  videoIdsByAssets.set(assets, ids);
+  return ids;
+}
+
+function recoverableVideo(project: LinkProject): (clip: RundownItem['referenceMediaClips'][number]) => boolean {
+  const ids = videoAssetIds(project.mediaAssets);
+  return clip => clip.embeddedAudioEnabled !== false && ids.has(clip.assetId);
+}
+
+export function hasRecoverableVideo(project: LinkProject, item: RundownItem): boolean {
+  return item.referenceMediaClips.length > 0 && item.referenceMediaClips.some(recoverableVideo(project));
 }
 
 /** Explicit playback of an old video-only programme can recover its missing
@@ -18,7 +33,7 @@ export async function recoverProgramAudio(itemId: string): Promise<void> {
   if (item.referenceAudio) return;
   if (!path) throw new Error('请先保存工程，再提取视频原声');
   if (useRuntimeStore.getState().state !== 'idle') throw new Error('请停止播放后恢复视频原声');
-  const clips = recoverableVideoClips(project, item);
+  const clips = item.referenceMediaClips.filter(recoverableVideo(project));
   if (!clips.length) throw new Error('这个节目没有音频，也没有能提取原声的视频。请添加音频或重新拖入视频（已删除或关闭的原声不会自动恢复）。');
   const directory = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
   const tracks: AudioTrack[] = [];

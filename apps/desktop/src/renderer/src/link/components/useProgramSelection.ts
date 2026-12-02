@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { removeRundownItemCommand } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
 
@@ -7,7 +7,11 @@ export function useProgramSelection({ visibleIds, scope, locked, notify }: {
   notify: (message: string, tone?: 'info' | 'error') => void;
 }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const selected = selectedIds.filter(id => visibleIds.includes(id));
+  const selected = useMemo(() => {
+    if (!selectedIds.length) return selectedIds;
+    const visible = new Set(visibleIds);
+    return selectedIds.filter(id => visible.has(id));
+  }, [selectedIds, visibleIds]);
   useEffect(() => { setSelectedIds([]); }, [scope]);
   const deleteSelection = (): void => {
     if (locked || !selected.length || !window.confirm(`确认删除选中的 ${selected.length} 个节目？源媒体文件会保留。`)) return;

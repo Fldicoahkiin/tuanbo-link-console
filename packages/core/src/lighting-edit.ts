@@ -198,8 +198,12 @@ export function mergeLightingClips(clips: LightingClip[], map: LightingTempoMap)
     const ordered = clips.map((clip) => lightingClipSpan(clip, map)).sort((a, b) => a.startMs - b.startMs);
     if (ordered.some((span, index) => index > 0 && span.startMs < (ordered[index - 1]?.endMs ?? 0))) throw new Error('重叠曲线片段不能合并，请先修剪重叠区域');
   }
-  const start = Math.min(...clips.map((clip) => lightingClipSpan(clip, map).startMs));
-  const end = Math.max(...clips.map((clip) => lightingClipSpan(clip, map).endMs));
+  let start = Infinity, end = -Infinity;
+  for (const clip of clips) {
+    const span = lightingClipSpan(clip, map);
+    start = Math.min(start, span.startMs);
+    end = Math.max(end, span.endMs);
+  }
   const events = clips.flatMap((clip) => {
     const converted = lightingClipInTime(clip, map);
     return converted.events.map((event) => ({ ...event, at: event.at + converted.start - start }));

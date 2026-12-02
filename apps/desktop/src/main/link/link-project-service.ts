@@ -1,6 +1,7 @@
+import { constants as bufferLimits } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
-import { access, copyFile, mkdir, readFile, realpath, rename, stat, unlink } from 'node:fs/promises';
+import { access, copyFile, mkdir, open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { verifyProjectSequences } from './ma2-sequence-snapshot';
@@ -95,7 +96,7 @@ export class LinkProjectService {
   }
 
   private async readProject(projectPath: string): Promise<{ project: LinkProject; upgraded: boolean }> {
-    const content = await readFile(projectPath, 'utf8');
+    const content = await readProjectText(projectPath);
     let value: unknown;
     try {
       value = JSON.parse(content);
@@ -155,7 +156,7 @@ export class LinkProjectService {
     }
       if (project.ma2MaterialLibrary?.version === 2 || project.rundown.some(item => item.lighting?.version === 2)) {
         try {
-          const old = parseLinkProject(JSON.parse(await readFile(absolutePath, 'utf8')));
+          const old = parseLinkProject(JSON.parse(await readProjectText(absolutePath)));
           if (project.ma2MaterialLibrary?.userLibrary?.version === 3 && old.ma2MaterialLibrary?.userLibrary?.version !== 3 && !kept) {
             kept = await this.keepOlderFormat(absolutePath);
           }
@@ -167,7 +168,7 @@ export class LinkProjectService {
       }
       if (project.ma2ReadState?.formatVersion === 2 || project.ma2MaterialLibrary) {
         try {
-          const old = parseLinkProject(JSON.parse(await readFile(absolutePath, 'utf8')));
+          const old = parseLinkProject(JSON.parse(await readProjectText(absolutePath)));
           if (old.ma2ReadState?.formatVersion !== 2 && !old.ma2MaterialLibrary) {
             try { await copyFile(absolutePath, `${absolutePath}.before-ma2-workflow.bak`, constants.COPYFILE_EXCL); }
             catch (error) { if (!isErrorWithCode(error, 'EEXIST')) throw error; }
@@ -550,6 +551,25 @@ async function realpathOfNearestExisting(path: string): Promise<string> {
   } catch (error) {
     if (!isErrorWithCode(error, 'ENOENT') || dirname(path) === path) throw error;
     return realpathOfNearestExisting(dirname(path));
+  }
+}
+
+/** A UTF-8 file can be larger in bytes than the JavaScript string it decodes to.
+ * Count code units before allocating for exceptionally large files only. */
+async function readProjectText(path: string): Promise<string> {
+  const file = await open(path, 'r');
+  try {
+    if ((await file.stat()).size > bufferLimits.MAX_STRING_LENGTH) {
+      let characters = 0;
+      const chunks = file.createReadStream({ start: 0, encoding: 'utf8', autoClose: false });
+      for await (const chunk of chunks) {
+        characters += String(chunk).length;
+        if (characters > bufferLimits.MAX_STRING_LENGTH) throw new Error('工程太大，当前版本无法完整打开。原工程文件已保留。');
+      }
+    }
+    return await file.readFile('utf8');
+  } finally {
+    await file.close();
   }
 }
 

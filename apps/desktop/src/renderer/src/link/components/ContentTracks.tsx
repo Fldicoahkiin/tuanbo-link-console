@@ -231,6 +231,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
   const { view } = viewport;
   const clipsByLayer = useMemo(() => groupByLayer(props.clips), [props.clips]);
   const cuesByLayer = useMemo(() => groupByLayer(props.cues), [props.cues]);
+  const pinnedLayers = usePinnedLayers(props, itemDrag.drag, trim.drag);
   const inView = (left: number, width: number): boolean => left + width >= view.left - CULL_MARGIN && left <= view.left + view.width + CULL_MARGIN;
 
   return <>
@@ -241,6 +242,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     {props.layers.map((layer, index) => {
       const rowTop = props.tracks.start + index * TRACK_HEIGHT + (index >= props.tracks.lightingIndex ? props.tracks.lightingHeight : 0);
       const rowInView = rowTop + TRACK_HEIGHT >= view.top - TRACK_HEIGHT && rowTop <= view.top + view.height + TRACK_HEIGHT;
+      const drawParts = rowInView || pinnedLayers.has(layer.id);
       const dropTarget = moving?.target.layerId === layer.id;
       // Dropped here the part would overlap another, so it goes on a new track above this one (drag-preview.ts `taken`).
       const dropAbove = moving !== null && showsNewTrackAbove(moving.target, layer.id);
@@ -256,7 +258,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
         <span className={`visual-layer-drop-state ${layer.locked ? 'is-locked' : ''}`}>
           {dropAbove ? <em ref={dropNote} style={{ left: (moving.target.startMs + timelineItemDuration(props, moving)) / 1000 * viewport.pixelsPerSecond + 8 }}>放到新轨道</em> : null}
         </span>
-        {clipsByLayer.get(layer.id)?.map((clip) => {
+        {drawParts && clipsByLayer.get(layer.id)?.map((clip) => {
           const ref = { kind: 'clip', id: clip.id } as const;
           const span = resolveTimelineClipSpan(clip, props.frameRate);
           if (!shown(ref, span.startMs, span.durationMs)) return null;
@@ -264,7 +266,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
             pixelsPerSecond={viewport.pixelsPerSecond} selected={props.selectedClipId === clip.id} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
             locked={layer.locked} onAir={props.airtime.get(`media:${clip.id}`)} held={heldAs(ref)} />;
         })}
-        {cuesByLayer.get(layer.id)?.map((cue) => {
+        {drawParts && cuesByLayer.get(layer.id)?.map((cue) => {
           const ref = { kind: 'cue', id: cue.id } as const;
           const span = timelineCueSpan(cue, props.frameRate);
           if (!shown(ref, span?.startMs ?? timecodeToMilliseconds(cue.timecode, props.frameRate), span?.durationMs ?? 0)) return null;
@@ -276,6 +278,24 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     })}
     <TimelineNewLayerDrop active={moving?.target.layerId === null} onDrop={(event) => drop(event)} />
   </>;
+}
+
+function usePinnedLayers(props: Pick<ContentTracksProps, 'clips' | 'cues' | 'selectedClipId' | 'selectedCueId'>,
+  drag: TimelineDrag | null, trim: ContentTrimDrag | null): Set<string | undefined> {
+  const draggedId = drag?.id, draggedKind = drag?.kind;
+  const trimmedId = trim?.ref.id, trimmedKind = trim?.ref.kind;
+  return useMemo(() => {
+    const ids = new Set<string | undefined>();
+    const pin = (ref: ContentRef): void => {
+      const parts = ref.kind === 'clip' ? props.clips : props.cues;
+      ids.add(parts.find(part => part.id === ref.id)?.layerId);
+    };
+    if (props.selectedClipId) pin({ kind: 'clip', id: props.selectedClipId });
+    if (props.selectedCueId) pin({ kind: 'cue', id: props.selectedCueId });
+    if (draggedId && draggedKind) pin({ kind: draggedKind, id: draggedId });
+    if (trimmedId && trimmedKind) pin({ kind: trimmedKind, id: trimmedId });
+    return ids;
+  }, [props.clips, props.cues, props.selectedClipId, props.selectedCueId, draggedId, draggedKind, trimmedId, trimmedKind]);
 }
 
 function groupByLayer<T extends { layerId?: string | undefined }>(parts: readonly T[]): Map<string, T[]> {
