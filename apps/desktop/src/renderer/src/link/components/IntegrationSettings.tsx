@@ -76,7 +76,7 @@ export function IntegrationSettingsDialog({ category, busy, runtimeActive, secur
       case 'source': return <PlaybackSourceSettings disabled={disabled} notify={notify} onCreate={onCreate} onOpen={onOpen} onNavigate={onNavigate} />;
       case 'timecode': return <TimecodeSettings {...common} internal={internal} onCreate={onCreate} onOpen={onOpen} />;
       case 'archives': return category === 'archives' ? <ArchiveSettings disabled={disabled} /> : null;
-      case 'preferences': return internal ? <PlaybackPreferences disabled={disabled} notify={notify} />
+      case 'preferences': return internal ? <PlaybackPreferences disabled={disabled} settingsBusy={busy} notify={notify} />
         : <Notice actions={<Button variant="secondary" onClick={() => onNavigate('source')}>打开播放主控</Button>}>现在跟随 P1 播放，播放操作在 P1 里设置。</Notice>;
       case 'shortcuts': return <ShortcutSettings />;
       case 'picture': return <PictureSettings notify={notify} />;

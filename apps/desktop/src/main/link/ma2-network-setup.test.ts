@@ -12,6 +12,22 @@ import { NetworkAddressChangeError, networkAddressNativeSource, networkAddressSc
 const adapter: Ma2NetworkAdapter = { id: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', index: 3, name: '有线网卡', description: 'Ethernet', connected: true, physical: true, wired: true, addresses: [{ address: '192.168.1.10', prefix: 24 }] };
 const request = { host: '2.97.214.223', prefix: 24 };
 const approve = () => Promise.resolve(true);
+it('旧网卡被更换后，重新检查网络能找到新网口，应用之前连接仍以原选择为准', async () => {
+  const host = '192.168.1.20';
+  let adapters = [adapter];
+  const path = join(await mkdtemp(join(tmpdir(), 'tblink-replaced-nic-')), 'addresses.json');
+  const change = vi.fn();
+  const setup = new Ma2NetworkSetup(path, approve, { snapshot: () => Promise.resolve({ bootId: 'boot', adapters }), change }, () => ({}));
+  await setup.apply((await setup.plan({ host, prefix: 24 })).id);
+  adapters = [{ ...adapter, id: 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb', addresses: [{ address: '192.168.1.11', prefix: 24 }] }];
+  await expect(setup.connectionAddress(host)).rejects.toThrow('已不可用');
+  await expect(setup.plan({ host, prefix: 24, adapterId: adapter.id })).rejects.toThrow();
+  const plan = await setup.plan({ host, prefix: 24 });
+  expect(plan).toMatchObject({ adapter: adapters[0], needsChange: false });
+  await setup.apply(plan.id);
+  expect(await setup.connectionAddress(host)).toBe('192.168.1.11');
+  expect(change).not.toHaveBeenCalled();
+});
 it('只有控台 IP 时，从重叠网段中绑定唯一可用的实体网口，保留明确的系统路由', async () => {
   const host = '2.12.0.1';
   const physical = { ...adapter, addresses: [{ address: '2.20.0.66', prefix: 8 }] };

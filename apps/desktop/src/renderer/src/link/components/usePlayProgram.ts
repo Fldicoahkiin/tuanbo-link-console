@@ -6,14 +6,13 @@ import { recoverProgramAudio } from './recover-program-audio';
 
 export function usePlayProgram(player: ProjectPlayer, busy: boolean, setBusy: (busy: boolean) => void, playlistId: string, select: (id: string) => void, notify: (message: string, tone?: 'info' | 'error') => void) {
   const processing = useRef(false);
-  const [pending, setPending] = useState<{ id: string; documentId: number; controller: ProjectPlayer['controller'] } | null>(null);
+  const [pending, setPending] = useState<{ id: string; documentId: number } | null>(null);
   const documentId = useDocumentStore(state => state.documentId);
   useEffect(() => {
     if (!pending) return;
     if (pending.documentId !== documentId) { setPending(null); return; }
-    // Updating audio creates a new controller; never replay through the old
-    // controller's immutable, audio-less project snapshot.
-    if (!player.controller || player.controller === pending.controller) return;
+    // play() sends the latest document revision before the transport command.
+    if (!player.controller) return;
     const item = useDocumentStore.getState().project?.rundown.find(entry => entry.id === pending.id);
     setPending(null);
     if (!item?.referenceAudio || !item.enabled) return;
@@ -31,7 +30,7 @@ export function usePlayProgram(player: ProjectPlayer, busy: boolean, setBusy: (b
         if (useDocumentStore.getState().documentId !== documentId) throw new Error('工程已切换，已取消恢复音轨');
         notify(`正在从“${item.title}”的已有视频恢复原声音轨…`);
         await recoverProgramAudio(item.id);
-        setPending({ id: item.id, documentId, controller });
+        setPending({ id: item.id, documentId });
       } catch (error) { notify(error instanceof Error ? error.message : String(error), 'error'); }
       finally { processing.current = false; setBusy(false); }
     })();

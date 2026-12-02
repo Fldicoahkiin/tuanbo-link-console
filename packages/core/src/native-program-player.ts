@@ -137,6 +137,7 @@ export class NativeProgramPlayer {
    * before that stop ran (it waited behind a seek, scrub or resume). A song that starts meanwhile settles it: its change
    * lets the previous song's executors go. A close without such a stop owes nothing. */
   private stopOwed = false;
+  private stopCleanup: Promise<void> = Promise.resolve();
   /** The scrub still placing the song (its seek or its picture in flight). A pause or resume pressed meanwhile does not
    * cancel the picture it prepares at the new position: the last one pressed decides how the scrub ends, paused there
    * or playing on from there (2026-11-09). */
@@ -545,12 +546,20 @@ export class NativeProgramPlayer {
     // Stop reaches the main service immediately if preparation has already
     // published its session; otherwise the queued prepare cannot start audio.
     const stopping = (this.requestedPreparation ? this.command({ kind: 'stop' }) : Promise.resolve()).catch(error => { if (this.current(token)) this.fail(error); });
-    return this.enqueue(token, async () => { await stopping; await this.releaseLighting('stop'); await this.optionalRuntime(() => this.cancelPreload(), '节目准备没清理干净');
+    let cleanup: Promise<void> | undefined;
+    const transport = this.enqueue(token, async () => {
+      await stopping;
+      // Capture the old song and the preselection before releasing the transport queue.
+      // Their acknowledgements belong to this stop, even if a new song is already running.
+      cleanup = Promise.all([this.stopCleanup, this.releaseLighting('stop'), this.cancelPreload()
+        .catch(error => this.reportUnavailable(`节目准备没清理干净：${toUserErrorMessage(error)}`))]).then(() => undefined);
+      this.stopCleanup = cleanup;
       // The picture stays on its last frame (R14): nothing to wait for; the next song's picture takes it off.
       void this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '画面清理失败')); await this.dependencies.stop(); this.runtimePrepared = false;
       if (this.current(token)) { this.boundary('pause'); this.update({ positionMs: 0, mtcSentPositionMs: null, error: null, errorTitle: null });
         if (this.selectedItemId) this.preloadSelected(this.selectedItemId);
       } });
+    return transport.then(() => cleanup);
   }
   /** The stop pressed tells the ledger once the timecode stopped: the song's executors go off, and every Off still owed
    * is sent once more. What did not go out stays owed in the ledger (it resends once after the console connects). */
@@ -559,7 +568,6 @@ export class NativeProgramPlayer {
     this.stopOwed = false;
     const lit = this.lit; this.lit = null;
     const outcome = await this.lighting.stop(lit, cause).catch((error: unknown): LightingOffOutcome => ({ failed: [{ song: lit?.song ?? null, reason: toUserErrorReason(error) }] }));
-    if (outcome.failed.length && !this.disposed) this.runtimePrepared = false;
     this.offsFailed(outcome);
   }
   /** A song starts in place of the one lit before (第 4 题): the ledger switches off what only the previous one used. */
@@ -587,9 +595,16 @@ export class NativeProgramPlayer {
    * window's page is gone (the renderer exited, or the page reloaded), and sets it again when the next page takes the
    * program over. */
   setWatched(watched: boolean): void { this.watched = watched; }
-  async reset(): Promise<void> { await this.stop(); if (this.state.status !== 'error') this.update({ itemId: null, playedItemIds: [], durationMs: 0 }); }
+  async reset(): Promise<void> {
+    const stopped = this.stop(), token = this.epoch;
+    await stopped;
+    if (this.current(token) && this.state.status !== 'error') this.update({ itemId: null, playedItemIds: [], durationMs: 0 });
+  }
   externalStop(): void { void this.stop(); }
-  freeze(message: string): void { void this.stop().then(() => this.update({ status: 'error', error: message, errorTitle: '播放已中断' })); }
+  freeze(message: string): void {
+    const stopped = this.stop(), token = this.epoch;
+    void stopped.then(() => { if (this.current(token)) this.update({ status: 'error', error: message, errorTitle: '播放已中断' }); });
+  }
   runtimeUnavailable(message: string): void { this.runtimePrepared = false; this.reportUnavailable(message); }
   /** A live output failure: shown in red; audio and the remaining actions continue. One reported as the song starts
    * stays next to a failed cleanup shown there, instead of replacing it (2026-11-09). */
@@ -745,7 +760,8 @@ export class NativeProgramPlayer {
     const scheduled = run(() => this.cancelScheduled(false));
     const audio = run(() => this.requestedPreparation && this.native?.status !== 'error' ? this.command({ kind: 'stop' }) : undefined);
     // A stop still queued here never runs; the Off it owes goes out once the timecode has stopped, as the stop would.
-    const lighting = audio.then(() => this.releaseLighting('close'), () => this.releaseLighting('close'));
+    const release = () => Promise.all([this.stopCleanup, this.releaseLighting('close')]);
+    const lighting = audio.then(release, release);
     // A picture, or a preselected one, that is not cleaned up never keeps the next program from opening or the app from
     // quitting (2026-11-09, 2026-11-10): a picture left on air is handed back, and the next song to start shows it; any
     // other failure is logged once here. Nor does the action MIDI that does not close (2026-11-11): the host logs it as

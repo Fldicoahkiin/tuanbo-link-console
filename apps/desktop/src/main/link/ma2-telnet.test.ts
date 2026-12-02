@@ -118,7 +118,7 @@ it('在两个本机 TCP 端口记录三次独立登录，每次只有登录与�
   } finally { manager.disconnect(); await rm(directory, { recursive: true, force: true }); }
 });
 
-it.each([['3D', '当前连到 MA 3D'], ['', '未提供']])('设备回报类型“%s”时不进入已连接，也不发送后续控台命令', async (hostType, reason) => {
+it.each([['3D', '当前连到 MA 3D'], ['NPU', '设备类型：NPU'], ['', '未提供']])('设备回报类型“%s”时不进入已连接，也不发送后续控台命令', async (hostType, reason) => {
   const states: Ma2TelnetState[] = [], sent: string[] = [];
   const port = await peer((line, socket, monitor) => {
     sent.push(line);

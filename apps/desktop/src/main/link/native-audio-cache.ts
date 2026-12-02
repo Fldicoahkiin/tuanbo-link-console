@@ -8,7 +8,7 @@ import { NativeAudioDecode, type DecodeResult } from './native-audio-decode';
 
 const requestSchema = z.object({ sourcePath: z.string().min(1), sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
   sampleRate: z.union([z.literal(44100), z.literal(48000)]), expectedDurationMs: z.number().finite().positive().max(86_400_000),
-  positionMs: z.number().finite().nonnegative().default(0) }).strict().refine(value => value.positionMs < value.expectedDurationMs);
+  positionMs: z.number().finite().nonnegative().default(0), paceForStreaming: z.boolean().default(false) }).strict().refine(value => value.positionMs < value.expectedDurationMs);
 const keyPattern = /^[a-f0-9]{64}-(44100|48000)-\d+(-pts1)?$/;
 const manifestSchema = z.object({ version: z.literal(2), key: z.string().regex(keyPattern),
   sourceSha256: z.string().regex(/^[a-f0-9]{64}$/), pcmSha256: z.string().regex(/^[a-f0-9]{64}$/), baseFrame: z.number().int().nonnegative(),
@@ -96,7 +96,7 @@ export class NativeAudioCache {
       signal.throwIfAborted();
       const temporary = join(this.directory, `${key}.${randomUUID()}.partial`);
       const decoder = new NativeAudioDecode({ executable: this.ffmpeg, source: request.sourcePath, output: temporary,
-        rate: request.sampleRate, baseMs: baseFrame * 1000 / request.sampleRate, maximumBytes: reserve });
+        rate: request.sampleRate, baseMs: baseFrame * 1000 / request.sampleRate, maximumBytes: reserve, paceForStreaming: request.paceForStreaming });
       measured('磁盘预算与启动解码');
       const active: Active = { key, path: temporary, cachedPath: path, metadata, decoder, count: 1,
         completion: Promise.resolve({ ok: true }), manifest: null, published: false, releasing: false,

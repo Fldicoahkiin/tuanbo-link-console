@@ -1,7 +1,7 @@
 import { nativePlaybackCommandSchema, nativePlaybackEventSchema, type NativePlaybackCommand, type NativePlaybackEvent } from '@tb/schema';
 import { toNamespacedPath } from 'node:path';
 
-const operations: Record<NativePlaybackCommand['kind'], number> = { prepare: 1, play: 2, pause: 3, seek: 4, stop: 5, volume: 6, close: 7, 'stop-mtc': 8, 'reopen-mtc': 9, 'standby-output': 10, 'standby-pcm': 11, 'standby-midi': 12 };
+const operations: Record<NativePlaybackCommand['kind'], number> = { prepare: 1, play: 2, pause: 3, seek: 4, stop: 5, volume: 6, close: 7, 'stop-mtc': 8, 'reopen-mtc': 9, 'standby-output': 10, 'standby-pcm': 11, 'standby-midi': 12, 'master-volume': 13 };
 /** Fixed little-endian header. The helper validates the same header before using it. */
 export function encodeNativePlaybackCommand(input: NativePlaybackCommand): Buffer {
   const command = nativePlaybackCommandSchema.parse(input);
@@ -38,6 +38,7 @@ export function encodeNativePlaybackCommand(input: NativePlaybackCommand): Buffe
     bytes.writeUInt32LE(path.length, 72); path.copy(bytes, 96);
   }
   if (command.kind === 'seek') bytes.writeDoubleLE(command.positionMs, 32);
+  if (command.kind === 'master-volume') bytes.writeDoubleLE(command.volume, 56);
   if (command.kind === 'volume') { bytes.writeDoubleLE(command.volume, 56); bytes.writeDoubleLE(command.durationMs ?? 0, 64); }
   return bytes;
 }

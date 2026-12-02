@@ -145,6 +145,19 @@ it('只登录时后台不启动读取，手动同步当前节目会准备连接�
   expect(startReading).toHaveBeenCalledExactlyOnceWith(settings);
   expect(useMa2RealtimePreference.getState().onceItemId).toBe('first');
 });
+it('读取结束后当前节目仍无目标，结束这一次请求，下一首可以马上同步', async () => {
+  const value = project();
+  delete value.rundown[0]!.lighting!.timelineDestination;
+  useDocumentStore.getState().setProject(value, 'song.tblink');
+  syncMa2Once('first');
+  expect(await prepareMa2RealtimeSession()).toBe(false);
+  expect(useMa2RealtimePreference.getState()).toMatchObject({ once: null, onceItemId: null });
+  expect(sync).not.toHaveBeenCalled();
+  syncMa2Once('second');
+  expect(await prepareMa2RealtimeSession()).toBe(true);
+  expect(useMa2SyncStore.getState().songs.second?.state).toBe('pending');
+});
+
 it('连接正常但没有 Cue 或关联时，点同步说明没有可同步的灯光', async () => {
   const value = project();
   for (const item of value.rundown) { item.lighting!.tracks = []; delete item.lighting!.timelineDestination; }

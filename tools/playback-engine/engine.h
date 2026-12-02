@@ -31,6 +31,7 @@ typedef struct {
    * wake-ups it lasts; the next full fill ends it. */
   BOOL starved;
   double position_ms, offset_ms, volume;
+  double master_gain;
   PlaybackEnvelope envelope;
   int16_t monitor[ANALYSIS_FRAMES * 2];
   UINT32 monitor_at;

@@ -8,7 +8,7 @@ import type { NativeAudioCache, NativeAudioLease } from './native-audio-cache';
 import { NativePlayerService } from './native-player-service';
 
 /** What the engine process was sent. */
-const engine = vi.hoisted(() => ({ commands: [] as string[] }));
+const engine = vi.hoisted(() => ({ commands: [] as string[], master: [] as number[] }));
 vi.mock('./native-device-query', () => ({ NativeDeviceQuery: class {
   read(): Promise<NativePlaybackDevices> {
     return Promise.resolve({ protocol: 4, audio: [{ id: 'default', name: 'test', isDefault: true }], midiOutputs: [], midiInputs: [] });
@@ -32,6 +32,7 @@ vi.mock('./native-playback-client', () => ({
     close() { return Promise.resolve(); }
     command(command: NativePlaybackCommand) {
       engine.commands.push(command.kind);
+      if (command.kind === 'master-volume') engine.master.push(command.volume);
       this.clock = { ...this.clock, generation: command.generation };
       if (command.kind === 'prepare') this.clock = { ...this.clock, state: 'ready', positionMs: command.startMs };
       else if (command.kind === 'play') this.clock.state = 'playing';
@@ -44,8 +45,9 @@ vi.mock('./native-playback-client', () => ({
   }
 }));
 
-async function fixture() {
+async function fixture(masterVolume = 100) {
   engine.commands = [];
+  engine.master = [];
   const directory = await mkdtemp(join(tmpdir(), 'tblink-player-next-')), source = join(directory, 'song.wav');
   await writeFile(source, 'audio');
   const lease = (sha: string): NativeAudioLease => ({ path: `${sha}.pcm`, sampleRate: 48000, baseMs: 0, streaming: false, frames: 480000, durationMs: 10000,
@@ -54,6 +56,7 @@ async function fixture() {
   const error = vi.fn(), measured = vi.fn(), ahead = vi.fn<(itemId: string) => void>();
   const service = new NativePlayerService({ executable: 'test', changed: vi.fn(), error, preloadError: error, measured,
     measuredAhead: itemId => ({ add: () => undefined, done: () => ahead(itemId) }),
+    loadMasterVolume: () => Promise.resolve(masterVolume),
     checkDeviceHealth: () => Promise.resolve(), resolveAudio: () => source, cache: { prepare } });
   const snapshot = (itemId: string, sha: string): PlaybackSnapshot => ({ version: 1, projectId: 'test', itemId, revision: 1,
     audio: { relativePath: `${itemId}.wav`, sha256: sha.repeat(64), durationMs: 10000 },
@@ -65,6 +68,19 @@ async function fixture() {
   const ready = (count: number) => vi.waitFor(() => expect(ahead).toHaveBeenCalledTimes(count));
   return { service, request, snapshot, prepare, error, decoded, warm, ready };
 }
+
+it('首曲准备前应用保存的总音量，播放中调节后切歌仍使用新总音量', async () => {
+  const f = await fixture(0);
+  try {
+    await f.service.prepare(f.request);
+    expect(engine.commands.indexOf('master-volume')).toBeLessThan(engine.commands.indexOf('prepare'));
+    await f.service.control({ version: 1, sessionId: f.request.sessionId, generation: 2, kind: 'play' });
+    await f.service.setMasterVolume(45);
+    await f.service.prepare({ ...f.request, generation: 3, snapshot: f.request.nextSnapshot! });
+    expect(engine.master).toEqual([0, 0.45]);
+    expect(f.service.status?.itemId).toBe(f.request.nextSnapshot!.itemId);
+  } finally { await f.service.close(); }
+});
 
 it('选中的首曲立即按播放只解码一次，提前准备期间没有设备输出', async () => {
   const f = await fixture();

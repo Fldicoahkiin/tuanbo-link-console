@@ -806,6 +806,7 @@ function registerIpc(
       const audioSteps = new PreparationSteps(slowAudioStep);
       const measured = (phase: string, elapsedMs: number): void => audioSteps.add(phase, elapsedMs);
       nativePlayer = new NativePlayerService({
+        loadMasterVolume: async () => (await profileStore.loadProfile())?.internalPlayer?.masterVolume ?? 100,
         checkDeviceHealth: async (recheck) => {
           const result = await midiHealth.check(recheck);
           if (result !== 'ready') throw new Error(midiHealthMessage(result));
@@ -2188,7 +2189,8 @@ function registerIpc(
     return result;
   });
   handle('link:load-profile', () => profileStore.loadProfile());
-  handle('link:save-profile', async (_event, payloadValue: unknown) => {
+  let profileWrite = Promise.resolve();
+  const saveIntegrationProfile = async (payloadValue: unknown): Promise<void> => {
     const result = linkIntegrationProfileSavePayloadSchema.safeParse(payloadValue);
     if (!result.success) {
       const issues = result.error.issues.map(issue => ({ path: issue.path.join('.'), code: issue.code, message: issue.message }));
@@ -2198,17 +2200,30 @@ function registerIpc(
     }
     const payload = result.data;
     const profile = payload.profile;
-    requireChosenPrograms(profile, await profileStore.loadProfile(), chosenPrograms, chosenFolders);
+    const previous = await profileStore.loadProfile();
+    requireChosenPrograms(profile, previous, chosenPrograms, chosenFolders);
     if (payload.obsPassword !== undefined) knownSecrets.add(payload.obsPassword);
     try {
       if (payload.obsPassword !== undefined) await profileStore.saveCredential(profile.obs.credentialId, payload.obsPassword);
-      await profileStore.saveProfile(profile);
+      const volume = profile.internalPlayer?.masterVolume ?? 100;
+      const previousVolume = previous?.internalPlayer?.masterVolume ?? 100;
+      if (volume !== previousVolume) await player().setMasterVolume(volume);
+      try { await profileStore.saveProfile(profile); }
+      catch (error) {
+        if (volume !== previousVolume) await player().setMasterVolume(previousVolume);
+        throw error;
+      }
     }
     catch (error) {
       await logger.record({ level: 'error', category: 'device', device: '连接配置', result: 'failed',
         message: `连接配置写入失败：${error instanceof Error ? error.message : String(error)}` });
       throw error;
     }
+  };
+  handle('link:save-profile', (_event, value: unknown) => {
+    const write = () => saveIntegrationProfile(value);
+    profileWrite = profileWrite.then(write, write);
+    return profileWrite;
   });
   handle('link:security-availability', () => safeStorage.isEncryptionAvailable());
   handle('link:security-preflight', async () => {

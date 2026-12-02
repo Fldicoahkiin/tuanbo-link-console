@@ -10,7 +10,7 @@ import { NativeAudioPreload } from './native-audio-preload';
 import { MidiPortRecovery, type PortRecoveryReport } from './midi-port-recovery';
 import { midiPortBusy, sharedPortMessage } from './midi-error';
 import { audioErrorMessage } from './audio-error';
-import { OutputRecovery, type RecoveryResult } from '@tb/core/link';
+import { optionalOutputReady, OutputRecovery, type RecoveryResult } from '@tb/core/link';
 import type { MidiClaim } from './midi-port-broker';
 
 type Clock = Extract<NativePlaybackEvent, { kind: 'clock' }>;
@@ -47,6 +47,7 @@ type Options = {
   /** Steps of the next song prepared ahead, one set per preparation, never mixed into `measured` (preparation-log.ts). */
   measuredAhead?: MeasureAhead;
   beforeControl?: (request: NativePlayerControl) => void;
+  loadMasterVolume?: () => Promise<number>;
   /** Takes the timecode output from the editor before the engine opens it. */
   claimMidiOutput?: (portName: string) => Promise<MidiClaim>;
   reserveMidiOutput?: (name: string, release: () => Promise<void>) => Promise<(() => void) | null>;
@@ -60,6 +61,7 @@ type Options = {
 export class NativePlayerService {
   private client: NativePlaybackClient | null = null;
   private startingEngine: Promise<void> | null = null;
+  private masterVolume: number | undefined;
   private standbyPort: { name: string; id: number; forget: () => void; dropping: Promise<void> | null } | null = null;
   private readonly warmedQueries = new Set<NativeDeviceQueryRequest['scope']>();
   private engineFailed = false;
@@ -144,11 +146,12 @@ export class NativePlayerService {
     }
     return { executable: basename(this.options.executable), title: identity.title, windowClass: identity.windowClass, audioDeviceId: this.source.audioDeviceId };
   }
-  async devices(scope: NativeDeviceQueryRequest['scope'] = 'all', recheck = false) {
+  async devices(scope: NativeDeviceQueryRequest['scope'] = 'all', recheck = false, signal?: AbortSignal) {
     if (this.closing) throw new Error('音频服务正在关闭');
     // The native inventory enumerates WinMM as well as WASAPI. Do not start a
     // helper that cannot consume its shutdown request when WinMM is unhealthy.
     if (scope === 'all') await this.options.checkDeviceHealth(recheck);
+    signal?.throwIfAborted();
     if (this.closing) throw new Error('音频服务正在关闭');
     const query = scope === 'audio' ? this.audioDeviceQuery : this.deviceQuery;
     if (recheck) await query.reopenForPreparation();
@@ -263,17 +266,25 @@ export class NativePlayerService {
       this.requireEpoch(epoch);
       await this.releaseLease();
       const scope = request.midiPortName || request.autoDetectMtc ? 'all' : 'audio';
-      await (scope === 'audio' ? this.audioDeviceQuery : this.deviceQuery).reopenForPreparation();
-      this.requireEpoch(epoch);
       let devices: NativePlaybackDevices, midiUnavailable: string | null = null;
-      try { devices = await this.devices(scope); }
+      const inventory = new AbortController();
+      const readDevices = async () => {
+        await (scope === 'audio' ? this.audioDeviceQuery : this.deviceQuery).reopenForPreparation();
+        this.requireEpoch(epoch);
+        inventory.signal.throwIfAborted();
+        return this.devices(scope, false, inventory.signal);
+      };
+      try {
+        // A named output can rejoin at the current clock. A late inventory never opens a port.
+        devices = request.midiPortName ? await optionalOutputReady(readDevices(), () => inventory.abort(), 'MIDI 设备') : await readDevices();
+      }
       catch (error) {
         // MIDI is optional: when Windows cannot check or list MIDI, this song plays without
         // timecode (reported below); the audio device list is read on its own.
         if (scope !== 'all') throw error;
         this.requireEpoch(epoch);
-        midiUnavailable = error instanceof Error ? error.message : String(error);
-        this.options.error(`MIDI 设备不可用，这一首不发时间码：${midiUnavailable}`);
+        midiUnavailable = inventory.signal.aborted ? 'MIDI 设备检查超时，等待所选接口恢复' : error instanceof Error ? error.message : String(error);
+        this.options.error(`MIDI 设备不可用，暂时无法发送时间码：${midiUnavailable}`);
         await this.audioDeviceQuery.reopenForPreparation(); this.requireEpoch(epoch);
         devices = { ...await this.devices('audio'), midiOutputs: [], midiInputs: [] };
       }
@@ -457,6 +468,20 @@ export class NativePlayerService {
     if (this.state) this.patch({ status: 'stopped', enginePid: null, engineTitle: null });
   }
 
+  async setMasterVolume(percent: number): Promise<void> {
+    const client = this.client;
+    if (client && !this.closing) {
+      await this.startingEngine;
+      if (this.client === client && !this.closing) await this.applyMasterVolume(client, percent);
+    }
+    this.masterVolume = percent;
+  }
+
+  private applyMasterVolume(client: NativePlaybackClient, percent: number): Promise<void> {
+    return client.command({ protocol: 4, requestId: ++this.requestId, generation: Math.max(1, this.nativeGeneration),
+      kind: 'master-volume', volume: percent / 100 });
+  }
+
   private async openEngine(): Promise<NativePlaybackClient> {
     if (!this.client) {
       const client = new NativePlaybackClient(this.options.executable, event => {
@@ -471,7 +496,10 @@ export class NativePlayerService {
       });
       this.client = client;
       this.engineFailed = false;
-      this.startingEngine = client.start().catch((error: unknown) => {
+      this.startingEngine = client.start().then(async () => {
+        const percent = this.masterVolume ?? await this.options.loadMasterVolume?.() ?? 100;
+        if (percent !== 100) await this.applyMasterVolume(client, percent);
+      }).catch((error: unknown) => {
         if (this.client === client) this.engineFailed = true;
         throw error;
       });

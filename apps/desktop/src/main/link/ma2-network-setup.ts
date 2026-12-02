@@ -70,7 +70,8 @@ export class Ma2NetworkSetup {
   async plan(request: Ma2NetworkSetupRequest): Promise<Ma2NetworkSetupPlan> {
     const current = await this.dependencies.snapshot();
     const previous = (await this.selections()).find(value => value.host === request.host);
-    const adapterId = request.adapterId ?? (request.address ? undefined : previous?.adapter.id);
+    const savedAdapter = current.adapters.find(adapter => adapter.connected && adapter.id === previous?.adapter.id);
+    const adapterId = request.adapterId ?? (request.address ? undefined : savedAdapter?.id);
     const plan = planMa2Network(current.adapters, { ...request, ...(adapterId ? { adapterId } : {}) });
     this.plans.clear(); this.plans.set(plan.id, plan); return plan;
   }

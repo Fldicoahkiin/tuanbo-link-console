@@ -5,7 +5,7 @@ import { watchOutputGrowth } from './ffmpeg-deadline';
 import { audioSourceInputArgs, audioSourceTimeFilter } from './audio-source-time';
 
 export type DecodeResult = { ok: true } | { ok: false; error: Error };
-type Options = { executable: string; source: string; output: string; rate: number; baseMs: number; maximumBytes: number };
+type Options = { executable: string; source: string; output: string; rate: number; baseMs: number; maximumBytes: number; paceForStreaming: boolean };
 
 /** Owns exactly one decoder. Its growing file is only a temporary playback
  * source; a completed and checked cache is published separately. */
@@ -18,7 +18,8 @@ export class NativeAudioDecode {
 
   constructor(private readonly options: Options) {
     this.child = spawn(options.executable, ['-hide_banner', '-loglevel', 'error', '-threads', '1', '-filter_threads', '1', '-n',
-      '-readrate', '8', '-readrate_initial_burst', '5', ...audioSourceInputArgs(options.baseMs), '-i', options.source,
+      // Segment monitoring consumes the growing file. Formal playback needs the entire verified file before play.
+      ...(options.paceForStreaming ? ['-readrate', '8', '-readrate_initial_burst', '5'] : []), ...audioSourceInputArgs(options.baseMs), '-i', options.source,
       // Preserve container time zero, including AAC edit-list lead-in. A seek
       // starts at the same sample as a full decode, not source start_time + seek.
       '-map', '0:a:0', '-vn', '-af', audioSourceTimeFilter(options.rate, options.baseMs),

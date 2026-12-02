@@ -175,6 +175,11 @@ it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实输出采样的�
     expect(analysis.peaks[0]).toBeCloseTo(512 / 32768, 5);
     expect(analysis.peaks[1]).toBeCloseTo(256 / 32768, 5);
     expect(analysis.spectrum.indexOf(Math.max(...analysis.spectrum))).toBe(64);
+    for (const [index, level] of [0.5, 0, 1].entries()) {
+      await client.command({ protocol: 4, requestId: 100 + index, generation: 4, kind: 'master-volume', volume: level });
+      await expect.poll(() => client.clock?.analysis.peaks[0]).toBeCloseTo(512 * level / 32768, 5);
+      expect(client.clock?.gain).toBe(1);
+    }
     await client.command({ protocol: 4, requestId: 6, generation: 4, kind: 'volume', volume: 0, durationMs: 400 });
     await expect.poll(() => client.clock?.gain).toBe(0);
     await expect.poll(() => client.clock?.analysis.peaks[0]).toBe(0);

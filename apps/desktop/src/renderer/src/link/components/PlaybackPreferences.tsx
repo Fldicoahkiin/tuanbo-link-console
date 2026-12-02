@@ -7,16 +7,17 @@ import { Card, Field, Switch } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
 
 /** 播放习惯: how songs are started and faded on this computer. The project's own choices are on 播放主控. */
-export function PlaybackPreferences({ disabled, notify }: { disabled: boolean; notify: (message: string, tone?: 'info' | 'error') => void }): JSX.Element {
+export function PlaybackPreferences({ disabled, settingsBusy, notify }: { disabled: boolean; settingsBusy: boolean; notify: (message: string, tone?: 'info' | 'error') => void }): JSX.Element {
   const profile = useIntegrationStore(state => state.profile);
   const ready = useIntegrationStore(state => state.initialized && state.securityAvailable && state.error === null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const locked = disabled || busy || !ready;
+  const volumeLocked = settingsBusy || busy || !ready;
   const player = profile?.internalPlayer;
   const save = async (patch: Partial<NonNullable<IntegrationProfile['internalPlayer']>>): Promise<void> => {
-    if (locked) return;
+    if (patch.masterVolume === undefined ? locked : volumeLocked) return;
     setBusy(true); setError(''); setSaved(false);
     try {
       const current = useIntegrationStore.getState().profile ?? createDefaultIntegrationProfile();
@@ -26,6 +27,9 @@ export function PlaybackPreferences({ disabled, notify }: { disabled: boolean; n
     finally { setBusy(false); }
   };
   return <>
+    <Card title="播放总音量">
+      <Field label="总音量（%）" help="调整这台电脑播放所有节目的音量。0 为静音，每首歌仍保留自己的音量。">{props => <PropertyNumberInput {...props} key={String(busy)} className="ui-input" label="播放总音量（%）" min={0} max={100} step={1} disabled={volumeLocked} value={player?.masterVolume ?? 100} onCommit={masterVolume => void save({ masterVolume })} />}</Field>
+    </Card>
     <Card title="操作方式">
       <Switch label="双击歌曲播放" help="打开后，单击只选中歌曲" disabled={locked} checked={player?.doubleClickPlayback ?? false} onChange={event => void save({ doubleClickPlayback: event.currentTarget.checked })} />
       <Switch label="方向键切歌" aria-label="方向键立即播放上一首 / 下一首" help="在首页按 ↑ ↓ 立即播放上一首或下一首。编辑器和灯光工作台的时间线里，↑ ↓ 跳到上一个或下一个剪辑点" disabled={locked} checked={player?.arrowKeyPlayback ?? false} onChange={event => void save({ arrowKeyPlayback: event.currentTarget.checked })} />

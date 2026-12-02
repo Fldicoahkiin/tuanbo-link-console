@@ -235,7 +235,7 @@ static HRESULT fill_locked(void) {
   int16_t *target = (int16_t *)bytes;
   for (UINT32 i = 0; i < needed; i++) {
     UINT32 index = (UINT32)((engine.consumed + i) % RING_FRAMES) * 2;
-    double gain = playback_gain(&engine.envelope, engine.origin + engine.submitted + i);
+    double gain = playback_gain(&engine.envelope, engine.origin + engine.submitted + i) * engine.master_gain;
     target[i * 2] = (int16_t)lrint(engine.ring[index] * gain);
     target[i * 2 + 1] = (int16_t)lrint(engine.ring[index + 1] * gain);
     UINT32 monitor_index = engine.monitor_at * 2;

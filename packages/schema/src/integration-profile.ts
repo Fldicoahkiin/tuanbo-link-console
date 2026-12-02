@@ -39,6 +39,7 @@ export const integrationProfileSchema = z.object({
     portName: z.string().max(256)
   })).min(2),
   internalPlayer: z.object({
+    masterVolume: z.number().int().min(0).max(100).optional(),
     audioEngine: z.enum(['browser', 'native']).optional(),
     nativeAudioOutputDeviceId: z.string().min(1).max(1023).optional(),
     controlInputPortProfileId: z.string().min(1).nullable().optional(),

@@ -132,7 +132,7 @@ static DWORD WINAPI commands(void *unused) {
     UINT32 length = read_u32(header + 4), request = read_u32(header + 8), generation = read_u32(header + 12);
     UINT32 op = read_u32(header + 16), bytes = read_u32(header + 72);
     UINT32 device_bytes = read_u32(header + 76), name_bytes = read_u32(header + 92);
-    if (read_u32(header) != 0x34504254 || bytes > PATH_BYTES || device_bytes > DEVICE_BYTES || name_bytes > PORT_NAME_BYTES || length != 96 + bytes + device_bytes + name_bytes || !request || !generation || op < 1 || op > 12 || (op != 1 && op != 11 && bytes) || (op != 1 && op != 9 && op != 10 && op != 12 && device_bytes) || (op != 1 && name_bytes)) break;
+    if (read_u32(header) != 0x34504254 || bytes > PATH_BYTES || device_bytes > DEVICE_BYTES || name_bytes > PORT_NAME_BYTES || length != 96 + bytes + device_bytes + name_bytes || !request || !generation || op < 1 || op > 13 || (op != 1 && op != 11 && bytes) || (op != 1 && op != 9 && op != 10 && op != 12 && device_bytes) || (op != 1 && name_bytes)) break;
     if (bytes && fread(path, 1, bytes, stdin) != bytes) break;
     path[bytes] = 0;
     if (device_bytes && fread(device_id, 1, device_bytes, stdin) != device_bytes) break;
@@ -147,6 +147,16 @@ static DWORD WINAPI commands(void *unused) {
     // Prepare flags: bit 0 the PCM is still being decoded, bit 1 timecode without Full Frame messages.
     double base = read_f64(header + 80); UINT32 flags = read_u32(header + 88);
     BOOL valid = op == 6 ? isfinite(duration) && duration >= 0 && duration <= 30000 : duration == 0;
+    if (op == 13) {
+      valid = valid && base == 0 && flags == 0 && isfinite(volume) && volume >= 0 && volume <= 1;
+      if (valid) {
+        EnterCriticalSection(&engine.lock);
+        engine.master_gain = volume;
+        LeaveCriticalSection(&engine.lock);
+      }
+      acknowledge(request, generation, valid ? S_OK : (int32_t)E_INVALIDARG);
+      continue;
+    }
     if (op == 12) {
       device_count = device_bytes ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)device_id, (int)device_bytes, device_wide, 31) : 0;
       valid = valid && base == 0 && flags == 0 && (device == 0xffffffffu ? device_bytes == 0 :
@@ -256,6 +266,7 @@ int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "--midi-input") == 0) return serve_midi_input();
   if (argc != 1) return 2;
   _setmode(_fileno(stdin), _O_BINARY);
+  engine.master_gain = 1;
   InitializeCriticalSection(&engine.lock); InitializeCriticalSection(&engine.output_lock); InitializeCriticalSection(&engine.midi_lock);
   engine.quit = CreateEventW(NULL, TRUE, FALSE, NULL); engine.data_wake = CreateEventW(NULL, FALSE, FALSE, NULL); engine.audio_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
   engine.prefill_wake = CreateEventW(NULL, FALSE, FALSE, NULL);

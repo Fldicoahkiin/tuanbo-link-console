@@ -55,6 +55,20 @@ function fixture() {
   return { player, project, deps, api, lighting, emit, state: () => state };
 }
 
+it('停止后立即播下一首，上一首的关灯回执不挡住音频和时间码', async () => {
+  const f = fixture();
+  let finish!: (outcome: LightingOffOutcome) => void;
+  f.lighting.stop.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await f.player.play('song-0');
+  const stopping = f.player.stop();
+  await vi.waitFor(() => expect(f.lighting.stop).toHaveBeenCalledOnce());
+  const playing = f.player.play('song-1');
+  try {
+    await vi.waitFor(() => expect(f.state()).toMatchObject({ status: 'playing', itemId: 'song-1' }), { timeout: 500 });
+    expect(f.api.prepareNativePlayback.mock.lastCall?.[0].midiPortName).toBe('TEST');
+  } finally { finish({ failed: [] }); await Promise.all([stopping, playing]); await f.player.dispose(); }
+});
+
 it('较晚打开的界面能取得本次播放起点，定位、续播和同一位置重播各自建立新的核对范围', async () => {
   const f = fixture();
   await f.player.play('song-0');

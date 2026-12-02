@@ -30,6 +30,7 @@ export const nativePlaybackCommandSchema = z.discriminatedUnion('kind', [
     .refine(value => (value.midiDevice === null) === (value.midiPortName === undefined), '时间码端口的编号和名字必须一起给出'),
   z.object({ ...envelope, kind: z.literal('standby-output'), audioDeviceId: audioDeviceIdSchema.nullable(),
     sampleRate: z.union([z.literal(44100), z.literal(48000)]) }).strict(),
+  z.object({ ...envelope, kind: z.literal('master-volume'), volume: z.number().finite().min(0).max(1) }).strict(),
   z.object({ ...envelope, kind: z.literal('standby-midi'), midiDevice: z.number().int().min(0).max(65535).nullable(),
     midiPortName: midiPortName.optional() }).strict().refine(v => (v.midiDevice === null) === (v.midiPortName === undefined)),
   z.object({ ...envelope, kind: z.literal('standby-pcm'), pcmPath: z.string().min(1).max(4096).refine(value => !value.includes('\0')),

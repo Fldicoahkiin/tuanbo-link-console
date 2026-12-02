@@ -86,13 +86,27 @@ windowsTest('系统 MIDI 故障时明确只播音频，真实 WASAPI 可播放�
   } finally { await player.close(); }
 }, 10000);
 
+windowsTest('已指定的 MIDI 设备检查一直没有返回时，声卡仍可起播', async () => {
+  const { options, request } = await fixture();
+  let finish!: () => void;
+  const stalled = new Promise<void>(resolve => { finish = resolve; });
+  const player = new NativePlayerService({ ...options, checkDeviceHealth: () => stalled });
+  const preparing = player.prepare({ ...request, midiPortName: '测试中断的接口' });
+  try {
+    await vi.waitFor(() => expect(player.status).toMatchObject({ status: 'ready', mtcPortName: null }), { timeout: 3000 });
+    expect(player.status?.mtcError).toContain('超时');
+    await player.control({ version: 1, sessionId: request.sessionId, generation: 2, kind: 'play' });
+    await expect.poll(() => player.status?.positionMs).toBeGreaterThan(request.snapshot.positionMs);
+  } finally { finish(); await preparing; await player.close(); }
+});
+
 windowsTest('MIDI 清单读取失败时仍准备音频，明确报告本首时间码未参与', async () => {
   const { options, request, failures } = await fixture();
   const player = new NativePlayerService({ ...options, checkDeviceHealth: () => Promise.reject(new Error('MIDI 服务故障')) });
   try {
     const prepared = await player.prepare({ ...request, midiPortName: '团播联动台 P1 MTC' });
     expect(prepared).toMatchObject({ status: 'ready', mtcPortName: null, mtcError: 'MIDI 设备不可用：MIDI 服务故障' });
-    expect(failures).toEqual(['MIDI 设备不可用，这一首不发时间码：MIDI 服务故障']);
+    expect(failures).toEqual(['MIDI 设备不可用，暂时无法发送时间码：MIDI 服务故障']);
   } finally { await player.close(); }
 }, 10000);
 

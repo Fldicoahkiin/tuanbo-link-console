@@ -44,7 +44,7 @@ export class MusicMonitorService {
       if (request.mode === 'segment') {
         if (!ffmpegPath) throw new Error('缺少音频解码组件，请重新安装联动台');
         const cache = new NativeAudioCache(directory, ffmpegPath.replace('app.asar', 'app.asar.unpacked'));
-        state.lease = await cache.prepare({ sourcePath: this.projects.resolveReferenceAudio(request.projectPath, request.source.relativePath), sourceSha256: request.source.sha256, expectedDurationMs: request.source.durationMs, sampleRate: 48000, positionMs: request.startMs }, abort.signal);
+        state.lease = await cache.prepare({ sourcePath: this.projects.resolveReferenceAudio(request.projectPath, request.source.relativePath), sourceSha256: request.source.sha256, expectedDurationMs: request.source.durationMs, sampleRate: 48000, positionMs: request.startMs, paceForStreaming: true }, abort.signal);
         pcmPath = state.lease.path; pcmBaseMs = state.lease.baseMs; streaming = state.lease.streaming;
         endMs = playableEndMs({ startMs: request.startMs, endMs: request.endMs, availableMs: state.lease.availableMs, frameRate: 30 });
       } else {

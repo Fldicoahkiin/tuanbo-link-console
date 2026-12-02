@@ -37,12 +37,28 @@ it('实际 FFmpeg 分块解码保留整个原音源，不重复裁剪；复用�
   expect(createHash('sha256').update(await readFile(input.sourcePath)).digest('hex')).toBe(input.sourceSha256);
 }, 20_000);
 
+it.runIf(process.env.TBLINK_NATIVE_ENGINE_TEST === '1')('45 秒节目第一次播放完整校验不被素材时长限速', async () => {
+  if (!ffmpeg) throw new Error('测试缺少 FFmpeg');
+  const directory = await mkdtemp(join(tmpdir(), 'native-cold-program-'));
+  const input = await source(directory, 96, 45);
+  const cache = new NativeAudioCache(join(directory, 'cache'), ffmpeg);
+  const start = performance.now();
+  const lease = await cache.prepare(input, new AbortController().signal);
+  try {
+    expect(await lease.completion).toEqual({ ok: true });
+    const elapsed = performance.now() - start;
+    console.info(`45 秒 WAV 冷启动完整解码与校验 ${elapsed.toFixed(1)} ms`);
+    expect(elapsed).toBeLessThan(4000);
+    expect(lease.availableMs).toBe(45000);
+  } finally { await lease.release(); }
+}, 10000);
+
 it('未完成的后台解码显式取消并退出，不发布残缺缓存；下一首可继续准备', async () => {
   if (!ffmpeg) throw new Error('测试缺少 FFmpeg');
   const directory = await mkdtemp(join(tmpdir(), 'native-pcm-cancel-'));
   const input = await source(directory, 96, 30);
   const cache = new NativeAudioCache(join(directory, 'cache'), ffmpeg);
-  const lease = await cache.prepare(input, new AbortController().signal);
+  const lease = await cache.prepare({ ...input, paceForStreaming: true }, new AbortController().signal);
   expect((await stat(lease.path)).size).toBeLessThan(lease.frames * 4);
   await lease.release();
   expect((await lease.completion).ok).toBe(false);
@@ -169,7 +185,7 @@ it('当前音源和下一音源独立预填充；取消下一首不会终止当�
   const a = await source(directory, 310, 30), b = await source(directory, 410, 30), c = await source(directory, 510, 30);
   const cache = new NativeAudioCache(join(directory, 'cache'), ffmpeg);
   const current = await cache.prepare(a, new AbortController().signal);
-  const next = await cache.prepare(b, new AbortController().signal);
+  const next = await cache.prepare({ ...b, paceForStreaming: true }, new AbortController().signal);
   const shared = await cache.prepare(a, new AbortController().signal);
   expect(shared.path).toBe(current.path);
   try {
@@ -189,7 +205,7 @@ it('下一音源预热按完整解码预算预留空间，不用增长文件的�
   const directory = await mkdtemp(join(tmpdir(), 'native-pcm-next-budget-'));
   const a = await source(directory, 610, 30), b = await source(directory, 710, 30);
   const cache = new NativeAudioCache(join(directory, 'cache'), ffmpeg, 9 * 1024 * 1024);
-  const current = await cache.prepare(a, new AbortController().signal);
+  const current = await cache.prepare({ ...a, paceForStreaming: true }, new AbortController().signal);
   try {
     expect((await stat(current.path)).size).toBeLessThan(30 * 192000);
     await expect(cache.prepare(b, new AbortController().signal)).rejects.toThrow('已经占满缓存');

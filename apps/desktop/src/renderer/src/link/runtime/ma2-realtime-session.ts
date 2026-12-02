@@ -278,12 +278,15 @@ async function checkSession(): Promise<boolean> {
     // The whole check succeeded: a problem it reported earlier is over. A song's own failure stays on that song.
     blockedContext = '';
     const songs = Object.values(useMa2SyncStore.getState().songs).filter(song => song.documentId === state.documentId && ma2SongSyncActive(song.itemId) && song.state !== 'paused');
-    if (!songs.length && !pendingMa2Renames(project).length) {
+    if (!songs.length && (selectedId || !pendingMa2Renames(project).length)) {
       const readFailure = project.ma2ReadState?.failures[0];
       const unmatched = ma2SongPairs(project).unresolved[0];
       setSession('waiting', readFailure ? `Cue 还没放进歌曲：${readFailure.message}`
         : unmatched ? `还没有可同步的歌曲：${unmatched.reason}`
         : '尚未匹配控台时间线；请确认 MTC 起始码，或新建时间线并指定位置', readFailure ? 'song-read' : unmatched ? 'unmatched' : 'empty');
+      // The foreground read has finished. Polling this unassigned song would keep
+      // the manual request open and prevent the workbench from syncing another song.
+      if (selectedId && once !== null) useMa2RealtimePreference.setState({ once: null, onceItemId: null });
       return false;
     }
     setSession('ready', '已连上控台，可以同步当前节目');

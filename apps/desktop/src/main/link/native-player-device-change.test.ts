@@ -93,7 +93,7 @@ it('系统 MIDI 检测失败不启动完整设备查询；配了时间码端口�
     await expect(f.service.devices()).rejects.toThrow('读取 MIDI 端口没有响应');
     await expect(f.service.prepare(f.request)).resolves.toMatchObject({ status: 'ready', mtcPortName: null, mtcError: 'MIDI 设备不可用：Windows 读取 MIDI 端口没有响应' });
     expect(native.devices.mock.calls).toEqual([['audio']]);
-    expect(f.error).toHaveBeenCalledWith('MIDI 设备不可用，这一首不发时间码：Windows 读取 MIDI 端口没有响应');
+    expect(f.error).toHaveBeenCalledWith('MIDI 设备不可用，暂时无法发送时间码：Windows 读取 MIDI 端口没有响应');
     f.checkDeviceHealth.mockResolvedValue(undefined);
     await expect(f.service.prepare({ ...f.request, generation: 2 })).resolves.toMatchObject({ status: 'ready', mtcPortName: 'test-mtc', mtcError: null });
     expect(native.devices.mock.calls).toEqual([['audio'], ['all']]);
