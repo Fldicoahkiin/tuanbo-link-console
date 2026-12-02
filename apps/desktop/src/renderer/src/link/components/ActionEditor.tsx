@@ -163,19 +163,6 @@ export function defaultAction(kind: LinkAction['kind'], id: string = crypto.rand
   }
 }
 
-export function defaultLightingAction(id: string = crypto.randomUUID()): LinkAction {
-  return {
-    id,
-    label: '灯光 · MSC GO',
-    kind: 'midi.showControl',
-    portProfileId: 'lighting-output',
-    deviceId: 0x7f,
-    commandFormat: 0x01,
-    command: 'go',
-    cueNumber: '1'
-  };
-}
-
 function changeActionKind(action: LinkAction, kind: LinkAction['kind']): LinkAction {
   const next = defaultAction(kind, action.id);
   if (next.kind === 'obs.setProgramScene' && 'sceneName' in action) return { ...next, sceneName: action.sceneName };

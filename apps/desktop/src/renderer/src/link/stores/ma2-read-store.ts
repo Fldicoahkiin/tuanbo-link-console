@@ -1,18 +1,12 @@
 import { create } from 'zustand';
 import { importMa2ProgramsCommand, ma2SongPairs, reconcileMa2ReadState, saveMa2ReadStateCommand } from '@tb/core/link';
-import { ma2CatalogSchema, type Ma2Catalog, type Ma2CatalogRequest, type Ma2ReadProgress, type Ma2ReadState } from '@tb/schema';
+import { ma2CatalogSchema, type Ma2Catalog, type Ma2CatalogRequest, type Ma2ReadProgress } from '@tb/schema';
 import { ma2ReadCheckpoints } from './ma2-read-checkpoints';
 import { useDocumentStore } from './document-store';
 import { readMa2Programs, type Ma2ImportFailure } from '../view-models/read-ma2-programs';
 import { requireProjectLocation } from '../project-document';
 
 export const useMa2ReadStore = create<{ documentId: number | null; busy: boolean; progress: Ma2ReadProgress | null; activeId: string | null; message: string; openWorkspace: boolean; browserOpen: boolean }>(() => ({ documentId: null, busy: false, progress: null, activeId: null, message: '', openWorkspace: false, browserOpen: false }));
-
-export function updateMa2ReadState(patch: Partial<Ma2ReadState>): void {
-  const document = useDocumentStore.getState();
-  if (!document.project?.ma2ReadState) return;
-  document.execute(saveMa2ReadStateCommand({ ...document.project.ma2ReadState, ...patch }));
-}
 
 /** Component unmount is not a cancellation. The document owns results, this store owns the job. */
 export async function scanMa2(source: Ma2CatalogRequest, retry = false): Promise<void> {

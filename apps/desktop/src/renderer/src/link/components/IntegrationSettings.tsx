@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { AudioWaveform, MonitorUp, type LucideIcon } from 'lucide-react';
 import { useDocumentStore } from '../stores/document-store';
 import { diagnosticContext } from '../view-models/diagnostic-context';
 import { Button, Notice } from '../ui';
@@ -21,29 +20,6 @@ import { TimecodeSettings } from './TimecodeSettings';
 import { UpdateCenter } from './UpdateCenter';
 
 type Notify = (message: string, tone?: 'info' | 'error') => void;
-
-export function IntegrationDeviceOverview({ obsState, p1State, mtcReady }: {
-  obsState: string;
-  p1State: string;
-  mtcReady: boolean;
-}): JSX.Element {
-  return <section className="integration-device-overview" aria-label="设备状态">
-    <OverviewDevice icon={MonitorUp} kind="obs" name="OBS Studio" state={obsState} note={obsState === 'connected' ? 'WebSocket 已连接' : '等待连接'} />
-    <OverviewDevice icon={AudioWaveform} kind="p1" name="P1" state={p1State} note={mtcReady ? 'MTC 已接收' : '未收到 MTC'} />
-  </section>;
-}
-
-function OverviewDevice({ icon: Icon, kind, name, state, note }: {
-  icon: LucideIcon;
-  kind: 'obs' | 'p1';
-  name: string;
-  state: string;
-  note: string;
-}): JSX.Element {
-  const ok = state === 'running' || state === 'connected';
-  const bad = state === 'error' || state === 'disconnected';
-  return <article className="integration-overview-device"><div className={`program-icon ${kind}`}><Icon /></div><div><strong>{name}</strong><span>{note}</span></div><span className={`status-pill ${ok ? 'ok' : bad ? 'error' : 'pending'}`}>{statusLabel(state)}</span></article>;
-}
 
 /** Pages kept mounted while settings are open: their forms hold unsaved input (OBS, 程序维护) or a host the MA2 page fills. */
 const keptMounted: ReadonlySet<SettingsCategory> = new Set<SettingsCategory>(['audio', 'obs', 'ma2', 'virtual', 'maintenance', 'songs']);
@@ -125,16 +101,4 @@ export function IntegrationSettingsDialog({ category, busy, runtimeActive, secur
       actions={section.id === 'maintenance' && <Button variant="primary" disabled={disabled || !securityAvailable} onClick={onSave}>保存启动设置</Button>}
       hidden={category !== section.id} notices={notices(section.id)}>{content(section.id)}</SettingsPage>)}
   </div>;
-}
-
-function statusLabel(state: string): string {
-  if (state === 'running') return '运行中';
-  if (state === 'connected') return '已连接';
-  if (state === 'starting') return '启动中';
-  if (state === 'connecting' || state === 'reconnecting') return '连接中';
-  if (state === 'stopping') return '停止中';
-  if (state === 'disconnected') return '未连接';
-  if (state === 'notRunning') return '未运行';
-  if (state === 'error') return '异常';
-  return state;
 }

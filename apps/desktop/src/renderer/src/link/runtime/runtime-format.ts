@@ -1,8 +1,3 @@
-export function formatRuntimeTimecode(value: { hours: number; minutes: number; seconds: number; frames: number } | null): string {
-  if (!value) return '00:00:00:00';
-  return [value.hours, value.minutes, value.seconds, value.frames].map((part) => String(part).padStart(2, '0')).join(':');
-}
-
 export function mtcDevicePresentation(value: {
   runtimeState: string;
   detectedFrameRate: string | null;

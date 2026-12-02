@@ -24,11 +24,6 @@ export function keyInDialog(target: KeyTarget | null, modalOpen: boolean): boole
   return modalOpen || isInside(target, DIALOGS);
 }
 
-/** The focused element a key event came from, if any. */
-export function keyTarget(event: Pick<KeyboardEvent, 'target'>): Element | null {
-  return event.target instanceof Element ? event.target : null;
-}
-
 /**
  * Takes a key the page acts on, its repeats included, and acts once per press. Held down, a key repeats its keydown,
  * and a repeat left alone reaches the focused button: Space makes the button take it and letting go clicks it. So
