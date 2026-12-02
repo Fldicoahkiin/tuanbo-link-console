@@ -37,3 +37,17 @@ test('0.5.19 的资源、控台接口和异步页面都按稳定版范围核对'
   await writeFile(join(output, 'main/index.cjs'), 'handle("link:ma2-stage-open")')
   await assert.rejects(requireReleaseBuild(context), /index\.cjs 中含有 AI 编灯/)
 })
+
+test('正式版保留手动灯光功能并拦住 AI 编灯入口、后台接口及模型资源', async () => {
+  const ctx = await project('handle("link:ma2-stage-stop"); handle("link:ma2-preset-material")')
+  ctx.packager.appInfo.version = '0.5.23'
+  const file = join(ctx.packager.projectDir, 'out/preload.cjs')
+  for (const marker of ['"AI 编灯"', 'song-light-workspace', 'link:ma2-create-song-lights', 'link:ma3d-preview-frame', 'link:lighting-model-prepare']) {
+    await writeFile(file, marker)
+    await assert.rejects(requireReleaseBuild(ctx), /含有 AI 编灯/)
+  }
+  await writeFile(file, '旧版更新日志曾提到「AI 编灯」。')
+  await requireReleaseBuild(ctx)
+  ctx.packager.config.extraResources = ['lighting-model-assets.json']
+  await assert.rejects(requireReleaseBuild(ctx), /打包资源中含有 AI 编灯/)
+})

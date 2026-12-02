@@ -1,3 +1,4 @@
+import { includesAiLighting } from '../../../../ai-lighting-build';
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Layers, MonitorPlay, Sparkles, WandSparkles } from 'lucide-react';
@@ -127,7 +128,7 @@ export function LightingEffectDock({ songLights, itemId, onCreated, document, di
     <button data-section="presets" data-cue-folder={presetEffectsCategoryId} aria-pressed={presetsOpen} data-drop-target={drag.target === presetEffectsCategoryId}
       {...drag.handlers(presetEffectsCategoryId, false)} onClick={() => selectCategory(presetEffectsCategoryId)}>
       <WandSparkles/><span>预设效果</span></button>
-    <Button data-section="song-lights" icon={Sparkles} aria-pressed={showingLibrary && section === 'songLights'} onClick={() => { setSection('songLights'); showLibrary(); }}>AI 编灯</Button>
+    {includesAiLighting && <Button data-section="song-lights" icon={Sparkles} aria-pressed={showingLibrary && section === 'songLights'} onClick={() => { setSection('songLights'); showLibrary(); }}>AI 编灯</Button>}
     <LightingCustomCategories host={previewHost ?? folderHost} key={project?.projectId} context={folderContext} onContext={setFolderContext} items={menu} drag={drag} selected={previewFolder?.categoryId ?? (showingLibrary && section === 'category' ? activeFolder?.categoryId ?? null : null)} onSelect={selectCategory}/>
   </nav>;
   const sidebar = <div className="lighting-workbench-nav effect-library-actions">{navigation}</div>;

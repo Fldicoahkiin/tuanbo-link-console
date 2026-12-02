@@ -1,3 +1,4 @@
+import { includesAiLighting } from '../../ai-lighting-build';
 import { createDeskSongLights, readSongRig, readSongStage } from './ma2-song-light-network';
 import type { LightingSongSource } from '@tb/schema';
 import { ma2MtcSequenceSettings, matchesMa2MtcSongSelection, Ma2MtcSelectionService, type Ma2ConfirmedTimecode, type Ma2MtcPreparationTask } from './ma2-mtc-selection';
@@ -681,52 +682,53 @@ export class Ma2NetworkManager {
     finally { this.busy = false; }
     return this.status();
   }
-  private async songStageContext(stageSource: LightingSongSource['stageSource']) {
-    const settings = this.settings, line = this.connection;
-    if (!settings || !line) throw new Error('请先连接现场的 MA2 控台。');
-    const stage = this.stageConnection('selection');
-    const source = await readMa2ShowSource(line);
-    const current = () => {
-      if (line !== this.connection || this.generation !== stage.generation) throw new Error('控台连接已切换，请重新编灯。');
-      holdForShow(this.show, 'ma2.sync.write');
+  readonly songLighting = includesAiLighting ? (() => {
+    const localSongModel = async (current: () => void) => {
+      const profiles = this.profiles.filter(profile => ma2UsesLocalFiles(profile.host));
+      const profile = profiles.find(p => p.username === this.settings?.username) ?? profiles[0];
+      if (!profile) throw new Error('请先在设备设置保存本机 onPC 的连接，或选择控台当前舞台。');
+      const connection = this.line(profile, await this.resolveLocalAddress(profile.host));
+      try {
+        const password = await this.secrets.loadCredential(this.credentialId(profile));
+        await connection.connect(profile.username, password ?? '');
+        const source = await readMa2ShowSource(connection);
+        const rig = await readSongRig({ ...source, connection, current, run: script => runMa2GuardedLua(connection, script, current) });
+        if ((await readMa2ShowSource(connection)).show !== source.show) throw new Error('本机 onPC 已切换舞台，请重新编灯。');
+        return {show: source.show, rig};
+      } finally { connection.disconnect(); }
     };
-    current();
-    const model = stageSource === 'local' && !ma2UsesLocalFiles(settings.host) ? await this.localSongModel(current) : undefined;
-    current();
-    const desk = { show: source.show, version: source.version, connection: line, run: stage.run, current,
-      upload: (file: string, xml: string) => { current(); return this.layouts().prepareXml(line, { network: settings, expectedSource: source, layout: 1 }, file, xml); }
+    const songStageContext = async (stageSource: LightingSongSource['stageSource']) => {
+      const settings = this.settings, line = this.connection;
+      if (!settings || !line) throw new Error('请先连接现场的 MA2 控台。');
+      const stage = this.stageConnection('selection');
+      const source = await readMa2ShowSource(line);
+      const current = () => {
+        if (line !== this.connection || this.generation !== stage.generation) throw new Error('控台连接已切换，请重新编灯。');
+        holdForShow(this.show, 'ma2.sync.write');
+      };
+      current();
+      const model = stageSource === 'local' && !ma2UsesLocalFiles(settings.host) ? await localSongModel(current) : undefined;
+      current();
+      const desk = { show: source.show, version: source.version, connection: line, run: stage.run, current,
+        upload: (file: string, xml: string) => { current(); return this.layouts().prepareXml(line, { network: settings, expectedSource: source, layout: 1 }, file, xml); }
+      };
+      const snapshot = await readSongStage(desk, consoleScope(settings), model);
+      current();
+      return {desk, snapshot, settings};
     };
-    const snapshot = await readSongStage(desk, consoleScope(settings), model);
-    current();
-    return {desk, snapshot, settings};
-  }
-
-  async readSongLightStage(source: LightingSongSource['stageSource']) {
-    return (await this.songStageContext(source)).snapshot;
-  }
-
-  async createSongLights(song: LightingSongSource) {
-    const {desk, snapshot, settings} = await this.songStageContext(song.stageSource);
-    if (snapshot.key !== song.stageKey) throw new Error('舞台或配接已变化，请重新读取舞台再选效果。');
-    await this.startReading(settings);
-    desk.current();
-    return createDeskSongLights(desk, song, snapshot);
-  }
-
-  private async localSongModel(current: () => void) {
-    const profiles = this.profiles.filter(profile => ma2UsesLocalFiles(profile.host));
-    const profile = profiles.find(p => p.username === this.settings?.username) ?? profiles[0];
-    if (!profile) throw new Error('请先在设备设置保存本机 onPC 的连接，或选择控台当前舞台。');
-    const connection = this.line(profile, await this.resolveLocalAddress(profile.host));
-    try {
-      const password = await this.secrets.loadCredential(this.credentialId(profile));
-      await connection.connect(profile.username, password ?? '');
-      const source = await readMa2ShowSource(connection);
-      const rig = await readSongRig({ ...source, connection, current, run: script => runMa2GuardedLua(connection, script, current) });
-      if ((await readMa2ShowSource(connection)).show !== source.show) throw new Error('本机 onPC 已切换舞台，请重新编灯。');
-      return {show: source.show, rig};
-    } finally { connection.disconnect(); }
-  }
+    return {
+      async readSongLightStage(source: LightingSongSource['stageSource']) {
+        return (await songStageContext(source)).snapshot;
+      },
+      createSongLights: async (song: LightingSongSource) => {
+        const {desk, snapshot, settings} = await songStageContext(song.stageSource);
+        if (snapshot.key !== song.stageKey) throw new Error('舞台或配接已变化，请重新读取舞台再选效果。');
+        await this.startReading(settings);
+        desk.current();
+        return createDeskSongLights(desk, song, snapshot);
+      }
+    };
+  })() : undefined;
 
   stageConnection(purpose: 'layout' | 'preview' | 'selection' = 'layout') {
     const line=this.connection;

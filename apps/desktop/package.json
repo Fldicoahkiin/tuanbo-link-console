@@ -1,7 +1,7 @@
 {
   "name": "@tb/desktop",
   "private": true,
-  "version": "0.5.22",
+  "version": "0.5.23",
   "productName": "团播联动台",
   "type": "module",
   "main": "out/main/index.cjs",
@@ -76,14 +76,6 @@
     "electronVersion": "39.8.10",
     "electronDist": "../../node_modules/electron/dist",
     "extraResources": [
-      {
-        "from": "../../scripts",
-        "to": "lighting-model",
-        "filter": [
-          "prepare-lighting-model.ps1",
-          "lighting-model-assets.json"
-        ]
-      },
       {
         "from": "../../tools/playback-engine/bin",
         "to": "playback-engine",

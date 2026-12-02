@@ -1,3 +1,4 @@
+import { includesAiLighting } from '../ai-lighting-build';
 import { effectLibrarySchema, effectCoverageSchema, effectRequirementsSchema } from '@tb/schema';
 import { lightingModelStatusSchema, stageMaterialPlaybackSchema } from '@tb/schema';
 import { ma2TimelineEditRequestSchema, ma2TimelineEditResultSchema } from '@tb/schema';
@@ -52,7 +53,28 @@ async function readMa2<T>(channel: string, payload: { progressId?: string | unde
   finally { ipcRenderer.removeListener('link:ma2-read-progress', listener); }
 }
 
-const tbLink: LinkDesktopBridgeApi = {
+type WorkbenchAiApi = Pick<LinkDesktopBridgeApi,
+  'pickStageShow' | 'readMa3dStageFrame' | 'readSongLightStage' | 'createSongLights' | 'previewRigEffect' | 'openStageShow' | 'openPerastageScene' | 'saveStagePlan' | 'readStageMaterial' | 'getLightingModelStatus' | 'prepareLightingModel' | 'planStageLighting' | 'acceptStageCalibration' | 'identifyStageRow' | 'setMusicCueTempo'>;
+
+const workbenchAiApi = (): WorkbenchAiApi => ({
+  pickStageShow: async () => z.string().min(1).nullable().parse(await invoke('link:ma2-stage-pick')),
+  readMa3dStageFrame: async first => z.string().startsWith('data:image/jpeg;base64,').parse(await invoke('link:ma3d-preview-frame', z.boolean().parse(first))),
+  readSongLightStage: async source => songStageSnapshotSchema.parse(await invoke('link:ma2-song-light-stage', songStageSourceSchema.parse(source))),
+  createSongLights: async song => songLightMaterialSchema.parse(await invoke('link:ma2-create-song-lights', lightingSongSourceSchema.parse(song))),
+  previewRigEffect: async input => stageIdentifyReceiptSchema.parse(await invoke('link:ma2-stage-rig-preview', rigEffectRequestSchema.parse(input))),
+  openStageShow: async source => stageSessionSchema.parse(await invoke('link:ma2-stage-open', source)),
+  openPerastageScene: async token => z.string().min(1).parse(await invoke('link:ma2-stage-perastage', z.string().uuid().parse(token))),
+  saveStagePlan: async payload => stageSaveResultSchema.parse(await invoke('link:ma2-stage-save', stageSaveSchema.parse(payload))),
+  readStageMaterial: async token => stageMaterialPlaybackSchema.parse(await invoke('link:ma2-stage-material',z.string().uuid().parse(token))),
+  getLightingModelStatus: async () => lightingModelStatusSchema.parse(await invoke('link:lighting-model-status')),
+  prepareLightingModel: async () => lightingModelStatusSchema.parse(await invoke('link:lighting-model-prepare')),
+  planStageLighting: async payload => lightingDecisionSchema.parse(await invoke('link:ma2-stage-plan-lighting',lightingBriefSchema.parse(payload))),
+  acceptStageCalibration: async payload => stageSessionSchema.parse(await invoke('link:ma2-stage-calibrated',stageCalibrationSchema.parse(payload))),
+  identifyStageRow: async payload => stageIdentifyReceiptSchema.parse(await invoke('link:ma2-stage-identify', stageIdentifySchema.parse(payload))),
+  setMusicCueTempo: async input => { await invoke('link:ma2-stage-rig-tempo', musicTempoSchema.parse(input)); },
+});
+
+const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   openNativeProgram: request => invoke('link:native-program-open', nativeProgramOpenSchema.parse(request)),
   controlNativeProgram: request => invoke('link:native-program-control', nativeProgramControlSchema.parse(request)),
   documentNativeProgram: async request => nativeProgramDocumentAnswerSchema.parse(await invoke('link:native-program-document', nativeProgramDocumentSchema.parse(request))),
@@ -139,10 +161,7 @@ const tbLink: LinkDesktopBridgeApi = {
   onMa2AuditionState: listener=>{const receive=(_event:Electron.IpcRendererEvent,input:unknown):void=>listener(ma2AuditionStateSchema.parse(input));ipcRenderer.on('link:ma2-audition-state',receive);return()=>ipcRenderer.removeListener('link:ma2-audition-state',receive);},
   getMa2NetworkStatus: () => invoke('link:ma2-network-status'),
   setObsProgramSourceEnabled: (sourceName, enabled) => invoke('link:obs-program-source-enabled', { sourceName, enabled }),
-  pickStageShow: async () => z.string().min(1).nullable().parse(await invoke('link:ma2-stage-pick')),
-  readMa3dStageFrame: async first => z.string().startsWith('data:image/jpeg;base64,').parse(await invoke('link:ma3d-preview-frame', z.boolean().parse(first))),
-  readSongLightStage: async source => songStageSnapshotSchema.parse(await invoke('link:ma2-song-light-stage', songStageSourceSchema.parse(source))),
-  createSongLights: async song => songLightMaterialSchema.parse(await invoke('link:ma2-create-song-lights', lightingSongSourceSchema.parse(song))),
+  ...(includesAiLighting ? workbenchAiApi() : {}),
   readLiveRig: async () => liveRigSchema.parse(await invoke('link:ma2-stage-live-rig')),
   readSelectedLightLibrary: async () => effectLibrarySchema.parse(await invoke('link:ma2-selected-light-library')),
   createPresetMaterial: async input => presetMaterialReceiptSchema.parse(await invoke('link:ma2-preset-material', presetMaterialRequestSchema.parse(input))),
@@ -150,17 +169,6 @@ const tbLink: LinkDesktopBridgeApi = {
   selectedLightCoverage: async requirements => effectCoverageSchema.parse(await invoke('link:ma2-selected-light-coverage', effectRequirementsSchema.parse(requirements))),
   previewSelectedLights: async input => selectedLightPreviewSchema.parse(await invoke('link:ma2-selected-light-preview',selectedLightRequestSchema.parse(input))),
   saveSelectedLightCue: async request => selectedCueReceiptSchema.parse(await invoke('link:ma2-selected-light-save', selectedCueSaveSchema.parse(request))),
-  previewRigEffect: async input => stageIdentifyReceiptSchema.parse(await invoke('link:ma2-stage-rig-preview', rigEffectRequestSchema.parse(input))),
-  openStageShow: async source => stageSessionSchema.parse(await invoke('link:ma2-stage-open', source)),
-  openPerastageScene: async token => z.string().min(1).parse(await invoke('link:ma2-stage-perastage', z.string().uuid().parse(token))),
-  saveStagePlan: async payload => stageSaveResultSchema.parse(await invoke('link:ma2-stage-save', stageSaveSchema.parse(payload))),
-  readStageMaterial: async token => stageMaterialPlaybackSchema.parse(await invoke('link:ma2-stage-material',z.string().uuid().parse(token))),
-  getLightingModelStatus: async () => lightingModelStatusSchema.parse(await invoke('link:lighting-model-status')),
-  prepareLightingModel: async () => lightingModelStatusSchema.parse(await invoke('link:lighting-model-prepare')),
-  planStageLighting: async payload => lightingDecisionSchema.parse(await invoke('link:ma2-stage-plan-lighting',lightingBriefSchema.parse(payload))),
-  acceptStageCalibration: async payload => stageSessionSchema.parse(await invoke('link:ma2-stage-calibrated',stageCalibrationSchema.parse(payload))),
-  identifyStageRow: async payload => stageIdentifyReceiptSchema.parse(await invoke('link:ma2-stage-identify', stageIdentifySchema.parse(payload))),
-  setMusicCueTempo: async input => { await invoke('link:ma2-stage-rig-tempo', musicTempoSchema.parse(input)); },
   readStageIdentification: async id => stageIdentifyStateSchema.parse(await invoke('link:ma2-stage-identify-read', id)),
   stopStageIdentification: async id => stageStopResultSchema.parse(await invoke('link:ma2-stage-stop', id)),
   stopSelectedLightEffect: async id => stageStopResultSchema.parse(await invoke('link:ma2-stage-stop', { stopEffect: z.string().uuid().parse(id) })),

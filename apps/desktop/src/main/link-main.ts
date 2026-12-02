@@ -1,3 +1,4 @@
+import { includesAiLighting } from '../ai-lighting-build';
 import { ma2TimelineEditRequestSchema, effectRequirementsSchema, ma2NetworkTargetSchema } from '@tb/schema';
 import { editMa2Timeline, readMa2MtcRanges } from './link/ma2-timeline-edit';
 import { ma2LayoutDirectoryRequestSchema, ma2LayoutUpdateRequestSchema } from '@tb/schema';
@@ -1126,31 +1127,34 @@ function registerIpc(
     return {...local,directory:()=>detectMa2DataDirectory(join(programData,'MA Lighting Technologies','grandma'),local.version)};
   },join(app.getPath('userData'),'stage-layouts'),message=>{void logger.record({level:'warning',category:'device',device:'MA2',message}).catch(console.error);});
   handle('link:ma2-stage-live-rig', async () => { await ma2NetworkReady; return stageService.readLiveRig(); });
-  const ma3dPreview = new Ma3dWindowPreview();
-  handle('link:ma3d-preview-frame', (_event, first: unknown) => {
-    if (typeof first !== 'boolean') throw new Error('舞台预览请求无效');
-    return first ? ma3dPreview.open() : ma3dPreview.frame();
-  });
-  handle('link:ma2-song-light-stage', async (_event, value: unknown) => {
-    await ma2NetworkReady;
-    try { return await ma2Network.readSongLightStage(songStageSourceSchema.parse(value)); }
-    catch (error) {
-      await logger.record({ level:'error', category:'device', device:'MA2', message:String(error), result:'failed' });
-      throw error;
-    }
-  });
-  handle('link:ma2-create-song-lights', async (_event, value: unknown) => {
-    await ma2NetworkReady;
-    try {
-      const material = await ma2Network.createSongLights(lightingSongSourceSchema.parse(value));
-      await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: '已核对歌曲灯光素材', result: 'succeeded',
-        details: { show: material.show, sequence: material.sequence, cues: material.cues.length } });
-      return material;
-    } catch (error) {
-      await logger.record({ level: 'error', category: 'device', device: 'MA2', message: String(error), result: 'failed' });
-      throw error;
-    }
-  });
+  if (includesAiLighting && ma2Network.songLighting) {
+    const songs = ma2Network.songLighting;
+    const ma3dPreview = new Ma3dWindowPreview();
+    handle('link:ma3d-preview-frame', (_event, first: unknown) => {
+      if (typeof first !== 'boolean') throw new Error('舞台预览请求无效');
+      return first ? ma3dPreview.open() : ma3dPreview.frame();
+    });
+    handle('link:ma2-song-light-stage', async (_event, value: unknown) => {
+      await ma2NetworkReady;
+      try { return await songs.readSongLightStage(songStageSourceSchema.parse(value)); }
+      catch (error) {
+        await logger.record({ level:'error', category:'device', device:'MA2', message:String(error), result:'failed' });
+        throw error;
+      }
+    });
+    handle('link:ma2-create-song-lights', async (_event, value: unknown) => {
+      await ma2NetworkReady;
+      try {
+        const material = await songs.createSongLights(lightingSongSourceSchema.parse(value));
+        await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: '已核对歌曲灯光素材', result: 'succeeded',
+          details: { show: material.show, sequence: material.sequence, cues: material.cues.length } });
+        return material;
+      } catch (error) {
+        await logger.record({ level: 'error', category: 'device', device: 'MA2', message: String(error), result: 'failed' });
+        throw error;
+      }
+    });
+  }
   handle('link:ma2-selected-light-library', async () => { await ma2NetworkReady; return stageService.selectedLibrary(); });
   handle('link:ma2-preset-material', async (_event, input: unknown) => {
     await ma2NetworkReady;
@@ -1179,44 +1183,46 @@ function registerIpc(
     }
   });
   handle('link:ma2-selected-light-save', (_event, input: unknown) => stageService.saveSelected(selectedCueSaveSchema.parse(input)));
-  handle('link:ma2-stage-rig-preview', (_event, input: unknown) => stageService.previewRigEffect(rigEffectRequestSchema.parse(input)));
-  handle('link:ma2-stage-pick', async () => {
-    const choice = await dialog.showOpenDialog(mainWindow!, {
-      title: '选择现场 grandMA2 Show', properties: ['openFile'], filters: [{ name: 'grandMA2 Show', extensions: ['gz'] }],
+  if (includesAiLighting) {
+    handle('link:ma2-stage-rig-preview', (_event, input: unknown) => stageService.previewRigEffect(rigEffectRequestSchema.parse(input)));
+    handle('link:ma2-stage-pick', async () => {
+      const choice = await dialog.showOpenDialog(mainWindow!, {
+        title: '选择现场 grandMA2 Show', properties: ['openFile'], filters: [{ name: 'grandMA2 Show', extensions: ['gz'] }],
+      });
+      if (choice.canceled || !choice.filePaths[0]) return null;
+      const path = requireStageShowPath(choice.filePaths[0]);
+      chosenFiles.choose(path);
+      return path;
     });
-    if (choice.canceled || !choice.filePaths[0]) return null;
-    const path = requireStageShowPath(choice.filePaths[0]);
-    chosenFiles.choose(path);
-    return path;
-  });
-  handle('link:ma2-stage-open', async (_event, source: unknown) => {
-    await ma2NetworkReady;
-    if (source === 'verified') return stageService.continueVerifiedShow();
-    const path = linkFilePathSchema.parse(source);
-    chosenFiles.require(path);
-    return stageService.open(path);
-  });
-  handle('link:ma2-stage-perastage', (_event, token: unknown) =>
-    stageService.openPerastage(z.string().uuid().parse(token), app.getPath('documents')));
-  const modelPreparation = new LightingModelPreparation(app.isPackaged
-    ? join(process.resourcesPath, 'lighting-model/prepare-lighting-model.ps1')
-    : join(__dirname, '../../../../scripts/prepare-lighting-model.ps1'));
-  handle('link:lighting-model-status', () => modelPreparation.status());
-  handle('link:lighting-model-prepare', () => {
-    holdForShow(showGateNow, 'lighting.plan');
-    return modelPreparation.prepare();
-  });
-  const intentModel = new LightingIntentModel();
-  handle('link:ma2-stage-plan-lighting', (_event, input: unknown) => {
-    holdForShow(showGateNow, 'lighting.plan');
-    return intentModel.plan(lightingBriefSchema.parse(input));
-  });
-  handle('link:ma2-stage-save',(_event,input:unknown)=>stageService.save(stageSaveSchema.parse(input)));
-  handle('link:ma2-stage-calibrated',(_event,input:unknown)=>stageService.acceptCalibration(stageCalibrationSchema.parse(input)));
-  handle('link:ma2-stage-identify',(_event,input:unknown)=>stageService.identifyRow(stageIdentifySchema.parse(input)));
-  handle('link:ma2-stage-rig-tempo', (_event, raw: unknown) => { const input = musicTempoSchema.parse(raw); return stageService.setMusicTempo(input.id, input.bpm); });
+    handle('link:ma2-stage-open', async (_event, source: unknown) => {
+      await ma2NetworkReady;
+      if (source === 'verified') return stageService.continueVerifiedShow();
+      const path = linkFilePathSchema.parse(source);
+      chosenFiles.require(path);
+      return stageService.open(path);
+    });
+    handle('link:ma2-stage-perastage', (_event, token: unknown) =>
+      stageService.openPerastage(z.string().uuid().parse(token), app.getPath('documents')));
+    const modelPreparation = new LightingModelPreparation(app.isPackaged
+      ? join(process.resourcesPath, 'lighting-model/prepare-lighting-model.ps1')
+      : join(__dirname, '../../../../scripts/prepare-lighting-model.ps1'));
+    handle('link:lighting-model-status', () => modelPreparation.status());
+    handle('link:lighting-model-prepare', () => {
+      holdForShow(showGateNow, 'lighting.plan');
+      return modelPreparation.prepare();
+    });
+    const intentModel = new LightingIntentModel();
+    handle('link:ma2-stage-plan-lighting', (_event, input: unknown) => {
+      holdForShow(showGateNow, 'lighting.plan');
+      return intentModel.plan(lightingBriefSchema.parse(input));
+    });
+    handle('link:ma2-stage-save',(_event,input:unknown)=>stageService.save(stageSaveSchema.parse(input)));
+    handle('link:ma2-stage-calibrated',(_event,input:unknown)=>stageService.acceptCalibration(stageCalibrationSchema.parse(input)));
+    handle('link:ma2-stage-identify',(_event,input:unknown)=>stageService.identifyRow(stageIdentifySchema.parse(input)));
+    handle('link:ma2-stage-rig-tempo', (_event, raw: unknown) => { const input = musicTempoSchema.parse(raw); return stageService.setMusicTempo(input.id, input.bpm); });
+    handle('link:ma2-stage-material', (_event, token:unknown) => stageService.readSavedMaterial(z.string().uuid().parse(token)));
+  }
   handle('link:ma2-stage-identify-read',(_event,id:unknown)=>stageService.readIdentification(z.string().uuid().parse(id)));
-  handle('link:ma2-stage-material', (_event, token:unknown) => stageService.readSavedMaterial(z.string().uuid().parse(token)));
   handle('link:ma2-stage-stop', (_event, input: unknown) => stageService.stopIdentification(stageStopRequestSchema.parse(input)));
   handle('link:ma2-current-show', async () => { await ma2NetworkReady; return ma2Network.currentShow(); });
   // The program's lighting Off and its running state, as the license rules want them (program-license.ts).

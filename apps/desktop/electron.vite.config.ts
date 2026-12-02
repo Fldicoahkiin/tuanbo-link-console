@@ -9,9 +9,11 @@ export default defineConfig(({ mode }) => {
   // Only `--mode release` compiles out the development activation bypass; packaging refuses any other build
   // (scripts/require-release-build.mjs).
   const release = mode === 'release';
+  const features = { __TBLINK_AI_LIGHTING__: JSON.stringify(!release) };
   return {
     main: {
       define: {
+        ...features,
         __TBLINK_LOCAL_TEST_ACCESS__: JSON.stringify(!release),
         __TBLINK_GIT_SHA__: JSON.stringify(gitRevision(release))
       },
@@ -46,6 +48,7 @@ export default defineConfig(({ mode }) => {
       }
     },
     preload: {
+      define: features,
       build: {
         sourcemap: false,
         rollupOptions: {
@@ -65,6 +68,7 @@ export default defineConfig(({ mode }) => {
     renderer: {
       plugins: [react()],
       define: {
+        ...features,
         // The update panel's 更新日志: this version's release notes and every earlier one (scripts/release-notes.mjs).
         __TBLINK_RELEASE_NOTES__: JSON.stringify(notesUpTo(readReleaseNotes(resolve(__dirname, '../../release-notes')), desktopVersion()))
       },
