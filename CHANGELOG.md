@@ -2,7 +2,7 @@
 
 本文件由 `pnpm changelog` 根据 [release-notes/](release-notes/) 生成，不要直接修改。写法和发版时的用法见 [release-notes/README.md](release-notes/README.md)。
 
-## 0.5.24（未发布）
+## 0.5.24
 
 - **灯光工作台**：试听时找不到执行器，会提示检查控台的 Show 和节目绑定。播放期间暂缓的控台页面预读会在停下后继续，素材区不再一直显示“节目在走”。
 
