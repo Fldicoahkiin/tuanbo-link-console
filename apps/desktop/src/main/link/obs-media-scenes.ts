@@ -812,6 +812,26 @@ export class ObsMediaScenes {
     });
   }
 
+  /** Called inside the owning seek/prime operation, before its decoded-position readback. */
+  async positionWithWebSocket(inputName: string, positionMs: number, restart: boolean): Promise<void> {
+    const target = this.prepared.get(inputName);
+    if (!target || target.kind === 'image') throw new Error('素材还没准备好，不能定位');
+    if (restart) {
+      await this.request(() => this.client.call('TriggerMediaInputAction', {
+        inputName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART'
+      }), '准备素材开头');
+      await this.waitForState(inputName, 'OBS_MEDIA_STATE_PLAYING');
+    }
+    const state = await this.request(() => this.client.call('GetMediaInputStatus', { inputName }), '读取素材状态');
+    if (state.mediaState !== 'OBS_MEDIA_STATE_PAUSED') {
+      await this.request(() => this.client.call('TriggerMediaInputAction', {
+        inputName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PAUSE'
+      }), '暂停素材');
+      await this.waitForState(inputName, 'OBS_MEDIA_STATE_PAUSED');
+    }
+    await this.request(() => this.client.call('SetMediaInputCursor', { inputName, mediaCursor: positionMs }), '定位素材');
+  }
+
   private async prepareSeekDecoder(event: ManagedMediaEvent, sceneItemId: number): Promise<void> {
     const status = await this.request(() => this.client.call('GetMediaInputStatus', { inputName: event.sourceName }), '读取定位前素材状态');
     const hasFrame = async (): Promise<boolean> => {
@@ -838,7 +858,9 @@ export class ObsMediaScenes {
   }
 
   private async confirmSeek(event: ManagedMediaEvent, sceneItemId: number): Promise<void> {
-    const deadline = performance.now() + 2000;
+    let deadline = performance.now() + 2000;
+    const sentAt = performance.now();
+    let advanced = false;
     let observed = '还没有状态';
     do {
       const [status, frame] = await Promise.all([
@@ -850,11 +872,42 @@ export class ObsMediaScenes {
       if (status.mediaState === 'OBS_MEDIA_STATE_PAUSED' && typeof status.mediaCursor === 'number'
         && Math.abs(status.mediaCursor - event.sourceOffsetMs) <= 100
         && (event.assetKind === 'audio' || typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0)) return;
+      // A paused seek on an original GOP video can land on the preceding keyframe.
+      // Decode the intervening frames once, muted, then validate the resulting frame.
+      if (!advanced && event.assetKind === 'video' && status.mediaState === 'OBS_MEDIA_STATE_PAUSED'
+        && performance.now() - sentAt >= 150 && status.mediaCursor >= 0 && event.sourceOffsetMs - status.mediaCursor > 100
+        && event.sourceOffsetMs - status.mediaCursor <= 10000 && Number(width) > 0 && Number(height) > 0) {
+        advanced = true;
+        await this.decodeToCursor(event.sourceName, event.sourceOffsetMs, status.mediaCursor);
+        deadline = performance.now() + 2000;
+      }
       if (status.mediaState === 'OBS_MEDIA_STATE_ERROR') break;
       // The native response acknowledges a command, not the decoded frame. Only poll; never resend.
       await new Promise<void>(resolve => setTimeout(resolve, 20));
     } while (performance.now() < deadline);
     throw new Error(`素材“${event.assetName}”没能定位到 ${event.sourceOffsetMs} ms，最后的状态：${observed}；已停止播放`);
+  }
+
+  private async decodeToCursor(inputName: string, target: number, keyframe: number): Promise<void> {
+    const { inputMuted } = await this.request(() => this.client.call('GetInputMute', { inputName }), '读取素材静音状态');
+    const mute = (value: boolean) => this.request(() => this.client.call('SetInputMute', { inputName, inputMuted: value }), '设置定位时的素材静音');
+    const action = (mediaAction: string) => this.request(() => this.client.call('TriggerMediaInputAction', { inputName, mediaAction }), '解码到指定位置');
+    if (!inputMuted) await mute(true);
+    try {
+      await action('OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY');
+      try {
+        const deadline = performance.now() + target - keyframe + 2000;
+        let state = await this.waitForState(inputName, 'OBS_MEDIA_STATE_PLAYING');
+        while (state.mediaCursor < target - 18) {
+          if (performance.now() >= deadline || state.mediaState !== 'OBS_MEDIA_STATE_PLAYING') throw new Error('视频解码未到达所选位置');
+          await new Promise<void>(resolve => setTimeout(resolve, Math.min(50, Math.max(5, target - state.mediaCursor - 18))));
+          state = await this.request(() => this.client.call('GetMediaInputStatus', { inputName }), '核对正在解码的位置');
+        }
+      } finally {
+        await action('OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PAUSE');
+        await this.waitForState(inputName, 'OBS_MEDIA_STATE_PAUSED');
+      }
+    } finally { if (!inputMuted) await mute(false); }
   }
 
   private async startLayout(event: ManagedMediaEvent, layer: string, retiring: string | undefined, held?: ReadonlyMap<string, string>): Promise<Requests> {

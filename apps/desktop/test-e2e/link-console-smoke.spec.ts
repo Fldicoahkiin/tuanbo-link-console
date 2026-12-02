@@ -2916,8 +2916,7 @@ test('独立素材场景同步、场景长度拖动与低功率切换', async ({
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '画面', exact: true }).click();
   await expect(page.getByLabel('OBS 输出方式')).toHaveCount(0);
-  await expect(page.getByRole('switch', { name: '视频定位缓存', exact: true })).toBeChecked();
-  await page.getByRole('switch', { name: '视频定位缓存', exact: true }).uncheck();
+  await expect(page.getByRole('switch', { name: '视频定位缓存', exact: true })).not.toBeChecked();
   await page.getByRole('switch', { name: '视频定位缓存', exact: true }).check();
   expect(await page.evaluate(() => localStorage.getItem('tblink.precise-seeking'))).toBe('true');
   await page.getByRole('switch', { name: '视频定位缓存', exact: true }).uncheck();

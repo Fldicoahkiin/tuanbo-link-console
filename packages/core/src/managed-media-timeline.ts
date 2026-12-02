@@ -70,6 +70,7 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
   const assets = new Map(project.mediaAssets.map((asset) => [asset.id, asset]));
   const scenes = materialSceneTargets(project, itemId);
   const sceneByLayer = new Map(scenes.filter(target => target.layerId).map(target => [`${target.asset.id}:${target.layerId}`, target]));
+  const layerIndices = new Map(item.visualLayers.map((layer, index) => [layer.id, index]));
   const refused: RefusedMediaClip[] = [];
   const refuse = (clipId: string, reason: string): [] => { refused.push({ clipId, reason }); return []; };
   const events = item.referenceMediaClips.flatMap((clip): ManagedMediaEvent[] => {
@@ -78,8 +79,8 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
     if (asset.kind === 'audio' && audioContainsMediaSource(item.referenceAudio, asset.id)) return [];
     const scene = sceneByLayer.get(`${asset.id}:${clip.layerId}`) ?? materialSceneNames(project.projectId, asset);
     if (!clip.layerId) return refuse(clip.id, `素材片段“${clip.label}”还没分配视觉图层`);
-    const layerIndex = item.visualLayers.findIndex((layer) => layer.id === clip.layerId);
-    if (layerIndex < 0) return refuse(clip.id, `素材片段“${clip.label}”引用不存在的视觉图层`);
+    const layerIndex = layerIndices.get(clip.layerId);
+    if (layerIndex === undefined) return refuse(clip.id, `素材片段“${clip.label}”引用不存在的视觉图层`);
     if (!item.visualLayers[layerIndex]?.visible) return [];
     const span = resolveTimelineClipSpan(clip, project.timebase.frameRate);
     const look = asset.kind === 'audio' ? undefined : clipObsTransform(clip);

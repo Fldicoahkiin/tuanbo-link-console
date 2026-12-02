@@ -132,6 +132,20 @@ describe('LinkRuntimeCoordinator', () => {
       expect(mocks.executeObsAction).toHaveBeenCalledTimes(2);
     } finally { coordinator.dispose(); }
   });
+  it('一个机位出错后，手动点另一个机位仍可切换', async () => {
+    mocks.executeObsAction.mockClear();
+    mocks.executeObsAction.mockRejectedValueOnce(new Error('机位已删除')).mockResolvedValue();
+    const project = parseLinkProject({ ...createEmptyLinkProject('机位切换'), rundown: [{ id: 'song', title: '节目',
+      cues: ['A', 'B'].map((name, seconds) => ({ id: name, name, timecode: { hours: 0, minutes: 0, seconds, frames: 0 },
+        actions: [{ id: 'action-' + name, label: name, kind: 'obs.setProgramScene', sceneName: name }] })) }] });
+    const coordinator = new LinkRuntimeCoordinator(project, null);
+    try {
+      await expect(coordinator.previewEditor('song', 500, false)).rejects.toThrow('机位已删除');
+      await coordinator.previewEditor('song', 1500, false);
+      expect(mocks.executeObsAction).toHaveBeenCalledTimes(2);
+      expect(mocks.executeObsAction).toHaveBeenLastCalledWith(expect.objectContaining({ sceneName: 'B' }));
+    } finally { coordinator.dispose(); }
+  });
   it('显式停止将界面状态同步到已待机的控制器，不遗留暂停锁', async () => {
     const coordinator = new LinkRuntimeCoordinator(createEmptyLinkProject('停止状态同步'), null);
     useRuntimeStore.getState().setState({ state: 'paused', reason: '操作员暂停自动联动' });

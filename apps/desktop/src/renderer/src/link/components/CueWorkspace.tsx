@@ -157,7 +157,7 @@ function useWorkspacePicture(project: LinkProject | null, item: LinkProject['run
   const timelineIndex = useMemo(() => project && item ? new TimelineStateIndex(project, item) : null, [item, project]);
   // Worked out again only when the playhead crosses a clip's or camera's start or end, not every frame (0.5.9 E2).
   const timelineState = useTimelineSegment(playhead, timelineIndex);
-  const sceneOutput = useSceneOutput(project, pictureVisible ? item?.id ?? null : null, playhead, obsConnected, player, playbackProject);
+  const sceneOutput = useSceneOutput(project, pictureVisible ? item?.id ?? null : null, playhead, obsConnected, player, playbackProject, timelineIndex?.output);
   return { timelineState, sceneOutput };
 }
 
@@ -313,7 +313,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
           durationMs={lightingWorkspace && !item.referenceAudio ? cueDuration : durationMs}
           playhead={playhead}
           playing={playing} preparing={preparing}
-          {...previewProps} previewPicture={pictureVisible && !lowPower && obs.status === 'connected'}
+          {...previewProps} previewPicture={pictureVisible && obs.status === 'connected'}
           referenceAudio={timelineReferenceAudio} musicItem={item} onAddAudio={() => chooseSongAudio(item.id, notify)}
           selectedClipId={selectedClipId} selectedCueId={selectedCueId}
           onPlayheadChange={setPlayheadMs}

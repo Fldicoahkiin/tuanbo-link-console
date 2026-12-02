@@ -100,7 +100,13 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   const setPlaying = (next: boolean): void => {
     if (next && !external && !localAudioReady) { notify('音频还没准备好，请确认文件还在，并等它加载完成', 'error'); return; }
     // A console write in progress finishes on its own; playing never waits for it (2026-10-26) and later syncs wait for stop.
-    if (seekQueue.current) { resumeAfterSeek.current = next; return; }
+    if (seekQueue.current) {
+      if (active || !next) { resumeAfterSeek.current = next; return; }
+      // A stopped-cursor picture can still be preparing a large video. Give the
+      // program the cursor now. An obsolete preview may finish preparing but cannot seek.
+      seekQueue.current.cancel(); seekQueue.current = null;
+      previewCoordinator?.cancelEditorPreview(); setSeeking(false);
+    }
     if (!external) { useMa2SyncStore.setState({ previewPlaying: next }); setLocalTransport(next ? 'playing' : 'paused'); return; }
     const controller = player.controller;
     if (!controller || !itemId) { if (next) notify('播放器还没准备好，请稍后再试', 'error'); return; }

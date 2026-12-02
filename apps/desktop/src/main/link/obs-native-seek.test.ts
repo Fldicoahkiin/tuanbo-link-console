@@ -11,6 +11,20 @@ it('同连接识别只发一次，断开后的迟到进程结果不能污染新�
   const current = seek.prepare('ws://localhost:4455'); release(4321); await current;
   await seek.prepare('ws://localhost:4455'); expect(find).toHaveBeenCalledTimes(2);
 });
+it('定位组件未加载时只选一次 OBS 媒体控制，失败的定位不重发', async () => {
+  const selected = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  const position = vi.fn<(name: string, ms: number, restart: boolean) => Promise<void>>().mockResolvedValue(undefined);
+  const pipe = vi.fn<() => Promise<boolean>>().mockResolvedValue(false);
+  const seek = new ObsNativeSeek(() => Promise.resolve(1234), { selected, position }, pipe);
+  const name = '团播联动台·素材·验收', address = 'ws://localhost:4455';
+  await seek.prime(address, name);
+  position.mockRejectedValueOnce(new Error('OBS 断开'));
+  await expect(seek.seek(address, name, 4150)).rejects.toThrow('OBS 断开');
+  expect(position.mock.calls).toEqual([[name, 0, true], [name, 4150, false]]);
+  expect(pipe).toHaveBeenCalledOnce();
+  expect(selected).toHaveBeenCalledOnce();
+});
+
 it('预热仅编码自有来源的零点准备，不能传任意位置或命令', () => {
   const packet = encodeNativePrime('团播联动台·素材·预热');
   expect(packet.readUInt32LE(4)).toBe(2); expect(packet.readBigInt64LE(8)).toBe(0n);

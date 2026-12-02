@@ -34,7 +34,7 @@ type SceneIndex = {
 
 /** Sorted starts plus prefix end bounds skip expired suffixes on arbitrary
  * seeks. Queries retain nested and overlapping finite intervals. */
-class IntervalIndex<T> {
+export class IntervalIndex<T> {
   private readonly entries: { start: number; end: number; value: T }[];
   private readonly starts: number[];
   private readonly furthestEnds: number[];

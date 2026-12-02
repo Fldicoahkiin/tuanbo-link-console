@@ -1,4 +1,4 @@
-import type { FrameRange, TimelineSpan } from '@tb/core/link';
+import { IntervalIndex, type FrameRange, type TimelineSpan } from '@tb/core/link';
 
 /** The frames each clip (`media:<id>`) and camera (`cue:<id>`) is on air, from
  * SceneOutputTimeline.airtime(): the same rule the output plays by. */
@@ -25,11 +25,18 @@ export function offAirParts(span: Pick<TimelineSpan, 'startFrame' | 'endFrame'>,
   return parts.map(part => ({ from: (part.start - span.startFrame) / length, to: (part.end - span.startFrame) / length }));
 }
 
+// The ranges are immutable for one editor/player revision.
+const indexes = new WeakMap<Airtime, IntervalIndex<string>>();
 /** The keys on air at `frame`. */
 export function onAirAt(airtime: Airtime, frame: number): Set<string> {
-  const keys = new Set<string>();
-  for (const [key, ranges] of airtime) if (ranges.some(range => range.start <= frame && frame < range.end)) keys.add(key);
-  return keys;
+  let index = indexes.get(airtime);
+  if (!index) {
+    const entries = [];
+    for (const [key, ranges] of airtime) for (const range of ranges) entries.push({ ...range, value: key });
+    index = new IntervalIndex(entries);
+    indexes.set(airtime, index);
+  }
+  return new Set(index.at(frame));
 }
 
 /** The parts marked on air at `frame`: on air by `onAirtime`, the version OBS plays (view-models/picture-on-air),

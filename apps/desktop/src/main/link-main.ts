@@ -212,7 +212,7 @@ declare const __TBLINK_LOCAL_TEST_ACCESS__: boolean;
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'tblink-asset',
-  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true }
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
 }]);
 
 // OBS owns the live video renderer. Keeping Chromium's UI canvases on the
@@ -674,7 +674,12 @@ function registerIpc(
     await projectAccess.assetFiles(request.projectPath, [request.snapshot, request.nextFiles?.snapshot].flatMap(snapshot => snapshot
       ? [...snapshot.assets.map(asset => asset.relativePath), ...snapshot.item.referenceAudio ? [snapshot.item.referenceAudio.relativePath] : []] : []));
   };
-  const nativeSeek = new ObsNativeSeek(locateLocalObs);
+  const nativeSeek = new ObsNativeSeek(locateLocalObs, {
+    position: (name, position, restart) => obs.mediaScenes.positionWithWebSocket(name, position, restart),
+    selected: async () => {
+      await logger.record({ level: 'info', category: 'device', device: 'obs', message: 'OBS 未加载定位组件，本次连接使用 OBS 自带的媒体控制并核对位置' });
+    }
+  });
   const programObsListeners = new Set<(status: import('@tb/schema').NativeObsStatus) => void>();
   // Advisories and repeated warnings already recorded in this run, so each is a warning only once (firstTimeWarning).
   const seenNotices = new Set<string>();
@@ -2115,7 +2120,7 @@ function registerIpc(
   handle('link:inspect-media-assets', async (_event, value: unknown) => {
     const payload = linkMediaInspectionPayloadSchema.parse(value);
     await projectAccess.assetFiles(payload.projectPath, payload.assets.map(asset => asset.relativePath));
-    return projectService.inspectMediaAssets(payload.projectPath, payload.assets);
+    return projectService.inspectMediaAssets(payload.projectPath, payload.assets, 'availability');
   });
   handle('link:find-missing-asset-files', (_event, value: unknown) => assetRelinkRequests.findMissing(linkProjectAssetFilesPayloadSchema.parse(value)));
   handle('link:pick-asset-source-directory', async (_event, pathValue: unknown) => {
@@ -2965,6 +2970,8 @@ function mimeType(path: string): string {
   if (extension === '.ogg') return 'audio/ogg';
   if (extension === '.m4a' || extension === '.aac') return 'audio/mp4';
   if (extension === '.mp4' || extension === '.m4v') return 'video/mp4';
+  if (extension === '.mkv') return 'video/x-matroska';
+  if (extension === '.avi') return 'video/x-msvideo';
   if (extension === '.webm') return 'video/webm';
   if (extension === '.mov') return 'video/quicktime';
   if (extension === '.png') return 'image/png';

@@ -206,7 +206,7 @@ function AssetRow({ row, props }: { row: Extract<MediaRow, { kind: 'asset' }>; p
     <button className="media-manage" aria-label={`管理素材 ${row.asset.name}`} onClick={(event) => { event.stopPropagation(); props.onSelectAsset(row.asset.id); const rect = event.currentTarget.getBoundingClientRect(); props.onContextMenu({ kind: 'asset', asset: row.asset }, rect.left, rect.bottom); }} onDoubleClick={(event) => event.stopPropagation()}><MoreHorizontal /></button>
     <button className="media-quick-add" aria-label={`添加素材 ${row.asset.name} 到时间线`} disabled={available === false} onClick={(event) => { event.stopPropagation(); props.onAddAssetToTimeline(row.asset.id); }} onDoubleClick={(event) => event.stopPropagation()}><Plus /></button>
     <span className={`media-status ${available === true ? 'ready' : available === false ? 'missing' : 'checking'}`}>
-      {available === true ? '就绪' : available === false ? '缺失' : '检查中'}
+      {available === true ? '文件存在' : available === false ? '缺失' : '检查中'}
     </span>
   </div>;
 }

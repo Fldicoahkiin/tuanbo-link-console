@@ -93,7 +93,7 @@ export class TimelineStateIndex {
   private readonly clips: ResolvedTimelineClip[];
   private readonly visualObsCues: ResolvedTimelineObsCue[];
   private readonly clipOrder: number[];
-  private readonly output: SceneOutputTimeline;
+  readonly output: SceneOutputTimeline;
   private readonly outsideOutput: ReadonlySet<string>;
   private readonly frameRate: MtcFrameRate;
   private readonly boundaries: number[];
@@ -203,9 +203,15 @@ export class TimelineStateIndex {
     const layers = this.item.visualLayers.map((layer, layerIndex): ResolvedTimelineLayer => ({
       layer,
       layerIndex,
-      activeVisualClips: clips.filter((entry) => entry.layer?.id === layer.id && entry.visual),
-      activeObsCues: visualObsCues.filter((entry) => entry.layer.id === layer.id && entry.visible)
+      activeVisualClips: [],
+      activeObsCues: []
     }));
+    for (const entry of clips) {
+      if (entry.visual && entry.layerIndex !== null) layers[entry.layerIndex]!.activeVisualClips.push(entry);
+    }
+    for (const entry of visualObsCues) {
+      if (entry.visible) layers[entry.layerIndex]!.activeObsCues.push(entry);
+    }
     const topFirstClips = this.clipOrder.map(index => clips[index]!);
     return {
       itemId: this.item.id,

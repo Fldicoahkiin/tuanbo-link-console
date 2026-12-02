@@ -16,8 +16,8 @@ const NO_MARKS: PictureMarks = { onAirtime: NO_AIRTIME, pending: NO_PENDING_PICT
  * `playbackProject`: the project of the version the picture on air follows (useInternalPlayer `pictureProject`, 0.5.9
  * S8a): while a song is held, the one it started with. */
 export function useSceneOutput(project: LinkProject | null, itemId: string | null, playhead: EditorPlayhead, livePicture: boolean,
-  player: Pick<PlayerVersion, 'state' | 'outdated'>, playbackProject: LinkProject | null) {
-  const timeline = useMemo(() => project && itemId ? new SceneOutputTimeline(project, itemId) : null, [project, itemId]);
+  player: Pick<PlayerVersion, 'state' | 'outdated'>, playbackProject: LinkProject | null, compiled?: SceneOutputTimeline) {
+  const timeline = useMemo(() => project && itemId ? compiled ?? new SceneOutputTimeline(project, itemId) : null, [project, itemId, compiled]);
   const airtime = useMemo<Airtime>(() => timeline?.airtime() ?? NO_AIRTIME, [timeline]);
   const item = project?.rundown.find(entry => entry.id === itemId);
   const frameRate = project?.timebase.frameRate ?? '30';

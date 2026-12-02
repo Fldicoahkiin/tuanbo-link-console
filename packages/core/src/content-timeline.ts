@@ -74,11 +74,17 @@ export function impliedSceneEnds(project: Pick<LinkProject, 'mediaAssets' | 'tim
     ...item.cues.filter(cue => cue.enabled && isCameraCue(cue) && onShownTrack(cue.layerId)).map(cue => timecodeToFrameNumber(cue.timecode, frameRate))
   ].sort((a, b) => a - b);
   // With nothing after it, a switch held to the end of the programme.
-  const programmeEnd = Math.max(item.referenceAudio ? millisecondsToFrameNumber(item.referenceAudio.durationMs, frameRate) : 0,
-    ...spansOf(item, frameRate).map(span => span.end));
+  const audioEnd = item.referenceAudio ? millisecondsToFrameNumber(item.referenceAudio.durationMs, frameRate) : 0;
+  const programmeEnd = spansOf(item, frameRate).reduce((end, span) => Math.max(end, span.end), audioEnd);
   return new Map(open.map((cue) => {
     const start = timecodeToFrameNumber(cue.timecode, frameRate);
-    const end = starts.find(frame => frame > start) ?? programmeEnd;
+    let low = 0, high = starts.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (starts[middle]! <= start) low = middle + 1;
+      else high = middle;
+    }
+    const end = starts[low] ?? programmeEnd;
     return [cue.id, end > start ? end : start + durationFrames(DEFAULT_LENGTH_MS, frameRate)];
   }));
 }
@@ -349,7 +355,11 @@ function breaksTimelineRules(item: RundownItem, frameRate: MtcFrameRate): boolea
   const used = new Set([...item.referenceMediaClips.map(clip => clip.layerId), ...item.cues.map(cue => cue.layerId)]);
   if (item.visualLayers.some(layer => !used.has(layer.id))) return true;
   const byTrack = new Map<string, Span[]>();
-  for (const span of spansOf(item, frameRate)) byTrack.set(span.layerId!, [...byTrack.get(span.layerId!) ?? [], span]);
+  for (const span of spansOf(item, frameRate)) {
+    const group = byTrack.get(span.layerId!);
+    if (group) group.push(span);
+    else byTrack.set(span.layerId!, [span]);
+  }
   for (const spans of byTrack.values()) {
     spans.sort((a, b) => a.start - b.start);
     for (let index = 1; index < spans.length; index++) if (spans[index]!.start < spans[index - 1]!.end) return true;

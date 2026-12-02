@@ -566,6 +566,21 @@ describe('素材独立场景播放', () => {
     await scenes.seek(event, 'C:/dance.mp4', native);
     expect(native).toHaveBeenCalledTimes(1);
   });
+  it('长视频停在前一个关键帧时静音向前解码，并核对最终暂停的位置', async () => {
+    vi.useFakeTimers();
+    try {
+      const { scenes, calls, responses, setMediaState } = fixture(false, false, 500);
+      responses.set('GetInputMute', { inputMuted: false });
+      await scenes.prepare('project', asset, 'C:/dance.mp4');
+      const seek = vi.fn(() => { setMediaState('OBS_MEDIA_STATE_PAUSED', 1800); return Promise.resolve(); });
+      const operation = scenes.seek(event, 'C:/dance.mp4', seek);
+      await vi.advanceTimersByTimeAsync(500);
+      await operation;
+      expect(seek).toHaveBeenCalledOnce();
+      expect(calls).toContainEqual({ requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: false } });
+    } finally { vi.useRealTimers(); }
+  });
+
   it('原生指令已返回但尚无解码画面，不能宣称定位成功或自动重试', async () => {
     vi.useFakeTimers();
     try {

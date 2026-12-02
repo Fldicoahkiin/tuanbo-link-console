@@ -254,7 +254,7 @@ export class LinkProjectService {
     return result;
   }
 
-  async inspectMediaAssets(projectPath: string, assets: Pick<LinkMediaAsset, 'id' | 'relativePath' | 'sha256' | 'name'>[]): Promise<LinkProjectAssetInspection['media']> {
+  async inspectMediaAssets(projectPath: string, assets: Pick<LinkMediaAsset, 'id' | 'relativePath' | 'sha256' | 'name'>[], check: 'integrity' | 'availability' = 'integrity'): Promise<LinkProjectAssetInspection['media']> {
     const result: LinkProjectAssetInspection['media'] = {};
     // Bounded disk work. Never start thousands of reads or hash an entire Show
     // simply because the renderer mounted a material list.
@@ -262,7 +262,7 @@ export class LinkProjectService {
       await Promise.all(assets.slice(offset, offset + 4).map(async asset => {
         const path = this.resolveMediaAsset(projectPath, asset.relativePath);
         const exists = await pathExists(path);
-        if (exists && !await this.verifiedMedia.verify(path, asset.sha256)) throw new Error(`素材文件校验失败：${asset.name}，请重新导入原文件`);
+        if (exists && check === 'integrity' && !await this.verifiedMedia.verify(path, asset.sha256)) throw new Error(`素材文件校验失败：${asset.name}，请重新导入原文件`);
         result[asset.id] = { fileAvailable: exists };
       }));
     }

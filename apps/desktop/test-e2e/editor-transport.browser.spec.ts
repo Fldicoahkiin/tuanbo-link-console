@@ -157,23 +157,22 @@ test.beforeEach(async ({ page }) => {
   await page.addScriptTag({ content: script });
 });
 
-test('编辑器定位期间按播放：OBS 失败仍按所选位置播放，并保留画面错误提示', async ({ page }) => {
+test('编辑器仍在准备定位画面时立即从所选位置起播，迟到的画面失败不重复起播', async ({ page }) => {
   await page.getByRole('button', { name: '定位', exact: true }).click();
   await page.getByRole('button', { name: '播放', exact: true }).click();
-  await page.getByRole('button', { name: '画面失败', exact: true }).click();
-  await expect(page.getByRole('alert')).toHaveText('OBS 没有连接');
   await expect.poll(() => page.evaluate('window.transportCalls()')).toEqual([{ kind: 'play', position: 2500 }]);
+  await page.getByRole('button', { name: '画面失败', exact: true }).click();
+  await expect(page.getByRole('alert')).toBeEmpty();
+  expect(await page.evaluate('window.transportCalls()')).toEqual([{ kind: 'play', position: 2500 }]);
 });
 
-for (const action of ['暂停', '停止']) test(`定位期间按播放后再${action}：OBS 迟到的失败不能启动歌曲`, async ({ page }) => {
+for (const action of ['暂停', '停止']) test(`定位期间按${action}：OBS 迟到的结果不能启动歌曲`, async ({ page }) => {
   await page.getByRole('button', { name: '定位', exact: true }).click();
-  await page.getByRole('button', { name: '播放', exact: true }).click();
   await page.getByRole('button', { name: action, exact: true }).click();
   await page.getByRole('button', { name: '画面失败', exact: true }).click();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
   expect(await page.evaluate('window.transportCalls()')).toEqual(action === '停止' ? [{ kind: 'stop' }] : []);
 });
-
 
 test('时间线列表默认选中当前匹配；新建空时间线立即显示并可进入编辑', async ({ page }, info) => {
   await page.setViewportSize({ width: 1260, height: 800 });

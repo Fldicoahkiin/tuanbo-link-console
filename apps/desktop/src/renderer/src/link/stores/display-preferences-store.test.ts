@@ -9,6 +9,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it('默认用原视频，保留明确保存的精确定位选择', () => {
+  for (const value of [undefined, 'true', 'false']) {
+    if (value !== undefined) entries.set('tblink.precise-seeking', value);
+    useDisplayPreferences.setState({ loaded: false });
+    useDisplayPreferences.getState().load();
+    expect(useDisplayPreferences.getState().preciseSeeking).toBe(value === 'true');
+  }
+});
+
 it('记住节目卡片大小，旧设置或无效值使用原来的大小', () => {
   const preferences = useDisplayPreferences.getState();
   preferences.setProgramCardSize(135);

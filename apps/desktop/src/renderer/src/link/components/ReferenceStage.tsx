@@ -86,9 +86,9 @@ export function ReferenceStage(props: Props): JSX.Element {
     }
   }), []);
   // Clips starting within 2 s are loaded ahead; the stage draws again only when that list changes.
-  const upcoming = usePlayheadValue(props.playhead, positionMs => upcomingClipKey(props.timelineState, positionMs));
+  const upcoming = usePlayheadValue(props.playhead, positionMs => props.obsStatus === 'connected' ? '' : upcomingClipKey(props.timelineState, positionMs));
   // Clips under a camera stay loaded (hidden), so the camera's end reveals them without reloading.
-  const visibleClips = props.timelineState?.clips.filter((entry) => entry.visual || entry.covered || upcoming.includes(`\n${entry.clip.id}\n`)) ?? [];
+  const visibleClips = props.obsStatus === 'connected' ? [] : props.timelineState?.clips.filter((entry) => entry.visual || entry.covered || upcoming.includes(`\n${entry.clip.id}\n`)) ?? [];
   const activeClipCount = props.timelineState?.activeClipIds.length ?? 0;
   const onAir = (clipId: string): boolean => props.activeMediaClipIds?.has(clipId) === true;
   const audibleClipIds = new Set(props.mutePreviewAudio ? [] : props.timelineState?.activeAudioClipIds.filter(onAir) ?? []);
@@ -132,7 +132,7 @@ export function ReferenceStage(props: Props): JSX.Element {
           return <Fragment key={layer.id}>
             {props.projectPath ? visibleClips.filter((entry) => entry.layer?.id === layer.id).map((entry) => {
               return <MediaCanvasLayer
-                key={entry.clip.id}
+                key={JSON.stringify([props.projectPath, entry.clip.id, entry.asset.relativePath, entry.asset.sha256])}
                 asset={entry.asset}
                 clip={entry.clip}
                 startMs={entry.startMs}
@@ -245,6 +245,7 @@ function MediaCanvasLayer(props: {
   onTransform: (transform: ReferenceCanvasTransform) => void;
 }): JSX.Element {
   const [url, setUrl] = useState<string | null>(null);
+  const [proxy, setProxy] = useState(false);
   const [preview, setPreview] = useState(props.clip.canvasTransform);
   const gesture = useRef<CanvasGesture | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -262,11 +263,14 @@ function MediaCanvasLayer(props: {
   useEffect(() => {
     let cancelled = false;
     setUrl(null);
-    void linkDesktopViewModel.ensureMediaPreviewUrl({ projectPath, relativePath: assetRelativePath, sha256: assetSha256, kind: assetKind })
+    const source = proxy
+      ? linkDesktopViewModel.ensureMediaPreviewUrl({ projectPath, relativePath: assetRelativePath, sha256: assetSha256, kind: assetKind })
+      : linkDesktopViewModel.resolveMediaAssetUrl({ projectPath, relativePath: assetRelativePath });
+    void source
       .then((value) => { if (!cancelled) setUrl(value); })
       .catch((error: unknown) => { if (!cancelled) onPlaybackError(toMessage(error)); });
     return () => { cancelled = true; };
-  }, [assetKind, assetRelativePath, assetSha256, onPlaybackError, projectPath]);
+  }, [assetKind, assetRelativePath, assetSha256, onPlaybackError, projectPath, proxy]);
   const hidden = props.hidden;
   // Kept in step with the playhead on every move, not through a render (0.5.9 E2): while playing only a drift over
   // 0.75 s is put right; stopped, dragging the playhead moves the video with it.
@@ -367,7 +371,14 @@ function MediaCanvasLayer(props: {
         event.currentTarget.currentTime = (sourceOffsetMs + Math.max(0, playhead.read() - startMs)) / 1_000;
         if (playing && !props.hidden) void event.currentTarget.play().catch((error: unknown) => onPlaybackError(toMessage(error)));
       }}
-      onError={() => props.onPlaybackError(`视频无法解码：${props.asset.name}`)}
+      onError={event => {
+        const code = event.currentTarget.error?.code;
+        if (!proxy && (code === 3 || code === 4)) {
+          props.onPlaybackError(`原视频无法在联动台预览，正在准备可预览的副本：${props.asset.name}`);
+          setProxy(true);
+        } else props.onPlaybackError(`视频读取失败：${props.asset.name}`);
+      }}
+      onLoadedData={() => { if (proxy) props.onPlaybackError(null); }}
     /> : <img src={url} alt={props.asset.name} />}
     </span></span> : null}
     {url && props.asset.kind === 'audio' ? <div className="stage-audio-layer"><Volume2 /><strong>{props.asset.name}</strong></div> : null}

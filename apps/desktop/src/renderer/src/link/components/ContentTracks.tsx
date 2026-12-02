@@ -229,6 +229,8 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
   });
   // Culled to the scroll block's window (useTimelineViewport `view`), so a scroll inside the block draws nothing again.
   const { view } = viewport;
+  const clipsByLayer = useMemo(() => groupByLayer(props.clips), [props.clips]);
+  const cuesByLayer = useMemo(() => groupByLayer(props.cues), [props.cues]);
   const inView = (left: number, width: number): boolean => left + width >= view.left - CULL_MARGIN && left <= view.left + view.width + CULL_MARGIN;
 
   return <>
@@ -254,7 +256,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
         <span className={`visual-layer-drop-state ${layer.locked ? 'is-locked' : ''}`}>
           {dropAbove ? <em ref={dropNote} style={{ left: (moving.target.startMs + timelineItemDuration(props, moving)) / 1000 * viewport.pixelsPerSecond + 8 }}>放到新轨道</em> : null}
         </span>
-        {props.clips.filter((clip) => clip.layerId === layer.id).map((clip) => {
+        {clipsByLayer.get(layer.id)?.map((clip) => {
           const ref = { kind: 'clip', id: clip.id } as const;
           const span = resolveTimelineClipSpan(clip, props.frameRate);
           if (!shown(ref, span.startMs, span.durationMs)) return null;
@@ -262,9 +264,10 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
             pixelsPerSecond={viewport.pixelsPerSecond} selected={props.selectedClipId === clip.id} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
             locked={layer.locked} onAir={props.airtime.get(`media:${clip.id}`)} held={heldAs(ref)} />;
         })}
-        {props.cues.filter((cue) => cue.layerId === layer.id).map((cue) => {
+        {cuesByLayer.get(layer.id)?.map((cue) => {
           const ref = { kind: 'cue', id: cue.id } as const;
-          if (!shown(ref, partStart(ref, props), timelineCueSpan(cue, props.frameRate)?.durationMs ?? 0)) return null;
+          const span = timelineCueSpan(cue, props.frameRate);
+          if (!shown(ref, span?.startMs ?? timecodeToMilliseconds(cue.timecode, props.frameRate), span?.durationMs ?? 0)) return null;
           return <TimelineCue key={cue.id} cue={cue} frameRate={props.frameRate} pixelsPerSecond={viewport.pixelsPerSecond}
             selected={props.selectedCueId === cue.id} active={onAir.has(`cue:${cue.id}`)} pending={props.pending.has(`cue:${cue.id}`) ? props.pendingMark : null} locked={layer.locked}
             onAir={props.airtime.get(`cue:${cue.id}`)} held={heldAs(ref)} />;
@@ -273,6 +276,17 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     })}
     <TimelineNewLayerDrop active={moving?.target.layerId === null} onDrop={(event) => drop(event)} />
   </>;
+}
+
+function groupByLayer<T extends { layerId?: string | undefined }>(parts: readonly T[]): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const part of parts) {
+    if (!part.layerId) continue;
+    const group = groups.get(part.layerId);
+    if (group) group.push(part);
+    else groups.set(part.layerId, [part]);
+  }
+  return groups;
 }
 
 /** What a part is doing now: pressed, moved or trimmed. */

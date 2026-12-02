@@ -75,7 +75,7 @@ test('只挪动 .tblink 后打开：列出缺失素材，选择原工程文件�
     expect(parseLinkProject(JSON.parse(await readFile(movedPath, 'utf8')))).toEqual(saved);
 
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '编辑器', exact: true }).click();
-    await expect(page.locator('.media-table-row.asset-row .media-status')).toHaveText('就绪');
+    await expect(page.locator('.media-table-row.asset-row .media-status')).toHaveText('文件存在');
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '节目单', exact: true }).click();
     await page.getByLabel('工程菜单', { exact: true }).click();
     await page.getByRole('menuitem', { name: '找回缺失素材', exact: true }).click();

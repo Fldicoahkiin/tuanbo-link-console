@@ -1,5 +1,5 @@
 import { useDisplayPreferences } from '../stores/display-preferences-store';
-import { Card, ChoiceGroup, Notice, Switch } from '../ui';
+import { Card, ChoiceGroup, Switch } from '../ui';
 
 export function PictureSettings({ notify }: { notify: (message: string, tone?: 'info' | 'error') => void }): JSX.Element {
   const lowPower = useDisplayPreferences(state => state.lowPower);
@@ -15,12 +15,11 @@ export function PictureSettings({ notify }: { notify: (message: string, tone?: '
       ]} />
     </Card>
     <Card title="视频定位">
-      <Switch label="视频定位缓存" help="首次准备时生成副本，让视频更准确地停在指定帧。副本会占用磁盘空间，更改在下次开播前检查时生效。"
+      <Switch label="视频定位缓存" help="默认直接使用原视频。需要逐帧定位时可开启，首次生成副本所需的时间和磁盘空间随视频大小增加。"
         checked={preciseSeeking} onChange={event => {
           try { useDisplayPreferences.getState().setPreciseSeeking(event.currentTarget.checked); }
           catch (failure) { notify(`定位设置没有保存成功：${String(failure)}`, 'error'); }
         }} />
-      {!preciseSeeking ? <Notice tone="warning">现在直接用原文件定位。部分视频可能定位不准或无法播放。</Notice> : null}
     </Card>
   </>;
 }

@@ -37,10 +37,10 @@ export class MediaPreviewService {
     if (this.thumbnailQueue.length >= 32) return Promise.reject(new Error('缩略图排队太多，请停止滚动后重新打开素材列表'));
     const operation = this.thumbnailSlot(async () => {
       const source = this.projects.resolveMediaAsset(projectPath, relativePath);
-      if (!await this.verified.verify(source, sha256)) throw new Error('原素材校验失败，请重新导入');
       const directory = join(dirname(resolve(projectPath)), 'cache', 'media-thumbnails');
       const destination = join(directory, `${sha256}.jpg`);
       if (await pathExists(destination)) return destination;
+      if (!await this.verified.verify(source, sha256)) throw new Error('原素材校验失败，请重新导入');
       await mkdir(directory, { recursive: true });
       const temporary = join(directory, `.${sha256}.${crypto.randomUUID()}.tmp.jpg`);
       await generateTemporaryOutput(temporary, destination, () => this.executeFfmpeg(this.resolveExecutable(), [

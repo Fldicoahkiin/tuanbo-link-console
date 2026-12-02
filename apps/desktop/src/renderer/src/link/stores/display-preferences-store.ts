@@ -30,7 +30,7 @@ export const useDisplayPreferences = create<{
     set({ programCardSize });
   },
   lowPower: false,
-  preciseSeeking: true,
+  preciseSeeking: false,
   auditionTimelineCue: false,
   setAuditionTimelineCue: (auditionTimelineCue) => {
     localStorage.setItem('tblink.audition-timeline-cue', String(auditionTimelineCue));
@@ -50,7 +50,7 @@ export const useDisplayPreferences = create<{
     if (get().loaded) return;
     const savedSize = Number(localStorage.getItem(CARD_SIZE_KEY));
     const programCardSize = Number.isInteger(savedSize) && savedSize >= PROGRAM_CARD_SIZE.min && savedSize <= PROGRAM_CARD_SIZE.max ? savedSize : PROGRAM_CARD_SIZE.default;
-    set({ programCardSize, auditionTimelineCue: localStorage.getItem('tblink.audition-timeline-cue') === 'true', lowPower: localStorage.getItem(KEY) === 'low', preciseSeeking: localStorage.getItem('tblink.precise-seeking') !== 'false', homeSpectrum: localStorage.getItem(SPECTRUM_KEY) === 'true', loaded: true });
+    set({ programCardSize, auditionTimelineCue: localStorage.getItem('tblink.audition-timeline-cue') === 'true', lowPower: localStorage.getItem(KEY) === 'low', preciseSeeking: localStorage.getItem('tblink.precise-seeking') === 'true', homeSpectrum: localStorage.getItem(SPECTRUM_KEY) === 'true', loaded: true });
   },
   setLowPower: (lowPower) => {
     localStorage.setItem(KEY, lowPower ? 'low' : 'normal');

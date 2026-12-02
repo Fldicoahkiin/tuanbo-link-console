@@ -8,7 +8,7 @@ test.beforeAll(async () => {
     import React, { useState } from 'react';
     import { createRoot } from 'react-dom/client';
     import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
-    import { SceneOutputTimeline, TimelineStateIndex, emptyInternalPlayerState } from '@tb/core/link';
+    import { SceneOutputTimeline, TimelineStateIndex, emptyInternalPlayerState, frameNumberToTimecode } from '@tb/core/link';
     import { ContentTracks, contentEditRules } from './src/renderer/src/link/components/ContentTracks';
     import { TimelineScroll } from './src/renderer/src/link/components/timeline-scroll';
     import { useEditorTransport } from './src/renderer/src/link/components/useEditorTransport';
@@ -24,6 +24,13 @@ test.beforeAll(async () => {
           timecode: { hours: 0, minutes: 0, seconds, frames: 0 },
           actions: [{ id: 'scene-' + index, label: '切场景', kind: 'obs.setProgramScene', sceneName: 'Camera ' + index }]
         })) }] });
+    if (window.location.search === '?large') {
+      const song = project.rundown[0], template = song.cues[0];
+      song.visualLayers = Array.from({ length: 200 }, (_, i) => ({ ...song.visualLayers[0], id: 'layer-' + i }));
+      song.cues = Array.from({ length: 20000 }, (_, i) => ({ ...template, id: 'camera-' + i, layerId: 'layer-' + (i % 200),
+        durationMs: 1000, timecode: frameNumberToTimecode(i * 30, '30'),
+        actions: [{ ...template.actions[0], id: 'action-' + i, sceneName: 'Camera ' + i }] }));
+    }
     useDocumentStore.setState({ project, path: null });
     useIntegrationStore.setState(state => ({ obs: { ...state.obs, status: 'connected' } }));
     const calls = [], edits = [];
@@ -69,8 +76,15 @@ test.beforeAll(async () => {
 test.beforeEach(async ({ page }) => {
   page.on('pageerror', error => { throw error; });
   await page.route('http://127.0.0.1/picture-test', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
-  await page.goto('http://127.0.0.1/picture-test');
+  const stress = test.info().title.includes('20000');
+  if (stress) {
+    const client = await page.context().newCDPSession(page);
+    await client.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await page.route('http://127.0.0.1/picture-test?large', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
+  }
+  await page.goto('http://127.0.0.1/picture-test' + (stress ? '?large' : ''));
   await page.addStyleTag({ content: '.tracks { position:relative; width:1000px; height:100px; } .timeline-lane { position:relative; height:64px; } .timeline-cue { position:absolute; top:0; height:60px; border:0; padding:0; } [data-edge] { position:absolute; top:0; bottom:0; width:8px; } [data-edge="start"] { left:0; } [data-edge="end"] { right:0; }' });
+  await page.evaluate(() => performance.mark('mount-start'));
   await page.addScriptTag({ content: script });
 });
 
@@ -128,4 +142,14 @@ test('P1 工程未播放也能定位；开始跟随后不抢正在输出的画�
   await page.locator('[data-id="camera-1"]').click({ position: { x: 60, y: 25 } });
   await expect(page.getByRole('alert')).toContainText('演出还没停止');
   expect(await page.evaluate('window.pictureCalls()')).toEqual([{ kind: 'scene', scene: 'Camera 0' }]);
+});
+
+test('200 条轨道、20000 个机位片段在四倍 CPU 降速下打开并切换', async ({ page }) => {
+  const first = page.locator('[data-id="camera-0"]');
+  await expect(first).toBeVisible();
+  const elapsedMs = await page.evaluate(() => Math.round(performance.now() - performance.getEntriesByName('mount-start')[0]!.startTime));
+  expect(await page.locator('.timeline-cue').count()).toBeLessThan(50);
+  await first.click({ position: { x: 40, y: 25 } });
+  await expect.poll(() => page.evaluate('window.pictureCalls()')).toEqual([{ kind: 'scene', scene: 'Camera 0' }]);
+  console.log('20000 个机位片段，4 倍 CPU 降速，首次可见耗时', elapsedMs, 'ms');
 });

@@ -184,6 +184,10 @@ describe('LinkProjectService', () => {
     cleanupFiles.push(destination);
     expect(asset.sha256).toBe(createHash('sha256').update(content).digest('hex'));
     expect(asset.byteLength).toBe(content.length);
+    const wrongDigest = { ...asset, sha256: '0'.repeat(64) };
+    const service = new LinkProjectService(), file = join(directory, 'show.tblink');
+    expect((await service.inspectMediaAssets(file, [wrongDigest], 'availability'))[asset.id]?.fileAvailable).toBe(true);
+    await expect(service.inspectMediaAssets(file, [wrongDigest])).rejects.toThrow('校验失败');
     expect(createHash('sha256').update(await readFile(destination)).digest('hex')).toBe(asset.sha256);
   });
 
