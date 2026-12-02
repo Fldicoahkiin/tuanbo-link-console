@@ -9,7 +9,7 @@ import { holdForShow, isShowWait, type ShowGateReader } from '@tb/core/link';
  * Read object metadata only. Never export fixture values merely to display a Cue list. `show` is asked before each console
  * command: paused it reads (第 3 题); a program that starts moving stops it before the next command, with a wait.
  */
-export async function readMa2NativeLibrary(connection: Pick<Ma2Telnet, 'command'>, bridge: Pick<Ma2OnpcBridge, 'request'>, show: ShowGateReader, onProgress?: (progress: Ma2ReadProgressUpdate) => void | Promise<void>, phase: 'library' | 'verification' = 'library', signal?: AbortSignal, targets?: readonly number[], options: { measure?: (bytes: number) => void; sessionDirectory?: Ma2ObjectDirectory; expectedSource?: Ma2CatalogRequest['expectedSource']; referencedOnly?: boolean } = {}): Promise<Ma2EffectLibrary> {
+export async function readMa2NativeLibrary(connection: Pick<Ma2Telnet, 'command'>, bridge: Pick<Ma2OnpcBridge, 'request'>, show: ShowGateReader, onProgress?: (progress: Ma2ReadProgressUpdate) => void | Promise<void>, phase: 'library' | 'verification' = 'library', signal?: AbortSignal, targets?: readonly number[], options: { measure?: (bytes: number) => void; sessionDirectory?: Ma2ObjectDirectory; expectedSource?: Ma2CatalogRequest['expectedSource']; referencedOnly?: boolean; bundled?: boolean } = {}): Promise<Ma2EffectLibrary> {
   if (signal?.aborted) throw new Error('素材读取已取消');
   const { measure, sessionDirectory, expectedSource } = options;
   // A catalog session owns the final directory verification when reusing this snapshot.
@@ -48,42 +48,61 @@ export async function readMa2NativeLibrary(connection: Pick<Ma2Telnet, 'command'
       `local a={};for _,k in ipairs({${numbers.join(',')}}) do local co=C.create(page);local ok,r;repeat ok,r=C.resume(co,k) until not ok or C.status(co)=='dead';a[#a+1]=not ok and 'invalid' or ${rowLimit ? `#r>${rowLimit} and 'large' or ` : ''}r end;`,
       `local r=table.concat(a,'/');local id='${prefix}';for p=1,#r,700 do gma.echo(id..p..':'..r:sub(p,p+699)) end;gma.echo(id..'END:'..#r)`
     ].join('');
-    const response = await connection.command(`Lua "${script}"`, text => readNativeCueChunks(text, prefix), gate);
+    const command = options.bundled ? `TBLINK_CATALOG_CUES('${prefix}',{${numbers.join(',')}},${offset},${width})` : script;
+    const response = await connection.command(`Lua "${command}"`, text => readNativeCueChunks(text, prefix), gate);
     gate();
     measure?.(Buffer.byteLength(response, 'utf8'));
+    if (response.startsWith('error:')) throw new Error(`控台读取序列失败：${Buffer.from(response.slice(6), 'hex').toString('utf8')}`);
     const rows = response.split('/');
     if (rows.length !== numbers.length) throw new Error('控台返回的序列数量对不上');
     return rows;
   };
-  const groupSize = 32;
+  const verifiedPage = async (numbers: readonly number[], offset: number, width: number) => {
+    const first = await read(numbers, offset, width);
+    if (options.bundled) return first; // The installed component performs the second read before replying.
+    const second = await read(numbers, offset, width);
+    return first.map((row, i) => row === second[i] ? row : 'changed');
+  };
+  const groupSize = options.bundled ? 96 : 32;
+  const firstWidth = options.bundled ? 128 : 32;
   for (let index = 0; index < selected.length; index += groupSize) {
     const group = selected.slice(index, index + groupSize);
     const numbers = group.map(entry => entry.target);
-    const first = await read(numbers, 0);
-    const second = await read(numbers, 0);
+    const first = await verifiedPage(numbers, 0, firstWidth);
+    let pending: Ma2EffectLibrary['sequences'] = [];
+    const report = async (error?: Ma2EffectLibrary['errors'][number]) => {
+      const last = error?.sequence ?? pending.at(-1)?.sequence;
+      if (last === undefined) return;
+      await onProgress?.({ phase, completed: sequences.length + errors.length, total: directory.entries.length + 1, detail: `已检查序列 ${last}`, sequences: pending, ...(error ? { libraryError: error } : {}) });
+      pending = [];
+    };
     for (const [position, entry] of group.entries()) {
+      const firstRow = first[position]!;
+      if (pending.length && (firstRow === 'large' || Number(firstRow.split(';', 1)[0]) > firstWidth)) await report();
       gate();
       try {
         const cues: Ma2EffectLibrary['sequences'][number]['cues'] = [];
         let sequenceName: string | null = null;
         let count = 1;
-        let width = 32;
+        let width = firstWidth;
         for (let offset = 0; offset < count; offset += width) {
           if (signal?.aborted) throw new Error('素材读取已取消');
-          let response = first[position]!, verified = second[position]!;
+          let response = first[position]!;
           if (offset > 0) {
             width = 128;
-            response = (await read([entry.target], offset, width))[0]!;
-            verified = (await read([entry.target], offset, width))[0]!;
+            response = (await verifiedPage([entry.target], offset, width))[0]!;
           }
           // The console only returns this marker for a page that exceeds the wire
           // budget. Read a smaller dedicated page at that exact index, twice.
-          if (response === 'large' && verified === 'large') {
+          if (response === 'large') {
             width = 32;
-            response = (await read([entry.target], offset, width))[0]!;
-            verified = (await read([entry.target], offset, width))[0]!;
+            response = (await verifiedPage([entry.target], offset, width))[0]!;
+            while (response === 'large' && width > 1) {
+              width = Math.floor(width / 2);
+              response = (await verifiedPage([entry.target], offset, width))[0]!;
+            }
           }
-          if (response !== verified) throw new Error(`序列 ${entry.target} 在读取期间发生变化，请重新读取`);
+          if (response === 'changed') throw new Error(`序列 ${entry.target} 在读取期间发生变化，请重新读取`);
           if (signal?.aborted) throw new Error('素材读取已取消');
           const [total, nameHex, ...rows] = response.split(';');
           if (!/^\d+$/.test(total ?? '') || Number(total) > 100000) throw new Error(`序列 ${entry.target} 的素材目录无效`);
@@ -101,21 +120,25 @@ export async function readMa2NativeLibrary(connection: Pick<Ma2Telnet, 'command'
             cues.push({ index: Number(match[1]), number: `${Number(whole)}.${fraction.padEnd(3, '0')}`, name: Buffer.from(match[3]!, 'hex').toString('utf8') || null });
           }
         }
-        sequences.push(ma2EffectLibrarySchema.shape.sequences.parse([{ sequence: entry.target, name: sequenceName, cues }])[0]!);
+        const sequence = ma2EffectLibrarySchema.shape.sequences.element.parse({ sequence: entry.target, name: sequenceName, cues });
+        sequences.push(sequence);
+        pending.push(sequence);
       } catch (cause) {
         if (signal?.aborted || isShowWait(cause)) throw cause;
         errors.push({ sequence: entry.target, message: cause instanceof Error ? cause.message : String(cause) });
       }
-      await onProgress?.({ phase, completed: sequences.length + errors.length, total: directory.entries.length + 1, detail: `已检查序列 ${entry.target}`, sequences: sequences.at(-1)?.sequence === entry.target ? [sequences.at(-1)!] : [], ...(errors.at(-1)?.sequence === entry.target ? { libraryError: errors.at(-1)! } : {}) });
+      const error = errors.at(-1);
+      if (error?.sequence === entry.target) await report(error);
+      else if (!options.bundled || pending.length >= 16 || position === group.length - 1) await report();
     }
   }
   if (signal?.aborted) throw new Error('素材读取已取消');
   await onProgress?.({ phase, completed: sequences.length + errors.length, total: directory.entries.length + 1, detail: '检查控台序列目录' });
   holdForShow(show, 'ma2.sync.read', '序列都读完了，还没核对控台序列目录，停下后会重新检查。');
-  const verified = await readDirectory();
+  const verified = sessionDirectory || targets?.length === 0 ? directory : await readDirectory();
   if (signal?.aborted) throw new Error('素材读取已取消');
   holdForShow(show, 'ma2.sync.read', '序列都读完了，还没核对控台序列目录，停下后会重新检查。');
-  if (JSON.stringify(directory) !== JSON.stringify(verified)) throw new Error('控台的 Show 或序列有变化，请重新读取');
+  if (directory !== verified && JSON.stringify(directory) !== JSON.stringify(verified)) throw new Error('控台的 Show 或序列有变化，请重新读取');
   const result = ma2EffectLibrarySchema.parse({ directory, sequences, fixtureUsage: [], fixtureDetails: 'unavailable', errors, readAt });
   await onProgress?.({ phase, completed: directory.entries.length + 1, total: directory.entries.length + 1, detail: '序列目录检查完毕' });
   return result;
@@ -126,11 +149,17 @@ export function readNativeCueChunks(text: string, prefix: string): string | null
   if (end === null) return null;
   if (!/^\d+$/.test(end) || Number(end) < 1 || Number(end) > 512 * 1024) throw new Error('控台 Cue 目录长度无效');
   const length = Number(end);
-  const chunks: string[] = [];
-  for (let position = 1; position <= length; position += 700) {
-    const chunk = ma2ResponseLine(text, `${prefix}${position}:`);
-    if (chunk === null || chunk.length !== Math.min(700, length - position + 1)) throw new Error('控台的 Cue 列表没有传完，没有使用不完整的数据');
-    chunks.push(chunk);
+  const chunks = new Map<number, string>();
+  for (const line of text.split('\n')) {
+    if (!line.includes(prefix)) continue;
+    const value = ma2ResponseLine(line + '\n', prefix);
+    if (!value || value.startsWith('END:')) continue;
+    const separator = value.indexOf(':');
+    const position = Number(value.slice(0, separator));
+    const chunk = value.slice(separator + 1);
+    if (separator < 1 || !Number.isSafeInteger(position) || position < 1 || position > length || (position - 1) % 700 || chunks.has(position) || chunk.length !== Math.min(700, length - position + 1)) throw new Error('控台的 Cue 列表没有传完，没有使用不完整的数据');
+    chunks.set(position, chunk);
   }
-  return chunks.join('');
+  if (chunks.size !== Math.ceil(length / 700)) throw new Error('控台的 Cue 列表没有传完，没有使用不完整的数据');
+  return Array.from({ length: chunks.size }, (_, i) => chunks.get(i * 700 + 1)).join('');
 }

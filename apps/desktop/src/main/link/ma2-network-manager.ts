@@ -30,6 +30,7 @@ import { listMa2ExecutorPages, readMa2ExecutorPage } from './ma2-executor-page';
 import { Ma2ExecutorMutationService } from './ma2-executor-mutation-service';
 import { Ma2ExecutorInputService } from './ma2-executor-input';
 import { Ma2CueDeleteService } from './ma2-cue-delete-service';
+import { readMa2CatalogPage } from './ma2-catalog-page';
 import { readMa2Catalog } from './ma2-catalog';
 import type { Ma2CommandPriority, Ma2QueueWait } from './ma2-command-queue';
 import { readMa2NetworkPreview } from './ma2-network-preview';
@@ -363,11 +364,11 @@ export class Ma2NetworkManager {
     signal?.throwIfAborted();
     holdForShow(this.show, 'ma2.sync.read');
     if (targets?.length === 0) {
-      let inputNote: string | undefined;
-      const source = await this.editingSource(target, checkMtcFor?.length ? slot => {
-        inputNote = slot !== null && `TC Slot ${slot}` !== MA2_SONG_TIMECODE_SLOT ? ma2MidiInputMessage(slot) : undefined;
-      } : undefined);
       if (checkMtcFor?.length) {
+        let inputNote: string | undefined;
+        const source = await this.editingSource(target, slot => {
+          inputNote = slot !== null && `TC Slot ${slot}` !== MA2_SONG_TIMECODE_SLOT ? ma2MidiInputMessage(slot) : undefined;
+        });
         // A console operator can move a different Timecode into this song without changing the Show or its generation.
         const sourceAt = performance.now();
         const { bridge } = this.get(target);
@@ -471,20 +472,38 @@ export class Ma2NetworkManager {
     const measuredBridge: Pick<Ma2OnpcBridge, 'request'> = { request: async (...args) => { metrics.requests += 1; const value = await bridge.request(...args); metrics.bytes += Buffer.byteLength(value, 'utf8'); return value; } };
     let sequenceDirectory: Ma2ObjectDirectory | undefined;
     const trafficBefore = connection.readTraffic();
-    const catalog = await readMa2Catalog(bridge, this.show, undefined, onProgress, signal, { targets, metrics, checkpoint, expectedSource, metadata: async numbers => {
-      const missing = numbers.filter(number => !cache.has(number));
+    const attempted = new Set<number>();
+    const measure = (bytes: number, pageMs?: number) => {
+      metrics.requests += 1; metrics.bytes += bytes;
+      if (pageMs !== undefined) metrics.phases.READ = (metrics.phases.READ ?? 0) + pageMs;
+    };
+    const metadata = async (numbers: readonly number[], prefetch = false) => {
+      let missing = numbers.filter(number => !attempted.has(number));
       if (missing.length) {
         const start = performance.now();
         sequenceDirectory ??= ma2ObjectDirectorySchema.parse(JSON.parse(await measuredBridge.request('LISTSEQ', 1)));
+        if (prefetch) {
+          const available = new Set(sequenceDirectory.entries.filter(entry => !entry.internal).map(entry => entry.target));
+          missing = missing.filter(number => available.has(number));
+        }
         const library = await readMa2NativeLibrary(connection, measuredBridge, this.show, undefined, 'library', signal, missing, {
-          sessionDirectory: sequenceDirectory, measure: bytes => { metrics.requests += 1; metrics.bytes += bytes; }
+          sessionDirectory: sequenceDirectory, measure, bundled: Boolean(this.bundledBridge)
         });
         metrics.phases.sequences = (metrics.phases.sequences ?? 0) + performance.now() - start;
 
+        for (const number of missing) attempted.add(number);
         for (const sequence of library.sequences) cache.set(sequence.sequence, { number: sequence.sequence, name: sequence.name, cues: sequence.cues });
       }
       return { version: this.version ?? '', sequences: numbers.flatMap(number => { const entry = cache.get(number); return entry ? [entry] : []; }) };
-    } });
+    };
+    const gate = () => {
+      signal?.throwIfAborted();
+      holdForShow(this.show, 'ma2.sync.read');
+      if (connection !== this.connection || bridge !== this.get(target).bridge) throw new Error('控台连接已变化');
+    };
+    const catalog = await readMa2Catalog(bridge, this.show, undefined, onProgress, signal, { targets, metrics, checkpoint, expectedSource, metadata,
+      ...(this.bundledBridge ? { readPage: (numbers: number[]) => readMa2CatalogPage(connection, numbers, gate, async refs => { await metadata(refs, true); }, measure) } : {})
+    });
     // The program started before the directory was checked again: what was read stays, marked not yet confirmed.
     const held = sequenceDirectory ? this.show('ma2.sync.read') : null;
     if (held?.kind === 'wait' && !catalog.sourceUnverified) { catalog.sourceUnverified = true; catalog.incomplete ??= `${held.message}序列都读完了，还没核对控台序列目录，停下后重新读取确认。`; }
@@ -553,7 +572,7 @@ export class Ma2NetworkManager {
       return { directory, sequences: [], fixtureUsage: [], errors: [], fixtureDetails: 'unavailable', readAt: new Date().toISOString() };
     }
     if (details === 'attributes' || details === 'empty-cues') return readMa2EffectLibrary(bridge, this.show, onProgress, signal, targets, expectedSource, details, this.connection);
-    return readMa2NativeLibrary(this.connection, bridge, this.show, onProgress, phase, signal, targets, { expectedSource });
+    return readMa2NativeLibrary(this.connection, bridge, this.show, onProgress, phase, signal, targets, { expectedSource, bundled: Boolean(this.bundledBridge) });
   }
   async initialize(): Promise<void> {
     try {

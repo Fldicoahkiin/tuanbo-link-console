@@ -24,9 +24,12 @@ export class Ma2MaterialRecovery {
       this.library = { directory: update.checkpoint.directory, readAt: update.checkpoint.readAt, sequences: [], fixtureUsage: [], errors: [], fixtureDetails: 'unavailable', incomplete: '读取未完成，已完成序列可恢复', sourceUnverified: true };
       await this.header();
     }
-    for (const sequence of update.sequences ?? []) {
+    if (update.sequences?.length) {
       if (!this.library) throw new Error('素材检查点缺少来源目录');
-      await writeFileAtomically(join(this.root, this.id, `${sequence.sequence}.json`), JSON.stringify(sequence));
+      const writes = await Promise.allSettled(update.sequences.map(sequence =>
+        writeFileAtomically(join(this.root, this.id, `${sequence.sequence}.json`), JSON.stringify(sequence))));
+      const failed = writes.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
     }
     if (update.libraryError) {
       if (!this.library) throw new Error('素材检查点缺少来源目录');

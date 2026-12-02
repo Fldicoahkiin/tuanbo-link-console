@@ -1667,7 +1667,7 @@ local function start(data, previous)
         end
         assert(not xml:find('<Timecode[%s/>]', cursor), 'Unexpected Timecode in group export')
       end
-      local batch_size = body == '' and 1 or 8
+      local batch_size = previous_proof and 24 or (body == '' and 1 or 8)
       local index, limit = 0, wanted and #wanted or count
       local function ranges()
         local pool = assert(obj.handle('Timecode'), 'Object pool unavailable')
@@ -2306,6 +2306,87 @@ for byte = 0, 255 do
   hex_bytes[raw] = encoded; raw_bytes[encoded] = raw
 end
 local function hex(data) return (data:gsub('.', hex_bytes)) end
+-- These catalog pages only contain native reads. Source and directory are
+-- checked again by the caller after it has resolved the Cue references.
+local function catalog_reply(prefix, read_page)
+  assert(type(prefix) == 'string' and prefix:match('^TBLINK_CUES_[a-f0-9]+:$') and #prefix == 45, 'Invalid catalog request')
+  local show = gma.show.getvar('SHOWFILE')
+  local ok, value = pcall(function()
+    assert(active_mode and _G.TBLINK_BRIDGE_GENERATION == generation, 'Bridge is stopped')
+    local result = read_page()
+    assert(active_mode and _G.TBLINK_BRIDGE_GENERATION == generation and gma.show.getvar('SHOWFILE') == show, 'Show or session changed during catalog read')
+    return result
+  end)
+  if not ok then value = 'error:' .. hex(tostring(value)) end
+  for at=1,#value,700 do gma.echo(prefix .. at .. ':' .. value:sub(at,at+699)) end
+  gma.echo(prefix .. 'END:' .. #value)
+end
+local catalog_xml_page
+_G.TBLINK_CATALOG_XML = function(prefix, numbers, previous)
+  catalog_reply(prefix, function()
+    assert(#numbers > 0 and #numbers <= 32, 'Invalid Timecode page')
+    local rows, remaining = {}, 131072
+    local show = gma.show.getvar('SHOWFILE')
+    local prior = previous and catalog_xml_page and catalog_xml_page.id == previous and catalog_xml_page.show == show and catalog_xml_page.xml
+    local saved = {}
+    local stem = 'tblink_catalog_' .. prefix:sub(13,-2)
+    for _,number in ipairs(numbers) do
+      assert(type(number)=='number' and number==math.floor(number) and number>=1 and number<=99999, 'Invalid Timecode')
+      local name = stem .. '_' .. number
+      local row = 'missing'
+      if gma.show.getobj.handle('Timecode ' .. number) then
+        file_command('Export Timecode ' .. number .. ' "' .. name .. '" /o')
+        local xml, oversized = bounded_read(exchange_dir .. '/' .. name .. '.xml', remaining)
+        discard(name)
+        if xml then
+          local content=canonical(xml)
+          if prior and prior[number]==content then row='same' else row=hex(xml) end
+          if not previous then saved[number]=content end
+          remaining=remaining-#xml
+        elseif oversized then row='large'
+        else row='unavailable' end
+      end
+      rows[#rows+1]=number .. ',' .. row
+    end
+    if not previous then catalog_xml_page={id=prefix,show=show,xml=saved}
+    elseif prior then catalog_xml_page=nil end
+    return table.concat(rows,'/')
+  end)
+end
+_G.TBLINK_CATALOG_CUES = function(prefix, numbers, offset, width)
+  catalog_reply(prefix, function()
+    local obj=gma.show.getobj
+    assert(#numbers>0 and #numbers<=96 and offset>=0 and width>=1 and width<=128,'Invalid Cue page')
+    local function page(k)
+      local h=obj.handle('Sequence '..k)
+      if not h then return 'missing' end
+      local count=obj.amount(h)
+      local t={count,hex(obj.label(h) or '')}
+      for i=offset,math.min(count-1,offset+width-1) do
+        local c=obj.child(h,i)
+        if c then t[#t+1]=i..','..obj.number(c)..','..hex(obj.label(c) or '') end
+      end
+      return table.concat(t,';')
+    end
+    local function read_row(k)
+      local co=coroutine.create(page)
+      local ok,row
+      repeat ok,row=coroutine.resume(co,k) until not ok or coroutine.status(co)=='dead'
+      return ok and row or 'invalid'
+    end
+    local rows, remaining={},262144
+    for i,k in ipairs(numbers) do
+      assert(type(k)=='number' and k==math.floor(k) and k>=1 and k<=99999,'Invalid Sequence')
+      local row=read_row(k)
+      if #row>remaining then rows[i]='large'
+      else rows[i]=row; remaining=remaining-#row end
+    end
+    for i,k in ipairs(numbers) do
+      if rows[i]~='large' and read_row(k)~=rows[i] then rows[i]='changed' end
+    end
+    return table.concat(rows,'/')
+  end)
+end
 local function clear_transfer(net, received)
   if net and net.job and net.job.close then net.job.close(); net.job.close = nil end
   if net and net.sequence then

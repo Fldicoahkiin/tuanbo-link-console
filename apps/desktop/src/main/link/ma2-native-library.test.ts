@@ -147,3 +147,29 @@ it('128 个 Cue 的后续页面太长时从同一位置分段双读，保留每�
   expect(result.errors).toEqual([]);
   expect(result.sequences[0]?.cues).toEqual(cues.map((cue, index) => ({ index, number: cue.number + '.000', name: cue.label })));
 });
+
+it('随软件安装的组件在控台核对两次，只回传一次并分组报告已读序列', async () => {
+  const desk = new Ma2LuaConsole();
+  const entries = Array.from({ length: 97 }, (_, i) => ({ target: i + 1, name: '灯' + i }));
+  for (const item of entries) desk.set('Sequence ' + item.target, { label: item.name, cues: [{ number: '0', label: '' }, { number: '1.125', label: '收尾' }] });
+  const updates: Ma2ReadProgressUpdate[] = [];
+  const result = await readMa2NativeLibrary(desk, { request: vi.fn().mockResolvedValue(JSON.stringify({ ...directory, entries })) }, showStopped, update => { updates.push(update); }, 'library', undefined, undefined, { bundled: true });
+  expect(desk.lines).toHaveLength(2);
+  expect(result.errors).toEqual([]);
+  expect(result.sequences).toHaveLength(97);
+  expect(updates.flatMap(update => update.sequences ?? [])).toEqual(result.sequences);
+  expect(updates.filter(update => update.sequences?.length)).toHaveLength(7);
+  expect(result.sequences[96]?.cues).toEqual([{ index: 1, number: '1.125', name: '收尾' }]);
+});
+
+it('控台同一页的两次读取发现 Cue 改名，保留同组其他序列', async () => {
+  const desk = new Ma2LuaConsole();
+  for (const number of [7, 8]) desk.set('Sequence ' + number, { label: String(number), cues: [{ number: '2', label: '灯 ' + number }] });
+  desk.lua("local o=gma.show.getobj;local label=o.label;local seen=false;o.label=function(h) local s=label(h);if s=='灯 7' then if seen then return '改名' end;seen=true end;return s end");
+  const entries = [7, 8].map(target => ({ target, name: String(target) }));
+  const result = await readMa2NativeLibrary(desk, { request: vi.fn().mockResolvedValue(JSON.stringify({ ...directory, entries })) }, showStopped, undefined, 'library', undefined, undefined, { bundled: true });
+  expect(result.errors.map(error => error.sequence)).toEqual([7]);
+  expect(result.errors[0]?.message).toContain('发生变化');
+  expect(result.sequences.map(sequence => sequence.sequence)).toEqual([8]);
+  expect(desk.lines).toHaveLength(1);
+});

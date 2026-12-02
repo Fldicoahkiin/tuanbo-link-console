@@ -1,6 +1,8 @@
 import { inspectMa2SequenceXml } from './ma2-timecode-xml';
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
+import { Ma2LuaConsole } from './fixtures/ma2-lua-console';
+import { readMa2CatalogPage } from './ma2-catalog-page';
 import { readMa2Catalog } from './ma2-catalog';
 import { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { SHOW_WAIT_CLOCK_MOVING, isShowWait, type ShowState } from '@tb/core/link';
@@ -106,4 +108,20 @@ it('时间线都读完、核对目录之前节目开始走：保留结果，标�
   expect(result.incomplete?.startsWith(SHOW_WAIT_CLOCK_MOVING)).toBe(true);
   expect(result.entries[0]).toMatchObject({ target: 9902, error: null });
   expect(request).toHaveBeenCalledTimes(3);
+});
+
+it('一组时间线共用一次引用读取，期间被改的对象单独报错，清理导出文件', async () => {
+  const desk = new Ma2LuaConsole();
+  const other = tc.replace('<Timecode index="9901"', '<Timecode index="9902"');
+  desk.set('Timecode 9902', { xml: tc });
+  desk.set('Timecode 9903', { xml: other });
+  const request = vi.fn().mockResolvedValue(JSON.stringify({ ...directory, entries: [9902, 9903, 9904].map(target => ({ target, name: String(target) })) }));
+  const prefetch = vi.fn(() => { desk.set('Timecode 9903', { xml: other.replace('<Timecode index="9902"', '<Timecode offset="3000" index="9902"') }); return Promise.resolve(); });
+  const result = await readMa2Catalog({ request }, showStopped, inspectMa2SequenceXml(snapshot), undefined, undefined, { readPage: numbers => readMa2CatalogPage(desk, numbers, () => undefined, prefetch, () => undefined) });
+  expect(prefetch).toHaveBeenCalledExactlyOnceWith([9901]);
+  expect(desk.lines).toHaveLength(2);
+  expect(result.entries[0]?.events.map(event => event.cue)).toEqual(['9901 / 1.250', '9901 / 7.500']);
+  expect(result.entries[1]?.error).toContain('发生变化');
+  expect(result.entries[2]?.error).toContain('9904');
+  expect(desk.exportFiles()).toEqual([]);
 });

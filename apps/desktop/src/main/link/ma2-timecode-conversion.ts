@@ -18,8 +18,7 @@ export function convertMa2Timecode(xml: string, sequenceXml: readonly string[], 
 }
 
 /** Native object metadata carries the exact Cue index/number mapping without fixture values. */
-export function convertMa2TimecodeReferences(xml: string, sequences: readonly Ma2SequenceReport[], target: number, timeOriginMs = 0): Ma2TimecodeConversion {
-  const report = inspectMa2TimecodeXml(xml);
+export function convertMa2TimecodeReferences(xml: string, sequences: readonly Ma2SequenceReport[], target: number, timeOriginMs = 0, report = inspectMa2TimecodeXml(xml)): Ma2TimecodeConversion {
   if (!['3.3.4', '3.7.0'].includes(report.version)) throw new Error('这个 MA2 Timecode XML 版本还没验证过');
   if (!Number.isSafeInteger(target) || target < 1) throw new Error('Timecode 编号无效');
   const timecode = report.timecodes.find((entry) => entry.index === target - 1);

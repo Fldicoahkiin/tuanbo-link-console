@@ -677,9 +677,10 @@ export function validateMa2TimecodeWrite(xml: string): void {
   }
 }
 
-export function referencedMa2Sequences(xml: string): number[] {
+export function referencedMa2Sequences(source: string | Ma2XmlReport): number[] {
+  const report = typeof source === 'string' ? inspectMa2TimecodeXml(source) : source;
   const references = new Set<number>();
-  for (const tc of inspectMa2TimecodeXml(xml).timecodes) for (const track of tc.tracks) for (const subtrack of track.subtracks) for (const event of subtrack.events) {
+  for (const tc of report.timecodes) for (const track of tc.tracks) for (const subtrack of track.subtracks) for (const event of subtrack.events) {
     if (!event.cueAddress.length) continue;
     if (event.cueAddress.length !== 3 || event.cueAddress[0] !== '1' || !event.cueAddress.slice(1).every((value) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)))) throw new Error('MA2 快照 Cue 引用结构无效');
     const sequence = Number(event.cueAddress[1]);

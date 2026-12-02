@@ -45,7 +45,7 @@ const ma2ReadProgressBaseSchema = z.object({
   total: z.number().int().nonnegative(),
   detail: z.string().max(128),
   show: z.string().max(4096).optional(),
-  sequences: lightingMa2CueCatalogSchema.max(1).optional(),
+  sequences: lightingMa2CueCatalogSchema.max(16).optional(),
   libraryError: z.object({ sequence: z.number().int().positive(), message: z.string() }).strict().optional()
 }).strict().refine(value => value.completed <= value.total, '读取进度超过总数');
 export const ma2ObjectDirectorySchema = z.object({
