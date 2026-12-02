@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, type NetworkInterfaceInfo } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Ma2NetworkAdapter } from '@tb/schema';
@@ -12,6 +12,34 @@ import { NetworkAddressChangeError, networkAddressNativeSource, networkAddressSc
 const adapter: Ma2NetworkAdapter = { id: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', index: 3, name: '有线网卡', description: 'Ethernet', connected: true, physical: true, wired: true, addresses: [{ address: '192.168.1.10', prefix: 24 }] };
 const request = { host: '2.97.214.223', prefix: 24 };
 const approve = () => Promise.resolve(true);
+it('只有控台 IP 时，从重叠网段中绑定唯一可用的实体网口，保留明确的系统路由', async () => {
+  const host = '2.12.0.1';
+  const physical = { ...adapter, addresses: [{ address: '2.20.0.66', prefix: 8 }] };
+  const virtual = { ...adapter, id: 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb', index: 4, physical: false, addresses: [{ address: '2.0.0.3', prefix: 8 }] };
+  const entry = (address: string): NetworkInterfaceInfo => ({ family: 'IPv4', address, cidr: address + '/8', netmask: '255.0.0.0', mac: '00:00:00:00:00:00', internal: false });
+  const interfaces = () => ({ Ethernet: [entry('2.20.0.66')], LoopbackAdapter: [entry('2.0.0.3')] });
+  const path = join(await mkdtemp(join(tmpdir(), 'tblink-overlap-')), 'addresses.json');
+  const change = vi.fn();
+  const snapshot = vi.fn((): Promise<{ bootId: string; adapters: Ma2NetworkAdapter[]; onLinkPrefix: number | null }> =>
+    Promise.resolve({ bootId: 'boot', adapters: [virtual, physical], onLinkPrefix: 8 }));
+  const setup = new Ma2NetworkSetup(path, approve, { snapshot, change }, interfaces);
+  expect(await setup.connectionAddress(host)).toBe('2.20.0.66');
+  expect(snapshot).toHaveBeenCalledWith(host);
+  for (const onLinkPrefix of [null, 24]) {
+    snapshot.mockResolvedValueOnce({ bootId: 'boot', adapters: [virtual, physical], onLinkPrefix });
+    expect(await setup.connectionAddress(host)).toBeUndefined();
+  }
+  snapshot.mockResolvedValueOnce({ bootId: 'boot', adapters: [{ ...virtual, physical: true }, physical], onLinkPrefix: 8 });
+  expect(await setup.connectionAddress(host)).toBeUndefined();
+  snapshot.mockResolvedValueOnce({ bootId: 'boot', adapters: [{ ...virtual, addresses: physical.addresses }, physical], onLinkPrefix: 8 });
+  expect(await setup.connectionAddress(host)).toBeUndefined();
+  snapshot.mockResolvedValueOnce({ bootId: 'boot', adapters: [virtual, { ...physical, addresses: [{ address: '2.20.0.66', prefix: 8, state: 'Tentative' }] }], onLinkPrefix: 8 });
+  expect(await setup.connectionAddress(host)).toBeUndefined();
+  expect(change).not.toHaveBeenCalled();
+  const manual = await setup.plan({ host, adapterId: virtual.id, address: '2.0.0.3', prefix: 8 });
+  await setup.apply(manual.id);
+  expect(await setup.connectionAddress(host)).toBe('2.0.0.3');
+});
 it('本机或没有专用网口记录时立即连接，复用网卡不再次枚举未改动的 Windows 配置', async () => {
   const snapshot = vi.fn(() => Promise.resolve({ bootId: 'boot', adapters: [adapter] }));
   const path = join(await mkdtemp(join(tmpdir(), 'tblink-network-open-')), 'addresses.json');
@@ -29,6 +57,14 @@ it('电脑已有地址直接复用实际掩码；手填另一网卡地址时正�
   expect(planMa2Network([adapter,consoleAdapter],{host:'2.0.0.1',address:'2.0.0.97',prefix:24})).toMatchObject({adapter:consoleAdapter,address:'2.0.0.97',prefix:8,needsChange:false});
   expect(()=>planMa2Network([adapter,consoleAdapter],{host:'2.0.0.1',address:'192.168.1.10',prefix:24})).toThrow('自动选择电脑 IP');
   expect(()=>planMa2Network([{...consoleAdapter,addresses:[{address:'2.0.0.97',prefix:8,state:'Duplicate'}]}],{host:'2.0.0.1',address:'2.0.0.97',prefix:24})).toThrow('Duplicate');
+});
+it('按已用网口的实际掩码判断控台 IP，只在新增地址时使用所选掩码', () => {
+  const host = '2.12.0.0';
+  const wired = { ...adapter, addresses: [{ address: '2.20.0.66', prefix: 8 }] };
+  expect(planMa2Network([wired], { host, prefix: 24 })).toMatchObject({ address: '2.20.0.66', prefix: 8, needsChange: false });
+  const subnet = { ...adapter, addresses: [{ address: '2.12.0.10', prefix: 24 }] };
+  expect(() => planMa2Network([subnet], { host, prefix: 8 })).toThrow('网络地址');
+  expect(() => planMa2Network([adapter], { host, prefix: 24 })).toThrow('网络地址');
 });
 it('读取方案不改变连接来源，复用地址也持久保存网卡选择，重开后可再次自动连接', async()=>{
   const path=join(await mkdtemp(join(tmpdir(),'tblink-selection-')),'addresses.json');
@@ -121,7 +157,7 @@ it('校验失败且原生清理失败时保留恢复入口，恢复成功才删�
 });
 it.runIf(process.platform === 'win32')('原生结构编译与大小、PowerShell 语法检查；不修改网络', async () => {
   const plan = planMa2Network([adapter], request);
-  const scripts = [networkAddressScript(plan, false), networkAddressScript(plan, true), networkAdapterScript];
+  const scripts = [networkAddressScript(plan, false), networkAddressScript(plan, true), networkAdapterScript(), networkAdapterScript(request.host)];
   const native = Buffer.from(networkAddressNativeSource, 'utf16le').toString('base64');
   const encoded = scripts.map(script => Buffer.from(script, 'utf16le').toString('base64'));
   const commands = [`Add-Type -TypeDefinition ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${native}'))); if([Runtime.InteropServices.Marshal]::SizeOf([type][TblinkNetworkAddress+Row]) -ne 80){throw 'Native layout mismatch'}; $local=Get-NetIPAddress -IPAddress 127.0.0.1 -AddressFamily IPv4; $row=[TblinkNetworkAddress+Row]::new();$row.Family=2;$row.Index=$local.InterfaceIndex;$row.Address=[BitConverter]::ToUInt32([Net.IPAddress]::Parse('127.0.0.1').GetAddressBytes(),0);$arguments=@($row);$method=[TblinkNetworkAddress].GetMethod('GetUnicastIpAddressEntry',[Reflection.BindingFlags]'NonPublic,Static');if($method.Invoke($null,$arguments) -ne 0 -or $arguments[0].Prefix -ne $local.PrefixLength){throw 'Native readback mismatch'}`,

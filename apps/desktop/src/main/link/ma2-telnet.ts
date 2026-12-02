@@ -71,7 +71,7 @@ export class Ma2Telnet {
           const source = this.address.localAddress ?? stream.socket.localAddress;
           return `${this.address.host}:${index === 0 ? this.address.port : this.address.monitorPort} ${stream.socket.connecting ? 'TCP 未连通' : 'TCP 已连通'}${source && source !== '0.0.0.0' ? `（本机 ${source}）` : '（尚未取得本机连接地址）'}`;
         }).join('；');
-        const message = `MA2 连接超时：${ports}。${this.streams.some(stream => stream.socket.connecting) ? '请检查电脑和控台的 IP、子网掩码、网卡路由，以及防火墙是否放行这两个端口。' : '端口已通，但未收到 MA2 远程提示，请核对远程登录服务和端口。'} MIDI 线不提供这条网络连接。`;
+        const message = `MA2 连接超时：${ports}。${this.streams.some(stream => stream.socket.connecting) ? '请在「账号、网卡与端口」选插控台网线的网卡，点「检查电脑与控台网络」并核对后应用。若网卡正确，请确认控台开放了上述端口。' : '端口已通，但未收到 MA2 远程提示，请核对远程登录服务和端口。'}`;
         return new (this.streams.every(stream => stream.socket.connecting) ? Ma2UnreachableError : Error)(message);
       });
       // Validate accepted connections, not listening sockets: Windows can report

@@ -1,25 +1,40 @@
 import { readFile, writeFile, rename } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
 import { z } from 'zod';
 import { ma2NetworkAdapterSchema, ma2NetworkSetupPlanSchema, type Ma2NetworkSetupRequest, type Ma2NetworkSetupPlan, type Ma2NetworkSetupState } from '@tb/schema';
 import { executePowerShell } from './windows-integration-detector';
 import { changeNetworkAddress, NetworkAddressChangeError } from './ma2-network-address';
-import { planMa2Network, readyAddress } from './ma2-network-setup-plan';
+import { automaticMa2Source, planMa2Network, readyAddress, sameNetwork } from './ma2-network-setup-plan';
 import { writeFileAtomically } from './atomic-file';
 import { isLocalMa2Address } from './ma2-connection-owner';
 
-const snapshotSchema = z.object({ bootId: z.string(), adapters: z.array(ma2NetworkAdapterSchema) }).strict();
+const snapshotSchema = z.object({ bootId: z.string(), adapters: z.array(ma2NetworkAdapterSchema), onLinkPrefix: z.number().int().min(0).max(32).nullable().optional() }).strict();
 const recordsSchema = z.array(z.object({ bootId: z.string(), plan: ma2NetworkSetupPlanSchema }).strict());
-export const networkAdapterScript = `$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new()
+export function networkAdapterScript(host?: string): string {
+  const route = host === undefined ? '' : `
+$route = Find-NetRoute -RemoteIPAddress '${z.ipv4().parse(host)}' | Where-Object { $_.Protocol -eq 'Local' -and $_.NextHop -eq '0.0.0.0' }
+if ($route) { $result.onLinkPrefix = [int]($route.DestinationPrefix.Split('/')[1]) }`;
+  return `$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new()
 $allAddresses=@(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop)
 $adapters=@(Get-NetAdapter -ErrorAction Stop | ForEach-Object {
   $adapter=$_
   $addresses=@($allAddresses | Where-Object { $_.InterfaceIndex -eq $adapter.ifIndex } | ForEach-Object { @{address=$_.IPAddress;prefix=[int]$_.PrefixLength;state=$_.AddressState.ToString()} })
   @{id=$adapter.InterfaceGuid.ToString().Trim('{}');index=[int]$adapter.ifIndex;name=$adapter.Name;description=$adapter.InterfaceDescription;connected=($adapter.Status -eq 'Up');physical=([bool]$adapter.HardwareInterface -and $adapter.PnPDeviceID -notmatch '^(ROOT|SWD|VMBUS)');wired=([int]$adapter.NdisMedium -eq 0 -and [int]$adapter.NdisPhysicalMedium -ne 10);addresses=$addresses}
 })
-@{bootId=(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime().ToString('o');adapters=$adapters}|ConvertTo-Json -Depth 6 -Compress`;
+$result=@{bootId=(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime().ToString('o');adapters=$adapters}${route}
+$result|ConvertTo-Json -Depth 6 -Compress`;
+}
+
+function overlappingNetworks(interfaces: ReturnType<typeof networkInterfaces>, host: string): boolean {
+  const matching = Object.values(interfaces).filter(entries => entries?.some(entry => {
+    const prefix = Number(entry.cidr?.split('/')[1]);
+    return !entry.internal && entry.family === 'IPv4' && prefix > 0 && prefix <= 32 && sameNetwork(entry.address, host, prefix);
+  }));
+  return matching.length > 1;
+}
 
 type Dependencies = {
-  snapshot: () => Promise<z.infer<typeof snapshotSchema>>;
+  snapshot: (host?: string) => Promise<z.infer<typeof snapshotSchema>>;
   change: typeof changeNetworkAddress;
 };
 /** One change to a Windows adapter, as the operator is asked to confirm it. */
@@ -29,8 +44,8 @@ export class Ma2NetworkSetup {
   private busy = false;
   /** `confirm`: the main process's own question to the operator; a window cannot answer it. */
   constructor(private readonly path: string, private readonly confirm: (change: NetworkAddressChange) => Promise<boolean>, private readonly dependencies: Dependencies = {
-    snapshot: async () => snapshotSchema.parse(JSON.parse(await executePowerShell(networkAdapterScript, 15000))), change: changeNetworkAddress
-  }) {}
+    snapshot: async host => snapshotSchema.parse(JSON.parse(await executePowerShell(networkAdapterScript(host), 15000))), change: changeNetworkAddress
+  }, private readonly interfaces = networkInterfaces) {}
   private async records(): Promise<z.infer<typeof recordsSchema>> {
     try { return recordsSchema.parse(JSON.parse(await readFile(this.path, 'utf8'))); }
     catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return []; throw error; }
@@ -60,18 +75,21 @@ export class Ma2NetworkSetup {
     this.plans.clear(); this.plans.set(plan.id, plan); return plan;
   }
   async connectionAddress(host: string): Promise<string | undefined> {
-    if (host.startsWith('127.') || isLocalMa2Address(host)) return undefined;
+    if (host.startsWith('127.')) return undefined;
+    const interfaces = this.interfaces();
+    if (isLocalMa2Address(host, Object.values(interfaces).flatMap(entries => entries?.map(entry => entry.address) ?? []))) return undefined;
     const [selections, records] = await Promise.all([this.selections(), this.records()]);
     const selected = selections.find(plan => plan.host === host);
     const matching = records.filter(record => record.plan.host === host);
-    if (!selected && !matching.length) return undefined;
-    const current = await this.dependencies.snapshot();
+    const overlap = !selected && overlappingNetworks(interfaces, host);
+    if (!selected && !matching.length && !overlap) return undefined;
+    const current = await this.dependencies.snapshot(overlap ? host : undefined);
     if (current.adapters.some(adapter => adapter.addresses.some(entry => entry.address === host))) return undefined;
     const saved = matching.filter(record => record.bootId === current.bootId).at(-1)?.plan;
     const plan = selected ?? saved;
-    if (!plan) return undefined;
+    if (!plan) return automaticMa2Source(current.adapters, host, current.onLinkPrefix);
     const adapter = current.adapters.find(entry => entry.id === plan.adapter.id);
-    if (!adapter?.connected || !adapter.addresses.some(entry => entry.address === plan.address && readyAddress(entry))) throw new Error(`控台专用地址 ${plan.address} 已不可用，请插好网线后重新点击自动连接`);
+    if (!adapter?.connected || !adapter.addresses.some(entry => entry.address === plan.address && readyAddress(entry))) throw new Error(`控台专用地址 ${plan.address} 已不可用。请在「账号、网卡与端口」里检查并应用网卡设置，再点「连接控台」。`);
     return plan.address;
   }
   async apply(id: string): Promise<Ma2NetworkSetupState> {
