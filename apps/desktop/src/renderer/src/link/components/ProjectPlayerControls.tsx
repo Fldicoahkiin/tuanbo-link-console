@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ListRestart, Pause, Play, RotateCcw, SkipBack, SkipForward, Square, Volume2 } from 'lucide-react';
+import { ListRestart, Pause, Play, RotateCcw, SkipBack, SkipForward, Square } from 'lucide-react';
 import { savedSongVolume, setItemVolumeCommand, SongVolumeGesture, type InternalPlayerState, type SongVolumeStep } from '@tb/core/link';
 import type { RundownItem } from '@tb/schema';
 import type { RemoteNativeProgramPlayer } from '../runtime/remote-native-program-player';
@@ -12,6 +12,7 @@ import { PlayerStatusDetails } from './PlayerStatusDetails';
 import { songVolumeView } from '../view-models/song-volume';
 import { homePlayButton, pressHomePlayButton } from './play-buttons';
 import { useKeyCommands } from '../keys/useKeyCommands';
+import { HomeMasterVolume } from './HomeMasterVolume';
 
 export type { ProjectPlayer };
 
@@ -75,6 +76,7 @@ export function ProjectPlayerTransport({ controller, state, engine, selectedItem
           if (isEndAction(value)) controller?.setEndAction(value);
         }}>{endActions.map(([action, label]) => <option key={action} value={action}>{label}</option>)}</Select>
         <SongVolumeSlider controller={controller} state={state} selectedItem={selectedItem} notify={notify} />
+        <HomeMasterVolume notify={notify} />
         <span className="home-fades">
           <Button variant="secondary" size="sm" disabled={!controller} onClick={() => controller?.fade(false)}>淡入</Button>
           <Button variant="secondary" size="sm" disabled={!controller} onClick={() => controller?.fade(true)}>淡出</Button>
@@ -129,7 +131,7 @@ function SongVolumeSlider({ controller, state, selectedItem, notify }: {
     return () => element?.removeEventListener('change', listener);
   }, []);
   return <label className="home-volume" title="这首歌的音量，松手后保存进工程">
-    <Volume2 aria-hidden="true" />
+    <span>本曲音量</span>
     <input ref={input} aria-label={item ? `「${item.title}」的音量` : '歌曲音量'} type="range" min={0} max={100} disabled={!item?.referenceAudio} value={shown}
       onFocus={() => gesture.focus()}
       onPointerDown={() => { if (item) gesture.press(item.id); }}

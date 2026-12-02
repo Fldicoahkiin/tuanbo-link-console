@@ -76,7 +76,7 @@
 
 ## 一首歌的音量
 
-2026-12-02，设置里的「播放习惯」可以调整本机播放总音量，范围为 0%～100%，默认 100%。声卡输出的每个样本按当时的节目音量和总音量相乘，切歌和淡入淡出沿用同一总音量。回归见 `native-playback-client.test.ts`。
+2026-12-02，联动台播放时，首页播放条并排显示「本曲音量」和「总音量」。在首页拖动总音量并松手，或在「设置 → 播放习惯」输入百分比，都调整同一个本机设置，范围为 0%～100%，默认 100%。声卡输出的每个样本按当时的节目音量和总音量相乘，切歌和淡入淡出沿用同一总音量。回归见 `native-playback-client.test.ts`。
 
 `packages/core/src/link-command.ts` 的 `setItemVolumeCommand`、`savedSongVolume`（2026-11-12）：每首歌自己的音量存在工程里，播放条的滑块就是它，松手保存，一次拖动一步撤销。保存的音量只随工程的版本到节目：拿着的歌由 `liveRevisionEffect.volume` 当场生效，别的歌开始时读最新一版，别处不单独发音量。拖动时的试听走 `previewVolume(itemId, volume)`，只有台上那首听得到，不保存；MIDI CC7 是这一遍的临时音量（`overrideVolume`），不写工程，换歌或停止就清掉，拖播放条会接过去。输出音量只在 `NativeProgramPlayer.outputVolume` 算：有 CC7 用 CC7，否则用最新一版保存的。P1 跟随时音量由 P1 管。见 `docs/SONG_VOLUME.md`（`song-volume-rules.test.ts` 守着）
 

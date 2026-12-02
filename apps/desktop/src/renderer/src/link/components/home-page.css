@@ -60,9 +60,8 @@
   .home-player-play { min-width: 96px; }
   .home-player-stop svg { color: var(--color-danger); fill: currentColor; }
   .home-player-options { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
-  .home-volume { display: inline-flex; align-items: center; gap: 8px; color: var(--color-text-secondary); font: 500 var(--type-caption)/1 var(--font-numeric); cursor: pointer; }
-  .home-volume svg { flex: none; width: 16px; height: 16px; }
-  .home-volume input { width: 96px; margin: 0; accent-color: var(--color-accent); cursor: pointer; }
+  .home-volume { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-text-secondary); font: 500 var(--type-caption)/1 var(--font-ui); white-space: nowrap; cursor: pointer; }
+  .home-volume input { width: clamp(5ch, 5vw, 10ch); margin: 0; accent-color: var(--color-accent); cursor: pointer; }
   .home-volume input:disabled { cursor: not-allowed; opacity: 0.45; }
   .home-volume output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
   .home-volume-midi { color: var(--color-warning); white-space: nowrap; }

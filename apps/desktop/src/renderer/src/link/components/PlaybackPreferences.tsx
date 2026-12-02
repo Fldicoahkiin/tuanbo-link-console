@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import type { IntegrationProfile } from '@tb/schema';
 import { useIntegrationStore } from '../stores/integration-store';
-import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
-import { createDefaultIntegrationProfile } from '../view-models/local-integration-profile';
+import { savePlaybackPreferences } from '../view-models/save-playback-preferences';
 import { Card, Field, Switch } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
 
@@ -20,9 +19,8 @@ export function PlaybackPreferences({ disabled, settingsBusy, notify }: { disabl
     if (patch.masterVolume === undefined ? locked : volumeLocked) return;
     setBusy(true); setError(''); setSaved(false);
     try {
-      const current = useIntegrationStore.getState().profile ?? createDefaultIntegrationProfile();
-      const next = { ...current, updatedAt: new Date().toISOString(), internalPlayer: { audioOutputDeviceId: 'default', mtcOutputPortProfileId: null, ...current.internalPlayer, ...patch } };
-      await linkDesktopViewModel.saveIntegrationProfile({ profile: next }); useIntegrationStore.getState().setProfile(next); setSaved(true);
+      await savePlaybackPreferences(patch);
+      setSaved(true);
     } catch (failure) { setError(`没有保存成功：${String(failure)}。请再试一次。`); notify(String(failure), 'error'); }
     finally { setBusy(false); }
   };
