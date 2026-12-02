@@ -70,7 +70,7 @@ export class Ma2NetworkManager {
   private version: string | null = null;
   private error: string | null = null;
   /** The last connect reached nothing at the saved address, so a search may find the console elsewhere. */
-  private unreachable = false;
+  private unreachable: Ma2UnreachableError | null = null;
   private passwordSaved = false;
   private busy = false;
   private generation = 0;
@@ -599,6 +599,7 @@ export class Ma2NetworkManager {
       state: this.connection?.state === 'connected' && !this.version ? 'connecting' : this.connection?.state ?? 'disconnected', version: this.version, error,
       ...(this.version && !this.services && !this.bridgeIssue ? { awaitingRead: true as const } : {}),
       ...error && this.unreachable ? { unreachable: true } : {},
+      ...error && this.unreachable?.addressRepair ? { addressRepair: this.unreachable.addressRepair } : {},
       ...relogin && relogin.kind !== 'idle' && relogin.kind !== 'connected' ? { relogin } : {},
       ...this.bridgeIssue?.wait ? { pluginWait: this.bridgeIssue.message } : {} };
   }
@@ -619,7 +620,7 @@ export class Ma2NetworkManager {
       await writeFileAtomically(this.path, JSON.stringify({ format: 1, active: settings, profiles }));
       this.profiles = profiles;
       if(replaceConnection)this.disconnect();
-      this.settings = settings; this.error = null; this.unreachable = false;
+      this.settings = settings; this.error = null; this.unreachable = null;
       this.passwordSaved = await this.secrets.hasCredential(id);
       return this.status();
     } finally { release?.();this.busy = false; }
@@ -660,7 +661,7 @@ export class Ma2NetworkManager {
       } finally { this.busy = false; }
       return this.status();
     }
-    this.disconnect(); this.error = null; this.unreachable = false; this.busy = true;
+    this.disconnect(); this.error = null; this.unreachable = null; this.busy = true;
     const generation = this.generation;
     try {
       const settings = this.settings;
@@ -677,7 +678,7 @@ export class Ma2NetworkManager {
       this.identity = { version, source: null };
       this.armed = settings;
       this.relogin.connected(consoleScope(settings), settings);
-    } catch (error) { if (generation === this.generation) { this.connection?.disconnect(); this.services = null; this.error = error instanceof Error ? error.message : String(error); this.unreachable = error instanceof Ma2UnreachableError; this.version = null; } }
+    } catch (error) { if (generation === this.generation) { this.connection?.disconnect(); this.services = null; this.error = error instanceof Error ? error.message : String(error); this.unreachable = error instanceof Ma2UnreachableError ? error : null; this.version = null; } }
     finally { this.busy = false; }
     return this.status();
   }
@@ -890,7 +891,7 @@ export class Ma2NetworkManager {
     if (this.connection?.state === 'connected') return this.status();
     this.relogin.stop(); this.busy = true;
     try { await this.loginOnly(settings, false); this.relogin.connected(consoleScope(settings), settings); }
-    catch (error) { this.error = error instanceof Error ? error.message : String(error); this.unreachable = error instanceof Ma2UnreachableError; }
+    catch (error) { this.error = error instanceof Error ? error.message : String(error); this.unreachable = error instanceof Ma2UnreachableError ? error : null; }
     finally { this.busy = false; }
     return this.status();
   }
@@ -904,7 +905,7 @@ export class Ma2NetworkManager {
   private async loginOnly(settings: Ma2NetworkSettings, resumeReadSession = true): Promise<void> {
     this.retireLine();
     this.keepUnreleased();
-    this.services = null; this.bridgeIssue = null; this.version = null; this.capabilities = null; this.error = null; this.unreachable = false;
+    this.services = null; this.bridgeIssue = null; this.version = null; this.capabilities = null; this.error = null; this.unreachable = null;
     this.generation += 1;
     const generation = this.generation;
     const current = (): void => { if (generation !== this.generation) throw new Error('控台连接已改变'); };
@@ -946,7 +947,7 @@ export class Ma2NetworkManager {
       this.identity = { version, source };
       if (before?.source) this.liveService?.consoleBack(before.source, source);
     } catch (error) {
-      if (generation === this.generation && this.connection === connection) { this.retireLine(); this.version = null; this.unreachable = error instanceof Ma2UnreachableError; }
+      if (generation === this.generation && this.connection === connection) { this.retireLine(); this.version = null; this.unreachable = error instanceof Ma2UnreachableError ? error : null; }
       throw error;
     }
     void this.installDeferred();

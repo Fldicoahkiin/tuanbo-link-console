@@ -1343,10 +1343,26 @@ function registerIpc(
     }
   });
   handle('link:ma2-network-save', async (_event, payload: unknown) => { await ma2NetworkReady; return ma2Network.save(ma2NetworkSaveSchema.parse(payload)); });
-  handle('link:ma2-network-connect', async () => {
+  handle('link:ma2-network-connect', async (_event, value: unknown) => {
     await ma2NetworkReady;
-    await logger.record({ level: 'info', category: 'device', device: 'MA2', message: '开始登录控台', details: { host: ma2Network.status().settings?.host } });
-    const result = await ma2Network.connect();
+    const request = ma2NetworkSetupRequestSchema.optional().parse(value);
+    const initial = ma2Network.status();
+    let connection = initial.connection;
+    const checkTarget = (): void => {
+      const current = ma2Network.status();
+      if (request && (request.host !== initial.settings?.host || current.settings !== initial.settings || current.connection !== connection)) throw new Error('控台连接已切换，请重新点击连接');
+    };
+    const login = async () => {
+      checkTarget();
+      const status = await ma2Network.connect();
+      connection = status.connection;
+      return status;
+    };
+    await logger.record({ level: 'info', category: 'device', device: 'MA2', message: '开始登录控台', details: { host: initial.settings?.host } });
+    const result = request ? await ma2NetworkSetup.connectFromForm(request, login,
+      () => { checkTarget(); holdForShow(showGateNow, 'ma2.networkSetup'); },
+      async plan => { await logger.record({ level: 'info', category: 'device', device: 'MA2', message: '连接时准备电脑网卡', details: { host: plan.host, adapter: plan.adapter.name, address: plan.address, prefix: plan.prefix, needsChange: plan.needsChange, previousError: ma2Network.status().error } }); }
+    ) : await login();
     const target = result.settings ? { host: result.settings.host, port: result.settings.port, monitorPort: result.settings.monitorPort } : null;
     await logger.record({ level: result.error ? 'error' : 'info', category: 'device', device: 'MA2', message: result.error ?? (result.state === 'connected' ? `MA2 ${result.version} 已登录（${result.settings?.host ?? '未知地址'}）` : 'MA2 连接已取消'), result: result.error ? 'failed' : result.state === 'connected' ? 'succeeded' : 'skipped',
       details: { target, ...result.unreachable ? { unreachable: true } : {} } });

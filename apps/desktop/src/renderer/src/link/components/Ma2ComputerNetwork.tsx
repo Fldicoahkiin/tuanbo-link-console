@@ -36,7 +36,7 @@ export function useMa2ComputerNetwork() {
   const restore = async (id: string): Promise<void> => {
     setState(ma2NetworkSetupStateSchema.parse(await window.tbLink.restoreMa2NetworkSetup(id))); setPlan(null);
   };
-  return { state, adapterId, setAdapterId, address, setAddress, prefix, setPrefix, manual, setManual, error, plan, setPlan, inspect, refresh, apply, restore };
+  return { state, adapterId, setAdapterId, address, setAddress, prefix, setPrefix, manual, setManual, error, plan, setPlan, options, inspect, refresh, apply, restore };
 }
 
 export function Ma2ComputerNetwork({ network, host, disabled, run }: {

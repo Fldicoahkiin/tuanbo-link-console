@@ -1,12 +1,13 @@
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { z } from 'zod';
-import { ma2NetworkAdapterSchema, ma2NetworkSetupPlanSchema, type Ma2NetworkSetupRequest, type Ma2NetworkSetupPlan, type Ma2NetworkSetupState } from '@tb/schema';
+import { ma2NetworkAdapterSchema, ma2NetworkSetupPlanSchema, type Ma2NetworkSetupRequest, type Ma2NetworkSetupPlan, type Ma2NetworkSetupState, type Ma2NetworkStatus } from '@tb/schema';
 import { executePowerShell } from './windows-integration-detector';
 import { changeNetworkAddress, NetworkAddressChangeError } from './ma2-network-address';
 import { automaticMa2Source, planMa2Network, readyAddress, sameNetwork } from './ma2-network-setup-plan';
 import { writeFileAtomically } from './atomic-file';
 import { isLocalMa2Address } from './ma2-connection-owner';
+import { Ma2UnreachableError } from './ma2-telnet';
 
 const snapshotSchema = z.object({ bootId: z.string(), adapters: z.array(ma2NetworkAdapterSchema), onLinkPrefix: z.number().int().min(0).max(32).nullable().optional() }).strict();
 const recordsSchema = z.array(z.object({ bootId: z.string(), plan: ma2NetworkSetupPlanSchema }).strict());
@@ -90,10 +91,25 @@ export class Ma2NetworkSetup {
     const plan = selected ?? saved;
     if (!plan) return automaticMa2Source(current.adapters, host, current.onLinkPrefix);
     const adapter = current.adapters.find(entry => entry.id === plan.adapter.id);
-    if (!adapter?.connected || !adapter.addresses.some(entry => entry.address === plan.address && readyAddress(entry))) throw new Error(`控台专用地址 ${plan.address} 已不可用。请在「账号、网卡与端口」里检查并应用网卡设置，再点「连接控台」。`);
+    if (!adapter?.connected || !adapter.addresses.some(entry => entry.address === plan.address && readyAddress(entry))) throw new Ma2UnreachableError(`控台专用地址 ${plan.address} 已不可用。请重新连接控台以检查当前网卡。`, 'stale-source');
     return plan.address;
   }
-  async apply(id: string): Promise<Ma2NetworkSetupState> {
+  /** Only an explicit click on Connect supplies a request. Preserve working routed connections. */
+  async connectFromForm(request: Ma2NetworkSetupRequest, login: () => Promise<Ma2NetworkStatus>, checkChange: () => void,
+    reportPlan: (plan: Ma2NetworkSetupPlan) => Promise<void>): Promise<Ma2NetworkStatus> {
+    const local = Object.values(this.interfaces()).flatMap(entries => entries?.map(entry => entry.address) ?? []);
+    if (request.host.startsWith('127.') || isLocalMa2Address(request.host, local)) return login();
+    const chosen = Boolean(request.adapterId || request.address);
+    const first = chosen ? null : await login();
+    if (first && !first.addressRepair) return first;
+    checkChange();
+    const plan = await this.plan(request);
+    if (!plan.needsChange && first?.addressRepair === 'no-path') return first;
+    await reportPlan(plan);
+    await this.apply(plan.id, checkChange);
+    return login();
+  }
+  async apply(id: string, checkChange?: () => void): Promise<Ma2NetworkSetupState> {
     if (this.busy) throw new Error('网卡正在配置，请等待完成');
     const plan = this.plans.get(id); if (!plan) throw new Error('网络方案已过期，请重新检查');
     this.busy = true;
@@ -101,13 +117,15 @@ export class Ma2NetworkSetup {
       const current = await this.dependencies.snapshot();
       const adapter = current.adapters.find(adapter => adapter.id === plan.adapter.id);
       if (JSON.stringify(adapter) !== JSON.stringify(plan.adapter)) throw new Error('网卡状态已变化，请重新检查后配置');
+      checkChange?.();
       if (!plan.needsChange) { await this.select(plan); this.plans.delete(id); return this.stateFrom(current); }
       if (!await this.confirm({ action: 'add', adapterName: plan.adapter.name, adapterDescription: plan.adapter.description, address: plan.address, prefix: plan.prefix, host: plan.host })) {
         throw new Error('已取消修改网卡地址，网卡未改动');
       }
       const records = (await this.records()).filter(record => record.bootId === current.bootId);
+      checkChange?.();
       await this.save([...records, { bootId: current.bootId, plan }]);
-      try { await this.dependencies.change(plan, false); }
+      try { checkChange?.(); await this.dependencies.change(plan, false); }
       catch (error) { if (!(error instanceof NetworkAddressChangeError && error.needsRestore)) await this.save(records); throw error; }
       await this.select(plan); this.plans.delete(id); return await this.state();
     } finally { this.busy = false; }

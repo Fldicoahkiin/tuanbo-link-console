@@ -280,7 +280,7 @@ export type LinkDesktopApi = {
   stopSelectedLightEffect(id: string): Promise<import('@tb/schema').StageStopResult>;
   getMa2CurrentShow(): Promise<string>;
   saveMa2Network(payload: import('@tb/schema').Ma2NetworkSave): Promise<import('@tb/schema').Ma2NetworkStatus>;
-  connectMa2Network(): Promise<import('@tb/schema').Ma2NetworkStatus>;
+  connectMa2Network(request?: import('@tb/schema').Ma2NetworkSetupRequest): Promise<import('@tb/schema').Ma2NetworkStatus>;
   disconnectMa2Network(): Promise<import('@tb/schema').Ma2NetworkStatus>;
   exchangeMa2(payload: import('@tb/schema').Ma2BridgeRequest): Promise<string>;
   previewMa2(payload: import('@tb/schema').Ma2ReadRequest): Promise<import('@tb/schema').Ma2TimecodePreview>;

@@ -12,7 +12,9 @@ type Stream = { socket: Socket; closed: Promise<void>; decoder: StringDecoder; b
 type Waiter = { match: (text: string) => string | null; resolve: (value: string) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
 
 /** No TCP connection reached the console at this address: it is off, unplugged or now at another IP. */
-export class Ma2UnreachableError extends Error {}
+export class Ma2UnreachableError extends Error {
+  constructor(message: string, readonly addressRepair?: 'no-path' | 'stale-source') { super(message); }
+}
 /** The console said it takes no remote login (its remote command line is off): trying the same login again cannot help.
  * A login that only got no answer in time is not this: a console still starting up answers late, so it is tried again. */
 export class Ma2LoginRefusedError extends Error {}
@@ -63,7 +65,14 @@ export class Ma2Telnet {
         let opened = false;
         socket.on('connect', () => { opened = true; if (index === 1) { monitorReady = true; this.check(); } });
         socket.on('data', (data: Buffer) => { if (this.streams.includes(stream)) this.receive(stream, data); });
-        socket.on('error', (error: NodeJS.ErrnoException) => { if (this.streams.includes(stream)) this.fail(new (!opened && UNREACHABLE_CODES.has(error.code ?? '') ? Ma2UnreachableError : Error)(`MA2 ${index === 0 ? '命令' : '监视'}端口连接失败：${this.address.host}:${port}${this.address.localAddress ? `（电脑 ${this.address.localAddress}）` : ''}（${error.code ?? '网络错误'}）。${error.code === 'EADDRNOTAVAIL' ? '电脑专用地址已失效，请重新点击自动连接。' : error.code === 'ECONNREFUSED' ? '目标拒绝了此端口，请检查控台 Telnet 是否为 Login Enabled、端口和防火墙；不需要反复更换电脑 IP。' : error.code === 'ENETUNREACH' || error.code === 'EHOSTUNREACH' ? '当前网卡无法到达控台，请检查插控台网线的网卡、网线及所选地址。' : '请检查网线、端口和控台 Telnet 设置。'}`)); });
+        socket.on('error', (error: NodeJS.ErrnoException) => {
+          if (!this.streams.includes(stream)) return;
+          const code = error.code ?? '';
+          const message = `MA2 ${index === 0 ? '命令' : '监视'}端口连接失败：${this.address.host}:${port}${this.address.localAddress ? `（电脑 ${this.address.localAddress}）` : ''}（${code || '网络错误'}）。${code === 'EADDRNOTAVAIL' ? '电脑专用地址已失效，请重新连接。' : code === 'ECONNREFUSED' ? '目标拒绝了此端口，请检查控台 Telnet 是否为 Login Enabled、端口和防火墙；不需要反复更换电脑 IP。' : '请检查网线、端口和控台 Telnet 设置。'}`;
+          if (!opened && this.streams.every(other => other === stream || other.socket.connecting) && code !== 'ECONNREFUSED' && (UNREACHABLE_CODES.has(code) || code === 'EADDRNOTAVAIL')) {
+            this.fail(new Ma2UnreachableError(message, code === 'EADDRNOTAVAIL' ? 'stale-source' : 'no-path'));
+          } else this.fail(new (!opened && UNREACHABLE_CODES.has(code) ? Ma2UnreachableError : Error)(message));
+        });
         socket.on('close', () => { if (this.streams.includes(stream)) this.fail(new Error('MA2 网络连接断开了，没确认的操作不会自动重试')); });
       }
       await this.waitFor((text) => monitorReady && /\[[^\r\n]*\]>/.test(text) ? 'ready' : null, () => {
@@ -72,7 +81,7 @@ export class Ma2Telnet {
           return `${this.address.host}:${index === 0 ? this.address.port : this.address.monitorPort} ${stream.socket.connecting ? 'TCP 未连通' : 'TCP 已连通'}${source && source !== '0.0.0.0' ? `（本机 ${source}）` : '（尚未取得本机连接地址）'}`;
         }).join('；');
         const message = `MA2 连接超时：${ports}。${this.streams.some(stream => stream.socket.connecting) ? '请在「账号、网卡与端口」选插控台网线的网卡，点「检查电脑与控台网络」并核对后应用。若网卡正确，请确认控台开放了上述端口。' : '端口已通，但未收到 MA2 远程提示，请核对远程登录服务和端口。'}`;
-        return new (this.streams.every(stream => stream.socket.connecting) ? Ma2UnreachableError : Error)(message);
+        return this.streams.every(stream => stream.socket.connecting) ? new Ma2UnreachableError(message, 'no-path') : new Error(message);
       });
       // Validate accepted connections, not listening sockets: Windows can report
       // MA 3D as listener even when onPC accepted this particular connection.

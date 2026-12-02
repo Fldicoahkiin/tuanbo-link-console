@@ -177,7 +177,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
     return show;
   },
   saveMa2Network: (payload) => invoke('link:ma2-network-save', payload),
-  connectMa2Network: () => invoke('link:ma2-network-connect'),
+  connectMa2Network: request => invoke('link:ma2-network-connect', request),
   disconnectMa2Network: () => invoke('link:ma2-network-disconnect'),
   exchangeMa2: (payload) => invoke('link:ma2-exchange', payload),
   previewMa2: async payload => {

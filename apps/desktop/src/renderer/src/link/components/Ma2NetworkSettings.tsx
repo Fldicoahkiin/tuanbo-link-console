@@ -113,7 +113,7 @@ export function Ma2NetworkSettings({ onInvalidDraft, disabled, notify, maintenan
       if (connect) {
         setProgress(`正在连接 ${host.trim()}:${port}，并验证登录…`);
         setPluginReady(false);
-        const connected = ma2NetworkStatusSchema.parse(await window.tbLink.connectMa2Network());
+        const connected = ma2NetworkStatusSchema.parse(await window.tbLink.connectMa2Network({ host: address, ...computerNetwork.options() }));
         setStatus(connected);
         if (connected.error) { setError(connected.error); notify(connected.error, 'error'); }
         else if (connected.state === 'connected') {
@@ -158,7 +158,7 @@ export function Ma2NetworkSettings({ onInvalidDraft, disabled, notify, maintenan
   return <div className="ma2-network-settings">
     {profiles.length ? <Ma2RecentConsoles profiles={profiles} selected={selected} disabled={locked || searching} onChoose={index => choose(profiles[index])} /> : null}
     <form className="ma2-connect-form" onSubmit={event => { event.preventDefault(); if (!locked && !searching) void (host.trim() && (!connected || dirty) ? save(true) : connectOrRead(connected && !dirty)); }}>
-      <Field label="控台 IP" help="填写控台屏幕上的 IP。需要设置电脑网卡时，打开高级设置。">{props => <div className="settings-path-control">
+      <Field label="控台 IP" help="填写控台屏幕上的 IP。需要给电脑增加地址时，确认后会继续连接。">{props => <div className="settings-path-control">
         <TextInput {...props} ref={hostInput} aria-label="MA2 控台 IP" aria-invalid={fieldError ? true : undefined} placeholder="例如 2.0.0.1" value={host} disabled={locked} onChange={event => { const value = event.target.value; setError(''); setTouched(true); setSaved(false); setHost(value); setFieldError(''); changeCredentialTarget({ host: value.trim(), port, monitorPort, username: username.trim() }); }} />
         <Button type="submit" variant="primary" disabled={locked || searching}>{connectLabel}</Button>
         {connected ? <Button type="button" variant="secondary" disabled={locked || searching} onClick={() => void disconnect()}>断开</Button> : null}

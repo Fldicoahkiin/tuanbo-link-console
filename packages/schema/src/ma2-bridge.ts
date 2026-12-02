@@ -39,6 +39,8 @@ export const ma2NetworkStatusSchema = z.object({
   connection: z.number().int().nonnegative().optional(),
   /** The last connect reached nothing at the saved address: the console is off, unplugged or at another IP. */
   unreachable: z.literal(true).optional(),
+  /** A manual connect can prepare a PC address if neither port was reached or its saved source disappeared. */
+  addressRepair: z.enum(['no-path', 'stale-source']).optional(),
   /** The Telnet line dropped during the show and logs in again on its own, or stopped doing so (M5). */
   relogin: z.discriminatedUnion('kind', [ma2ReloginWaitSchema, ma2ReloginStoppedSchema]).optional(),
   /** Logged in, but the console's plugin is missing or old and is installed only when the show has stopped (M5): what uses

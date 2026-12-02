@@ -18,10 +18,16 @@ test('控台端口超时时直接显示电脑网卡，只有点应用才增加�
       physical: true, wired: true, addresses: [{ address: '10.39.90.26', prefix: 24 }] };
     const id = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
     let applied = false;
+    const settings = { host, port: 30000, monitorPort: 30001, username: 'administrator', autoConnect: false };
+    const status = { settings, passwordSaved: true, state: 'disconnected', version: null, error: '控台连接超时', unreachable: true };
     const state = () => ({ adapters: [adapter], additions: applied ? [{ id, adapterId: adapter.id, adapterName: adapter.name, address, prefix: 24 }] : [] });
     Object.defineProperty(window, 'tbLink', { value: {
-      getMa2NetworkStatus: () => Promise.resolve({ settings: { host, port: 30000, monitorPort: 30001, username: 'administrator', autoConnect: false },
-        passwordSaved: true, state: 'disconnected', version: null, error: '控台连接超时', unreachable: true }),
+      getMa2NetworkStatus: () => Promise.resolve(status),
+      saveMa2Network: () => Promise.resolve(status),
+      connectMa2Network: (request: { host: string; prefix: number }) => {
+        document.body.dataset.request = JSON.stringify(request);
+        return Promise.resolve(status);
+      },
       getMa2NetworkSetup: () => Promise.resolve(state()),
       planMa2NetworkSetup: (request: { host: string }) => Promise.resolve({ id, adapter, host: request.host, address, prefix: 24, needsChange: true, message: '给以太网增加 ' + address }),
       applyMa2NetworkSetup: () => { applied = true; return Promise.resolve(state()); }
@@ -32,6 +38,8 @@ test('控台端口超时时直接显示电脑网卡，只有点应用才增加�
   await expect(ip).toHaveValue('2.12.0.1');
   const network = page.getByRole('region', { name: '电脑网卡配置' });
   await expect(network).toBeVisible();
+  await page.getByRole('button', { name: '连接控台', exact: true }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-request', JSON.stringify({ host: '2.12.0.1', prefix: 24 }));
   await expect(network.getByRole('list', { name: '当前电脑网卡地址' })).toContainText('10.39.90.26/24');
   await network.getByRole('button', { name: '检查电脑与控台网络' }).click();
   await expect(network.getByRole('status')).toContainText('2.12.0.97');

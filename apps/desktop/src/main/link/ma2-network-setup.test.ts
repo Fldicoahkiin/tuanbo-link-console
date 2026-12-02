@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir, type NetworkInterfaceInfo } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { Ma2NetworkAdapter } from '@tb/schema';
+import type { Ma2NetworkAdapter, Ma2NetworkStatus } from '@tb/schema';
 import { Ma2NetworkSetup, networkAdapterScript } from './ma2-network-setup';
 import { planMa2Network } from './ma2-network-setup-plan';
 import { NetworkAddressChangeError, networkAddressNativeSource, networkAddressScript } from './ma2-network-address';
@@ -12,6 +12,64 @@ import { NetworkAddressChangeError, networkAddressNativeSource, networkAddressSc
 const adapter: Ma2NetworkAdapter = { id: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', index: 3, name: '有线网卡', description: 'Ethernet', connected: true, physical: true, wired: true, addresses: [{ address: '192.168.1.10', prefix: 24 }] };
 const request = { host: '2.97.214.223', prefix: 24 };
 const approve = () => Promise.resolve(true);
+it.each([true, false])('现场电脑只有 10.39.90.26/24，点连接后按操作者确认结果准备地址并登录（确认=%s）', async accepted => {
+  const target = { host: '2.12.0.1', prefix: 24 };
+  const wired: Ma2NetworkAdapter = { ...adapter, addresses: [{ address: '10.39.90.26', prefix: 24 }] };
+  const original = structuredClone(wired.addresses);
+  const path = join(await mkdtemp(join(tmpdir(), 'tblink-ma2-form-')), 'addresses.json');
+  const confirm = vi.fn(() => Promise.resolve(accepted));
+  const setup = new Ma2NetworkSetup(path, confirm, {
+    snapshot: () => Promise.resolve({ bootId: 'boot', adapters: [structuredClone(wired)] }),
+    change: plan => { wired.addresses.push({ address: plan.address, prefix: plan.prefix }); return Promise.resolve(); }
+  }, () => ({}));
+  const status: Ma2NetworkStatus = { state: 'disconnected', version: null, error: '连接超时', addressRepair: 'no-path', settings: null, passwordSaved: true };
+  const login = vi.fn(async (): Promise<Ma2NetworkStatus> => {
+    const source = await setup.connectionAddress(target.host);
+    if (!source) return status;
+    expect(source).toBe('2.12.0.97');
+    return { ...status, state: 'connected', error: null };
+  });
+  const connect = setup.connectFromForm(target, login, () => undefined, () => Promise.resolve());
+  if (accepted) {
+    await expect(connect).resolves.toMatchObject({ state: 'connected' });
+    expect(login).toHaveBeenCalledTimes(2);
+    expect(wired.addresses).toEqual([...original, { address: '2.12.0.97', prefix: 24 }]);
+  } else {
+    await expect(connect).rejects.toThrow('已取消');
+    expect(login).toHaveBeenCalledOnce();
+    expect(wired.addresses).toEqual(original);
+  }
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'add', host: target.host, address: '2.12.0.97' }));
+});
+it('跨网段已有路由登录成功、端口被拒绝或账号错误，均保留原网卡，不重复登录', async () => {
+  const snapshot = vi.fn(), change = vi.fn();
+  const setup = new Ma2NetworkSetup('unused', approve, { snapshot, change }, () => ({}));
+  const base: Ma2NetworkStatus = { settings: null, passwordSaved: true, state: 'connected', version: '3.3.4.3', error: null };
+  for (const status of [base, { ...base, state: 'disconnected' as const, unreachable: true as const, error: '端口拒绝' }, { ...base, error: '登录失败' }]) {
+    const login = vi.fn(() => Promise.resolve(status));
+    await expect(setup.connectFromForm(request, login, () => undefined, () => Promise.resolve())).resolves.toBe(status);
+    expect(login).toHaveBeenCalledOnce();
+  }
+  expect(snapshot).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
+});
+it('电脑已有同段地址仍超时时保留原错误；已选来源失效才重新绑定现有地址', async () => {
+  const target = { host: '192.168.1.20', prefix: 24 };
+  const path = join(await mkdtemp(join(tmpdir(), 'tblink-existing-nic-')), 'addresses.json');
+  const change = vi.fn();
+  const setup = new Ma2NetworkSetup(path, approve, { snapshot: () => Promise.resolve({ bootId: 'boot', adapters: [adapter] }), change }, () => ({}));
+  const status: Ma2NetworkStatus = { state: 'disconnected', version: null, error: '端口超时', addressRepair: 'no-path', settings: null, passwordSaved: true };
+  const login = vi.fn(() => Promise.resolve(status));
+  const report = vi.fn(() => Promise.resolve());
+  await expect(setup.connectFromForm(target, login, () => undefined, report)).resolves.toBe(status);
+  expect(login).toHaveBeenCalledOnce();
+  expect(report).not.toHaveBeenCalled();
+  login.mockResolvedValueOnce({ ...status, addressRepair: 'stale-source' });
+  await setup.connectFromForm(target, login, () => undefined, report);
+  expect(login).toHaveBeenCalledTimes(3);
+  expect(await setup.connectionAddress(target.host)).toBe('192.168.1.10');
+  expect(change).not.toHaveBeenCalled();
+});
 it('旧网卡被更换后，重新检查网络能找到新网口，应用之前连接仍以原选择为准', async () => {
   const host = '192.168.1.20';
   let adapters = [adapter];
