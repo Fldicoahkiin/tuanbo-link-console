@@ -82,7 +82,8 @@ test('输入法确认不保存；未编辑字段跟随后台更新；换歌清�
 test('暂停歌曲明确说明要停止，其他歌曲仍能修改；播放故障不重复展示', async ({ page }) => {
   const input = page.getByRole('textbox', { name: '起始时间' });
   await page.evaluate(() => window.dispatchEvent(new Event('hold-song')));
-  await expect(input).toBeDisabled(); await expect(page.getByRole('status').first()).toContainText('停下它以后');
+  await expect(input).toBeDisabled();
+  await expect(input).toHaveAttribute('title', /停下它以后/);
   await page.getByRole('button', { name: '换歌' }).click(); await expect(input).toBeEnabled();
   await page.getByRole('button', { name: '换歌' }).click();
   await page.evaluate(() => window.dispatchEvent(new Event('stop-song'))); await expect(input).toBeEnabled();
