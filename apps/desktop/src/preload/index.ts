@@ -1,4 +1,3 @@
-import { includesAiLighting } from '../ai-lighting-build';
 import { effectLibrarySchema, effectCoverageSchema, effectRequirementsSchema } from '@tb/schema';
 import { lightingModelStatusSchema, stageMaterialPlaybackSchema } from '@tb/schema';
 import { ma2TimelineEditRequestSchema, ma2TimelineEditResultSchema } from '@tb/schema';
@@ -25,7 +24,7 @@ import { automaticMusicRequestSchema, automaticMusicControlSchema, automaticMusi
 import { musicMonitorRequestSchema, musicMonitorStatusSchema } from '@tb/schema';
 import { projectArchiveRequestSchema, projectArchiveResultSchema, projectArchiveSettingsActionSchema, projectArchiveSettingsSchema, projectArchiveSettingsStatusSchema, recoveryCopyContentSchema, recoveryCopyDiscardSchema, recoveryCopyQuerySchema, recoveryCopyWriteSchema } from '@tb/schema';
 import { linkProjectAssetFilesPayloadSchema, linkProjectAssetRelinkPayloadSchema, linkProjectAssetRelinkResultSchema } from '@tb/schema';
-import { MA2_READ_CANCELLED, toUserErrorMessage } from '@tb/core/link';
+import { includesAiLighting, MA2_READ_CANCELLED, toUserErrorMessage } from '@tb/core/link';
 import { ma2PlaybackPrepareSchema, ma2ReadProgressSchema, linkP1ProjectImportProgressSchema } from '@tb/schema';
 import { nativePlaybackDevicesSchema, nativePlayerPrepareSchema, nativePlayerControlSchema, nativePlayerStatusSchema, nativeMidiCheckSchema } from '@tb/schema';
 import { midiPortEventSchema, midiPortHandleSchema, midiPortListRequestSchema, midiPortListSchema, midiPortOpenSchema, midiPortSendSchema } from '@tb/schema';

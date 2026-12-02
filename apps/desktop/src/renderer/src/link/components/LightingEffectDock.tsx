@@ -1,9 +1,8 @@
-import { includesAiLighting } from '../../../../ai-lighting-build';
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Layers, MonitorPlay, Sparkles, WandSparkles } from 'lucide-react';
 import { Button } from '../ui';
-import { libraryReferenceIssue, presetEffectsCategoryId, lightingCategoryNavigation, projectLightingLibrary } from '@tb/core/link';
+import { includesAiLighting, libraryReferenceIssue, presetEffectsCategoryId, lightingCategoryNavigation, projectLightingLibrary } from '@tb/core/link';
 import type { LightingDocument } from '@tb/schema';
 import { LightingUserLibrary, type LibraryDraft } from './LightingUserLibrary';
 import { Ma2SequencePreview } from './Ma2SequencePreview';

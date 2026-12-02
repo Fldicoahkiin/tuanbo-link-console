@@ -1,4 +1,3 @@
-import { includesAiLighting } from '../../ai-lighting-build';
 import { createDeskSongLights, readSongRig, readSongStage } from './ma2-song-light-network';
 import type { LightingSongSource } from '@tb/schema';
 import { ma2MtcSequenceSettings, matchesMa2MtcSongSelection, Ma2MtcSelectionService, type Ma2ConfirmedTimecode, type Ma2MtcPreparationTask } from './ma2-mtc-selection';
@@ -21,7 +20,7 @@ import { Ma2RequestJournal } from './ma2-request-journal';
 import { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { Ma2ApplyService } from './ma2-apply-service';
 import { ensureMa2NetworkBridge, readMa2NetworkBridge, type Ma2BridgeState } from './ma2-bridge-installer';
-import { checkMa2MtcStart, MA2_BRIDGE_MISSING_BEFORE_REQUEST, MA2_SONG_TIMECODE_SLOT, ma2MtcConflictTargets, ma2MtcRange, ma2SelectorTrackProblem } from '@tb/core/link';
+import { includesAiLighting, checkMa2MtcStart, MA2_BRIDGE_MISSING_BEFORE_REQUEST, MA2_SONG_TIMECODE_SLOT, ma2MtcConflictTargets, ma2MtcRange, ma2SelectorTrackProblem } from '@tb/core/link';
 import { readMa2ShowSource, verifyMa2ShowSource, type Ma2ShowSource } from './ma2-show-probe';
 import { Ma2Relogin, Ma2ReloginStop, type Ma2ReloginClock, type Ma2ReloginLog, type Ma2ReloginPlan } from './ma2-relogin';
 import { readMa2NativeLibrary } from './ma2-native-library';

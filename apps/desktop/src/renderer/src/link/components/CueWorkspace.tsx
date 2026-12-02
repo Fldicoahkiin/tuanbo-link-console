@@ -27,7 +27,7 @@ import { Button } from '../ui';
 import { chooseSongAudio } from './choose-song-audio';
 import { addBlankProgram } from './add-blank-program';
 import './inspector.css';
-import {
+import { includesAiLighting,
   addMediaFolderCommand,
   placeEmptyLightingCue,
   moveMediaAssetCommand,
@@ -62,7 +62,6 @@ import { CommonProperties, type SongSettingsPage } from './CommonProperties';
 
 import { CueInspector } from './CueInspector';
 import { CueRundownHeader } from './CueRundownHeader';
-import { includesAiLighting } from '../../../../ai-lighting-build';
 import { ReferenceTimeline } from './ReferenceTimeline';
 
 import { ResourceLibrary, type ObsResource } from './ResourceLibrary';
