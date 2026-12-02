@@ -136,6 +136,10 @@ export function Ma2NetworkSettings({ onInvalidDraft, disabled, notify, maintenan
   };
   const matching = status?.settings?.host === host.trim() && status.settings.port === port && status.settings.monitorPort === monitorPort && status.settings.username === username.trim();
   const connected = matching && status?.state === 'connected';
+  const targetHost = host.trim();
+  const localTarget = targetHost.startsWith('127.') || computerNetwork.state?.adapters.some(adapter => adapter.addresses.some(entry => entry.address === targetHost));
+  const showNetworkRepair = matching && !connected && status?.unreachable && !localTarget;
+  const networkPanel = <Ma2ComputerNetwork network={computerNetwork} host={host} disabled={locked || searching} run={runNetwork} />;
   const viewState: Ma2NetworkView['state'] = connected ? 'connected' : busy ? 'connecting' : matching && status ? status.state : 'disconnected';
   const viewError = matching ? status?.error ?? null : null;
   useEffect(() => { onStatus({ state: viewState, error: viewError }); }, [viewState, viewError, onStatus]);
@@ -168,7 +172,8 @@ export function Ma2NetworkSettings({ onInvalidDraft, disabled, notify, maintenan
     {found ? <Ma2DiscoveryResults result={found} disabled={locked} selectedHost={host} onChoose={address => choose(profiles.find(profile => profile.host === address.host && profile.port === address.port), address)} /> : null}
     {readResult && <p className="settings-footnote">{readResult}</p>}
     <Ma2ConnectionFeedback loaded={loaded} error={error || (matching ? status?.error ?? '' : '')} progress={progress} busy={busy} saved={saved}
-      plan={computerNetwork.plan?.host === host.trim() ? computerNetwork.plan.message : null} onRetry={() => { setError(''); setReadRevision(value => value + 1); }} />
+      onRetry={() => { setError(''); setReadRevision(value => value + 1); }} />
+    {showNetworkRepair ? networkPanel : null}
     <Disclosure className="ma2-advanced-settings" title="账号、网卡与端口" open={advancedOpen} onToggle={setAdvancedOpen}>
       <Field label="登录用户">{props => <TextInput {...props} aria-label="MA2 登录用户" autoComplete="off" value={username} disabled={locked} onChange={event => { setError(''); setTouched(true); setSaved(false); setUsername(event.target.value); changeCredentialTarget({ host: host.trim(), port, monitorPort, username: event.target.value.trim() }); }} />}</Field>
       <Field label="登录密码" help="密码只存在这台电脑上；换控台时不会沿用上一个控台的密码">{props => <PasswordInput {...props} key={`${host}:${port}:${monitorPort}:${username}`} aria-label="MA2 登录密码" placeholder={matching && status?.passwordSaved ? '已保存，留空不修改' : '控台用户的密码'} value={password} disabled={locked} onChange={event => { setTouched(true); setSaved(false); setPassword(event.target.value); setPasswordEdited(true); }} />}</Field>
@@ -177,7 +182,7 @@ export function Ma2NetworkSettings({ onInvalidDraft, disabled, notify, maintenan
         <Button variant="secondary" disabled={locked} onClick={() => { setTouched(true); setUsername('administrator'); setPassword('admin'); setPasswordEdited(true); setError(''); }}>使用默认账号</Button>
         {dirty ? <Button variant="secondary" disabled={locked || searching} onClick={() => void save(false)}>仅保存</Button> : null}
       </div>
-      <Ma2ComputerNetwork network={computerNetwork} host={host} disabled={locked || searching} run={runNetwork} />
+      {showNetworkRepair ? null : networkPanel}
       <Field label="远程端口">{props => <TextInput {...props} aria-label="MA2 远程端口" type="number" min={1} max={65535} value={Number.isNaN(port) ? '' : port} disabled={locked} onChange={event => { setTouched(true); setPort(event.target.valueAsNumber); setPassword(''); setPasswordEdited(false); }} />}</Field>
       <Field label="监视端口">{props => <TextInput {...props} aria-label="MA2 监视端口" type="number" min={1} max={65535} value={Number.isNaN(monitorPort) ? '' : monitorPort} disabled={locked} onChange={event => { setTouched(true); setMonitorPort(event.target.valueAsNumber); setPassword(''); setPasswordEdited(false); }} />}</Field>
       {connected ? <div className="settings-actions-row">
@@ -191,15 +196,14 @@ export function Ma2NetworkSettings({ onInvalidDraft, disabled, notify, maintenan
 }
 
 /** What the last read, connect or save did; only one message at a time. */
-function Ma2ConnectionFeedback({ loaded, error, progress, busy, saved, plan, onRetry }: {
-  loaded: boolean; error: string; progress: string; busy: boolean; saved: boolean; plan: string | null; onRetry: () => void;
+function Ma2ConnectionFeedback({ loaded, error, progress, busy, saved, onRetry }: {
+  loaded: boolean; error: string; progress: string; busy: boolean; saved: boolean; onRetry: () => void;
 }): JSX.Element {
   return <div className="ma2-connection-feedback" aria-live="polite">
     {!loaded ? error ? <Button variant="secondary" onClick={onRetry}>重新读取连接设置</Button> : <p role="status">正在读取连接设置…</p> : null}
     {progress ? <p role="status">{progress}</p> : null}
     {error ? <Notice tone="error">{error}</Notice>
       : !busy && saved ? <p role="status">连接设置已保存。</p> : null}
-    {plan ? <p role="status">{plan}</p> : null}
   </div>;
 }
 

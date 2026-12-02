@@ -44,7 +44,7 @@ export function Ma2ComputerNetwork({ network, host, disabled, run }: {
 }): JSX.Element {
   return <section className="settings-subsection" aria-label="电脑网卡配置">
     <header className="settings-subsection-header"><h3>电脑网卡</h3><Button variant="secondary" size="sm" icon={RefreshCw} disabled={disabled} onClick={() => run(network.refresh)}>刷新网卡</Button></header>
-    <p>只需要填控台屏幕上显示的 IP。电脑 IP 默认自动选：已有能用的地址就直接用；要新增地址时先给出方案，点击“应用网卡设置”后由 Windows 确认授权。电脑上网用的 IP 不一定能直连控台。</p>
+    <p>上方的“控台 IP”填控台地址。这里设置电脑插控台网线的网卡。点“检查电脑与控台网络”查看电脑可以用的地址，需要添加时再点“应用网卡设置”。</p>
     <Field label="插控台网线的网卡">{props => <Select {...props} aria-label="控台网卡" disabled={disabled} value={network.adapterId} onChange={event => { network.setAdapterId(event.target.value); network.setPlan(null); }}>
       <option value="">自动选择（记住上次成功的选择）</option>
       {network.state?.adapters.map(adapter => <option key={adapter.id} value={adapter.id} disabled={!adapter.connected}>{adapter.name} · {adapter.connected ? '已接通' : '未接通'} · {adapter.addresses.map(entry => entry.address).join('、') || '还没有 IP'}</option>)}
@@ -62,7 +62,7 @@ export function Ma2ComputerNetwork({ network, host, disabled, run }: {
     {network.state ? <ul className="settings-list" aria-label="当前电脑网卡地址">{network.state.adapters.filter(adapter => adapter.connected).map(adapter => <li key={adapter.id}><strong>{adapter.name}</strong>：{adapter.physical ? adapter.wired ? '有线网卡' : '无线网卡' : '虚拟网卡'} · {adapter.addresses.map(entry => `${entry.address}/${entry.prefix}${entry.state && entry.state !== 'Preferred' ? `（${entry.state === 'Duplicate' ? '地址冲突' : entry.state === 'Tentative' ? '检测中' : '不可用'}）` : ''}`).join('、') || '还没有 IPv4 地址'}</li>)}</ul> : null}
     <div className="settings-actions-row"><Button variant="secondary" disabled={disabled || !host.trim()} onClick={() => run(() => network.inspect(host))}>检查电脑与控台网络</Button>
       {network.plan?.host === host.trim() && <Button variant="secondary" disabled={disabled} onClick={() => run(() => network.apply(host))}>应用网卡设置</Button>}</div>
-    {network.plan?.host === host.trim() && <p>{network.plan.message}</p>}
+    {network.plan?.host === host.trim() && <p role="status">{network.plan.message}</p>}
     {network.error ? <p role="status">{network.error}</p> : null}
     {network.state?.additions.map(entry => <div className="settings-actions-row" key={entry.id}><span>{entry.adapterName} · 已添加 {entry.address}/{entry.prefix}</span><Button variant="secondary" size="sm" disabled={disabled} onClick={() => run(() => network.restore(entry.id))}>恢复原配置</Button></div>)}
   </section>;
