@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <stdio.h>
+#include <string.h>
 
 // Never enumerate a potentially stalled MIDI driver in the desktop process.
 // This disposable probe owns no ports, user files, or external applications.
@@ -32,7 +33,7 @@ static int service_stopping(void) {
   return !read ? -1 : status.dwCurrentState == SERVICE_STOP_PENDING ? 1 : 0;
 }
 
-int main(void) {
+static int check(void) {
   int stopping = service_stopping();
   if (stopping != 0) {
     printf("%s\n", stopping > 0 ? "stopping" : stopping == -2 ? "service-denied" : "failed");
@@ -46,5 +47,18 @@ int main(void) {
   if (worker) CloseHandle(worker);
   // Self-termination bounds a blocked system RPC, including during app shutdown.
   // No driver handle was opened and no other process is terminated.
-  ExitProcess(status == WAIT_OBJECT_0 ? 0 : 2);
+  if (status != WAIT_OBJECT_0) ExitProcess(2);
+  return 0;
+}
+int main(int argc, char **argv) {
+  if (argc == 1) return check();
+  if (argc != 2 || strcmp(argv[1], "--service") != 0) return 2;
+  char request[8];
+  while (fgets(request, sizeof(request), stdin)) {
+    if (strcmp(request, "?\n") != 0) return 2;
+    int result = check();
+    fflush(stdout);
+    if (result) return result;
+  }
+  return 0;
 }

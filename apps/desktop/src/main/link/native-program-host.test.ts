@@ -8,7 +8,7 @@ import { clockFromNativeStatus, emptyInternalPlayerState, type InternalPlayerSta
 import { createEmptyLinkProject, createLightingDocument, parseLinkProject } from '@tb/schema';
 import { NativeAudioCache } from './native-audio-cache';
 import { NativePlayerService } from './native-player-service';
-import { probeWindowsMidi } from './windows-midi-health';
+import { WindowsMidiProbe } from './windows-midi-health';
 import { NativeProgramHost } from './native-program-host';
 import { LightingOffService } from './lighting-off-service';
 
@@ -32,25 +32,43 @@ windowsTest('正式后台宿主使用真实 WASAPI 换歌、暂停恢复；空�
   let host: NativeProgramHost | null = null, state: InternalPlayerState = { ...emptyInternalPlayerState };
   const errors: string[] = [], notices: string[] = [];
   const executable = resolve(process.env.TBLINK_PLAYBACK_ENGINE_EXE ?? 'tools/playback-engine/bin/tblink-playback.exe');
+  const withMtc = process.env.TBLINK_NATIVE_LOOPBACK_TEST === '1';
+  const port = withMtc ? 'TBLINK SOAK MTC' : null;
+  const probe = new WindowsMidiProbe(resolve('tools/midi-probe/bin/tblink-midi-probe.exe'));
+  let warm: Promise<void> | undefined, pressed = 0, firstAudio: number | undefined, firstMidi: number | undefined;
   const service = new NativePlayerService({ executable, cache: new NativeAudioCache(join(directory, 'cache'), ffmpeg), resolveAudio: () => path,
-    checkDeviceHealth: async () => { expect(await probeWindowsMidi(resolve('tools/midi-probe/bin/tblink-midi-probe.exe'))).toBe('ready'); },
-    changed: (status, qpc) => host?.observe(status, clockFromNativeStatus(status, qpc)), beforeControl: request => host?.interrupt(request), error: message => errors.push(message),
+    reserveMidiOutput: () => Promise.resolve(() => undefined),
+    checkDeviceHealth: async recheck => { expect(await probe.check(recheck)).toBe('ready'); },
+    changed: (status, qpc) => {
+      host?.observe(status, clockFromNativeStatus(status, qpc));
+      if (!pressed || status.itemId !== 'song-0' || status.status !== 'playing') return;
+      if (qpc && qpc !== '0' && status.positionMs > 500) firstAudio ??= performance.now() - pressed;
+      if (status.mtcSent > 0) firstMidi ??= performance.now() - pressed;
+    }, beforeControl: request => host?.interrupt(request), error: message => errors.push(message),
     preloadError: message => errors.push(message) });
   host = new NativeProgramHost(project, join(directory, 'project.tblink'), 1, {
     executable, audio: () => service.status, midiOutputs: async () => (await service.devices('all', true)).midiOutputs, authorize: () => Promise.resolve(), preciseSeeking: () => false,
-    configuration: () => ({ outputDeviceId: 'default', audioSampleRate: 48000, mtcPortName: null, preload: false }),
+    configuration: () => ({ outputDeviceId: 'default', audioSampleRate: 48000, mtcPortName: port, preload: false }),
     changed: value => { state = value; }, midiChanged: () => undefined, midiRecovered: () => undefined, notice: message => notices.push(message),
     closedFault: message => errors.push(message),
-    api: { prepareNativePlayback: request => service.prepare(request), controlNativePlayback: request => service.control(request),
+    api: { selectNativeAudio: (file, snapshot, device, midi) => warm = service.selectAudio(file, snapshot, device, midi),
+      prepareNativePlayback: request => service.prepare(request), controlNativePlayback: request => service.control(request),
       getNativePlaybackDevices: () => service.devices(), prepareNativeObs: () => Promise.reject(new Error('隔离测试没有 OBS')),
       stopNativeObs: () => Promise.resolve(), onNativeObsStatus: () => () => undefined,
       preloadNativeObs: () => Promise.reject(new Error('隔离测试没有 OBS')), prepareNextNativePlayback: () => Promise.resolve(), prepareNextNativeObs: () => Promise.resolve(), cancelNativeObsPreload: () => Promise.resolve() },
     lighting: new LightingOffService({ console: { getMa2NetworkStatus: () => Promise.reject(new Error('空灯光不应访问控台')),
       playMa2Cue: () => Promise.reject(new Error('隔离测试禁止网络灯光输出')) }, resending: () => undefined, failed: message => errors.push(message) })
   });
-  host.controller.toggleMtc();
+  if (!withMtc) host.controller.toggleMtc();
   try {
+    host.controller.preloadSelected('song-0');
+    await warm;
+    expect(service.status).toBeNull();
+    pressed = performance.now();
     await host.controller.play('song-0');
+    await expect.poll(() => firstAudio).toBeDefined();
+    if (withMtc) await expect.poll(() => firstMidi).toBeDefined();
+    console.info(`正式节目播放入口到声卡首个前进读数 ${firstAudio!.toFixed(1)} ms，MTC 首次发送读回 ${firstMidi?.toFixed(1) ?? '关闭'} ms`);
     await expect.poll(() => state.itemId, { timeout: 4000 }).toBe('song-1');
     await expect.poll(() => service.status?.positionMs).toBeGreaterThan(650);
     await host.controller.pause(); expect(state.status).toBe('paused'); const paused = service.status!.positionMs;
@@ -60,7 +78,7 @@ windowsTest('正式后台宿主使用真实 WASAPI 换歌、暂停恢复；空�
     expect(service.status).toMatchObject({ itemId: 'song-1', offsetMs: 540000, underruns: 0, audioError: null, status: 'playing' });
     expect(errors).toEqual([]);
     expect(notices.filter(message => /灯光|MIDI Cue/.test(message))).toEqual([]);
-  } finally { await host.close(); await service.close(); }
+  } finally { probe.close(); await host.close(); await service.close(); }
 }, 15000);
 
 // Item 10 end to end: at 44.1 kHz a song end of 1203 ms is 53052.3 samples; the

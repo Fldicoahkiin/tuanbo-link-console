@@ -20,7 +20,7 @@
 enum { EMPTY, READY, PLAYING, PAUSED, STOPPED, ENDED, FAILED };
 typedef struct {
   CRITICAL_SECTION lock, output_lock, midi_lock;
-  HANDLE quit, data_wake, prefill_wake, audio_wake, telemetry_wake;
+  HANDLE quit, data_wake, prefill_wake, audio_wake, telemetry_wake, status_wake;
   IAudioClient *client;
   IAudioRenderClient *render;
   IAudioClock *clock;
@@ -67,6 +67,7 @@ int serve_devices(bool include_midi);
 int serve_midi_output(void);
 int serve_midi_input(void);
 HRESULT audio_standby(const wchar_t *device_id, UINT32 rate);
+HRESULT audio_standby_pcm(const wchar_t *path, UINT32 rate, double base_ms, double start_ms, double end_ms);
 HRESULT audio_play(void);
 HRESULT audio_pause(void);
 HRESULT audio_stop(void);
@@ -79,6 +80,7 @@ DWORD WINAPI telemetry_worker(void *unused);
 DWORD WINAPI midi_worker(void *unused);
 MMRESULT midi_prepare(UINT device, UINT fps, BOOL drop_frame, BOOL quarter_frames_only, const wchar_t *name);
 MMRESULT midi_release(void);
+MMRESULT midi_standby(UINT device, const wchar_t *name);
 HRESULT midi_request_reopen(UINT device, const wchar_t *name);
 void acknowledge(UINT32 request, UINT32 generation, int32_t code);
 #endif

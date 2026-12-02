@@ -55,6 +55,27 @@ function setup(ports = { midiInputs: [{ id: 0, name: 'P1 MTC' }], midiOutputs: [
   return { broker, outputs, inputs, events, list };
 }
 
+it('待命只借空闲端口，编辑器和正式播放等它放开再使用', async () => {
+  const { broker, outputs } = setup();
+  const closed = deferred(), release = vi.fn(() => closed.promise);
+  const forget = await broker.reserveStandby('USB', release);
+  expect(forget).toBeTypeOf('function');
+  const opening = broker.open('output', 'USB');
+  await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+  expect(outputs).toHaveLength(0);
+  closed.resolve();
+  const handle = await opening;
+  expect(await broker.reserveStandby('USB', release)).toBeNull();
+  await broker.close(handle);
+  const next = vi.fn(() => Promise.resolve());
+  expect(await broker.reserveStandby('USB', next)).toBeTypeOf('function');
+  forget?.();
+  const claim = await broker.claimFormal('USB', '动作 MIDI');
+  expect(next).toHaveBeenCalledOnce();
+  expect(await broker.reserveStandby('USB', release)).toBeNull();
+  claim.release();
+});
+
 it('重新检测等后台旧查询结束，多次点击共用同一次新查询', async () => {
   const { broker, list, events } = setup();
   const pending = deferred();

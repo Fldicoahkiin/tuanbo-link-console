@@ -21,7 +21,7 @@ import { savedSongVolume } from './link-command';
 /** The program's own asks for the next song while one is held (0.5.9 S8b), in the main process beside the song's audio
  * and picture: never a control of theirs, so nothing of the song that plays is cancelled or sent again. */
 export type ProgramNextApi = {
-  selectNativeAudio?(projectPath: string, snapshot: PlaybackSnapshot | null, audioDeviceId?: string, checkMidi?: boolean): Promise<void>;
+  selectNativeAudio?(projectPath: string, snapshot: PlaybackSnapshot | null, audioDeviceId?: string, midiPort?: string | null): Promise<void>;
   pictureConnected?(): boolean;
   /** The next song's audio prepared ahead again (NativePlayerService.prepareNext). */
   prepareNextNativePlayback(request: NativePlayerNext): Promise<void>;
@@ -307,7 +307,8 @@ export class NativeProgramPlayer {
   /** The window selected a song, or the project changed: its picture is prepared. Asked again for the same song after
    * the project changed, it is prepared again with this version once the edits pause (0.5.9 S7): a song started then
    * takes over a preparation only of the very version it plays. */
-  preloadSelected(itemId: string): void {
+  preloadSelected(itemId: string | null = this.selectedItemId): void {
+    if (!itemId) return;
     this.selectedItemId = itemId;
     if (this.disposed || !this.projectPath || this.holding()) return;
     const config = this.dependencies.configuration();
@@ -315,9 +316,10 @@ export class NativeProgramPlayer {
     const playable = song?.enabled && song.referenceAudio;
     if (this.api.selectNativeAudio) {
       try {
-        const snapshot = playable ? nativeProgramSnapshot(this.project, itemId, this.revision, undefined, config.audioSampleRate ?? 48000).snapshot : null;
-        const checkMidi = this.state.mtcEnabled && Boolean(config.mtcPortName || song?.lighting || song?.p1Media);
-        void this.api.selectNativeAudio(this.projectPath, snapshot, config.outputDeviceId, checkMidi).catch(error => this.reportUnavailable(`音乐没能提前准备好：${toUserErrorMessage(error)}`));
+        const prepared = playable ? programStart(this.project, itemId, { revision: this.revision, positionMs: undefined,
+          sampleRate: config.audioSampleRate ?? 48000, mtcPortName: config.mtcPortName, deskRanges: this.dependencies.deskRanges?.(), check: false }) : null;
+        const checkMidi = prepared?.allowMtc && this.state.mtcEnabled && Boolean(config.mtcPortName || song?.lighting || song?.p1Media);
+        void this.api.selectNativeAudio(this.projectPath, prepared?.snapshot ?? null, config.outputDeviceId, checkMidi ? config.mtcPortName : undefined).catch(error => this.reportUnavailable(`音乐没能提前准备好：${toUserErrorMessage(error)}`));
       } catch (error) { this.reportUnavailable(`音乐没能提前准备好：${toUserErrorMessage(error)}`); }
     }
     if (!playable || config.preload === false || this.api.pictureConnected?.() === false) {
@@ -695,6 +697,7 @@ export class NativeProgramPlayer {
   }
   toggleMtc(): void {
     this.update({ mtcEnabled: !this.state.mtcEnabled });
+    if (this.selectedItemId && !this.holding()) this.preloadSelected(this.selectedItemId);
     if (!this.state.mtcEnabled) this.mtcSuppressed = true;
     if (!this.state.mtcEnabled && this.native && !['preparing', 'stopped', 'error'].includes(this.native.status)) void this.command({ kind: 'stop-mtc' }).catch(error => this.reportUnavailable(`停止时间码失败：${toUserErrorMessage(error)}`));
     else if (this.state.mtcEnabled) this.reportUnavailable('下次播放时会重新准备时间码，这首歌不会中途补发。');

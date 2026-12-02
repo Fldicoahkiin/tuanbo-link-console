@@ -234,6 +234,7 @@ export class NativeProgramService {
     if (turn) await turn;
     if (entry !== this.current || entry.cancelled || !entry.host) throw new Error('播放控制已取消');
     if (starts && entry.stops !== stops) return;
+    const previousPort = entry.configuration.mtcPortName;
     if (request.configuration) entry.configuration = request.configuration;
     const player = entry.host.controller, operation = request.operation;
     // Do not serialize transport here: stop must invalidate an in-flight play.
@@ -258,7 +259,11 @@ export class NativeProgramService {
       case 'unavailable': return player.reportUnavailable(operation.message);
       case 'runtimeUnavailable': return player.runtimeUnavailable(operation.message);
       case 'fault': return player.reportFault(operation.message);
-      case 'configure': entry.configuration = operation.configuration; return;
+      case 'configure': {
+        entry.configuration = operation.configuration;
+        if (previousPort !== entry.configuration.mtcPortName) player.preloadSelected();
+        return;
+      }
     }
   }
 

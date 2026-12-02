@@ -75,6 +75,19 @@ it('静音待命只指定声卡和采样率，取消待命随同一条命令释�
   expect(encodeNativePlaybackCommand({ ...command, audioDeviceId: null })).toHaveLength(96);
 });
 
+it('预填充传递真实的裁剪起点和解码起点，时间码待命按编号和名字核对', () => {
+  const envelope = { protocol: 4, generation: 1, requestId: 3 } as const;
+  const cmd = { ...envelope, kind: 'standby-pcm', pcmPath: 'C:/song.pcm', sampleRate: 44100, pcmBaseMs: 200, startMs: 500, endMs: 4500 } as const;
+  const bytes = encodeNativePlaybackCommand(cmd);
+  expect([bytes.readUInt32LE(16), bytes.readUInt32LE(20), bytes.readDoubleLE(32), bytes.readDoubleLE(40), bytes.readDoubleLE(80)])
+    .toEqual([11, 44100, 500, 4500, 200]);
+  expect(bytes.readUInt32LE(72)).toBe(bytes.length - 96);
+  expect(nativePlaybackCommandSchema.safeParse({ ...cmd, startMs: 100 }).success).toBe(false);
+  const port = encodeNativePlaybackCommand({ ...envelope, kind: 'standby-midi', midiDevice: 2, midiPortName: 'test' });
+  expect([port.readUInt32LE(16), port.readUInt32LE(24), port.subarray(96).toString()]).toEqual([12, 2, 'test']);
+  expect(encodeNativePlaybackCommand({ ...envelope, kind: 'standby-midi', midiDevice: null }).readUInt32LE(24)).toBe(0xffffffff);
+});
+
 it('重新打开时间码端口：设备序号和端口名称分别写入，名称不超过 Windows 端口名长度', () => {
   const command = { protocol: 4, requestId: 9, generation: 4, kind: 'reopen-mtc', midiDevice: 6, midiPortName: '团播联动台 P1 MTC' } as const;
   const bytes = encodeNativePlaybackCommand(command);

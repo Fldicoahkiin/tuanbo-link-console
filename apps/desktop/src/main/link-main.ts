@@ -9,7 +9,7 @@ import { ibtExecutable } from './link/ibt-beat-service';
 import { Ma2AuditionService } from './link/ma2-audition-service';
 import { assertMa2ConnectionOwner, isLocalMa2Address, waitForMa2Listener } from './link/ma2-connection-owner';
 import { ma2AuditionRequestSchema,ma2AuditionControlSchema } from '@tb/schema';
-import { WindowsMidiHealth, midiProbeExecutable, probeWindowsMidi, midiHealthMessage } from './link/windows-midi-health';
+import { WindowsMidiHealth, WindowsMidiProbe, midiProbeExecutable, midiHealthMessage } from './link/windows-midi-health';
 import { LicenseService } from './link/license-service';
 import { PurchaseService } from './link/purchase-service';
 import { isProductWebsiteUrl } from './link/product-website';
@@ -348,7 +348,9 @@ function buildIdentityLine(): string {
 // Identifies programs Windows hides from a normal-privilege console, such as OBS run as administrator.
 const identityHelper = processIdentityExecutable(app.isPackaged ? process.resourcesPath : undefined);
 const locateLocalObs = (address: string): Promise<number | null> => findLocalObsPid(address, identityHelper);
-const midiHealth = new WindowsMidiHealth(() => probeWindowsMidi(midiProbeExecutable(app.isPackaged ? process.resourcesPath : undefined)));
+const midiProbe = new WindowsMidiProbe(midiProbeExecutable(app.isPackaged ? process.resourcesPath : undefined));
+const midiHealth = new WindowsMidiHealth(recheck => midiProbe.check(recheck));
+app.once('will-quit', () => midiProbe.close());
 
 const projectService = new LinkProjectService();
 const projectDocuments = new ProjectDocumentService();
@@ -808,6 +810,7 @@ function registerIpc(
           if (result !== 'ready') throw new Error(midiHealthMessage(result));
         },
         executable: engineExecutable,
+        reserveMidiOutput: (name, release) => midiPortBroker.reserveStandby(name, release),
         claimMidiOutput: name => midiPortBroker.claimFormal(name, '时间码'),
         // Logged through `error` already (audioErrorLog); shown in red here, or in the next window (0.5.9 S6).
         closeFault: message => programFaults.closeFailed(message, null),
@@ -1241,7 +1244,7 @@ function registerIpc(
       closedFault: (message, itemId, kind) => callbacks.closedFault(message, itemId, kind),
       retargetPicture: value => obsRequests.retarget(value),
       api: {
-        selectNativeAudio: (path, snapshot, device, checkMidi) => snapshot ? player().selectAudio(path, snapshot, device, checkMidi) : nativePlayer?.selectAudio(path, null) ?? Promise.resolve(),
+        selectNativeAudio: (path, snapshot, device, port) => snapshot ? player().selectAudio(path, snapshot, device, port) : nativePlayer?.selectAudio(path, null) ?? Promise.resolve(),
         pictureConnected: () => obs.getSnapshot().status === 'connected',
         prepareNativePlayback: value => playbackRequests.prepare(value), controlNativePlayback: value => playbackRequests.control(value),
         getNativePlaybackDevices: scope => player().devices(scope), prepareNativeObs: value => obsRequests.prepare(value),

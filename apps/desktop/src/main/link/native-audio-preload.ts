@@ -33,6 +33,16 @@ export class NativeAudioPreload {
     return this.replace(projectPath, snapshot, true);
   }
 
+  /** A borrowed, fully decoded selection. The task still owns the file until take() or discard(). */
+  async decodedSelection(): Promise<NativeAudioLease | null> {
+    const task = this.task;
+    if (!task?.selected) return null;
+    const result = await task.promise;
+    if (!result || this.task !== task || task.abort.signal.aborted) return null;
+    const decoded = await result.lease.completion;
+    return decoded.ok && this.task === task && !task.abort.signal.aborted ? result.lease : null;
+  }
+
   start(projectPath: string, snapshot: PlaybackSnapshot): void {
     if (this.task) return; // A pause/resume cannot duplicate the one pending job.
     this.begin(projectPath, snapshot, null);

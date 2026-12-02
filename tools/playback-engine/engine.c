@@ -75,7 +75,8 @@ DWORD WINAPI telemetry_worker(void *unused) {
   double late = 0, wake_gap = 0, midi_lock_wait = 0, audio_lock_wait = 0, midi_send = 0;
   // Formal output consumes device observations at 100 Hz. UI/spectrum updates
   // stay at 20 Hz; a 50 ms telemetry period consumed half the output deadline.
-  while (WaitForSingleObject(engine.quit, 10) != WAIT_OBJECT_0) {
+  HANDLE events[] = { engine.quit, engine.status_wake };
+  while (WaitForMultipleObjects(2, events, FALSE, 10) != WAIT_OBJECT_0) {
     ULONGLONG now = GetTickCount64();
     EnterCriticalSection(&engine.lock);
     UINT32 generation = engine.generation, state = engine.state, rate = engine.rate, underruns = engine.underruns;
@@ -131,7 +132,7 @@ static DWORD WINAPI commands(void *unused) {
     UINT32 length = read_u32(header + 4), request = read_u32(header + 8), generation = read_u32(header + 12);
     UINT32 op = read_u32(header + 16), bytes = read_u32(header + 72);
     UINT32 device_bytes = read_u32(header + 76), name_bytes = read_u32(header + 92);
-    if (read_u32(header) != 0x34504254 || bytes > PATH_BYTES || device_bytes > DEVICE_BYTES || name_bytes > PORT_NAME_BYTES || length != 96 + bytes + device_bytes + name_bytes || !request || !generation || op < 1 || op > 10 || (op != 1 && bytes) || (op != 1 && op != 9 && op != 10 && device_bytes) || (op != 1 && name_bytes)) break;
+    if (read_u32(header) != 0x34504254 || bytes > PATH_BYTES || device_bytes > DEVICE_BYTES || name_bytes > PORT_NAME_BYTES || length != 96 + bytes + device_bytes + name_bytes || !request || !generation || op < 1 || op > 12 || (op != 1 && op != 11 && bytes) || (op != 1 && op != 9 && op != 10 && op != 12 && device_bytes) || (op != 1 && name_bytes)) break;
     if (bytes && fread(path, 1, bytes, stdin) != bytes) break;
     path[bytes] = 0;
     if (device_bytes && fread(device_id, 1, device_bytes, stdin) != device_bytes) break;
@@ -146,6 +147,23 @@ static DWORD WINAPI commands(void *unused) {
     // Prepare flags: bit 0 the PCM is still being decoded, bit 1 timecode without Full Frame messages.
     double base = read_f64(header + 80); UINT32 flags = read_u32(header + 88);
     BOOL valid = op == 6 ? isfinite(duration) && duration >= 0 && duration <= 30000 : duration == 0;
+    if (op == 12) {
+      device_count = device_bytes ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)device_id, (int)device_bytes, device_wide, 31) : 0;
+      valid = valid && base == 0 && flags == 0 && (device == 0xffffffffu ? device_bytes == 0 :
+        device <= 65535 && device_count > 0 && !memchr(device_id, 0, device_bytes));
+      device_wide[device_count] = 0;
+      MMRESULT status = valid ? midi_standby(device, device_wide) : MMSYSERR_INVALPARAM;
+      acknowledge(request, generation, valid ? (int32_t)HRESULT_FROM_WIN32(status) : (int32_t)E_INVALIDARG);
+      continue;
+    }
+    if (op == 11) {
+      count = bytes ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)path, (int)bytes, wide, 4095) : 0;
+      valid = valid && count > 0 && !memchr(path, 0, bytes) && flags == 0 && (rate == 44100 || rate == 48000) &&
+        isfinite(base) && isfinite(start) && isfinite(end) && base >= 0 && base <= start && start < end && end < 86400000;
+      wide[count] = 0;
+      acknowledge(request, generation, valid ? (int32_t)audio_standby_pcm(wide, rate, base, start, end) : (int32_t)E_INVALIDARG);
+      continue;
+    }
     valid = valid && (op == 1 ? isfinite(base) && base >= 0 && base <= start && flags <= 3 : base == 0 && flags == 0);
     if (op == 1) {
       count = bytes ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)path, (int)bytes, wide, 4095) : 0;
@@ -225,6 +243,7 @@ static DWORD WINAPI commands(void *unused) {
     engine.midi_suspended = op == 7;
     LeaveCriticalSection(&engine.midi_lock);
     acknowledge(request, generation, (int32_t)result);
+    if (op != 6) SetEvent(engine.status_wake);
     if (op == 7) break;
   }
   SetEvent(engine.quit); CoUninitialize(); return 0;
@@ -240,8 +259,9 @@ int main(int argc, char **argv) {
   InitializeCriticalSection(&engine.lock); InitializeCriticalSection(&engine.output_lock); InitializeCriticalSection(&engine.midi_lock);
   engine.quit = CreateEventW(NULL, TRUE, FALSE, NULL); engine.data_wake = CreateEventW(NULL, FALSE, FALSE, NULL); engine.audio_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
   engine.prefill_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+  engine.status_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
   engine.telemetry_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-  if (!engine.quit || !engine.data_wake || !engine.prefill_wake || !engine.audio_wake || !engine.telemetry_wake) return 2;
+  if (!engine.quit || !engine.data_wake || !engine.prefill_wake || !engine.audio_wake || !engine.telemetry_wake || !engine.status_wake) return 2;
   wchar_t title[80]; swprintf_s(title, 80, L"TBLINK Audio %lu", GetCurrentProcessId());
   // OBS excludes WS_EX_TOOLWINDOW. An invisible owner keeps the non-activating,
   // offscreen capture identity out of the taskbar without excluding it from OBS.
@@ -261,8 +281,9 @@ int main(int argc, char **argv) {
     MSG message; while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
   }
   for (unsigned i = 0; i < 6; i++) if (threads[i]) { WaitForSingleObject(threads[i], INFINITE); CloseHandle(threads[i]); }
-  CoInitializeEx(NULL, COINIT_MULTITHREADED); audio_release(); MMRESULT released = midi_release(); CoUninitialize();
-  DestroyWindow(window); DestroyWindow(owner); CloseHandle(engine.audio_wake); CloseHandle(engine.data_wake); CloseHandle(engine.prefill_wake); CloseHandle(engine.telemetry_wake); CloseHandle(engine.quit);
+  CoInitializeEx(NULL, COINIT_MULTITHREADED); audio_release(); MMRESULT released = midi_release();
+  MMRESULT spare_released = midi_standby(0xffffffffu, L""); CoUninitialize();
+  DestroyWindow(window); DestroyWindow(owner); CloseHandle(engine.audio_wake); CloseHandle(engine.data_wake); CloseHandle(engine.prefill_wake); CloseHandle(engine.telemetry_wake); CloseHandle(engine.status_wake); CloseHandle(engine.quit);
   DeleteCriticalSection(&engine.lock); DeleteCriticalSection(&engine.output_lock); DeleteCriticalSection(&engine.midi_lock);
-  return released == MMSYSERR_NOERROR ? 0 : 6;
+  return released == MMSYSERR_NOERROR && spare_released == MMSYSERR_NOERROR ? 0 : 6;
 }

@@ -427,14 +427,14 @@ it('OBS 断开时选择节目仍提前准备音乐，选歌不启动输出，停
   const f = fixture();
   f.api.pictureConnected.mockReturnValue(false);
   f.player.preloadSelected('song-0');
-  expect(f.api.selectNativeAudio).toHaveBeenCalledWith('C:/test/project.tblink', expect.objectContaining({ itemId: 'song-0', positionMs: 500 }), 'default', true);
+  expect(f.api.selectNativeAudio).toHaveBeenCalledWith('C:/test/project.tblink', expect.objectContaining({ itemId: 'song-0', positionMs: 500 }), 'default', 'TEST');
   expect(f.api.preloadNativeObs).not.toHaveBeenCalled();
   expect(f.api.prepareNativePlayback).not.toHaveBeenCalled();
   await f.player.play('song-0');
   f.player.preloadSelected('song-1');
   expect(f.api.selectNativeAudio).toHaveBeenCalledOnce();
   await f.player.stop();
-  expect(f.api.selectNativeAudio).toHaveBeenLastCalledWith('C:/test/project.tblink', expect.objectContaining({ itemId: 'song-1' }), 'default', true);
+  expect(f.api.selectNativeAudio).toHaveBeenLastCalledWith('C:/test/project.tblink', expect.objectContaining({ itemId: 'song-1' }), 'default', 'TEST');
   await f.player.dispose();
 });
 

@@ -8,39 +8,49 @@ import type { NativePlayerPrepare, NativePlayerStatus } from '@tb/schema';
 import { NativeAudioCache } from './native-audio-cache';
 import { NativePlayerService } from './native-player-service';
 import type { DecodeResult } from './native-audio-decode';
-import { probeWindowsMidi } from './windows-midi-health';
+import { probeWindowsMidi, WindowsMidiProbe } from './windows-midi-health';
 
 const windowsTest = it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1');
 
-windowsTest('当前节目的音频在选歌时开始解码，播放复用同一次校验并得到真实声卡时钟', async () => {
+windowsTest('当前节目的音频在选歌时开始解码，播放复用同一次校验并得到真实声卡时钟', () => measureSelected(null), 10000);
+it.skipIf(process.env.TBLINK_NATIVE_LOOPBACK_TEST !== '1')('选中的节目通过专用 MIDI 回环起播，待命期间没有时间码', () => measureSelected('TBLINK SOAK MTC'), 10000);
+
+async function measureSelected(port: string | null) {
   const { options, request, failures } = await fixture();
   const prepare = vi.fn(options.cache.prepare.bind(options.cache));
+  const stages: Record<string, number> = {};
   const ahead = vi.fn();
-  let pressedAt = 0, firstSampleMs: number | undefined;
-  const player = new NativePlayerService({ ...options, cache: { prepare }, measuredAhead: () => ({ add: () => undefined, done: ahead }),
+  let pressedAt = 0, firstSampleMs: number | undefined, firstMtcMs: number | undefined;
+  const probe = new WindowsMidiProbe(resolve('tools/midi-probe/bin/tblink-midi-probe.exe'));
+  const player = new NativePlayerService({ ...options, checkDeviceHealth: async recheck => { expect(await probe.check(recheck)).toBe('ready'); },
+    reserveMidiOutput: () => Promise.resolve(() => undefined), cache: { prepare }, measured: (step, ms) => { stages[step] = Math.round(ms); }, measuredAhead: () => ({ add: () => undefined, done: ahead }),
     changed: (status, qpc) => {
       options.changed(status);
+      if (pressedAt && firstMtcMs === undefined && status.mtcSent > 0) firstMtcMs = performance.now() - pressedAt;
       if (pressedAt && firstSampleMs === undefined && status.status === 'playing' && qpc && qpc !== '0' && status.positionMs > request.snapshot.positionMs) {
         firstSampleMs = performance.now() - pressedAt;
       }
     } });
   try {
-    await player.selectAudio(request.projectPath, request.snapshot);
+    await player.selectAudio(request.projectPath, request.snapshot, request.audioDeviceId, port ?? undefined);
     await vi.waitFor(() => expect(ahead).toHaveBeenCalledOnce());
     expect(player.status).toBeNull();
     const capture = await player.standbyCapture(request.projectPath, request.snapshot.itemId);
     expect(capture?.title).toMatch(/^TBLINK Audio \d+$/);
     expect(await player.standbyCapture(request.projectPath, 'other')).toBeNull();
     pressedAt = performance.now();
-    await player.prepare(request);
+    const prepared = await player.prepare({ ...request, midiPortName: port });
+    const readyMs = performance.now() - pressedAt;
+    expect(prepared).toMatchObject({ mtcPortName: port, mtcSent: 0, mtcError: null });
     expect(player.audioCaptureIdentity).toEqual(capture);
     await player.control({ version: 1, sessionId: request.sessionId, generation: 2, kind: 'play' });
     await expect.poll(() => firstSampleMs).toBeDefined();
-    console.info(`当前节目从正式音频请求到首个前进的声卡读数：${firstSampleMs!.toFixed(1)} ms`);
+    if (port) await expect.poll(() => firstMtcMs).toBeDefined();
+    console.info(`当前节目从播放请求算起：声卡就绪 ${readyMs.toFixed(1)} ms，首个前进读数 ${firstSampleMs!.toFixed(1)} ms，首个 MTC 发送读回 ${firstMtcMs?.toFixed(1) ?? '关闭'}`, stages);
     expect(prepare).toHaveBeenCalledOnce();
     expect(failures).toEqual([]);
-  } finally { await player.close(); }
-}, 10000);
+  } finally { probe.close(); await player.close(); }
+}
 
 windowsTest('工程多记 3 ms，准备后移走原文件仍播到真实曲尾', async () => {
   const { options, request, failures } = await fixture(8);

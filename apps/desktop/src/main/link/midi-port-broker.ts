@@ -55,6 +55,7 @@ export class MidiPortBroker {
   private readonly formal = new Map<string, Map<number, MidiClaimOwner>>();
   /** Inputs the main process holds itself: port name → owner. */
   private readonly inputClaims = new Map<string, MidiInputClaimOwner>();
+  private readonly standby = new Map<string, () => Promise<void>>();
   private nextHandle = 0;
   private nextClaim = 0;
   /** Counts the pages that went away (releaseWindow): an open still waiting when its page went belongs to nobody. */
@@ -91,7 +92,11 @@ export class MidiPortBroker {
     const page = this.page;
     await this.dependencies.authorize();
     if (this.page !== page) throw new Error(pageGoneMessage(name));
-    if (direction === 'output') this.requireFree(name);
+    if (direction === 'output') {
+      while (this.standby.has(name)) await this.standby.get(name)!();
+      if (this.page !== page || this.disposed) throw new Error(pageGoneMessage(name));
+      this.requireFree(name);
+    }
     else this.requireInputFree(name);
     const key = `${direction}:${name}`;
     let channel = this.channels.get(key);
@@ -120,12 +125,26 @@ export class MidiPortBroker {
     if (!channel.handles.size && !channel.closed) await this.shut(channel, null);
   }
 
+  /** An idle internal song may borrow a free output. An editor or formal claim takes priority. */
+  async reserveStandby(name: string, yieldPort: () => Promise<void>): Promise<(() => void) | null> {
+    await this.dependencies.authorize();
+    const key = `output:${name}`;
+    if (this.disposed || this.standby.has(name) || this.channels.has(key) || this.exiting.has(key) || this.formal.has(name)) return null;
+    let yielding: Promise<void> | null = null;
+    const forget = (): void => { if (this.standby.get(name) === release) this.standby.delete(name); };
+    const release = (): Promise<void> => yielding ??= yieldPort().then(forget, (error: unknown) => { yielding = null; throw error; });
+    this.standby.set(name, release);
+    return forget;
+  }
+
   /** Formal playback is about to open this output. The window's use of it ends first and the port is
    * free once this resolves; until the claim is released, the window cannot open it again. */
   async claimFormal(name: string, owner: MidiClaimOwner): Promise<MidiClaim> {
     const id = ++this.nextClaim;
     const claims = this.formal.get(name) ?? new Map<number, MidiClaimOwner>();
     claims.set(id, owner); this.formal.set(name, claims);
+    try { await this.standby.get(name)?.(); }
+    catch (error) { claims.delete(id); if (!claims.size) this.formal.delete(name); throw error; }
     const channel = this.channels.get(`output:${name}`);
     if (channel && !channel.closed) await this.shut(channel, takenMessage(name, owner));
     await this.exiting.get(`output:${name}`);
@@ -188,6 +207,7 @@ export class MidiPortBroker {
     this.timer = null;
     await this.releaseWindow();
     this.inputClaims.clear();
+    await Promise.all([...this.standby.values()].map(release => release()));
     await Promise.all([...this.channels.values()].filter(channel => !channel.closed).map(channel => this.shut(channel, null)));
   }
 

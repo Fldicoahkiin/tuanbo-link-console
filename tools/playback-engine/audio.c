@@ -19,11 +19,51 @@ static void release_locked(void) {
   engine.clock = NULL; engine.render = NULL; engine.client = NULL;
   engine.state = EMPTY; engine.epoch++;
 }
-/* Only the command thread touches the spare until shutdown. It is never started and has no PCM or MIDI. */
+/* The command thread owns the unstarted endpoint and the first two seconds of unscaled stereo PCM. */
 static IAudioClient *spare_client;
 static LPWSTR spare_id;
-static UINT32 spare_rate;
+static UINT32 spare_rate, spare_buffer_frames, spare_frames;
+static UINT64 spare_frequency, spare_start, spare_base;
+static IAudioRenderClient *spare_render;
+static IAudioClock *spare_clock;
+static BY_HANDLE_FILE_INFORMATION spare_info;
+static wchar_t spare_path[4096];
+static int16_t spare_samples[48000 * 2 * 2];
+
+HRESULT audio_standby_pcm(const wchar_t *path, UINT32 rate, double base_ms, double start_ms, double end_ms) {
+  spare_frames = 0;
+  if (!spare_client || spare_rate != rate) return E_UNEXPECTED;
+  HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+  if (file == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
+  spare_start = (UINT64)llround(start_ms * rate / 1000.0);
+  spare_base = (UINT64)llround(base_ms * rate / 1000.0);
+  UINT64 end = (UINT64)llround(end_ms * rate / 1000.0);
+  if (end <= spare_start) { CloseHandle(file); return E_INVALIDARG; }
+  DWORD wanted = (DWORD)min((UINT64)rate * 2, end - spare_start) * 4, read = 0;
+  LARGE_INTEGER offset; offset.QuadPart = (LONGLONG)((spare_start - spare_base) * 4);
+  BOOL ok = GetFileInformationByHandle(file, &spare_info) && SetFilePointerEx(file, offset, NULL, FILE_BEGIN) &&
+    ReadFile(file, spare_samples, wanted, &read, NULL);
+  HRESULT hr = !ok ? HRESULT_FROM_WIN32(GetLastError()) : read != wanted ? HRESULT_FROM_WIN32(ERROR_HANDLE_EOF) : S_OK;
+  if (SUCCEEDED(hr)) { wcscpy_s(spare_path, 4096, path); spare_frames = read / 4; }
+  CloseHandle(file); return hr;
+}
+static BOOL same_pcm(const BY_HANDLE_FILE_INFORMATION *info) {
+  return info->dwVolumeSerialNumber == spare_info.dwVolumeSerialNumber && info->nFileIndexHigh == spare_info.nFileIndexHigh &&
+    info->nFileIndexLow == spare_info.nFileIndexLow && info->nFileSizeHigh == spare_info.nFileSizeHigh && info->nFileSizeLow == spare_info.nFileSizeLow &&
+    CompareFileTime(&info->ftLastWriteTime, &spare_info.ftLastWriteTime) == 0;
+}
+static HRESULT render_services(IAudioClient *client, IAudioRenderClient **render, IAudioClock **clock, UINT32 *frames, UINT64 *frequency) {
+  HRESULT hr = IAudioClient_GetBufferSize(client, frames);
+  if (SUCCEEDED(hr)) hr = IAudioClient_GetService(client, &IID_IAudioRenderClient, (void **)render);
+  if (SUCCEEDED(hr)) hr = IAudioClient_GetService(client, &IID_IAudioClock, (void **)clock);
+  if (SUCCEEDED(hr)) hr = IAudioClock_GetFrequency(*clock, frequency);
+  return SUCCEEDED(hr) && !*frequency ? E_FAIL : hr;
+}
 static void release_spare(void) {
+  spare_frames = 0;
+  if (spare_clock) IAudioClock_Release(spare_clock);
+  if (spare_render) IAudioRenderClient_Release(spare_render);
+  spare_clock = NULL; spare_render = NULL;
   if (spare_client) IAudioClient_Release(spare_client);
   spare_client = NULL;
   CoTaskMemFree(spare_id); spare_id = NULL;
@@ -66,6 +106,7 @@ HRESULT audio_standby(const wchar_t *device_id, UINT32 rate) {
     release_spare();
     hr = IMMDevice_GetId(device, &spare_id);
     if (SUCCEEDED(hr)) hr = open_endpoint(device, rate, &spare_client);
+    if (SUCCEEDED(hr)) hr = render_services(spare_client, &spare_render, &spare_clock, &spare_buffer_frames, &spare_frequency);
     if (FAILED(hr)) release_spare(); else spare_rate = rate;
   }
   IMMDevice_Release(device);
@@ -84,6 +125,8 @@ HRESULT audio_prepare(const wchar_t *path, UINT32 rate, double start_ms, double 
   HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
   if (file == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
   LARGE_INTEGER size;
+  BY_HANDLE_FILE_INFORMATION info;
+  BOOL same = spare_frames && wcscmp(path, spare_path) == 0 && GetFileInformationByHandle(file, &info) && same_pcm(&info);
   BOOL valid = GetFileSizeEx(file, &size); CloseHandle(file);
   UINT64 start = (UINT64)llround(start_ms * rate / 1000.0), end = (UINT64)llround(end_ms * rate / 1000.0);
   UINT64 base = (UINT64)llround(base_ms * rate / 1000.0);
@@ -92,20 +135,25 @@ HRESULT audio_prepare(const wchar_t *path, UINT32 rate, double start_ms, double 
   EnterCriticalSection(&engine.lock);
   release_locked();
   HRESULT hr = resolve_endpoint(device_id, &device);
-  if (SUCCEEDED(hr)) {
-    if (spare_matches(device, rate)) { engine.client = spare_client; spare_client = NULL; }
-    else hr = open_endpoint(device, rate, &engine.client);
+  UINT32 prefetched = 0;
+  if (SUCCEEDED(hr) && spare_matches(device, rate)) {
+    engine.client = spare_client; spare_client = NULL;
+    engine.render = spare_render; spare_render = NULL;
+    engine.clock = spare_clock; spare_clock = NULL;
+    engine.buffer_frames = spare_buffer_frames; engine.clock_frequency = spare_frequency;
+    if (same && !streaming && start == spare_start && base == spare_base) {
+      prefetched = (UINT32)min((UINT64)spare_frames, end - start);
+      memcpy(engine.ring, spare_samples, (size_t)prefetched * 4);
+    }
+  } else if (SUCCEEDED(hr)) {
+    hr = open_endpoint(device, rate, &engine.client);
+    if (SUCCEEDED(hr)) hr = render_services(engine.client, &engine.render, &engine.clock, &engine.buffer_frames, &engine.clock_frequency);
   }
   release_spare();
-  if (SUCCEEDED(hr)) hr = IAudioClient_GetBufferSize(engine.client, &engine.buffer_frames);
-  if (SUCCEEDED(hr)) hr = IAudioClient_GetService(engine.client, &IID_IAudioRenderClient, (void **)&engine.render);
-  if (SUCCEEDED(hr)) hr = IAudioClient_GetService(engine.client, &IID_IAudioClock, (void **)&engine.clock);
-  if (SUCCEEDED(hr)) hr = IAudioClock_GetFrequency(engine.clock, &engine.clock_frequency);
-  if (SUCCEEDED(hr) && !engine.clock_frequency) hr = E_FAIL;
   if (SUCCEEDED(hr)) {
     engine.rate = rate; engine.start = start; engine.end = end; engine.audio_error = 0; engine.underruns = 0;
     engine.pcm_base = base; engine.streaming = streaming;
-    wcscpy_s(engine.path, 4096, path); seek_locked(start); engine.state = READY;
+    wcscpy_s(engine.path, 4096, path); seek_locked(start); engine.loaded = prefetched; engine.state = READY;
   } else { release_locked(); engine.audio_error = (int32_t)hr; engine.state = FAILED; }
   if (device) IMMDevice_Release(device);
   LeaveCriticalSection(&engine.lock);
@@ -207,7 +255,15 @@ HRESULT audio_play(void) {
     EnterCriticalSection(&engine.lock);
     if (engine.state != READY && engine.state != PAUSED) hr = E_UNEXPECTED;
     else hr = fill_locked();
-    if (hr == S_OK) { hr = IAudioClient_Start(engine.client); if (SUCCEEDED(hr)) { engine.clock_qpc = 0; engine.state = PLAYING; } }
+    if (hr == S_OK) {
+      hr = IAudioClient_Start(engine.client);
+      if (SUCCEEDED(hr)) {
+        engine.clock_qpc = 0; engine.state = PLAYING;
+        UINT64 position = 0, qpc = 0;
+        if (IAudioClock_GetPosition(engine.clock, &position, &qpc) == S_OK) record_device_position_locked(position, qpc);
+        SetEvent(engine.audio_wake);
+      }
+    }
     LeaveCriticalSection(&engine.lock);
     if (hr == S_FALSE) {
       ULONGLONG now = GetTickCount64();
@@ -231,7 +287,11 @@ DWORD WINAPI audio_worker(void *unused) {
       HRESULT hr = IAudioClock_GetPosition(engine.clock, &position, &qpc);
       // An inaccurate clock reading is unusable for MTC. Rendering and the
       // endpoint's actual drain are independent of that position observation.
-      if (hr == S_OK) record_device_position_locked(position, qpc);
+      if (hr == S_OK) {
+        BOOL first = position && engine.position_ms <= (double)engine.origin * 1000.0 / engine.rate;
+        record_device_position_locked(position, qpc);
+        if (first) SetEvent(engine.status_wake);
+      }
       hr = fill_locked();
       if (FAILED(hr)) { engine.audio_error = (int32_t)hr; engine.state = FAILED; engine.clock_qpc = 0; IAudioClient_Stop(engine.client); }
     }

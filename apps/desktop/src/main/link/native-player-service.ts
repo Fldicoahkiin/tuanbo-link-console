@@ -14,6 +14,10 @@ import { OutputRecovery, type RecoveryResult } from '@tb/core/link';
 import type { MidiClaim } from './midi-port-broker';
 
 type Clock = Extract<NativePlaybackEvent, { kind: 'clock' }>;
+function timecodePorts(devices: NativePlaybackDevices, name: string | null, auto: boolean) {
+  return name ? devices.midiOutputs.filter(port => port.name === name)
+    : auto ? devices.midiOutputs.filter(port => !/Microsoft GS Wavetable Synth/i.test(port.name)) : [];
+}
 /** The device states each control ends in; a failure anywhere ends in error. */
 const settledStates: Record<Exclude<NativePlayerControl['kind'], 'volume'>, readonly NativeClockState[]> = {
   play: ['playing', 'ended', 'error'], pause: ['paused', 'error'], seek: ['paused', 'error'], stop: ['stopped', 'error'],
@@ -45,6 +49,7 @@ type Options = {
   beforeControl?: (request: NativePlayerControl) => void;
   /** Takes the timecode output from the editor before the engine opens it. */
   claimMidiOutput?: (portName: string) => Promise<MidiClaim>;
+  reserveMidiOutput?: (name: string, release: () => Promise<void>) => Promise<(() => void) | null>;
   /** Shown in red: what an engine that exited after a failed close held could not be let go (releaseExited). It is
    * logged through `error` as well. */
   closeFault?: (message: string) => void;
@@ -55,6 +60,7 @@ type Options = {
 export class NativePlayerService {
   private client: NativePlaybackClient | null = null;
   private startingEngine: Promise<void> | null = null;
+  private standbyPort: { name: string; id: number; forget: () => void; dropping: Promise<void> | null } | null = null;
   private readonly warmedQueries = new Set<NativeDeviceQueryRequest['scope']>();
   private engineFailed = false;
   private standby: { projectPath: string; itemId: string; audioDeviceId: string } | null = null;
@@ -117,6 +123,7 @@ export class NativePlayerService {
   releaseExited(): Promise<void> | null {
     if (this.client?.running) return null;
     this.client = null;
+    this.standbyPort?.forget(); this.standbyPort = null;
     try { this.releaseMtc(); } catch (error) { this.leftHeld('时间码接口', error); }
     return (async () => {
       // A next song that does not let go reports it itself (preloadError).
@@ -148,23 +155,71 @@ export class NativePlayerService {
     return query.read();
   }
 
-  async selectAudio(projectPath: string, snapshot: PlaybackSnapshot | null, audioDeviceId = 'default', checkMidi = false): Promise<void> {
+  async selectAudio(projectPath: string, snapshot: PlaybackSnapshot | null, audioDeviceId = 'default', midiPort?: string | null): Promise<void> {
     if (this.closing || (this.state && !['stopped', 'ended', 'error'].includes(this.state.status))) return;
     const previous = this.standby;
     const selected = snapshot ? { projectPath, itemId: snapshot.itemId, audioDeviceId } : null;
     this.standby = selected;
     // Prime the Windows query process once. Formal preparation always reads the current device list again.
+    const checkMidi = midiPort !== undefined;
     const scope = checkMidi ? 'all' : 'audio';
     const warmDevices = snapshot && !this.warmedQueries.has(scope);
     if (warmDevices) this.warmedQueries.add(scope);
+    const selection = this.preload.select(projectPath, snapshot);
     const endpoint = snapshot || (previous && this.client) ? this.openEngine().then(async client => {
       if (this.standby !== selected || this.closing) return;
       await client.command({ protocol: 4, requestId: ++this.requestId, generation: Math.max(1, this.nativeGeneration),
         kind: 'standby-output', audioDeviceId: selected?.audioDeviceId ?? null, sampleRate: snapshot?.sampleRate ?? 48000 });
+      if (!snapshot || this.standby !== selected || this.closing) return;
+      const lease = await this.preload.decodedSelection();
+      if (!lease || this.standby !== selected || this.closing) return;
+      const endMs = playableEndMs({ startMs: snapshot.positionMs, endMs: snapshot.endMs, availableMs: lease.availableMs, frameRate: snapshot.frameRate });
+      await client.command({ protocol: 4, requestId: ++this.requestId, generation: Math.max(1, this.nativeGeneration), kind: 'standby-pcm',
+        pcmPath: lease.path, sampleRate: snapshot.sampleRate, pcmBaseMs: lease.baseMs, startMs: snapshot.positionMs, endMs });
     }) : undefined;
-    await Promise.all([this.preload.select(projectPath, snapshot), endpoint, warmDevices ? this.devices(scope).catch((error: unknown) => {
+    const release = !snapshot || !checkMidi || (midiPort && this.standbyPort?.name !== midiPort) ? this.dropStandbyPort() : undefined;
+    const inventory = warmDevices || (snapshot && checkMidi) ? this.devices(scope).then(async devices => {
+      if (!checkMidi || this.standby !== selected || this.closing) return;
+      const ports = timecodePorts(devices, midiPort ?? null, true);
+      await release;
+      if (this.standby !== selected || this.closing) return;
+      if (ports.length !== 1) { await this.dropStandbyPort(); return; }
+      const port = ports[0]!;
+      if (this.standbyPort?.name === port.name && this.standbyPort.id === port.id && !this.standbyPort.dropping) return;
+      await this.dropStandbyPort();
+      const client = await this.openEngine();
+      if (this.standby !== selected || this.closing) return;
+      let revoked = false;
+      let owned: typeof this.standbyPort = null;
+      const forget = await this.options.reserveMidiOutput?.(port.name, () => {
+        revoked = true;
+        return owned && this.standbyPort === owned ? this.dropStandbyPort() : Promise.resolve();
+      });
+      if (!forget) return;
+      if (revoked || this.standby !== selected || this.closing) { forget(); return; }
+      const reservation = { name: port.name, id: port.id, forget, dropping: null };
+      owned = reservation; this.standbyPort = reservation;
+      try {
+        await client.command({ protocol: 4, requestId: ++this.requestId, generation: Math.max(1, this.nativeGeneration), kind: 'standby-midi',
+          midiDevice: port.id, midiPortName: port.name });
+      } catch (error) { if (this.standbyPort === reservation) await this.dropStandbyPort(); throw error; }
+    }).catch((error: unknown) => {
       this.options.preloadError(`没能提前检查${checkMidi ? '声卡和 MIDI 设备' : '声卡'}，播放时会重新核对设备。原因：${error instanceof Error ? error.message : String(error)}`);
-    }) : undefined]);
+    }) : undefined;
+    await Promise.all([selection, endpoint, inventory, release]);
+  }
+
+  private async dropStandbyPort(): Promise<void> {
+    const port = this.standbyPort;
+    if (!port) return;
+    if (!port.dropping) {
+      const command = this.client?.running ? this.client.command({ protocol: 4, requestId: ++this.requestId,
+        generation: Math.max(1, this.nativeGeneration), kind: 'standby-midi', midiDevice: null }) : undefined;
+      port.dropping = Promise.resolve(command).then(() => {
+        port.forget(); if (this.standbyPort === port) this.standbyPort = null;
+      }, (error: unknown) => { port.dropping = null; throw error; });
+    }
+    await port.dropping;
   }
 
   async standbyCapture(projectPath: string, itemId: string): Promise<NativePlayerService['audioCaptureIdentity'] | null> {
@@ -199,7 +254,10 @@ export class NativePlayerService {
       let measuredAt = performance.now();
       const measured = (phase: string): void => { const now = performance.now(); this.options.measured?.(phase, now - measuredAt); measuredAt = now; };
       this.requireEpoch(epoch);
-      if (failedClient && this.client === failedClient) { await failedClient.close(); this.client = null; this.releaseMtc(); }
+      if (failedClient && this.client === failedClient) {
+        await failedClient.close(); this.client = null; this.releaseMtc();
+        this.standbyPort?.forget(); this.standbyPort = null;
+      }
       this.requireEpoch(epoch);
       if (this.client && this.lease) await this.send({ kind: 'stop' });
       this.requireEpoch(epoch);
@@ -223,8 +281,7 @@ export class NativePlayerService {
       this.requireEpoch(epoch);
       if (request.audioDeviceId !== 'default' && !devices.audio.some(device => device.id === request.audioDeviceId)) throw new Error('选择的音频输出设备已断开，不会自动换到其他设备');
       if (request.audioDeviceId === 'default' && !devices.audio.some(device => device.isDefault)) throw new Error('Windows 默认音频输出不可用');
-      const midi = request.midiPortName ? devices.midiOutputs.filter(device => device.name === request.midiPortName)
-        : request.autoDetectMtc ? devices.midiOutputs.filter(device => !/Microsoft GS Wavetable Synth/i.test(device.name)) : [];
+      const midi = timecodePorts(devices, request.midiPortName, request.autoDetectMtc ?? false);
       const midiDevice = midi.length === 1 ? midi[0]!.id : null;
       if ((request.midiPortName || request.autoDetectMtc) && midiDevice === null) this.patch({ mtcError: midiUnavailable ? `MIDI 设备不可用：${midiUnavailable}`
         : midi.length > 1 ? request.midiPortName ? `电脑上有 ${midi.length} 个叫「${request.midiPortName}」的 MIDI 输出，分不清用哪个。请拔掉多余的一个，再重新播放。`
@@ -246,14 +303,23 @@ export class NativePlayerService {
       this.requireEpoch(epoch);
       const snapshot = request.snapshot;
       // The engine lets the previous port go and opens this one in the same step.
-      const previous = await this.holdMtc(midiDevice === null ? null : midi[0]!.name);
-      this.requireEpoch(epoch);
+      const standby = this.standbyPort;
+      if (standby && !standby.dropping && midiDevice === standby.id && midi[0]?.name === standby.name) {
+        standby.forget();
+      } else await this.dropStandbyPort();
+      let previous: typeof this.mtcHold = null;
       try {
+        previous = await this.holdMtc(midiDevice === null ? null : midi[0]!.name);
+        this.requireEpoch(epoch);
         await client.command({ protocol: 4, requestId: ++this.requestId, generation: ++this.nativeGeneration, kind: 'prepare',
           pcmPath: lease.path, pcmBaseMs: lease.baseMs, streaming: false, audioDeviceId: request.audioDeviceId, sampleRate: snapshot.sampleRate, frameRate: snapshot.frameRate,
           midiDevice, ...(midiDevice === null ? {} : { midiPortName: midi[0]!.name }), quarterFramesOnly: request.mtcQuarterFramesOnly ?? false,
           startMs: snapshot.positionMs, endMs, offsetMs: snapshot.offsetMs, volume: snapshot.volume })
           .catch((error: unknown) => { throw explainRange(error, snapshot.positionMs, endMs, lease); });
+        this.standbyPort = null;
+      } catch (error) {
+        await this.dropStandbyPort();
+        throw error;
       } finally { previous?.claim?.release(); }
       const clock = await client.readClock(this.nativeGeneration, ['ready', 'error']);
       measured('音频设备与时钟准备');
@@ -336,6 +402,7 @@ export class NativePlayerService {
       if (request.kind === 'stop-mtc') this.patch({ mtcPortName: null });
       // The next song prepared ahead is only let go: a failed cleanup of it is reported, not this stop's failure.
       if (request.kind === 'stop') {
+        await this.dropStandbyPort();
         await this.preload.discard(); await this.releaseLease();
         this.requireEpoch(epoch);
         // A confirmed stop has no active decoder failure. Leaving the old
@@ -385,6 +452,7 @@ export class NativePlayerService {
     // Caveat: it stays registered in this service's cache alone. link-main gives the next service a new
     // NativeAudioCache, which does not know that process: until it exits, the same source can be decoded again
     // beside it, outside the two-decoder limit and the disk reserve.
+    this.standbyPort?.forget(); this.standbyPort = null;
     this.client = null; this.releaseMtc(); await this.preload.discard(); await this.releaseLease();
     if (this.state) this.patch({ status: 'stopped', enginePid: null, engineTitle: null });
   }

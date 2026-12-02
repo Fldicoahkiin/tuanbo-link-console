@@ -28,11 +28,36 @@ MMRESULT midi_release(void) {
   }
   LeaveCriticalSection(&engine.midi_lock); return result;
 }
+/* Only the command thread handles the silent reservation. Closing it must never reset the port. */
+static HMIDIOUT spare_midi;
+static BOOL same_port(HMIDIOUT port, UINT device, const wchar_t *name) {
+  UINT id;
+  MIDIOUTCAPSW actual;
+  return port && midiOutGetID(port, &id) == MMSYSERR_NOERROR && id == device &&
+    midiOutGetDevCapsW((UINT_PTR)port, &actual, sizeof(actual)) == MMSYSERR_NOERROR && wcscmp(name, actual.szPname) == 0;
+}
+static MMRESULT open_named(HMIDIOUT *port, UINT device, const wchar_t *name) {
+  MMRESULT result = midiOutOpen(port, device, 0, 0, CALLBACK_NULL);
+  if (result == MMSYSERR_NOERROR && !same_port(*port, device, name)) {
+    (void)midiOutClose(*port); *port = NULL; return MMSYSERR_BADDEVICEID;
+  }
+  return result;
+}
+MMRESULT midi_standby(UINT device, const wchar_t *name) {
+  if (device != 0xffffffffu && same_port(spare_midi, device, name)) return MMSYSERR_NOERROR;
+  if (spare_midi) {
+    MMRESULT result = midiOutClose(spare_midi);
+    if (result != MMSYSERR_NOERROR && result != MMSYSERR_NODRIVER && result != MMSYSERR_INVALHANDLE) return result;
+    spare_midi = NULL;
+  }
+  return device == 0xffffffffu ? MMSYSERR_NOERROR : open_named(&spare_midi, device, name);
+}
 /* Opens the timecode port by its index in the device list the host read moments ago. The opened
  * handle must carry the chosen name: a port added or removed in between moves the indexes, and the
  * timecode must never go to another interface. */
 MMRESULT midi_prepare(UINT device, UINT fps, BOOL drop_frame, BOOL quarter_frames_only, const wchar_t *name) {
   MMRESULT released = midi_release();
+  if (released == MMSYSERR_NOERROR && (!same_port(spare_midi, device, name) || engine.midi_worker_error)) released = midi_standby(0xffffffffu, L"");
   if (released != MMSYSERR_NOERROR) return released;
   EnterCriticalSection(&engine.midi_lock);
   engine.fps = fps; engine.drop_frame = drop_frame; engine.quarter_frames_only = quarter_frames_only;
@@ -43,13 +68,8 @@ MMRESULT midi_prepare(UINT device, UINT fps, BOOL drop_frame, BOOL quarter_frame
   if (device != 0xffffffffu) {
     if (engine.midi_worker_error) result = MMSYSERR_ERROR;
     else if (device >= midiOutGetNumDevs()) result = MMSYSERR_BADDEVICEID;
-    else result = midiOutOpen(&engine.midi, device, 0, 0, CALLBACK_NULL);
-    if (result == MMSYSERR_NOERROR) {
-      MIDIOUTCAPSW actual;
-      result = midiOutGetDevCapsW((UINT_PTR)engine.midi, &actual, sizeof(actual));
-      if (result == MMSYSERR_NOERROR && wcscmp(name, actual.szPname) != 0) result = MMSYSERR_BADDEVICEID;
-      if (result != MMSYSERR_NOERROR) { (void)midiOutClose(engine.midi); engine.midi = NULL; }
-    }
+    else if (same_port(spare_midi, device, name)) { engine.midi = spare_midi; spare_midi = NULL; }
+    else result = open_named(&engine.midi, device, name);
     if (result == MMSYSERR_NOERROR) {
       memset(&engine.midi_header, 0, sizeof(MIDIHDR));
       engine.midi_header.lpData = (LPSTR)engine.full_frame; engine.midi_header.dwBufferLength = 10;

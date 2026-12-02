@@ -6,6 +6,8 @@
 
 ## 开一首歌做什么
 
+2026-12-02，选中当前节目后，原生引擎取得所选声卡的输出缓冲和设备时钟，完整解码后按裁剪起点预读开头最多两秒的样本。需要发 MTC 时，只有唯一匹配且空闲的端口可以静音待命。端口已有使用者时留给原使用者；编辑器或另一项正式操作需要它时先让出。按播放时重新核对设备、原文件、起点和范围，按当时音量送出第一批样本，MTC 跟随同一个声卡时钟。点播放和声卡首个前进读数会立即唤醒状态上报。回归见 `native-player-service.test.ts`、`native-playback-client.test.ts` 和 `midi-port-broker.test.ts`。
+
 2026-11-29，当前节目在选中时开始解码、校验音频和启动原生引擎，并提前打开所选声卡，全程静音。正式播放时按设备实际编号和采样率接手这个输出，默认设备有变更时按新的默认设备打开。OBS 未连接时一样准备音乐；已连接并开启画面预加载时，提前接好这首歌的进程音频采集。按播放时接手同一份音频，刚选中就播放也沿用正在进行的解码。带灯光的节目提前启动 MIDI 设备查询，选歌时不发时间码。正式开声仍核对原文件和当前设备，MTC 从声卡位置起发。音乐不等 OBS 清理上一首或准备本首画面；画面迟到时按实际位置接上。暂停定位和拖动沿用原顺序。回归见 `apps/desktop/src/main/link/native-player-next.test.ts`、`apps/desktop/src/main/link/native-player-service.test.ts` 和 `apps/desktop/src/renderer/src/link/runtime/native-program-player.test.ts`。
 
 2026-11-17 本机 OBS 连接返回的状态统一在 `packages/schema/src/obs-address.ts` 的 `linkObsSnapshotSchema` 定义，桌面契约复用推断类型，包含连接编号和自动重连状态。避免 OBS 实际已连上却被旧返回校验拒绝、界面地址和保存结果不更新。回归：`packages/schema/src/obs-address.test.ts`、`view-models/connect-devices.test.ts`。

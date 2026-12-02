@@ -107,6 +107,7 @@ it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('Windows 实际 WASAPI 
   const client = new NativePlaybackClient(executable, () => undefined, error => failures.push(error.message));
   try {
     await client.start(); expect(client.identity?.title).toMatch(/^TBLINK Audio \d+$/);
+    await expect(client.command({ protocol: 4, requestId: 80, generation: 1, kind: 'standby-midi', midiDevice: 65535, midiPortName: '不存在' })).rejects.toThrow();
     await client.command({ protocol: 4, requestId: 1, generation: 1, kind: 'prepare', pcmPath: path, audioDeviceId: endpoint!.id, sampleRate: 48000, frameRate: 30, midiDevice: null, startMs: 1500, endMs: 10000, offsetMs: 480000, volume: 1 });
     await client.command({ protocol: 4, requestId: 2, generation: 2, kind: 'play' });
     await expect.poll(() => client.clock?.positionMs).toBeGreaterThan(1800);
@@ -143,16 +144,22 @@ it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实输出采样的�
     const wave = Math.sin(i * 1500 * 2 * Math.PI / 48000);
     pcm.writeInt16LE(Math.round(wave * 512), i * 4); pcm.writeInt16LE(Math.round(wave * 256), i * 4 + 2);
   }
-  const path = join(directory, 'tone.pcm'); await writeFile(path, pcm);
+  const path = join(directory, 'tone.pcm'); await writeFile(path, Buffer.alloc(pcm.length));
   const failures: string[] = [];
   const client = new NativePlaybackClient(resolve(process.env.TBLINK_PLAYBACK_ENGINE_EXE ?? 'tools/playback-engine/bin/tblink-playback.exe'), () => undefined, error => failures.push(error.message));
   try {
     await client.start();
+    await client.command({ protocol: 4, requestId: 90, generation: 1, kind: 'standby-output', sampleRate: 48000, audioDeviceId: 'default' });
+    await client.command({ protocol: 4, requestId: 91, generation: 1, kind: 'standby-pcm', sampleRate: 48000,
+      pcmPath: path, pcmBaseMs: 0, startMs: 0, endMs: 5000 });
+    // The file changed after standby. Using its old silent prefix would mute the first two seconds.
+    await writeFile(path, pcm);
     await client.command({ protocol: 4, requestId: 1, generation: 1, kind: 'prepare', pcmPath: path, sampleRate: 48000, frameRate: 30,
       midiDevice: null, startMs: 0, endMs: 5000, offsetMs: 480000, volume: 0 });
     await client.command({ protocol: 4, requestId: 2, generation: 1, kind: 'volume', volume: 1, durationMs: 1000 });
     await client.command({ protocol: 4, requestId: 3, generation: 2, kind: 'play' });
     await expect.poll(() => client.clock?.gain).toBeGreaterThan(0.15);
+    expect(client.clock!.analysis.peaks[0]).toBeGreaterThan(0);
     await client.command({ protocol: 4, requestId: 4, generation: 3, kind: 'pause' });
     const paused = await client.readClock(3, ['paused']);
     expect(paused.gain).toBeLessThan(0.9);

@@ -92,7 +92,7 @@ export class NativePlaybackClient {
       const timer = setTimeout(() => {
         this.pending.delete(command.requestId);
         const error = new Error('播放引擎没有确认这个操作，结果不明，不会自动重发'); reject(error);
-        if (command.kind !== 'volume' && command.kind !== 'stop-mtc' && command.kind !== 'reopen-mtc' && command.kind !== 'standby-output') this.fail(error);
+        if (command.kind !== 'volume' && command.kind !== 'stop-mtc' && command.kind !== 'reopen-mtc' && command.kind !== 'standby-output' && command.kind !== 'standby-pcm' && command.kind !== 'standby-midi') this.fail(error);
       }, command.kind === 'prepare' ? 10000 : 6000);
       this.pending.set(command.requestId, { resolve, reject, timer, generation: command.generation });
       child.stdin.write(bytes, error => { if (error) this.fail(error); });
