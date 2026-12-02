@@ -77,7 +77,10 @@ export async function playMa2Cue(connection: Pick<Ma2Telnet, 'command'>, action:
   const script = action.action === 'off' ? dispatch : `if gma.show.getobj.handle('${object}') then ${dispatch} else gma.echo('${marker}:MISSING') end`;
   const sent: { wait?: Ma2QueueWait } = {};
   const result = await connection.command(`Lua "${script}"`, text => ma2ResponseLine(text, `${marker}:`), wait => { sent.wait = wait; beforeSend(); }, priority);
-  if (result === 'MISSING') throw new Error(`控台上已经没有 ${object} 了，可能在控台上删掉了。点“刷新素材目录”重新读取，它就不会再显示`);
+  if (result === 'MISSING') {
+    if (action.target === 'executor') throw new Error(`控台上找不到执行器 ${action.executor}。请检查控台打开的 Show 和执行器位置。要核对节目里的 Cue，请点“同步当前节目”。`);
+    throw new Error(`控台上已经没有 ${object}。请检查控台打开的 Show，再点“刷新素材目录”更新素材列表。`);
+  }
   if (result !== 'SENT') throw new Error(`控台没有确认 ${command} 是否执行，请检查连接`);
   // The line only goes out after beforeSend: a receipt without a recorded wait is a broken connection contract.
   if (!sent.wait) throw new Error(`控台确认了 ${command}，但联动台没有记下它排队的时间，请导出诊断包`);

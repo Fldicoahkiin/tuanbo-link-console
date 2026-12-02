@@ -58,45 +58,51 @@ export function startMa2ExecutorPagePolling(scope: string, live: boolean, setNot
 
 /** Prepare a Show's known pages one at a time. Navigation can join a pending read and always takes
  * precedence over the next speculative page. No discovery, login, or control input is issued here. */
-export function useMa2ExecutorWarmup(scope: string, enabled: boolean, report: (message: string) => void): void {
-  useEffect(() => {
-    if (!enabled) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const available = (): boolean => {
-      if (stopped || currentMa2LayoutScope() !== scope) return false;
-      if (!pageReadsPaused() && !document.hidden) return true;
-      timer = setTimeout(start, 1000);
-      return false;
-    };
-    function start(): void {
-      void warm().catch((cause: unknown) => { if (!stopped) report(cause instanceof Error ? cause.message : String(cause)); });
-    }
-    async function warm(): Promise<void> {
+export function startMa2ExecutorWarmup(scope: string, report: (message: string) => void): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const available = (): boolean => {
+    if (stopped || currentMa2LayoutScope() !== scope) return false;
+    if (!pageReadsPaused() && !document.hidden) return true;
+    timer = setTimeout(start, 1000);
+    return false;
+  };
+  function start(): void {
+    void warm().catch((cause: unknown) => {
+      if (stopped || currentMa2LayoutScope() !== scope) return;
+      // Playback can start after the renderer check but before the desk read goes out.
+      if (isShowWait(cause)) timer = setTimeout(start, 1000);
+      else report(cause instanceof Error ? cause.message : String(cause));
+    });
+  }
+  async function warm(): Promise<void> {
+    if (!available()) return;
+    const directory = useMa2ExecutorPageStore.getState().directory ?? await loadMa2ExecutorDirectory(true);
+    const preferred = Object.values(useMa2ExecutorPageStore.getState().bandPages);
+    const pages = new Set([...preferred, ...directory.pages.map(entry => entry.page)]);
+    for (const page of pages) {
       if (!available()) return;
-      const directory = useMa2ExecutorPageStore.getState().directory ?? await loadMa2ExecutorDirectory(true);
-      const preferred = Object.values(useMa2ExecutorPageStore.getState().bandPages);
-      const pages = new Set([...preferred, ...directory.pages.map(entry => entry.page)]);
-      for (const page of pages) {
-        if (!available()) return;
-        if (page !== null && !useMa2ExecutorPageStore.getState().pages[page]) await loadMa2ExecutorPage(page, true, 'surface');
-      }
-      // Once every address is ready, fill in colours and Cue details in the same order.
-      for (const page of pages) {
-        if (!available()) return;
-        if (page === null) continue;
-        const snapshot = useMa2ExecutorPageStore.getState().pages[page];
-        if (snapshot?.items.some(item => item.sequence) && !snapshot.sequences.length) {
-          await loadMa2ExecutorPage(page, true, 'appearance');
-        }
+      if (page !== null && !useMa2ExecutorPageStore.getState().pages[page]) await loadMa2ExecutorPage(page, true, 'surface');
+    }
+    // Once every address is ready, fill in colours and Cue details in the same order.
+    for (const page of pages) {
+      if (!available()) return;
+      if (page === null) continue;
+      const snapshot = useMa2ExecutorPageStore.getState().pages[page];
+      if (snapshot?.items.some(item => item.sequence) && !snapshot.sequences.length) {
+        await loadMa2ExecutorPage(page, true, 'appearance');
       }
     }
-    if (currentMa2LayoutScope() === scope) {
-      prepareMa2ExecutorPages();
-      start();
-    }
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [scope, enabled, report]);
+  }
+  if (currentMa2LayoutScope() === scope) {
+    prepareMa2ExecutorPages();
+    start();
+  }
+  return () => { stopped = true; clearTimeout(timer); };
+}
+
+export function useMa2ExecutorWarmup(scope: string, enabled: boolean, report: (message: string) => void): void {
+  useEffect(() => enabled ? startMa2ExecutorWarmup(scope, report) : undefined, [scope, enabled, report]);
 }
 
 export function useMa2ExecutorPages(scope: string, pageKey: string, live: boolean, selected: boolean,

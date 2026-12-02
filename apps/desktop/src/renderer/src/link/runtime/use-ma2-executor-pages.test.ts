@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { pageReadsPaused, startMa2ExecutorPagePolling } from './use-ma2-executor-pages';
+import { pageReadsPaused, startMa2ExecutorPagePolling, startMa2ExecutorWarmup } from './use-ma2-executor-pages';
+import { SHOW_WAIT_CLOCK_MOVING } from '@tb/core/link';
 import { loadMa2ExecutorPage, useMa2ExecutorPageStore } from '../stores/ma2-executor-page-store';
 import { useMa2SyncStore } from '../stores/ma2-sync-store';
 import { useShowStateStore } from '../stores/show-state-store';
@@ -66,4 +67,26 @@ it('关闭页面跟随后，首次读取失败会显示原因并结束请求', a
     expect(notice).toHaveBeenCalledExactlyOnceWith('页面读取失败');
     expect(loadMa2ExecutorPage).toHaveBeenCalledTimes(1);
   } finally { stop(); vi.useRealTimers(); }
+});
+
+it('预读已经开始才播放时，等停下再读，真实错误仍然提示', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('document', { hidden: false });
+  const report = vi.fn();
+  const directory = { show: 'Show', generation: '1', version: '3.9', pages: [{ page: 1000, name: '歌曲' }], faderPage: 1000, buttonPage: 1000 };
+  useMa2ExecutorPageStore.setState({ scope: 'scope-a', directory, pages: {}, bandPages: { upper: 1000, lower: null, fader: null } });
+  vi.mocked(loadMa2ExecutorPage).mockClear().mockImplementationOnce(() => {
+    useShowStateStore.setState({ show: { phase: 'running', source: 'internal', itemId: 'song', program: null } });
+    return Promise.reject(new Error(SHOW_WAIT_CLOCK_MOVING));
+  }).mockRejectedValueOnce(new Error('控台连接中断'));
+  const stop = startMa2ExecutorWarmup('scope-a', report);
+  try {
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(report).not.toHaveBeenCalled();
+    expect(loadMa2ExecutorPage).toHaveBeenCalledTimes(1);
+    useShowStateStore.setState({ show: { phase: 'idle', program: null } });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(loadMa2ExecutorPage).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenCalledExactlyOnceWith('控台连接中断');
+  } finally { stop(); vi.unstubAllGlobals(); vi.useRealTimers(); }
 });

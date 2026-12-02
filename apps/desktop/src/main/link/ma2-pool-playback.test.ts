@@ -46,6 +46,13 @@ it('发送前验证会话，只接受关联回执，对象不存在明确失败'
   await expect(playMa2Cue({ command: () => Promise.resolve('MISSING') }, action, beforeSend)).rejects.toThrow('控台上已经没有');
 });
 
+it('执行器缺失时指向当前节目核对，刷新素材只更新序列和 Cue', async () => {
+  const command = vi.fn(() => Promise.resolve('MISSING'));
+  await expect(playMa2Cue({ command }, { target: 'executor', executor: '1000.102', action: 'goto', cue: '2' }, vi.fn()))
+    .rejects.toThrow(/执行器 1000\.102.*同步当前节目/);
+  expect(command).toHaveBeenCalledTimes(1);
+});
+
 it('独占试听立即释放，不修改正式播放或 Cue 自身的渐变时间', async () => {
   const lines: string[] = [];
   const command = vi.fn((line: string, match: (response: string) => string | null, beforeSend?: (queued: Ma2QueueWait) => void) => {
