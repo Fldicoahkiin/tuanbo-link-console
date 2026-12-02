@@ -20,7 +20,7 @@ class Ma2LaneOccupied extends Ma2RpcRefusal {
 /** Only the loopback transport shares the onPC filesystem. A LAN address always uses the wire. */
 export const ma2UsesLocalFiles = (host: string): boolean => host === '127.0.0.1' || host === '::1';
 
-function responseChunks(text: string, prefix: string, offset: number, size: number, maxChunks = 32): string | null {
+export function responseChunks(text: string, prefix: string, offset: number, size: number, maxChunks = 32): string | null {
   const count = Math.min(maxChunks, Math.ceil((size - offset) / 256));
   const parts: string[] = [];
   for (let i = 0; i < count; i++) {

@@ -4,6 +4,7 @@ import { loadMa2ExecutorPage, useMa2ExecutorPageStore } from '../stores/ma2-exec
 import { useMa2SyncStore } from '../stores/ma2-sync-store';
 import { useShowStateStore } from '../stores/show-state-store';
 import { useMa2MaterialReadStore } from '../stores/ma2-material-read-store';
+import { useMa2RealtimePreference } from './ma2-realtime-preference';
 
 vi.hoisted(() => { vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined }); });
 vi.mock('../view-models/link-desktop-view-model', () => ({ linkDesktopViewModel: { recordLog: vi.fn(() => Promise.resolve()) } }));
@@ -23,6 +24,21 @@ it('读素材、时间线播放和预览播放期间暂停执行器页面轮询�
   useShowStateStore.setState({ show: { phase: 'held', source: 'internal', itemId: 'song', reason: 'paused', program: null } }); expect(pageReadsPaused()).toBe(false);
   useShowStateStore.setState({ show: { phase: 'held', source: 'p1', itemId: null, reason: 'p1-waiting', program: null } }); expect(pageReadsPaused()).toBe(false);
   useShowStateStore.setState({ show: { phase: 'idle', program: null } }); expect(pageReadsPaused()).toBe(false);
+});
+it('从点击同步起让出页面轮询，完成后即恢复', () => {
+  const session = useMa2SyncStore.getState().session;
+  try {
+    useMa2RealtimePreference.setState({ once: Date.now() });
+    useMa2SyncStore.setState({ session: { status: 'waiting', waitFor: 'check', message: '正在重新检查控台' } });
+    expect(pageReadsPaused()).toBe(true);
+    useMa2SyncStore.setState({ session: { status: 'ready', message: '' } });
+    expect(pageReadsPaused()).toBe(true);
+    useMa2RealtimePreference.setState({ once: null });
+    expect(pageReadsPaused()).toBe(false);
+  } finally {
+    useMa2RealtimePreference.setState({ once: null });
+    useMa2SyncStore.setState({ session });
+  }
 });
 it('读素材期间跳过的页面在暂停结束后自动补读，不会一直停在读取中', async () => {
   vi.useFakeTimers();

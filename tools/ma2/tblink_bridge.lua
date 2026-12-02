@@ -18,6 +18,8 @@ local request_file = root .. '/temp/tblink_bridge_request.txt'
 local processing_file = root .. '/temp/tblink_bridge_processing_' .. generation .. '.txt'
 local response_file = root .. '/temp/tblink_bridge_response.txt'
 local appearance_cache = {}
+local selector_proof
+local previous_clock_xml = {}
 local function discard(name)
   -- A copy that cannot be removed stays in importexport, as every copy did before this cleanup.
   if remove_scratch then os.remove(root .. '/importexport/' .. name .. '.xml') end
@@ -281,6 +283,25 @@ local function same_sequence_files(left, right, strip_triggers, work)
     return x == nil and y == nil
   end)
   close_a(); close_b(); assert(ok, equal); return equal
+end
+-- Compare this song's three current objects in one read-only console call. The
+-- retained baseline files belong to the normal song watch and are never changed here.
+_G.TBLINK_SONG_MATCH = function(file, sequence, executor, timecode, nonce)
+  assert(file:match('^tblink_watch_[a-f0-9]+$') and #file == 29 and nonce:match('^[a-f0-9]+$') and #nonce == 24, 'Invalid song check')
+  assert(type(sequence) == 'number' and sequence >= 1 and sequence <= 99999 and sequence == math.floor(sequence), 'Invalid Sequence')
+  assert(executor == '' or executor:match('^[1-9]%d*%.[1-9]%d*$'), 'Invalid Executor')
+  assert(type(timecode) == 'number' and timecode >= 0 and timecode <= 99999 and timecode == math.floor(timecode), 'Invalid Timecode')
+  local current = 'tblink_watch_check_' .. nonce
+  local function same(address, suffix)
+    if not gma.show.getobj.handle(address) then return false end
+    file_command('Export ' .. address .. ' "' .. current .. '" /o')
+    local ok, result = pcall(same_sequence_files, exchange_dir .. '/' .. file .. suffix .. '.xml', exchange_dir .. '/' .. current .. '.xml', false)
+    discard(current)
+    assert(ok, result)
+    return result
+  end
+  return same('Sequence ' .. sequence, '') and (executor == '' or same('Executor ' .. executor, '_exec'))
+    and (timecode == 0 or same('Timecode ' .. timecode, '_tc'))
 end
 -- Native exports repeat whole fixture lines. Lua's C pattern engine does the
 -- lookup for every repeated line. Only new dictionary entries enter Lua.
@@ -1089,6 +1110,7 @@ local function start(data, previous)
       assert(gma.show.getvar('SHOWFILE') == source and _G.TBLINK_BRIDGE_GENERATION == generation, 'Show or session changed during directory read')
       local deadline = gma.gettime() + 0.025
       local resumes = 0
+      job.scan_steps = (job.scan_steps or 0) + 1
       repeat
         local ok, error_text = coroutine.resume(scan)
         assert(ok, error_text)
@@ -1428,6 +1450,12 @@ local function start(data, previous)
     -- read from an export made and removed on the console, so no event data crosses the network.
     if op == 'TCRANGES' then
       local wanted, checked_songs
+      local previous_proof, proof_targets = body:match('^cueproof:([a-f0-9]*):([%d,]+)$')
+      local started_at, exports, export_seconds = gma.gettime(), 0, 0
+      if previous_proof then
+        assert(#previous_proof == 0 or #previous_proof == 32, 'Invalid selector comparison')
+        body = 'cueclock:' .. proof_targets
+      end
       local check_timed = body:match('^cueclock:') ~= nil
       local checking = check_timed or body == 'sync' or body:match('^sync:') ~= nil
       if body ~= '' and body ~= 'editing' and body ~= 'sync' then
@@ -1453,11 +1481,12 @@ local function start(data, previous)
       end
       local entries = {}
       local selector_count, selector_number, selector_ready, selector_settings = 0, nil, false, false
+      local selector_xml
       local assignments, unsafe_selector_playback = {}, {}
       local song_sequences, other_sequences, timed = {}, {}, {}
       local selector_command_target, selector_address
       local foreign_tracks = {}
-      local function remember_foreign_tracks(xml, number)
+      local function remember_foreign_tracks(xml, number, tracks)
         for tag, contents in xml:gsub('<Track%s[^<>]-/>', ''):gmatch('(<Track%s[^>]*>)(.-)</Track>') do
           if not tag:find(' muted="true"', 1, true) and contents:find('<Event%s') then
             local object = contents:match('<Object[%s>](.-)</Object>')
@@ -1465,11 +1494,39 @@ local function start(data, previous)
               local page, slot = object:match('<No>%s*30%s*</No>%s*<No>%s*1%s*</No>%s*<No>%s*(%d+)%s*</No>%s*<No>%s*(%d+)%s*</No>')
               if page and slot then
                 local address = tonumber(page) .. '.' .. tonumber(slot)
-                foreign_tracks[address] = foreign_tracks[address] or { owner = number, track = tonumber(tag:match(' index="(%d+)"') or '0') + 1 }
+                tracks[address] = tracks[address] or { owner = number, track = tonumber(tag:match(' index="(%d+)"') or '0') + 1 }
               end
             end
           end
         end
+      end
+      -- Only memoize fields derived entirely from a fresh native Timecode export.
+      -- Executor assignment, Cue triggers, selector ownership and slot settings
+      -- come from other objects and are always read again on the current desk.
+      local next_clock_xml, cache_bytes, cache_hits = {}, 0, 0
+      local function timecode_facts(xml, number, internal)
+        local content
+        if previous_proof and not internal and cache_bytes + #xml <= 8388608 then
+          content = canonical(xml)
+          cache_bytes = cache_bytes + #content
+          local known = previous_clock_xml[number]
+          if known and known.content == content then
+            cache_hits = cache_hits + 1
+            next_clock_xml[number] = known
+            return known
+          end
+        end
+        local facts = {content=content, tracks={}, sequences={}}
+        for event in xml:gmatch('<Event%s[^>]*>') do
+          local time = tonumber(event:match('%stime="([%d%.]+)"') or '0')
+          if time and (not facts.last or time > facts.last) then facts.last = time end
+        end
+        if not internal and (checking or body == 'editing') and facts.last then remember_foreign_tracks(xml, number, facts.tracks) end
+        if check_timed and not internal then
+          for ref in xml:gmatch('<Cue[%s>][^<]*<No>%s*1%s*</No>%s*<No>%s*(%d+)%s*</No>') do facts.sequences[tonumber(ref)] = true end
+        end
+        if content then next_clock_xml[number] = facts end
+        return facts
       end
       local function assigned_sequence(address, name)
         if assignments[address] ~= nil then return assignments[address] end
@@ -1559,8 +1616,10 @@ local function start(data, previous)
       local individual_exports = false
       local function export_ranges(numbers, name, result)
         job.exporting = true; job.close = function() discard(name) end
+        local started_export = gma.gettime()
         file_command('Export Timecode ' .. table.concat(numbers, ' + ') .. ' "' .. name .. '" /o')
         local xml, oversized, reason = bounded_read(exchange_dir .. '/' .. name .. '.xml', 33554432)
+        exports, export_seconds = exports + 1, export_seconds + (gma.gettime() - started_export)
         discard(name); job.close = nil; job.exporting = nil
         if not xml and not oversized and #numbers > 1 then
           -- Some desks produce no combined file. Read each requested object and keep its exact number.
@@ -1633,11 +1692,9 @@ local function start(data, previous)
             blocks[number] = nil
             local tag = xml:match('<Timecode%s[^>]*>') or ''
             local function attribute(key) return tag:match('%s' .. key .. '="([^"]*)"') end
-            local last = nil
-            for event in xml:gmatch('<Event%s[^>]*>') do
-              local time = tonumber(event:match('%stime="([%d%.]+)"') or '0')
-              if time and (not last or time > last) then last = time end
-            end
+            local internal = gma.show.property.get(child, 'Info') == 'TBLINK_MTC_SELECTOR_V1'
+            local facts = timecode_facts(xml, number, internal)
+            local last = facts.last
             -- Only report the cheap no-change case for ordinary native XML. If the
             -- shape is unfamiliar or any playback attribute is present, the desktop
             -- reads the complete object through its normal validation/write path.
@@ -1650,8 +1707,7 @@ local function start(data, previous)
               local ok, refs = pcall(references, xml)
               if ok and #refs <= 10000 then ready = ',"readySequences":[' .. table.concat(refs, ',') .. ']' end
             end
-            local internal = gma.show.property.get(child, 'Info') == 'TBLINK_MTC_SELECTOR_V1'
-            if not internal and (checking or body == 'editing') and last then remember_foreign_tracks(xml, number) end
+            for address, track in pairs(facts.tracks) do foreign_tracks[address] = foreign_tracks[address] or track end
             if internal and (checking or body == 'editing' or body == '') then
               selector_count = selector_count + 1
               selector_number = number
@@ -1667,13 +1723,13 @@ local function start(data, previous)
                 and tonumber(attribute('user_bits') or '0') == 0 and not track:find(' muted="true"', 1, true)
               if assigned then selector_address = tonumber(page) .. '.' .. tonumber(slot) end
               selector_settings = assigned and not selector_ready
+              if previous_proof and assigned and #xml <= 262144 then selector_xml = xml end
               if assigned and unsafe_selector_playback[page .. '.' .. slot] then selector_command_target = number end
             end
             local current_song = checked_songs and checked_songs[number] and not internal
             if check_timed and not internal then
               -- Native sequence triggers listen to their own slot, independently of their Timecode's slot.
-              for ref in xml:gmatch('<Cue[%s>][^<]*<No>%s*1%s*</No>%s*<No>%s*(%d+)%s*</No>') do
-                local seq = tonumber(ref)
+              for seq in pairs(facts.sequences) do
                 if current_song then song_sequences[seq] = true
                 elseif not other_sequences[seq] then other_sequences[seq] = number end
               end
@@ -1732,6 +1788,28 @@ local function start(data, previous)
           if #reserved > 0 then roll = ',"songTrackExecutors":[' .. table.concat(reserved, ',') .. ']' end
         end
         local foreign = selector_count == 1 and selector_address and foreign_tracks[selector_address]
+        -- Compare both fresh native objects. The desktop still evaluates these against
+        -- this scan's ranges, including changes to other songs and their Cue triggers.
+        if previous_proof and selector_count == 1 and selector_xml and not foreign then
+          local file = 'tblink_tcrange_' .. id
+          job.close = function() discard(file) end
+          file_command('Export Sequence ' .. selector_number .. ' "' .. file .. '" /o')
+          local sequence, oversized = bounded_read(exchange_dir .. '/' .. file .. '.xml', 262144 - #selector_xml)
+          job.close(); job.close = nil
+          assert(sequence or oversized, 'Selector Sequence export unavailable')
+          if sequence then
+            local timeline = canonical(selector_xml)
+            sequence = canonical(sequence)
+            local prior = selector_proof
+            if prior and prior.id == previous_proof and prior.show == source and prior.number == selector_number
+              and prior.timeline == timeline and prior.sequence == sequence then
+              roll = roll .. ',"selectorProof":{"kind":"same","id":' .. quote(prior.id) .. '}'
+            else
+              selector_proof = {id=id, show=source, number=selector_number, timeline=timeline, sequence=sequence}
+              roll = roll .. ',"selectorProof":{"kind":"read","id":' .. quote(id) .. ',"timeline":' .. quote(timeline) .. ',"sequence":' .. quote(sequence) .. '}'
+            end
+          end
+        end
         if foreign then
           roll = roll .. ',"selectorTrackConflict":{"timecode":' .. foreign.owner .. ',"track":' .. foreign.track .. ',"executor":' .. quote(selector_address) .. '}'
         end
@@ -1741,7 +1819,12 @@ local function start(data, previous)
           assert(seconds and seconds >= 0, 'Cannot read TC Slot 2 AfterRoll')
           roll = roll .. ',"afterRollSeconds":' .. tostring(seconds)
         end
-        answer('{"show":' .. quote(assert(gma.show.getvar('SHOWFILE'), 'Show identity unavailable')) .. (body ~= '' and ',"generation":' .. quote(generation) or '') .. roll .. (checking and ',"selectorReady":' .. tostring(selector_count == 1 and selector_ready and selector_number or false) or '') .. (selector_count == 1 and selector_command_target and ',"selectorCommandTarget":' .. selector_command_target or '') .. (checking and selector_count == 1 and selector_settings and ',"selectorSettingsTarget":' .. selector_number or '') .. (#timed > 0 and ',"otherTimedCues":[' .. table.concat(timed, ',') .. ']' or '') .. ',"entries":[' .. table.concat(entries, ',') .. ']}')
+        assert(gma.show.getvar('SHOWFILE') == source and _G.TBLINK_BRIDGE_GENERATION == generation, 'Show or session changed during directory read')
+        if previous_proof then
+          previous_clock_xml = next_clock_xml
+          roll = roll .. ',"readTiming":{"exports":' .. exports .. ',"exportMs":' .. math.floor(export_seconds * 1000) .. ',"totalMs":' .. math.floor((gma.gettime() - started_at) * 1000) .. ',"reused":' .. cache_hits .. ',"steps":' .. job.scan_steps .. '}'
+        end
+        answer('{"show":' .. quote(source) .. (body ~= '' and ',"generation":' .. quote(generation) or '') .. roll .. (checking and ',"selectorReady":' .. tostring(selector_count == 1 and selector_ready and selector_number or false) or '') .. (selector_count == 1 and selector_command_target and ',"selectorCommandTarget":' .. selector_command_target or '') .. (checking and selector_count == 1 and selector_settings and ',"selectorSettingsTarget":' .. selector_number or '') .. (#timed > 0 and ',"otherTimedCues":[' .. table.concat(timed, ',') .. ']' or '') .. ',"entries":[' .. table.concat(entries, ',') .. ']}')
       end
       return ranges()
     end

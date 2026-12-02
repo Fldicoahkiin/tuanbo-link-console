@@ -155,6 +155,16 @@ function ray(head: Head, pan: number, tilt: number) {
   return { x: Math.sin(p), y: Math.cos(p)*Math.sin(t), z: -Math.cos(p)*Math.cos(t) };
 }
 
+export function songBeamDirection(f: StageFixture, pan: number | undefined, tilt: number | undefined) {
+  const head = headOf(f);
+  if (!head || !f.rotation || tilt === undefined) return undefined;
+  const degrees = (attribute: 'PAN'|'TILT', value: number | undefined) => {
+    const axis = f.motionAxes?.find(a=>a.attribute===attribute && (a.instance ?? 1)===1);
+    return axis && value !== undefined ? (value-(axis.low+axis.high)/2)/axis.unitsPerDegree : 0;
+  };
+  return rotate(ray(head,degrees('PAN',pan),degrees('TILT',tilt)),f.rotation,false);
+}
+
 // TB5 has five independently tilting heads interleaved with the wide rings.
 // These are local Pan/Tilt degrees for the floor-mounted row in the current rig.
 function tornadoPose(shape: TornadoShape, head: number, total: number, lamp: RowLamp, phase: number) {

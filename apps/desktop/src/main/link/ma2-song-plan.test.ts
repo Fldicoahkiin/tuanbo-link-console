@@ -72,6 +72,22 @@ it('软件删除的点位直接删除控台 Cue，不再等待核对清单', () 
   // The console edited that Cue meanwhile: the timeline still decides.
   expect(planMa2SongSync(input, editMa2SongSequence(xml, '歌曲', [{ cue: '1.000', name: '新改' }], [])).deletions).toEqual(['1.000']);
 });
+it('3.3.4 的合并保留控台单独添加和编辑的 Cue，直接写入保留原步', () => {
+  const { input, xml } = linked();
+  input.expectedSource.version = '3.3.4.3';
+  input.points = [];
+  const originalNumbers = input.binding!.points.map(point => point.cue);
+  const external = editMa2SongSequence(xml, input.name, [{ cue: '99.000', name: 'Operator', sources: [] }], []);
+  expect(planMa2SongSync(input, external)).toMatchObject({ deletions: originalNumbers, changes: [] });
+  expect(planMa2SongSync({ ...input, writeMode: 'direct' }, xml)).toMatchObject({ deletions: [], changes: [] });
+  const empty = planMa2SongSync(input, xml).emptySequenceCue!;
+  const parked = editMa2SongSequence(xml, input.name, [{ cue: empty, name: 'Empty', sources: [] }], originalNumbers);
+  input.binding = { ...input.binding!, baselineXml: parked, points: [], emptySequenceCue: empty };
+  expect(planMa2SongSync({ ...input, writeMode: 'overwrite' }, parked)).toMatchObject({ deletions: [], changes: [], emptySequenceCue: empty });
+  const customized = editMa2SongSequence(parked, input.name, [{ cue: empty, name: 'Operator' }], []);
+  input.points = [{ id: 'new', name: 'New', cues: [], atMs: 1000 }];
+  expect(planMa2SongSync(input, customized).deletions).toEqual([]);
+});
 it('30 个 Cue 全删后重新添加 30 个，控台仍是 30 个 Cue，编号从 1 重新用起', () => {
   // 2026-10-24 现场：删掉重加后控台从 30 个变成 65 个。
   const { input, xml } = linked();

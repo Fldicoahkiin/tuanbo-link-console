@@ -5,11 +5,15 @@ import { prepareMa2ExecutorPages, loadMa2ExecutorDirectory, loadMa2ExecutorPage,
 import { ma2ConsoleWriting, useMa2SyncStore } from '../stores/ma2-sync-store';
 import { currentShowWait } from '../stores/show-state-store';
 import { useMa2MaterialReadStore } from '../stores/ma2-material-read-store';
+import { useMa2RealtimePreference } from './ma2-realtime-preference';
 
 /** Page polling yields the single console channel to writes, material reads and a moving program (showGate). */
 export function pageReadsPaused(): boolean {
   const current = useMa2ExecutorPageStore.getState();
   const sync = useMa2SyncStore.getState();
+  // An idle page refresh uses the foreground lane. Starting another one between
+  // every two steps of a manual song read makes that read wait for whole pages.
+  if (useMa2RealtimePreference.getState().once !== null && (sync.session.waitFor === 'check' || sync.session.status === 'ready')) return true;
   return current.mutating || current.scanning || ma2ConsoleWriting() || currentShowWait('ma2.executorPage.refresh') !== null || useMa2MaterialReadStore.getState().busy
     || sync.names.state === 'syncing' || Object.values(sync.songs).some(song => song.state === 'syncing');
 }

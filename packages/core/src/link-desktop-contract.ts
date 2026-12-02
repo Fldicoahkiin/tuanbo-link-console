@@ -254,6 +254,9 @@ export type LinkDesktopApi = {
   getMa2NetworkStatus(): Promise<import('@tb/schema').Ma2NetworkStatus>;
   /** Show file loaded on the connected network console. */
   pickStageShow(): Promise<string | null>;
+  readMa3dStageFrame(first: boolean): Promise<string>;
+  readSongLightStage(source: 'local'|'console'): Promise<import('@tb/schema').SongStageSnapshot>;
+  createSongLights(song: import('@tb/schema').LightingSongSource): Promise<import('@tb/schema').SongLightMaterial>;
   readLiveRig(): Promise<import('@tb/schema').LiveRig>;
   readSelectedLightLibrary(): Promise<import('@tb/schema').EffectRecipe[]>;
   createPresetMaterial(input: import('@tb/schema').PresetMaterialRequest): Promise<import('@tb/schema').PresetMaterialReceipt>;

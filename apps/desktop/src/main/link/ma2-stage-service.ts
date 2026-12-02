@@ -11,7 +11,7 @@ import { compileMusicLook, compileStageCue, alignedRigSteps, compileLightingScor
 import { lightingScoreSchema, previousStageScoreSchema, stagePlanSchema, stageSaveSchema, unfinishedStageSchema, type LiveRig, type RigEffectRequest, type StageInventory, type StageRow, type StageSave, type StageSession } from '@tb/schema';
 import { writeFileAtomically } from './atomic-file';
 import { openPerastageScene } from './perastage-scene';
-import { readStageFixtureType, readStageInventory } from './ma2-stage-inventory';
+import { applyStageFixtureType, readStageFixtureType, readStageInventory } from './ma2-stage-inventory';
 import { ma2LuaString } from './ma2-lua-command';
 import { importScore, readBackScore, stageDimmers, type NativeLightingScore } from './ma2-dimmer-sequence';
 import { stagePoseEdits, verifyStage } from './ma2-stage-geometry';
@@ -186,19 +186,7 @@ export class Ma2StageService {
       for (const number of types) {
         const xml = await file('t' + number, 'library', 'FixtureType ' + number, false);
         const type = xml && readStageFixtureType(show, number, xml);
-        for (const fixture of inventory.fixtures.filter((f) => f.typeNumber === number)) {
-          if (!type) continue;
-          fixture.mode = type.mode;
-          if (type.count === fixture.instances) {
-            fixture.moduleClasses = type.moduleClasses;
-            fixture.dimmerInstances = type.dimmerInstances;
-            fixture.stripPixels = type.stripPixels;
-            fixture.positionAxes = type.positionAxes;
-            fixture.rgbInstances = type.rgbInstances;
-            fixture.motionAxes = type.motionAxes;
-            fixture.optics = type.optics;
-          }
-        }
+        applyStageFixtureType(inventory, number, type || undefined);
         if (!type || inventory.fixtures.some((f) => f.typeNumber === number && !f.dimmerInstances)) {
           inventory.warnings.push('灯型 ' + number + ' 的调光单元未能核对，仍可编辑灯位。');
         }

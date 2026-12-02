@@ -23,6 +23,7 @@ const fixture = z
     patches: z.array(z.string()),
     instances: z.number().int().positive(),
     dimmerInstances: z.array(id).optional(),
+    openShutters: z.array(z.object({ attribute: z.enum(['SHUTTER', 'SHUTTER1', 'SHUTTER2', 'STROBE']), value: z.number().min(0).max(100) }).strict()).optional(),
     stripPixels: ids.optional(),
     optics: z.array(z.object({ instance: id, angle: z.number().positive().max(180) }).strict()).optional(),
     rgbInstances: z.array(z.object({ instance: id, white: z.boolean() }).strict()).optional(),

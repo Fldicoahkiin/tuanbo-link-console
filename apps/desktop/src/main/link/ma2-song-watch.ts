@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { loadMa2Sequence } from './ma2-sequence-snapshot';
 import type { Ma2SongCheckRequest } from '@tb/schema';
 import { ma2SongCheckRequestSchema } from '@tb/schema';
@@ -17,7 +17,7 @@ export class Ma2SongWatch {
   private readonly snapshots = new Map<string, Snapshot>();
   private busy = false;
   /** `show`: checking a song is reading the console; asked before each console command (第 3 题: paused it reads). */
-  constructor(private readonly show: ShowGateReader) {}
+  constructor(private readonly show: ShowGateReader, private readonly bundledBridge = false) {}
   private readonly stopped = (): void => { holdForShow(this.show, 'ma2.sync.read'); };
   private waits(): boolean { return this.show('ma2.sync.read').kind === 'wait'; }
   async changed(connection: Pick<Ma2Telnet, 'command'>, bridge: Pick<Ma2OnpcBridge, 'request'>, input: Ma2SongCheckRequest): Promise<boolean> {
@@ -30,6 +30,16 @@ export class Ma2SongWatch {
     const file = cached?.file ?? this.file(request);
     try {
       if (cached) {
+        const timecode = request.timecode;
+        if (this.bundledBridge && cached.revision === request.revision && (!timecode ||
+          cached.timecode?.number === timecode.number && cached.timecode.revision === timecode.revision)) {
+          const nonce = randomBytes(12).toString('hex');
+          const result = await runMa2GuardedLua(connection, `${this.guard(request)}return TBLINK_SONG_MATCH('${file}',${request.sequence},'${request.executor ?? ''}',${timecode?.number ?? 0},'${nonce}')`, stopped);
+          if (result === 'true') return false;
+          if (result !== 'false') throw new Error('控台没有确认这首歌的检查结果');
+          this.snapshots.delete(key);
+          return true;
+        }
         if (!await this.same(connection, request, file, stopped)) { this.snapshots.delete(key); return true; }
         return cached.revision !== request.revision || await this.timecodeChanged(connection, bridge, request, key, cached, stopped);
       }

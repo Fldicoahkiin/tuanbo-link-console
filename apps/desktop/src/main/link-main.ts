@@ -54,7 +54,7 @@ import { Ma2Connections } from './link/ma2-connections';
 import { LightingModelPreparation } from './link/lighting-model-files';
 import { LightingIntentModel } from './link/lighting-intent-model';
 import { Ma2StageService, requireStageShowPath } from './link/ma2-stage-service';
-import { rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, selectedLightRequestSchema, selectedCueSaveSchema } from '@tb/schema';
+import { songStageSourceSchema, lightingSongSourceSchema, rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, selectedLightRequestSchema, selectedCueSaveSchema } from '@tb/schema';
 import { lightingBriefSchema, stageSaveSchema, stageCalibrationSchema, stageIdentifySchema, stageStopRequestSchema } from '@tb/schema';
 import { Ma2DataDirectory, detectMa2DataDirectory } from './link/ma2-data-directory';
 import { Ma2DiscoveryService } from './link/ma2-discovery';
@@ -172,6 +172,7 @@ import { closeEngineOutputs, monitorStopped, releaseGonePage as releasePage } fr
 import { quitInOrder } from './link/quit-order';
 import { SecureProfileStore } from './link/secure-profile-store';
 import { WindowsIntegrationDetector } from './link/windows-integration-detector';
+import { Ma3dWindowPreview } from './link/ma3d-window-source';
 import { LoopMidiService } from './link/loop-midi-service';
 import { loopMidiActionSchema, loopMidiStatusSchema } from '@tb/schema';
 import { LinkUpdateManager } from './link/update-manager';
@@ -1125,6 +1126,31 @@ function registerIpc(
     return {...local,directory:()=>detectMa2DataDirectory(join(programData,'MA Lighting Technologies','grandma'),local.version)};
   },join(app.getPath('userData'),'stage-layouts'),message=>{void logger.record({level:'warning',category:'device',device:'MA2',message}).catch(console.error);});
   handle('link:ma2-stage-live-rig', async () => { await ma2NetworkReady; return stageService.readLiveRig(); });
+  const ma3dPreview = new Ma3dWindowPreview();
+  handle('link:ma3d-preview-frame', (_event, first: unknown) => {
+    if (typeof first !== 'boolean') throw new Error('舞台预览请求无效');
+    return first ? ma3dPreview.open() : ma3dPreview.frame();
+  });
+  handle('link:ma2-song-light-stage', async (_event, value: unknown) => {
+    await ma2NetworkReady;
+    try { return await ma2Network.readSongLightStage(songStageSourceSchema.parse(value)); }
+    catch (error) {
+      await logger.record({ level:'error', category:'device', device:'MA2', message:String(error), result:'failed' });
+      throw error;
+    }
+  });
+  handle('link:ma2-create-song-lights', async (_event, value: unknown) => {
+    await ma2NetworkReady;
+    try {
+      const material = await ma2Network.createSongLights(lightingSongSourceSchema.parse(value));
+      await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: '已核对歌曲灯光素材', result: 'succeeded',
+        details: { show: material.show, sequence: material.sequence, cues: material.cues.length } });
+      return material;
+    } catch (error) {
+      await logger.record({ level: 'error', category: 'device', device: 'MA2', message: String(error), result: 'failed' });
+      throw error;
+    }
+  });
   handle('link:ma2-selected-light-library', async () => { await ma2NetworkReady; return stageService.selectedLibrary(); });
   handle('link:ma2-preset-material', async (_event, input: unknown) => {
     await ma2NetworkReady;

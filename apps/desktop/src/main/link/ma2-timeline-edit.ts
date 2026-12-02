@@ -4,8 +4,10 @@ import type { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { readMa2BridgeSource } from './ma2-show-probe';
 import { editMa2TimecodeMetadata, inspectMa2TimecodeXml, sameMa2XmlObjects } from './ma2-timecode-xml';
 
-export async function readMa2MtcRanges(bridge: Pick<Ma2OnpcBridge, 'request'>, signal?: AbortSignal, targets?: readonly number[]): Promise<Ma2TimecodeRanges> {
-  return ma2SongDirectory(ma2TimecodeRangesSchema.parse(JSON.parse(await bridge.request('TCRANGES', 1, targets?.length ? `cueclock:${[...new Set(targets)].join(',')}` : 'editing', '', signal))));
+export async function readMa2MtcRanges(bridge: Pick<Ma2OnpcBridge, 'request'>, signal?: AbortSignal, targets?: readonly number[], proof?: { previous: string | undefined }): Promise<Ma2TimecodeRanges> {
+  const mode = proof ? `cueproof:${proof.previous ?? ''}:` : 'cueclock:';
+  const body = targets?.length ? mode + [...new Set(targets)].join(',') : 'editing';
+  return ma2SongDirectory(ma2TimecodeRangesSchema.parse(JSON.parse(await bridge.request('TCRANGES', 1, body, '', signal))));
 }
 
 export async function editMa2Timeline(bridge: Pick<Ma2OnpcBridge, 'request' | 'exchange'>, input: Ma2TimelineEditRequest): Promise<Ma2TimelineEditResult> {

@@ -45,6 +45,11 @@ export function mergeMa2SongConsoleEdits(binding: Ma2SongBinding, points: Points
   const keepNative = (action: string): Error => new Error(`${MA2_SONG_NATIVE_ACTION}。Timecode ${binding.timecode!.number} 的 ${action} 需要保留在原轨道。可在同步详情选“用控台上的”读回原编排。`);
   const show = showXml !== null && binding.timecode && showRevision(showXml) !== binding.timecode.revision ? inspectMa2TimecodeXml(showXml).timecodes[0] ?? null : null;
   if (show) for (const track of show.tracks) for (const subtrack of track.subtracks) for (const event of subtrack.events) {
+    // MA2 keeps the original time of a deleted Cue's Goto and sets its step to unsigned -1.
+    // It no longer fires a Cue. The owned song's normal merge removes that trigger on write.
+    if (binding.executor && track.executorAddress.join('.') === `30.1.${binding.executor}`
+      && event.attributes.command === 'Goto' && event.attributes.pressed === 'true'
+      && event.attributes.step === '4294967295' && event.cueAddress.length === 0) continue;
     const [kind, sequence, index] = event.cueAddress;
     if (event.attributes.command !== 'Goto' || event.attributes.pressed === 'false' || event.cueAddress.length !== 3 || kind !== '1') {
       const action = event.attributes.command ?? subtrack.attributes.fader_command ?? '执行器动作';

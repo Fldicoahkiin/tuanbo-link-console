@@ -138,7 +138,7 @@ export function applyMa2SongReadback(source: LightingDocument, observed: Ma2Song
     const label = !consoleName || consoleName === consoleLabelText(event.label) ? event.label : consoleName;
     if (event.id !== id) return [];
     return [{ id, kind: 'ma2', at: event.at, action: 'goto', executor: result.binding.executor ?? '', sequence: result.binding.sequence, cue,
-      label, ...(materials.has(id) && { sourceIngredients: materials.get(id) }),
+      label, ...(event.kind === 'ma2' && event.songGenerated && {songGenerated:true as const}), ...(materials.has(id) && { sourceIngredients: materials.get(id) }),
       ...(event.beatAnchor === undefined ? {} : { beatAnchor: event.beatAnchor }),
       ...(event.runMode ? { runMode: event.runMode } : {}) }];
   }) })) })) });

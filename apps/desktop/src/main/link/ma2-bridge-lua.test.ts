@@ -238,6 +238,73 @@ it('Go 和 Off 所在的轨道失去执行器时只标记实际按下的动作',
 
 const executorXml = (sequence: number): string => `<MA><Exec offset_from_first="0"><Assignment name="A"><No>25</No><No>1</No><No>${sequence}</No></Assignment><AssignmentExec><Button>12299</Button></AssignmentExec></Exec></MA>`;
 
+it('一次复查中任何一个歌曲对象变化都要求重读，保留三份基线并清除临时导出', () => {
+  const desk = new Ma2LuaConsole();
+  const file = 'tblink_watch_0123456789abcdef';
+  desk.set('Sequence 9', { xml: sequenceXml(9) });
+  desk.set('Executor 1.103', { xml: executorXml(9) });
+  desk.set('Timecode 9', { xml: timecodeXml(9, [[9, 1]]) });
+  for (const [address, suffix] of [['Sequence 9', ''], ['Executor 1.103', '_exec'], ['Timecode 9', '_tc']]) {
+    desk.lua(`gma.cmd('Export ${address} "${file}${suffix}" /o')`);
+  }
+  const compare = () => desk.lua(`return tostring(TBLINK_SONG_MATCH('${file}',9,'1.103',9,'0123456789abcdef01234567'))`)[0]!.toString();
+  expect(compare()).toBe('true');
+  desk.set('Timecode 9', { xml: timecodeXml(9, []) }); expect(compare()).toBe('false');
+  desk.set('Timecode 9', { xml: timecodeXml(9, [[9, 1]]) });
+  desk.set('Executor 1.103', { xml: executorXml(7) }); expect(compare()).toBe('false');
+  desk.set('Executor 1.103', { xml: executorXml(9) });
+  desk.set('Sequence 9', { xml: sequenceXml(9).replace('value="1"', 'value="2"') }); expect(compare()).toBe('false');
+  expect(desk.exportFiles()).toHaveLength(3);
+});
+
+it('一次控台核对复用刚导出的选曲时间线，仅在两份原生对象仍一致时复用序列内容', async () => {
+  const desk = new Ma2LuaConsole();
+  const bridge = new Ma2OnpcBridge(new Ma2NetworkWire(desk), showStopped);
+  const timeline = timecodeXml(9, [[9, 1]]).replace('TC Slot 1', 'TC Slot 2').replace('<SubTrack', '<Object><No>30</No><No>1</No><No>1</No><No>103</No></Object><SubTrack');
+  desk.set('Timecode 9', { xml: timeline });
+  desk.set('Sequence 9', { xml: sequenceXml(9) });
+  desk.set('Executor 1.103', { xml: executorXml(9) });
+  const mark = () => desk.lua("for _,k in ipairs({'Timecode 9','Sequence 9'}) do FAKE.objects[k].properties={Info='TBLINK_MTC_SELECTOR_V1'} end");
+  mark();
+  const read = (previous?: string) => readMa2MtcRanges(bridge, undefined, [3], { previous });
+  const first = (await read()).selectorProof;
+  expect(first?.kind).toBe('read');
+  if (first?.kind !== 'read') throw new Error('首次核对缺少选曲内容');
+  expect(first.timeline).toContain('<Timecode ');
+  expect(first.sequence).toContain('<Sequ ');
+  const count = desk.commands().length;
+  expect((await read(first.id)).selectorProof).toEqual({ kind: 'same', id: first.id });
+  expect(desk.commands().slice(count).filter(cmd => cmd.startsWith('Export Timecode '))).toHaveLength(1);
+  expect(desk.commands().slice(count).filter(cmd => cmd.startsWith('Export Sequence '))).toHaveLength(1);
+  desk.set('Sequence 9', { xml: sequenceXml(9, 'ffffff') }); mark();
+  const changed = (await read(first.id)).selectorProof;
+  if (changed?.kind !== 'read') throw new Error('序列修改后缺少选曲内容');
+  expect(changed.sequence).toContain('ffffff');
+  desk.set('Timecode 9', { xml: timeline.replace('time="15"', 'time="16"') }); mark();
+  const moved = (await read(changed.id)).selectorProof;
+  expect(moved?.kind === 'read' && moved.timeline).toContain('time="16"');
+});
+
+it('再次检查仍看到其他节目的位移、新时间线和单独重新分配的执行器', async () => {
+  const desk = new Ma2LuaConsole();
+  const bridge = new Ma2OnpcBridge(new Ma2NetworkWire(desk), showStopped);
+  const current = timecodeXml(3, [[3, 1]]).replace('<SubTrack', '<Object><No>30</No><No>1</No><No>1</No><No>103</No></Object><SubTrack');
+  desk.set('Timecode 3', { xml: current });
+  desk.set('Executor 1.103', { xml: executorXml(3) });
+  desk.set('Timecode 7', { xml: timecodeXml(7, [[9, 1]]) });
+  const read = () => readMa2MtcRanges(bridge, undefined, [3], { previous: undefined });
+  await read();
+  expect((await read()).readTiming?.reused).toBe(2);
+  desk.set('Timecode 7', { xml: timecodeXml(7, [[9, 1]]).replace('time="15"', 'time="45"') });
+  desk.set('Timecode 5', { xml: timecodeXml(5, []) });
+  desk.set('Executor 1.103', { xml: executorXml(9) });
+  const checked = await read();
+  expect(checked.readTiming?.reused).toBe(1);
+  expect(checked.entries.find(entry => entry.target === 7)?.last).toBe('45');
+  expect(checked.entries.some(entry => entry.target === 5)).toBe(true);
+  expect(checked.entries.find(entry => entry.target === 3)?.routeMismatch?.assigned).toBe(9);
+});
+
 
 it('控台删掉 Cue 会留下无目标的 Goto，定位到原事件，同轨其他动作保持原样', async () => {
   const desk = new Ma2LuaConsole();

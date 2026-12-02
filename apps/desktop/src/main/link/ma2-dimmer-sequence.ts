@@ -58,7 +58,7 @@ export function nativeEffectForm(label:string, form: NonNullable<MusicLightingSc
 }
 /** Project the drawn trajectory onto the MA2 Sin form. The desk evaluates position, colour and dimmer
  * continuously in one held Cue. EffectRate is cycles/sec at 60 BPM, the executor supplies the live speed. */
-function nativeWave(values: number[], beats: number, slot = 8, graph = 0) {
+export function nativeWave(values: number[], beats: number, slot = 8, graph = 0) {
   const low = Math.min(...values), high = Math.max(...values), mean = values.reduce((a, b) => a + b, 0) / values.length;
   if (high - low < 0.005) return `<Value>${low}</Value>`;
   let best = { amplitude: 0, phase: 0, harmonic: 1 };

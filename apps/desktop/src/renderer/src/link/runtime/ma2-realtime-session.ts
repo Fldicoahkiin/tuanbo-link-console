@@ -123,10 +123,16 @@ async function confirmCurrentSong(project: LinkProject, selected: LinkProject['r
   return current() && acceptSongClock(latest, selected, checked, network);
 }
 
-function waitForMa2Reading(): false {
-  useMa2RealtimePreference.setState({ enabled: false, once: null, onceItemId: null });
-  setSession('waiting', '控台已登录，请先读取控台灯光，再同步当前节目', 'connection');
-  return false;
+async function prepareLoggedInConsole(network: Ma2NetworkTarget, manualSong: boolean): Promise<boolean> {
+  if (!manualSong) {
+    useMa2RealtimePreference.setState({ enabled: false, once: null, onceItemId: null });
+    setSession('waiting', '控台已登录，请先读取控台灯光，再同步当前节目', 'connection');
+    return false;
+  }
+  setSession('waiting', '正在连接控台，准备核对当前节目', 'check');
+  await window.tbLink.startMa2Reading(network);
+  verifiedSource = ''; nextSourceCheck = 0;
+  return true;
 }
 
 async function checkSession(): Promise<boolean> {
@@ -179,10 +185,10 @@ async function checkSession(): Promise<boolean> {
       setSongsWaitingForConnection(state.documentId, true);
       return false;
     }
-    if (status.awaitingRead) return waitForMa2Reading();
     const { host, port, monitorPort, username } = status.settings;
     const endpoint = `${host}:${port}`;
     const connection = { dataDirectory: '', network: { host, port, monitorPort, username } };
+    if (status.awaitingRead && (!await prepareLoggedInConsole(connection.network, once !== null && Boolean(selected)) || !current())) return false;
     const sourceKey = JSON.stringify([state.documentId, endpoint, material.source, material.library.directory.show, material.library.directory.generation, material.library.directory.version]);
     context = sourceKey;
     const waitingForSource = Object.values(useMa2SyncStore.getState().songs).filter(song => song.documentId === state.documentId && song.needsSourceCheck && ma2SongSyncActive(song.itemId));

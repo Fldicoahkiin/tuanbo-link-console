@@ -4,7 +4,7 @@ import { MA2_PLAIN_SEQUENCE_BYTES } from '@tb/schema';
 import { ma2LayoutDirectoryRequestSchema, ma2LayoutDirectorySchema, ma2LayoutUpdateRequestSchema, type Ma2LayoutDirectoryRequest, type Ma2LayoutDirectory, type Ma2LayoutUpdateRequest } from '@tb/schema';
 import { moveMa2LayoutObjects } from './ma2-timecode-xml';
 import { ma2TimelineDestinationSchema, ma2SongBindingSchema, ma2SongSyncRequestSchema, ma2SongSyncResultSchema, ma2SongPointSchema, type Ma2SongSyncRequest, type Ma2SongSyncResult, type Ma2ReadProgressUpdate } from '@tb/schema';
-import { planMa2SongSync, type Ma2SongPlan } from './ma2-song-plan';
+import { freeMa2GuardCue, ma2UsesNativeSongSteps, planMa2SongSync, type Ma2SongPlan } from './ma2-song-plan';
 import { editMa2SongSequence, verifyMa2RetainedCues, inspectMa2CueAttributes, inspectMa2CueFixtures, inspectMa2SequenceCueData } from './ma2-timecode-xml';
 import { ma2AdlerSums, ma2LzwDecoder, packMa2Bytes } from './ma2-transfer-codec';
 import { createHash, randomBytes } from 'node:crypto';
@@ -21,9 +21,10 @@ import { toConsoleLabel } from '@tb/core/link';
 import { writeFileAtomically } from './atomic-file';
 import { renameMa2Object } from './ma2-rename-service';
 import { assignMa2SongExecutor, planMa2SongExecutor } from './ma2-song-executor';
+import { readMa2ExecutorPage } from './ma2-executor-page';
 import { ma2SongCreationStages, recoverMa2SongCreation } from './ma2-song-recovery';
 import type { Ma2ConsoleBackups } from './ma2-console-backups';
-import { ma2TimecodeAfterCueReindex } from './ma2-timecode-xml';
+import { ma2TimecodeAfterCueReindex, ma2TimecodeObjectDigest } from './ma2-timecode-xml';
 import { writeMa2SongTimecode } from './ma2-song-timecode';
 import { MA2_BRIDGE_BUSY_BEFORE_REQUEST, holdForShow, isShowWait, MA2_SONG_COLLISION, ma2ConflictWinner, ma2LatestSide, type ShowGateReader, type ShowOperation } from '@tb/core/link';
 import { hasMa2SongConsoleEdits, mergeMa2SongConsoleEdits } from './ma2-song-console-edits';
@@ -44,6 +45,18 @@ const storeEmptyCue = (sequence: number, cue: string): string => {
 };
 const storeNamedCue = (sequence: number, change: Ma2SongPlanChange): string => storeEmptyCue(sequence, change.cue)
   + `gma.cmd(${decode(`Label Sequence ${sequence} Cue ${change.cue} "${change.name}"`)});`;
+const deleteCue = (sequence: number, cue: string): string =>
+  `gma.cmd('Delete Sequence ${sequence} Cue ${cue} /nc');assert(not gma.show.getobj.handle('Sequence ${sequence} Cue ${cue}'),'Cue deletion not confirmed');`;
+/** The write guard has just matched the complete sequence. Only the new guard step must survive. */
+function clearNativeSongSteps(sequence: number, originalSteps: readonly string[], guard: string): string {
+  const range = (steps: string[]): string => {
+    if (!steps.length) return '';
+    if (steps.length === 1) return deleteCue(sequence, steps[0]!);
+    return `gma.cmd('Delete Sequence ${sequence} Cue ${steps[0]} Thru ${steps.at(-1)} /nc');`;
+  };
+  const sorted = [...originalSteps].sort((a, b) => Number(a) - Number(b));
+  return range(sorted.filter(cue => Number(cue) < Number(guard))) + range(sorted.filter(cue => Number(cue) > Number(guard)));
+}
 const canonical = (xml: string): string => xml.replace(/<Info\b[^>]*\/>/g, '').replace(/>\s+</g, '><').trim();
 /** Lua that removes app-generated upload and comparison files once the command that needed them succeeded. */
 const removeFiles = (...names: string[]): string => names.map(name => `os.remove(gma.show.getvar('PATH')..'/importexport/${name}.xml');`).join('');
@@ -255,6 +268,7 @@ export class Ma2LayoutService {
       const ownership = `${this.ownershipFile}.songs.json`;
       const schema = z.array(z.object({ key: z.string(), projectId: z.string(), itemId: z.string(), inputHash: z.string().optional(), binding: ma2SongBindingSchema.optional(),
         pendingTimecode: z.literal(true).optional(),
+        reindexedDigest: z.string().length(64).optional(),
         originalPoints: z.array(ma2SongPointSchema).optional(), requestedDestination: ma2TimelineDestinationSchema.optional(),
         // Written by versions that held two-sided edits for review; read only to replace the record.
         conflicts: z.array(z.unknown()).optional(),
@@ -267,11 +281,15 @@ export class Ma2LayoutService {
       catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') owners = []; else throw error; }
       const inputHash = createHash('sha256').update(JSON.stringify([request.name, request.points.map(({ id, name, cues }) => ({ id, name, cues }))])).digest('hex');
       const restoredSources = new Map<string, string>();
+      let pendingReindex: string | undefined;
       const recoverDraft = async (existing: z.infer<typeof schema>[number]): Promise<void> => {
         const draft = existing.draft!;
         const actual = await bridge.request('SEQUENCE', draft.binding.sequence);
+        const skeleton = await loadMa2Sequence(draft.skeletonXml);
+        if (request.binding && draft.binding.emptySequenceCue && canonical(actual) === canonical(skeleton)) return;
+        pendingReindex = existing.reindexedDigest;
         const recovered = recoverMa2SongCreation({ ...draft.binding, baselineXml: await loadMa2Sequence(draft.binding.baselineXml) },
-          await loadMa2Sequence(draft.skeletonXml), actual, request.points, existing.originalPoints, draft.stages, draft.heldCues, draft.heldNames, draft.heldSequenceName);
+          skeleton, actual, request.points, existing.originalPoints, draft.stages, draft.heldCues, draft.heldNames, draft.heldSequenceName);
         for (const restore of recovered.restores) restoredSources.set(restore.cue, restore.xml);
         const previousBinding = request.binding;
         request.points = recovered.points;
@@ -302,6 +320,7 @@ export class Ma2LayoutService {
             await recoverDraft(existing);
           } else {
             await reuseSequence(savedBinding, existing.originalPoints);
+            pendingReindex = existing.reindexedDigest;
           }
           layoutRequest = { ...layoutRequest, layout: savedBinding.layout ?? request.settings.layout };
           executorPage = savedBinding.executor ? Number(savedBinding.executor.split('.')[0]) : undefined;
@@ -317,6 +336,7 @@ export class Ma2LayoutService {
             const unfinished = pending.inputHash === inputHash && pending.binding.points.some(point => point.atMs === undefined && !incomingIds.has(point.id));
             if (pending.pendingTimecode || unfinished) {
               await reuseSequence(pending.binding, pending.originalPoints);
+              pendingReindex = pending.reindexedDigest;
             }
           }
         }
@@ -406,6 +426,9 @@ export class Ma2LayoutService {
           progress('connecting', 1, 1, `读取这首歌的时间码节目 ${show.number}`);
           showXml = await bridge.request('READ', show.number);
           currentTimecode = { number: show.number, xml: showXml };
+          // Our guarded delete invalidated these targets before the Timecode write was interrupted.
+          // A new operator edit differs from this exact projection and still enters the normal merge.
+          if (pendingReindex && ma2TimecodeObjectDigest(showXml) === pendingReindex) showXml = null;
         }
         // This sync is the first to see the console changed unless an earlier check saw it (2026-11-11).
         // The fast Sequence check only reports a mismatch. It cannot prove that the
@@ -429,15 +452,11 @@ export class Ma2LayoutService {
       // A new installation/computer has no local ownership cache; validate that binding
       // instead of permanently rejecting every saved song.
       const plan = planMa2SongSync(request, remoteXml, [...restoredSources.keys()]);
-      const nativeSong = /^3\.3\.4(?:\.|$)/.test(directory.version);
+      const nativeSong = ma2UsesNativeSongSteps(directory.version);
       const previousNumbers = new Set(remoteXml ? inspectMa2SequenceXml(remoteXml).sequences[0]!.cues.map(cue => Number(cue.number)) : []);
       const deletedNumbers = new Set(plan.deletions.map(Number));
       const clearing = previousNumbers.size > 0 && [...previousNumbers].every(number => deletedNumbers.has(number));
-      // Deleting the last Cue on 3.3.4 also deletes its Sequence and executor assignments.
-      // Refuse before preparing source data or writing a checkpoint when only an XML replacement is possible.
       if (nativeSong) {
-        if (!remoteXml && !plan.points.length) throw new Error('MA2 3.3.4 新建歌曲序列需要至少一个时间点。请在歌曲里加一个时间点再同步，可以先留空灯光内容。');
-        if (clearing) throw new Error('此次同步会删除序列的所有原有 Cue。MA2 3.3.4 删除最后一个 Cue 时也会移除执行器分配，已停止写入。');
         if (plan.changes.some(change => change.restore || change.refs?.some(ref => ref.sequence === target && (remoteXml === null || ref.includeTracking)))) {
           throw new Error('此次同步需要从存档或本序列的跟踪状态重建歌曲。MA2 3.3.4 的整首序列导入已停用，请在 Show 副本中处理。');
         }
@@ -519,12 +538,17 @@ export class Ma2LayoutService {
       const file = `tblink_song_${request.requestId.replaceAll('-', '')}`;
       const removed = !remoteXml && !plan.points.length ? ['1.000'] : plan.deletions;
       const desired = changed || remoteXml === null ? editMa2SongSequence(remoteXml ?? emptyMa2SequenceXml(target, directory.version), plan.name, changes, removed) : remoteXml;
+      // Journal the predicted native Goto changes before the guarded reset. A disconnect can
+      // happen after the console executed it but before the first Sequence readback arrives.
+      const resetTimecode = nativeSong && clearing && currentTimecode && remoteXml
+        ? ma2TimecodeAfterCueReindex(currentTimecode.xml, inspectMa2SequenceXml(remoteXml).sequences[0]!, inspectMa2SequenceXml(desired).sequences[0]!, destination?.address, deletedNumbers) : undefined;
+      const resetDigest = resetTimecode ? ma2TimecodeObjectDigest(resetTimecode) : undefined;
       const namesOnly = remoteXml && !needsLayoutItem && !plan.deletions.length && changes.every(change => change.sources === undefined);
       const checkpoint = async (skeletonXml: string, stages?: Record<string, string[]>): Promise<void> => {
         const binding = { endpoint, show: directory.show, layout: executorPage ? null : layoutRequest.layout, ...(destination ? { executor: destination.address } : {}),
-          sequence: target, name: request.name, ...(plan.preservedSourceCues && { preservedSourceCues: plan.preservedSourceCues }), baselineXml: await storeMa2Sequence(desired), points: plan.points };
+          sequence: target, name: request.name, ...(plan.emptySequenceCue && { emptySequenceCue: plan.emptySequenceCue }), ...(plan.preservedSourceCues && { preservedSourceCues: plan.preservedSourceCues }), baselineXml: await storeMa2Sequence(desired), points: plan.points };
         await writeFileAtomically(ownership, JSON.stringify([...owners.filter(value => value.key !== key), { key, projectId: request.projectId, itemId: request.itemId, inputHash, originalPoints, requestedDestination,
-          draft: { binding, skeletonXml: skeletonXml === desired ? binding.baselineXml : await storeMa2Sequence(skeletonXml), ...(stages ? { stages } : {}) }
+          reindexedDigest: resetDigest, draft: { binding, skeletonXml: skeletonXml === desired ? binding.baselineXml : await storeMa2Sequence(skeletonXml), ...(stages ? { stages } : {}) }
         }]));
       };
       let copiedOnConsole = false;
@@ -549,7 +573,7 @@ export class Ma2LayoutService {
         // onPC 3.7 can crash when Copy adds the first Cue to an imported, completely empty
         // Sequence. Initialize its native Cue slots with a small empty structure before Copy,
         // just as for a new song; retain the existing Sequence attributes and executor.
-        const nativeCopy = previousNumbers.size === 0 && (nativeSong || Boolean(executorPage)) && plan.changes.every(change => (change.refs ?? []).every(ref => !fromSnapshot(change, ref)));
+        const nativeCopy = (previousNumbers.size === 0 && (nativeSong || Boolean(executorPage)) || nativeSong && clearing) && plan.changes.every(change => (change.refs ?? []).every(ref => !fromSnapshot(change, ref)));
         // A bound song copies changed Cues inside MA2, including self-references from its write-before
         // export and newly inserted empty steps. Locally restored data and a full clear still need Import.
         const emptyCues = plan.changes.filter(change => change.refs?.length === 0);
@@ -587,13 +611,24 @@ export class Ma2LayoutService {
         // assignments as a side effect. For a reviewed full clear, import the
         // empty snapshot into the existing Sequence instead; no step table
         // remains to reindex and the original object/positions can be retained.
-        const remove = clearing || replacingSteps ? '' : plan.deletions.map(cue => `gma.cmd('Delete Sequence ${target} Cue ${cue} /nc');assert(not gma.show.getobj.handle('Sequence ${target} Cue ${cue}'),'Cue deletion not confirmed');`).join('');
+        let remove = clearing || replacingSteps ? '' : plan.deletions.map(cue => deleteCue(target, cue)).join('');
         this.attempted.add(request.requestId); wrote = true;
         const clear = replacingSteps ? `gma.cmd('Import ${file}_clear.xml At Sequence ${target} /o /nc'..${ma2ExchangePath});` : '';
         let write = importSong ? `gma.cmd('Import ${file}.xml At Sequence ${target} /o /nc'..${ma2ExchangePath});assert(gma.show.getobj.handle('Sequence ${target}'),'Sequence creation failed');` : '';
         // Create one native slot at a time so a long song cannot monopolize the MA command thread.
         const firstNativeCue = nativeSong && nativeCopy ? plan.changes[0] : undefined;
-        if (firstNativeCue) write = storeNamedCue(target, firstNativeCue) + `gma.cmd(${decode(`Label Sequence ${target} "${plan.name}"`)});`;
+        if (firstNativeCue) {
+          const seed = storeNamedCue(target, firstNativeCue);
+          if (clearing && previousNumbers.has(Number(firstNativeCue.cue))) {
+            // All original steps are leaving and the new first step reuses an old number.
+            const guard = freeMa2GuardCue([...previousSteps, ...desiredSteps]);
+            write = storeEmptyCue(target, guard) + clearNativeSongSteps(target, previousSteps, guard) + seed + deleteCue(target, guard);
+          } else {
+            write = seed + (clearing ? clearNativeSongSteps(target, previousSteps, firstNativeCue.cue) : remove);
+          }
+          remove = '';
+          write += `gma.cmd(${decode(`Label Sequence ${target} "${plan.name}"`)});`;
+        }
         try { await this.call(connection, `${this.guard(layoutRequest)}${verify}${remove}${clear}${write}${removeFiles(file, `${file}_check`, `${file}_clear`)}return 'written'`); }
         catch (error) {
           // The guard stops before anything is written. Drop the draft just recorded so the next
@@ -708,6 +743,10 @@ export class Ma2LayoutService {
       // The show record the project holds, or the one recorded here when the project never received it.
       const previousTimecode = request.binding?.timecode ?? owners.find(owner => owner.key === key && owner.projectId === request.projectId && owner.itemId === request.itemId)?.binding?.timecode;
       const executor = executorPage && destination ? await assignMa2SongExecutor(connection, bridge, request, target, destination, this.show) : undefined;
+      if (nativeSong && clearing && destination?.assigned && executor && request.timecodeStartMs === undefined) {
+        const page = await readMa2ExecutorPage(bridge, { network: request.network, expectedSource: request.expectedSource, page: Number(executor.split('.')[0]) });
+        if (!page.items.some(item => item.slot === destination.slot && item.sequence === target)) throw new Error(`Cue 已写入，执行器 ${executor} 的分配还没确认`);
+      }
       const afterLayout = executorPage ? null : changed ? await this.snapshot(connection, layoutRequest) : beforeLayout;
       if (!executorPage && !afterLayout?.value.items.some(item => item.sequence === target)) throw new Error('Layout 里没有读到这首歌的序列');
       // Without a write the directory read at the start still lists this Sequence as it is.
@@ -723,6 +762,7 @@ export class Ma2LayoutService {
       const result = ma2SongSyncResultSchema.parse({ binding: { endpoint, show: directory.show, layout: executorPage ? null : layoutRequest.layout, ...(executor ? { executor } : {}), sequence: target, name: report.name, baselineXml,
           // The Timecode show record and the times it fires stay until the show is written again below.
           ...(plan.preservedSourceCues && { preservedSourceCues: plan.preservedSourceCues }),
+          ...(plan.emptySequenceCue && { emptySequenceCue: plan.emptySequenceCue }),
           points: plan.points.map(point => { const old = request.binding?.points.find(value => value.id === point.id); return { ...point, ...(old?.atMs === undefined ? {} : { atMs: old.atMs }), ...(old?.enabled === false ? { enabled: false } : {}) }; }),
           ...previousTimecode ? { timecode: previousTimecode } : {} },
         library: { directory: verifiedDirectory, readAt, sequences: [{ sequence: target, name: report.name, cues: report.cues }], errors: [], fixtureDetails: 'included', fixtureUsage: inspectMa2CueFixtures(verifiedXml), cueAttributes: inspectMa2CueAttributes(verifiedXml, readAt, true, large ? 'summary' : 'content') },
@@ -731,8 +771,11 @@ export class Ma2LayoutService {
       // Persist the verified binding before returning. If the renderer closes or
       // saving the project fails, the next explicit check recovers this position.
       const previousOwner = owners.find(owner => owner.key === key);
+      const reindexedTimecode = resetTimecode ?? (wrote && currentTimecode && remoteXml
+        ? ma2TimecodeAfterCueReindex(currentTimecode.xml, inspectMa2SequenceXml(remoteXml).sequences[0]!, report, executor, nativeSong ? deletedNumbers : undefined) : undefined);
+      const reindexedDigest = resetDigest ?? pendingReindex;
       if (changed || JSON.stringify(previousOwner?.binding) !== JSON.stringify(result.binding) || previousOwner?.conflicts !== undefined) {
-        await writeFileAtomically(ownership, JSON.stringify([...owners.filter(owner => owner.key !== key), { key, projectId: request.projectId, itemId: request.itemId, inputHash, originalPoints, requestedDestination, ...(request.timecodeStartMs !== undefined && executor && { pendingTimecode: true }), binding: result.binding }]));
+        await writeFileAtomically(ownership, JSON.stringify([...owners.filter(owner => owner.key !== key), { key, projectId: request.projectId, itemId: request.itemId, inputHash, originalPoints, requestedDestination, ...(request.timecodeStartMs !== undefined && executor && { pendingTimecode: true, reindexedDigest }), binding: result.binding }]));
       }
       // The song check takes over the post-write export as its baseline. When nothing was written, the
       // export read before planning still is the console as verified, so the check takes that one and
@@ -745,8 +788,6 @@ export class Ma2LayoutService {
       if (backups.length) await this.backups.record(rawBridge, { console: endpoint, object: `Sequence ${target}`, files: backups });
       if (request.timecodeStartMs === undefined || !executor) return result;
       // The Sequence is confirmed and recorded, so a failure from here on concerns only the show.
-      const reindexedTimecode = wrote && currentTimecode && remoteXml
-        ? ma2TimecodeAfterCueReindex(currentTimecode.xml, inspectMa2SequenceXml(remoteXml).sequences[0]!, report, executor) : undefined;
       wrote = false;
       progress('verification', 1, 1, `写入本曲时间码节目 · 序列 ${target}`);
       const times = new Map(request.points.map(point => [point.id, point.atMs]));
@@ -779,7 +820,7 @@ export class Ma2LayoutService {
     try { return ownersSchema.parse(JSON.parse(await readFile(this.ownershipFile, 'utf8'))); }
     catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return []; throw error; }
   }
-  private prepareXml(connection: Connection | Ma2StepConnection, request: Ma2LayoutReadRequest, file: string, xml: string, report?: (completed: number, total: number) => void): Promise<void> {
+  prepareXml(connection: Connection | Ma2StepConnection, request: Ma2LayoutReadRequest, file: string, xml: string, report?: (completed: number, total: number) => void): Promise<void> {
     return ma2Step(connection, () => this.writeXml(connection, request, file, xml, report));
   }
   private async writeXml(connection: Connection, request: Ma2LayoutReadRequest, file: string, xml: string, report?: (completed: number, total: number) => void): Promise<void> {

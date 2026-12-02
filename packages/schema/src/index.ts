@@ -45,3 +45,4 @@ export * from './feedback';
 export * from './ma2-stage';
 export * from './ma2-effect-lines';
 export * from './lighting-score';
+export * from './song-light-material';

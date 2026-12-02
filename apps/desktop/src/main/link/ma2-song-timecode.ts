@@ -77,7 +77,9 @@ export async function writeMa2SongTimecode(bridge: Pick<Ma2OnpcBridge, 'request'
     await song.created(timecode(number, current));
   }
   const [page, slot] = song.executor.split('.');
-  const executorName = inspectMa2ExecutorXml(await bridge.request('EXECUTOR', Number(page), slot)).executorName;
+  const assignment = inspectMa2ExecutorXml(await bridge.request('EXECUTOR', Number(page), slot));
+  if (assignment.sequence !== song.sequence) throw new Error(`执行器 ${song.executor} 现在分配给序列 ${assignment.sequence}，请核对本曲序列 ${song.sequence}`);
+  const executorName = assignment.executorName;
   if (!executorName) throw new Error(`读不到执行器 ${song.executor} 的名称，没有写入时间码节目`);
   const desired = ma2SongTimecodeXml(current, number, { name: song.name, startMs: song.startMs, executor: song.executor, executorName, sequence: song.sequence, cues: song.cues, ...song.lengthMs === undefined ? {} : { lengthMs: song.lengthMs } });
   if (sameMa2XmlObjects(desired, current)) return { timecode: timecode(number, current), backup: null, xml: current };

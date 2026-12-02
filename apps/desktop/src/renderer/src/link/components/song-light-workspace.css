@@ -1,0 +1,16 @@
+@layer pages {
+  .song-light-stage img { display: block; margin-top: var(--space-1); width: 100%; max-height: 36vh; object-fit: contain; background: var(--color-canvas); }
+  .song-light-workspace { min-height: 0; overflow: auto; padding: var(--space-3); display: grid; gap: var(--space-2); align-content: start; }
+  .song-light-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+  .song-light-workspace p { color: var(--color-text-secondary); margin: 0; }
+  .song-light-workspace table { width: 100%; border-collapse: collapse; }
+  .song-light-workspace th, .song-light-workspace td { border-bottom: 1px solid var(--color-border); padding: var(--space-1); text-align: left; font-variant-numeric: tabular-nums; }
+  .song-light-workspace th { color: var(--color-text-secondary); font-weight: 500; }
+}
+@layer pages {
+  .song-light-phrases, .song-light-options { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  .song-light-phrases [aria-pressed="true"], .song-light-options [aria-pressed="true"] { border-color: var(--color-accent); }
+  .song-light-options .ui-button { display: grid; height: auto; flex: 1 1 0; min-width: 0; text-align: left; padding: var(--space-1); }
+  .song-light-options canvas { width: 100%; height: auto; background: var(--color-canvas); border-radius: var(--radius-sm); }
+  .song-light-options small { color: var(--color-text-secondary); }
+}

@@ -310,12 +310,13 @@ it.runIf(process.env.TBLINK_MA2_SONG_WRITE === '1' && Boolean(process.env.TBLINK
       const withEmpty = await step('insertEmptyCue', () => service.syncSong(connection, bridge, { ...base, requestId: randomUUID(), binding: combined.binding,
         points: [...combined.binding.points.map((point, i) => ({ ...points[i]!, cues: self(point) })), { id: 'empty', name: 'Empty', atMs: 3000, cues: [] }] }));
       expect(withEmpty.library.sequences[0]?.cues.at(-1)?.name).toBe('Empty');
-      const sequenceContents = async (): Promise<string> => (await bridge.request('SEQUENCE', sequence)).replace(/<Info\b[^>]*\/>/g, '');
-      const beforeClear = await sequenceContents();
-      await expect(service.syncSong(connection, bridge, { ...base, requestId: randomUUID(), binding: withEmpty.binding, points: [] })).rejects.toThrow('删除最后一个 Cue');
-      expect(await sequenceContents()).toBe(beforeClear);
-      await expect(service.syncSong(connection, bridge, { ...base, itemId: 'empty-song', requestId: randomUUID(), points: [],
-        destination: { name: 'Empty', sequence, timecode: sequence, executor: `${page}.102` } })).rejects.toThrow('至少一个时间点');
+      const cleared = await step('clearSong', () => service.syncSong(connection, bridge, { ...base, requestId: randomUUID(), binding: withEmpty.binding, points: [] }));
+      expect(cleared.binding).toMatchObject({ sequence, executor: withEmpty.binding.executor, points: [] });
+      expect(inspectMa2SequenceXml(await bridge.request('SEQUENCE', sequence)).sequences[0]?.cues.map(cue => cue.name)).toEqual(['Empty']);
+      expect(inspectMa2TimecodeXml(await bridge.request('READ', own.number)).timecodes[0]?.tracks[0]?.subtracks[0]?.events).toEqual([]);
+      const refilled = await step('refillSong', () => service.syncSong(connection, bridge, { ...base, requestId: randomUUID(), binding: cleared.binding, points }));
+      expect(refilled.binding.points).toHaveLength(points.length);
+      expect(refilled.library.sequences[0]?.cues).toHaveLength(points.length);
     }
     console.info(JSON.stringify({ timecode: own, events: shown.tracks[0]!.subtracks[0]!.events.length }));
     await mkdir(resolve('artifacts/ma2-hardware-diagnostics'), { recursive: true });

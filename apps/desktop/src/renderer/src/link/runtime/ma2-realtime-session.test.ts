@@ -29,6 +29,7 @@ vi.mock('./ma2-project-archive', () => ({ archiveMa2Project: archive }));
 const source = { show: 'Show', generation: 'session', version: '3.7.0.5' };
 const status = vi.fn(), catalog = vi.fn(), metadata = vi.fn(), cancel = vi.fn(), sync = vi.fn(), check = vi.fn(), rename = vi.fn();
 const playbackPreparation = vi.fn();
+const startReading = vi.fn(() => Promise.resolve());
 const storage = new Map<string, string>();
 function project() {
   const value = createEmptyLinkProject('自动同步');
@@ -51,7 +52,7 @@ const IDLE = { phase: 'idle', program: null } as const;
 beforeEach(() => {
   vi.clearAllMocks(); storage.clear(); storage.set('tblink.ma2-connection-method.v1', 'network');
   vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });
-  vi.stubGlobal('window', { tbLink: { getMa2NetworkStatus: status, readMa2Catalog: catalog, readMa2EffectLibrary: metadata, cancelMa2Read: cancel, syncMa2Song: sync, checkMa2Song: check, renameMa2Object: rename } });
+  vi.stubGlobal('window', { tbLink: { getMa2NetworkStatus: status, startMa2Reading: startReading, readMa2Catalog: catalog, readMa2EffectLibrary: metadata, cancelMa2Read: cancel, syncMa2Song: sync, checkMa2Song: check, renameMa2Object: rename } });
   status.mockResolvedValue({ state: 'connected', settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test' } });
   catalog.mockResolvedValue({ directory: { ...source, entries: [] }, readAt: new Date().toISOString(), entries: [] });
   metadata.mockResolvedValue(project().ma2MaterialLibrary!.library);
@@ -133,6 +134,16 @@ it('断线的等待状态保持稳定，重连确认控台后所有歌曲马上�
   expect(await prepareMa2RealtimeSession()).toBe(true);
   expect(Object.values(useMa2SyncStore.getState().songs).every(song => !song.waitingForConnection && song.state === 'pending')).toBe(true);
   expect(sync).not.toHaveBeenCalled();
+});
+it('只登录时后台不启动读取，手动同步当前节目会准备连接并继续同一次核对', async () => {
+  const settings = { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test' };
+  status.mockResolvedValue({ state: 'connected', settings, awaitingRead: true });
+  expect(await prepareMa2RealtimeSession()).toBe(false);
+  expect(startReading).not.toHaveBeenCalled();
+  syncMa2Once('first');
+  expect(await prepareMa2RealtimeSession()).toBe(true);
+  expect(startReading).toHaveBeenCalledExactlyOnceWith(settings);
+  expect(useMa2RealtimePreference.getState().onceItemId).toBe('first');
 });
 it('连接正常但没有 Cue 或关联时，点同步说明没有可同步的灯光', async () => {
   const value = project();

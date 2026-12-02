@@ -10,7 +10,7 @@ function numeric(node: XmlElement, key: string): number {
 function point(node: XmlElement | null): StagePoint | null {
   return node ? { x: numeric(node, 'x'), y: numeric(node, 'y'), z: numeric(node, 'z') } : null;
 }
-type FixtureTypeInfo = Pick<StageFixture, 'positionAxes' | 'moduleClasses' | 'dimmerInstances' | 'rgbInstances' | 'motionAxes' | 'optics' | 'stripPixels'> & { mode: string; count?: number };
+type FixtureTypeInfo = Pick<StageFixture, 'positionAxes' | 'moduleClasses' | 'dimmerInstances' | 'rgbInstances' | 'motionAxes' | 'optics' | 'stripPixels' | 'openShutters'> & { mode: string; count?: number };
 export function readStageFixtureType(show: string, number: number, xml: string): FixtureTypeInfo {
   const { root } = parseMa2Xml(xml);
   const type = child(root, 'FixtureType');
@@ -51,6 +51,14 @@ export function readStageFixtureType(show: string, number: number, xml: string):
     return ['COLORRGB1', 'COLORRGB2', 'COLORRGB3'].every(axis => channels.has(axis))
       ? [{ instance: part.index + 1, white: channels.has('COLORRGB5') }] : [];
   });
+  const head = moduleList.find(module => numeric(module, 'index') === parts[0]?.module);
+  const openShutters = (head ? children(head, 'ChannelType') : []).flatMap(channel => {
+    const attribute = channel.getAttribute('attribute');
+    if (attribute !== 'SHUTTER' && attribute !== 'STROBE' && attribute !== 'SHUTTER1' && attribute !== 'SHUTTER2') return [];
+    const open = children(channel, 'ChannelFunction').find(f => f.getAttribute('name')?.trim().toLowerCase() === 'open');
+    if (!open) return [];
+    return [{ attribute, value: (numeric(open, 'from') + numeric(open, 'to')) / 2 }] satisfies NonNullable<StageFixture['openShutters']>;
+  });
   const optics = parts.flatMap(part => {
     const module = moduleList.find(m => numeric(m, 'index') === part.module)!;
     const angle = Number(module.getAttribute('beam_angle'));
@@ -62,7 +70,7 @@ export function readStageFixtureType(show: string, number: number, xml: string):
   const ordered = strip.length === 12 && strip.every(p => p.x?.trim() && Number.isFinite(Number(p.x))) &&
     new Set(strip.map(p=>Number(p.x))).size === strip.length && attributes.get(strip[0]!.module)?.has('DIM');
   const stripPixels = ordered ? strip.sort((a,b)=>Number(a.x)-Number(b.x)).map(p=>p.index+1) : undefined;
-  return { mode, count: parts.length, positionAxes, ...(optics.length && { optics }), ...(rgbInstances.length && { rgbInstances }), ...(motionAxes.length && { motionAxes }),
+  return { mode, count: parts.length, positionAxes, ...(openShutters.length && { openShutters }), ...(optics.length && { optics }), ...(rgbInstances.length && { rgbInstances }), ...(motionAxes.length && { motionAxes }),
     ...(stripPixels && { stripPixels }),
     ...(completeClasses.length && completeClasses.length === usedClasses.length && { moduleClasses: completeClasses }),
     dimmerInstances: parts.filter((p) => attributes.get(p.module)!.has('DIM')).map((p) => p.index + 1) };
@@ -202,4 +210,21 @@ export function readStageInventory(
   if (unresolved.size) warnings.push('位置预置 ' + [...unresolved].slice(0, 8).map(n => '2.' + n).join('、') +
     (unresolved.size > 8 ? ' 等' : '') + ' 中有灯具未导出具体角度。需要复用这些灯的落点时，请在 onPC 核对。');
   return stageInventorySchema.parse({ fixtures: lamps, candidates, presets: positions, warnings });
+}
+
+export function applyStageFixtureType(inventory: StageInventory, number: number, type: ReturnType<typeof readStageFixtureType> | undefined): void {
+  for (const fixture of inventory.fixtures.filter((f) => f.typeNumber === number)) {
+    if (!type) continue;
+    fixture.mode = type.mode;
+    if (type.count === fixture.instances) {
+      fixture.moduleClasses = type.moduleClasses;
+      fixture.dimmerInstances = type.dimmerInstances;
+      fixture.stripPixels = type.stripPixels;
+      fixture.positionAxes = type.positionAxes;
+      fixture.rgbInstances = type.rgbInstances;
+      fixture.motionAxes = type.motionAxes;
+      fixture.optics = type.optics;
+      fixture.openShutters = type.openShutters;
+    }
+  }
 }

@@ -3,6 +3,7 @@ import { ma2NetworkTargetSchema, ma2SequenceAssignmentSchema, ma2TimecodePreview
 import { ma2CueValueEditsSchema, cueAttributeNamesSchema, lightingMa2CueCatalogSchema, lightingMa2BindingSchema, lightingTrackSchema } from './lighting';
 
 export const ma2CatalogRequestSchema = z.object({ songPlayback: z.object({
+  ownedTimecode: z.number().int().min(1).max(99999).optional(),
   startMs: z.number().int().nonnegative().lt(86400000), durationMs: z.number().finite().positive().max(86400000)
 }).strict().optional(), otherClockBindings: z.array(z.object({ target: z.number().int().min(1).max(99999), slot: z.string().max(64) }).strict()).max(10000).optional(), checkMtcFor: z.array(z.number().int().min(1).max(99999)).min(1).max(10000).optional(), details: z.enum(['attributes', 'source', 'empty-cues']).optional(), dataDirectory: z.string().max(4096), network: ma2NetworkTargetSchema.optional(), progressId: z.string().uuid().optional(), projectPath: z.string().max(4096).optional(), projectId: z.string().min(1).optional(), expectedSource: z.object({ show: z.string(), generation: z.string(), version: z.string() }).strict().optional(), targets: z.array(z.number().int().min(1).max(99999)).max(10000).optional() }).strict();
 /** Resolve one pool reference in this verified Show without touching operator-owned executors. */
@@ -75,6 +76,11 @@ export const ma2RangeSourceSchema = z.union([ma2NetworkTargetSchema, z.object({ 
 export type Ma2RangeSource = z.infer<typeof ma2RangeSourceSchema>;
 const timecodeEventLocation = z.object({ track: z.number().int().positive(), event: z.number().int().positive(), frame: z.number().int().nonnegative() }).strict();
 export const ma2TimecodeRangesSchema = z.object({
+  readTiming: z.object({ exports: z.number().int().nonnegative(), exportMs: z.number().nonnegative(), totalMs: z.number().nonnegative(), reused: z.number().int().nonnegative(), steps: z.number().int().positive() }).strict().optional(),
+  selectorProof: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('read'), id: z.string().regex(/^[a-f0-9]{32}$/), timeline: z.string().max(262144), sequence: z.string().max(262144) }).strict(),
+    z.object({ kind: z.literal('same'), id: z.string().regex(/^[a-f0-9]{32}$/) }).strict()
+  ]).optional(),
   songTrackExecutors: z.array(ma2FirstTrackRequestSchema.shape.executor).max(10000).optional(),
   selectorTrackConflict: selectorTrackConflict.optional(),
   afterRollSeconds: z.number().finite().nonnegative().optional(),

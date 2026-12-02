@@ -723,7 +723,7 @@ export function extractMa2TimecodeXml(xml: string, target: number): string {
 }
 
 /** Predict native reference changes caused by the confirmed sequence edit, preserving unrelated edits. */
-export function ma2TimecodeAfterCueReindex(xml: string, before: Ma2SequenceReport['sequences'][number], after: Ma2SequenceReport['sequences'][number], executor?: string): string | undefined {
+export function ma2TimecodeAfterCueReindex(xml: string, before: Ma2SequenceReport['sequences'][number], after: Ma2SequenceReport['sequences'][number], executor?: string, deletedCues?: ReadonlySet<number>): string | undefined {
   if (before.number !== after.number) throw new Error('核对时间线时序列编号发生变化');
   const oldCues = new Map(before.cues.map(cue => [cue.index, cue]));
   const newCues = new Map(after.cues.map(cue => [Number(cue.number), cue]));
@@ -745,7 +745,16 @@ export function ma2TimecodeAfterCueReindex(xml: string, before: Ma2SequenceRepor
     const address = children(ref, 'No');
     if (address.length !== 3 || Number(address[0]!.textContent) !== 1 || Number(address[1]!.textContent) !== before.number) continue;
     const old = oldCues.get(Number(address[2]!.textContent));
-    const next = old && newCues.get(Number(old.number));
+    const next = old && !deletedCues?.has(Number(old.number)) ? newCues.get(Number(old.number)) : undefined;
+    // 3.3.4 keeps the original Goto event when its target step was deleted by this write.
+    // Only its step and Cue child change. The guarded timecode exchange still compares all other data.
+    if (old && !next && root.getAttribute('major_vers') === '3' && root.getAttribute('minor_vers') === '3'
+      && root.getAttribute('stream_vers') === '4') {
+      event.removeChild(ref);
+      event.setAttribute('step', '4294967295');
+      changed = true;
+      continue;
+    }
     if (!old || !next) continue;
     if (next.index !== old.index) {
       address[2]!.textContent = String(next.index);
@@ -760,13 +769,14 @@ export function ma2TimecodeAfterCueReindex(xml: string, before: Ma2SequenceRepor
   return changed ? new XMLSerializer().serializeToString(document) : undefined;
 }
 
+export function ma2TimecodeObjectDigest(xml: string): string {
+  inspectMa2TimecodeXml(xml);
+  const { root } = parse(xml);
+  return hash(JSON.stringify(indexedChildren(root, 'Timecode').map(canonicalElement)));
+}
+
 export function sameMa2XmlObjects(a: string, b: string): boolean {
-  const normalize = (xml: string): string => {
-    inspectMa2TimecodeXml(xml);
-    const { root } = parse(xml);
-    return JSON.stringify(indexedChildren(root, 'Timecode').map(canonicalElement));
-  };
-  return normalize(a) === normalize(b);
+  return ma2TimecodeObjectDigest(a) === ma2TimecodeObjectDigest(b);
 }
 
 type CanonicalElement = { name: string; attributes: Array<[string, string]>; content: Array<string | CanonicalElement> };

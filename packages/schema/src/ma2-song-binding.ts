@@ -22,6 +22,8 @@ export const ma2SequenceSnapshotSchema = z.string().min(1).refine(value => value
 export const ma2SongBindingSchema = z.object({
   endpoint: z.string().min(1), show: z.string().min(1), layout: z.number().int().min(1).max(9999).nullable(), executor: z.string().regex(/^[1-9]\d{0,3}\.[1-9]\d{0,2}$/, '执行器位置须为“页.格”，例如 1000.101').refine(value => Number(value.split('.')[1]) <= 240, '执行器格位须在 1–240').optional(), sequence: z.number().int().min(1).max(99999),
   preservedSourceCues: z.array(cueNumber).max(99999).optional(),
+  /** Native blank step retaining the executor while a 3.3.4 song has no points. */
+  emptySequenceCue: cueNumber.optional(),
   assignment: z.enum(['assigned', 'unassigned']).optional(),
   name: ma2LabelSchema, baselineXml: ma2SequenceSnapshotSchema,
   // atMs: the song-relative time the song's Timecode show fires this point, as last written.

@@ -1,3 +1,5 @@
+import { createDeskSongLights, readSongRig, readSongStage } from './ma2-song-light-network';
+import type { LightingSongSource } from '@tb/schema';
 import { ma2MtcSequenceSettings, matchesMa2MtcSongSelection, Ma2MtcSelectionService, type Ma2ConfirmedTimecode, type Ma2MtcPreparationTask } from './ma2-mtc-selection';
 import { ma2MtcPlaybackSettings } from './ma2-timecode-xml';
 import { ma2MidiInputMessage, readMa2Capabilities } from './ma2-capabilities';
@@ -46,6 +48,7 @@ export function ma2BusyMessage(off: boolean, waitedMs: number): string {
     : `控台正忙（比如在同步或读取歌曲），这条灯光指令等了 ${seconds} 秒没发出去，已经取消，不会再发。请稍后再点一次`;
 }
 export class Ma2NetworkManager {
+  private selectorProof: { id: string; show: string; generation: string; target: number; timeline: string; sequence: string } | undefined;
   private latestRanges: Awaited<ReturnType<typeof readMa2MtcRanges>> | undefined;
   playbackRanges(): typeof this.latestRanges {
     const source = this.identity?.source;
@@ -126,7 +129,7 @@ export class Ma2NetworkManager {
   async checkSong(request: import('@tb/schema').Ma2SongCheckRequest): Promise<boolean> {
     const { bridge } = this.get(request.network);
     if (!this.connection) throw new Error('请先连接控台');
-    this.songWatch ??= new Ma2SongWatch(this.show);
+    this.songWatch ??= new Ma2SongWatch(this.show, Boolean(this.bundledBridge));
     return this.songWatch.changed(this.connection, bridge, request);
   }
   private liveService: Ma2LiveService | null = null;
@@ -259,7 +262,7 @@ export class Ma2NetworkManager {
     // The verified post-write export becomes the next check's baseline, so that check is not a full read either.
     const adoptReadback = async (exportFile: string, result: import('@tb/schema').Ma2SongSyncResult): Promise<boolean> => {
       if (!result.remoteRevision) return false;
-      this.songWatch ??= new Ma2SongWatch(this.show);
+      this.songWatch ??= new Ma2SongWatch(this.show, Boolean(this.bundledBridge));
       try {
         return await this.songWatch.adopt(connection, { network: request.network, expectedSource: request.expectedSource, sequence: result.binding.sequence, ...result.binding.executor ? { executor: result.binding.executor } : {}, revision: result.remoteRevision }, exportFile);
       } catch (cause) {
@@ -366,9 +369,14 @@ export class Ma2NetworkManager {
       } : undefined);
       if (checkMtcFor?.length) {
         // A console operator can move a different Timecode into this song without changing the Show or its generation.
-        const ranges = await readMa2MtcRanges(this.get(target).bridge, signal, checkMtcFor);
+        const sourceAt = performance.now();
+        const { bridge } = this.get(target);
+        const previous = this.selectorProof;
+        const { selectorProof, readTiming, ...ranges } = await readMa2MtcRanges(bridge, signal, checkMtcFor, this.bundledBridge ? { previous: previous?.id } : undefined);
+        const rangesAt = performance.now();
         signal?.throwIfAborted();
-        if (ranges.show !== source.show || ranges.generation !== source.generation) throw new Error('控台的节目目录刚有变化，请重新核对当前节目');
+        holdForShow(this.show, 'ma2.sync.read');
+        if (this.get(target).bridge !== bridge || ranges.show !== source.show || ranges.generation !== source.generation) throw new Error('控台的节目目录刚有变化，请重新核对当前节目');
         this.latestRanges = ranges;
         const directory = ma2ObjectDirectorySchema.parse({ ...source, entries: ranges.entries.map(({ target, name }) => ({ target, name })) });
         const result: Ma2Catalog = { directory, afterRollSeconds: ranges.afterRollSeconds, entries: [], readAt: new Date().toISOString(),
@@ -393,7 +401,7 @@ export class Ma2NetworkManager {
               result.playbackConflict = `Timecode ${entry.target} 第 ${track} 轨没有可用的执行器，第 ${event} 个动作（第 ${frame} 帧）无法执行。请在控台给这条轨道指定执行器，再点同步。`;
               break;
             }
-            if (entry.missingCueTarget) {
+            if (entry.missingCueTarget && entry.target !== songPlayback?.ownedTimecode) {
               const { track, event, frame } = entry.missingCueTarget;
               result.playbackConflict = `Timecode ${entry.target} 第 ${track} 轨第 ${event} 个灯光点（第 ${frame} 帧）缺少目标 Cue。请在控台给这个点重新指定 Cue，或移除这个点，再点同步。`;
               break;
@@ -427,10 +435,16 @@ export class Ma2NetworkManager {
           }
         }
         if (result.needsPlaybackPreparation && !result.playbackConflict && selector) {
-          const bridge = this.get(target).bridge;
-          const timeline = await bridge.request('READ', selector, '', '', signal);
-          const sequence = await bridge.request('SEQUENCE', selector, '', '', signal);
-          await this.checkEditingSource(target, source);
+          const proof = selectorProof?.kind === 'read' ? { ...selectorProof, show: source.show, generation: source.generation, target: selector }
+            : selectorProof?.kind === 'same' && previous?.id === selectorProof.id && previous.show === source.show && previous.generation === source.generation && previous.target === selector ? previous : undefined;
+          const timeline = proof?.timeline ?? await bridge.request('READ', selector, '', '', signal);
+          const timelineAt = performance.now();
+          const sequence = proof?.sequence ?? await bridge.request('SEQUENCE', selector, '', '', signal);
+          const sequenceAt = performance.now();
+          if (proof) this.selectorProof = proof;
+          else await this.checkEditingSource(target, source);
+          const deskTiming = readTiming ? `（控台经过 ${readTiming.totalMs}，分 ${readTiming.steps} 次读取，原生导出 ${readTiming.exports} 次共 ${readTiming.exportMs}，${readTiming.reused} 条内容一致）` : '';
+          this.notice?.('info', `当前节目控台核对用时（毫秒）：Show ${Math.round(sourceAt - started)}，${ranges.entries.length} 条时间线范围 ${Math.round(rangesAt - sourceAt)}${deskTiming}，选曲时间线 ${Math.round(timelineAt - rangesAt)}，选曲序列 ${Math.round(sequenceAt - timelineAt)}，来源复核 ${Math.round(performance.now() - sequenceAt)}${proof ? '（选曲已随范围一起核对）' : ''}`);
           const desired = ranges.selectorSettingsTarget ? ma2MtcPlaybackSettings(timeline, true) : timeline;
           const manual = sequence.includes('<Trigger') ? ma2MtcSequenceSettings(sequence) : null;
           if (matchesMa2MtcSongSelection({ ...ranges, selectorReady: selector }, checkMtcFor, desired, manual?.xml ?? sequence, songPlayback)) {
@@ -648,6 +662,53 @@ export class Ma2NetworkManager {
     finally { this.busy = false; }
     return this.status();
   }
+  private async songStageContext(stageSource: LightingSongSource['stageSource']) {
+    const settings = this.settings, line = this.connection;
+    if (!settings || !line) throw new Error('请先连接现场的 MA2 控台。');
+    const stage = this.stageConnection('selection');
+    const source = await readMa2ShowSource(line);
+    const current = () => {
+      if (line !== this.connection || this.generation !== stage.generation) throw new Error('控台连接已切换，请重新编灯。');
+      holdForShow(this.show, 'ma2.sync.write');
+    };
+    current();
+    const model = stageSource === 'local' && !ma2UsesLocalFiles(settings.host) ? await this.localSongModel(current) : undefined;
+    current();
+    const desk = { show: source.show, version: source.version, connection: line, run: stage.run, current,
+      upload: (file: string, xml: string) => { current(); return this.layouts().prepareXml(line, { network: settings, expectedSource: source, layout: 1 }, file, xml); }
+    };
+    const snapshot = await readSongStage(desk, consoleScope(settings), model);
+    current();
+    return {desk, snapshot, settings};
+  }
+
+  async readSongLightStage(source: LightingSongSource['stageSource']) {
+    return (await this.songStageContext(source)).snapshot;
+  }
+
+  async createSongLights(song: LightingSongSource) {
+    const {desk, snapshot, settings} = await this.songStageContext(song.stageSource);
+    if (snapshot.key !== song.stageKey) throw new Error('舞台或配接已变化，请重新读取舞台再选效果。');
+    await this.startReading(settings);
+    desk.current();
+    return createDeskSongLights(desk, song, snapshot);
+  }
+
+  private async localSongModel(current: () => void) {
+    const profiles = this.profiles.filter(profile => ma2UsesLocalFiles(profile.host));
+    const profile = profiles.find(p => p.username === this.settings?.username) ?? profiles[0];
+    if (!profile) throw new Error('请先在设备设置保存本机 onPC 的连接，或选择控台当前舞台。');
+    const connection = this.line(profile, await this.resolveLocalAddress(profile.host));
+    try {
+      const password = await this.secrets.loadCredential(this.credentialId(profile));
+      await connection.connect(profile.username, password ?? '');
+      const source = await readMa2ShowSource(connection);
+      const rig = await readSongRig({ ...source, connection, current, run: script => runMa2GuardedLua(connection, script, current) });
+      if ((await readMa2ShowSource(connection)).show !== source.show) throw new Error('本机 onPC 已切换舞台，请重新编灯。');
+      return {show: source.show, rig};
+    } finally { connection.disconnect(); }
+  }
+
   stageConnection(purpose: 'layout' | 'preview' | 'selection' = 'layout') {
     const line=this.connection;
     if (!line || line.state!=='connected' || !this.settings) throw new Error('请先在 MA2 设备设置里连接控台');
@@ -764,6 +825,7 @@ export class Ma2NetworkManager {
       if (this.wire === wire) this.bridgeMissing(connection);
     }); this.wire = wire;
     const bridge = new Ma2OnpcBridge(wire, this.show);
+    this.selectorProof = undefined;
     this.mtcSelection?.invalidate();
     this.services = { bridge, service: new Ma2ApplyService(bridge, this.show, {
       source: () => readMa2ShowSource(connection),

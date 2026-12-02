@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Layers, MonitorPlay, WandSparkles } from 'lucide-react';
+import { Layers, MonitorPlay, Sparkles, WandSparkles } from 'lucide-react';
 import { Button } from '../ui';
 import { libraryReferenceIssue, presetEffectsCategoryId, lightingCategoryNavigation, projectLightingLibrary } from '@tb/core/link';
 import type { LightingDocument } from '@tb/schema';
@@ -22,7 +22,8 @@ import { PresetCueShelf } from './PresetCueShelf';
 import { LightingCustomCategories, type FolderContext } from './LightingCustomCategories';
 import { Ma2LayoutPanel } from './Ma2LayoutPanel';
 
-export function LightingEffectDock({ itemId, onCreated, document, disabled, onChange, eventId, playhead, durationMs, onNew, externalPanel, onLibrary, pointDetails, cueSelectionVersion, sidebarHost, pictureRef, picture, pictureProperties, onAuditionTemplate, onStamp, notify }: {
+export function LightingEffectDock({ songLights, itemId, onCreated, document, disabled, onChange, eventId, playhead, durationMs, onNew, externalPanel, onLibrary, pointDetails, cueSelectionVersion, sidebarHost, pictureRef, picture, pictureProperties, onAuditionTemplate, onStamp, notify }: {
+  songLights: ReactNode;
   itemId: string;
   picture: ReactNode;
   pictureProperties: ReactNode;
@@ -34,7 +35,7 @@ export function LightingEffectDock({ itemId, onCreated, document, disabled, onCh
   notify: (message: string, tone?: 'info' | 'error') => void;
 }): JSX.Element {
   const split = useLightingCueSplit();
-  const [section, setSection] = useState<'console' | 'category' | 'presets' | 'picture'>(() => window.location.hash === '#lighting-effects' ? 'presets' : 'console');
+  const [section, setSection] = useState<'console' | 'category' | 'presets' | 'picture' | 'songLights'>(() => window.location.hash === '#lighting-effects' ? 'presets' : 'console');
   const [layoutOpen,setLayoutOpen]=useState(false);
   const browseLayout = useCallback(() => setLayoutOpen(false), []);
   const [newCueIngredients,setNewCueIngredients]=useState<CueIngredient[]>([]);
@@ -109,6 +110,7 @@ export function LightingEffectDock({ itemId, onCreated, document, disabled, onCh
   const previewFolder = menu.find(item => item.categoryId === drag.preview && item.visible);
   const previewEntries = useMemo(() => previewFolder && folders ? folders.entries.filter(entry => entry.categoryIds.includes(previewFolder.categoryId)) : [], [folders, previewFolder]);
   const presetsOpen = showingLibrary && section === 'presets';
+  const panel = browserOpen ? null : externalPanel ?? (section === 'songLights' ? songLights : null);
   const consoleMaterials = section === 'console' || !activeFolder;
   const usePropertiesColumn = consoleMaterials && section !== 'picture';
   const composer = !presetsOpen && !browserOpen && !layoutOpen && editorOpen ? <LightingCueComposer key={eventId ?? templateId ?? 'draft'} details={pointDetails} templateId={templateId} document={document} eventId={eventId} playhead={playhead} durationMs={durationMs} ingredients={ingredients} onIngredients={commitIngredients} onChange={onChange} onNew={close} disabled={disabled} onDropMaterial={transfer => {
@@ -125,12 +127,13 @@ export function LightingEffectDock({ itemId, onCreated, document, disabled, onCh
     <button data-section="presets" data-cue-folder={presetEffectsCategoryId} aria-pressed={presetsOpen} data-drop-target={drag.target === presetEffectsCategoryId}
       {...drag.handlers(presetEffectsCategoryId, false)} onClick={() => selectCategory(presetEffectsCategoryId)}>
       <WandSparkles/><span>预设效果</span></button>
+    <Button data-section="song-lights" icon={Sparkles} aria-pressed={showingLibrary && section === 'songLights'} onClick={() => { setSection('songLights'); showLibrary(); }}>AI 编灯</Button>
     <LightingCustomCategories host={previewHost ?? folderHost} key={project?.projectId} context={folderContext} onContext={setFolderContext} items={menu} drag={drag} selected={previewFolder?.categoryId ?? (showingLibrary && section === 'category' ? activeFolder?.categoryId ?? null : null)} onSelect={selectCategory}/>
   </nav>;
   const sidebar = <div className="lighting-workbench-nav effect-library-actions">{navigation}</div>;
-  return <section className="lighting-effect-dock lighting-material-layout" style={split.style} aria-label="灯光素材库" data-editor={!presetsOpen && !browserOpen && (layoutOpen || (editorOpen && !usePropertiesColumn))} data-sidebar={Boolean(sidebarHost)} data-panel={Boolean(externalPanel && !browserOpen)}>
+  return <section className="lighting-effect-dock lighting-material-layout" style={split.style} aria-label="灯光素材库" data-editor={!panel && !presetsOpen && !browserOpen && (layoutOpen || (editorOpen && !usePropertiesColumn))} data-sidebar={Boolean(sidebarHost)} data-panel={Boolean(panel)}>
     {sidebarHost ? createPortal(sidebar, sidebarHost) : sidebar}
-    {!browserOpen && externalPanel || <>
+    {panel ?? <>
       <div className="cue-material-browser">{showingLibrary && section === 'picture' ? <div className="lighting-picture-preview editor-preview-row" aria-label="编辑器画面" role="region" ref={pictureRef}>{picture}{!editorOpen && !layoutOpen && pictureProperties}</div> : presetsOpen ? <LiveRigWorkspace>
         <PresetCueShelf entries={folders?.entries ?? []} onAudition={entry => {
           const issue = project && libraryReferenceIssue(project, entry);

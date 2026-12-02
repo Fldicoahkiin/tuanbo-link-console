@@ -26,6 +26,14 @@ const local = (): Ma2SongSyncRequest['points'] => [
   { id: 'c', name: '结尾', atMs: 2000, cues: [{ sequence: 9950, cue: '3.000', delayMs: 0 }] }
 ];
 
+it('本曲执行器上已删除 Cue 的空 Goto 随同步移除，其他执行器的动作交回原轨道核对', () => {
+  const orphan = written.replace(/step="1"/, 'step="4294967295"').replace(/<Cue\b[^>]*>[\s\S]*?<\/Cue>/, '');
+  const result = mergeMa2SongConsoleEdits(binding, local(), baseXml, orphan, 'remote');
+  expect(result.edits.removed).toEqual(['a']);
+  expect(result.points.map(point => point.id)).toEqual(['b', 'c']);
+  expect(() => mergeMa2SongConsoleEdits({ ...binding, executor: '1000.102' }, local(), baseXml, orphan, 'remote')).toThrow('原轨道');
+});
+
 it('执行器换了序列后，保留原歌曲点位并指出控台新引用；混合引用也要核对', () => {
   const foreign = '<No>9422</No>';
   for (const xml of [written.replaceAll('<No>9950</No>', foreign), written.replace('<No>9950</No>', foreign)]) {

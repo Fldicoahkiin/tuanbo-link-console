@@ -70,3 +70,15 @@ it('起点为 0 时不写 offset；空歌曲只留轨道不留事件', () => {
   expect(timecode.tracks[0]!.subtracks[0]!.events).toEqual([]);
   expect(() => ma2SongTimecodeXml(existing, 9908, song)).toThrow('写入目标不一致');
 });
+it('3.3.4 删除歌曲步时，仅接受已删除步的原事件失去目标，保留事件位置', () => {
+  const before = { number:song.sequence, name:song.name, cues:song.cues.map(c=>({...c,index:c.cueIndex})) };
+  const after = {...before,cues:before.cues.slice(0,2)};
+  const xml = ma2SongTimecodeXml(existing,9907,song).replace(/minor_vers="\d+"/,'minor_vers="3"').replace(/stream_vers="\d+"/,'stream_vers="4"');
+  const projected = ma2TimecodeAfterCueReindex(xml,before,after)!;
+  const events = inspectMa2TimecodeXml(projected).timecodes[0]!.tracks[0]!.subtracks[0]!.events;
+  expect(events.map(e=>e.attributes.step)).toEqual(['1','2','4294967295']);
+  expect(events[2]!.cueAddress).toHaveLength(0);
+  expect(events[2]!.attributes.time).toBe(String(Math.round(61234*30/1000)));
+  const reused = ma2TimecodeAfterCueReindex(xml, before, before, song.executor, new Set([3]))!;
+  expect(inspectMa2TimecodeXml(reused).timecodes[0]!.tracks[0]!.subtracks[0]!.events[2]!.cueAddress).toEqual([]);
+});

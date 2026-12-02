@@ -13,12 +13,12 @@ export function materialCueTrack(document: LightingDocument, reference: { sequen
 }
 
 /** Place a console reference without creating a library entry or changing existing timing. */
-export function placeConsoleCue(document: LightingDocument, reference: { sequence: number; cue: string; executor: string; name: string; valueEdits?: import('@tb/schema').Ma2CueValueEdit[] | undefined; attributes?: string[] | undefined; includeTracking?: boolean | undefined }, ms: number, durationMs: number): LightingDocument {
+export function placeConsoleCue(document: LightingDocument, reference: { eventId?: string; songGenerated?: true; sequence: number; cue: string; executor: string; name: string; valueEdits?: import('@tb/schema').Ma2CueValueEdit[] | undefined; attributes?: string[] | undefined; includeTracking?: boolean | undefined }, ms: number, durationMs: number): LightingDocument {
   if (!Number.isFinite(durationMs) || durationMs <= 0 || !Number.isFinite(ms) || ms < 0 || ms >= durationMs) throw new Error('Cue 超出歌曲范围');
   const track = materialCueTrack(document, reference)
     ?? lightingTrackSchema.parse({ id: crypto.randomUUID(), name: '灯光', kind: 'ma2', color: '#68c9ed', group: 'effect-canvas', muted: false, solo: false, locked: false,
       channel: 1, portProfileId: '', controller: 7, noteNames: {}, clips: [], cueStamp: { mode: 'fixed', sequence: reference.sequence, cue: reference.cue, executor: reference.executor } });
-  const event = { id: crypto.randomUUID(), ...(reference.valueEdits && { valueEdits: reference.valueEdits }), ...(reference.attributes && { attributes: reference.attributes }), ...(reference.includeTracking !== undefined && { includeTracking: reference.includeTracking }), kind: 'ma2' as const, action: 'goto' as const, at: ms, label: reference.name, sequence: reference.sequence, cue: reference.cue, executor: track.cueStamp?.mode === 'fixed' ? track.cueStamp.executor : reference.executor };
+  const event = { id: reference.eventId ?? crypto.randomUUID(), ...(reference.songGenerated && {songGenerated: true as const}), ...(reference.valueEdits && { valueEdits: reference.valueEdits }), ...(reference.attributes && { attributes: reference.attributes }), ...(reference.includeTracking !== undefined && { includeTracking: reference.includeTracking }), kind: 'ma2' as const, action: 'goto' as const, at: ms, label: reference.name, sequence: reference.sequence, cue: reference.cue, executor: track.cueStamp?.mode === 'fixed' ? track.cueStamp.executor : reference.executor };
   const binding = document.ma2Bindings?.length === 1 ? document.ma2Bindings[0] : undefined;
   const primary = binding && firstTimecodeTrack(binding)?.trackId;
   const tempo = new LightingTempoMap(document.tempos);

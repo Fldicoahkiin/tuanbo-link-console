@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { Ma2SongWatch } from './ma2-song-watch';
 import type { Ma2Telnet } from './ma2-telnet';
 import type { Ma2OnpcBridge } from './ma2-onpc-bridge';
@@ -14,6 +15,20 @@ function console(): { connection: Pick<Ma2Telnet, 'command'>; lines: string[] } 
     return response === null ? Promise.reject(new Error('无响应')) : Promise.resolve(response);
   }) } };
 }
+it('已确认歌曲和时间线在配套组件上一条命令比对，收到变化才重读', async () => {
+  const { connection, lines } = console();
+  const sequence = '<MA><Sequ index="8999"/></MA>', timeline = '<MA><Timecode index="8999"/></MA>';
+  const hash = (xml: string) => createHash('sha256').update(xml).digest('hex');
+  const song = { ...request, revision: hash(sequence), timecode: { number: 9000, revision: hash(timeline) } };
+  const bridge = { request: vi.fn<Ma2OnpcBridge['request']>(op => Promise.resolve(op === 'READ' ? timeline : sequence)) };
+  const watch = new Ma2SongWatch(showStopped, true);
+  expect(await watch.changed(connection, bridge, song)).toBe(false);
+  const before = lines.length;
+  expect(await watch.changed(connection, bridge, song)).toBe(false);
+  expect(lines.slice(before)).toHaveLength(1);
+  expect(lines[before]).toContain('TBLINK_SONG_MATCH');
+  expect(bridge.request).toHaveBeenCalledTimes(2);
+});
 it('已缓存歌曲的每次复查只发两条控台命令，不走分块传输', async () => {
   const { connection, lines } = console();
   const bridge: Pick<Ma2OnpcBridge, 'request'> = { request: vi.fn<Ma2OnpcBridge['request']>(() => Promise.resolve('<MA><Sequ index="8999"/></MA>')) };

@@ -33,7 +33,8 @@ export function songClockBindings(item?: RundownItem): SongClock {
   const otherClockBindings = Array.from(slots, ([target, slot]) => ({ target, slot })).filter(binding => binding.slot !== MA2_SONG_TIMECODE_SLOT);
   const start = item && readSongMtcStart(item);
   return { ...(otherClockBindings.length ? { otherClockBindings } : {}),
-    ...(item?.referenceAudio && start?.state === 'set' ? { songPlayback: { startMs: start.startMs, durationMs: songDurationMs(item.referenceAudio) } } : {}) };
+    ...(item?.referenceAudio && start?.state === 'set' ? { songPlayback: { startMs: start.startMs, durationMs: songDurationMs(item.referenceAudio),
+      ...(owned && !lighting?.ma2Bindings?.length && { ownedTimecode: owned.number }) } } : {}) };
 }
 
 export async function readSongClockCatalog(network: Ma2NetworkTarget, targets: number[], clock: SongClock, expectedSource?: Ma2CatalogRequest['expectedSource']): Promise<Ma2Catalog> {

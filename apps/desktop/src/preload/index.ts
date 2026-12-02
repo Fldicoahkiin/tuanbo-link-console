@@ -6,7 +6,7 @@ import { ma2ExecutorPageDirectorySchema, ma2ExecutorPageSchema, ma2ExecutorPageD
 import { ma2ButtonLiveRequestSchema, ma2ButtonLiveSchema, ma2CurrentCueRequestSchema, ma2CurrentCueSchema, ma2WebRemoteStateSchema } from '@tb/schema';
 import { ma2ExecutorObservationSchema, ma2ExecutorObserveRequestSchema, ma2LiveConnectSchema, ma2LiveInputSchema, ma2LiveRequestSchema, ma2LiveSnapshotSchema } from '@tb/schema';
 import { ma2RangeSourceSchema, ma2TimecodeRangesSchema, ma2SongCheckRequestSchema, ma2SongSyncRequestSchema, ma2SongSyncResultSchema } from '@tb/schema';
-import { liveRigSchema, rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, presetMaterialReceiptSchema, selectedLightRequestSchema, selectedLightPreviewSchema, selectedCueSaveSchema, selectedCueReceiptSchema } from '@tb/schema';
+import { songStageSourceSchema, songStageSnapshotSchema, lightingSongSourceSchema, songLightMaterialSchema, liveRigSchema, rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, presetMaterialReceiptSchema, selectedLightRequestSchema, selectedLightPreviewSchema, selectedCueSaveSchema, selectedCueReceiptSchema } from '@tb/schema';
 import { lightingDecisionSchema, lightingBriefSchema, stageSaveResultSchema, stageSessionSchema, stageSaveSchema, stageCalibrationSchema, stageIdentifySchema, stageIdentifyReceiptSchema, stageIdentifyStateSchema, stageStopResultSchema } from '@tb/schema';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { z } from 'zod';
@@ -140,6 +140,9 @@ const tbLink: LinkDesktopBridgeApi = {
   getMa2NetworkStatus: () => invoke('link:ma2-network-status'),
   setObsProgramSourceEnabled: (sourceName, enabled) => invoke('link:obs-program-source-enabled', { sourceName, enabled }),
   pickStageShow: async () => z.string().min(1).nullable().parse(await invoke('link:ma2-stage-pick')),
+  readMa3dStageFrame: async first => z.string().startsWith('data:image/jpeg;base64,').parse(await invoke('link:ma3d-preview-frame', z.boolean().parse(first))),
+  readSongLightStage: async source => songStageSnapshotSchema.parse(await invoke('link:ma2-song-light-stage', songStageSourceSchema.parse(source))),
+  createSongLights: async song => songLightMaterialSchema.parse(await invoke('link:ma2-create-song-lights', lightingSongSourceSchema.parse(song))),
   readLiveRig: async () => liveRigSchema.parse(await invoke('link:ma2-stage-live-rig')),
   readSelectedLightLibrary: async () => effectLibrarySchema.parse(await invoke('link:ma2-selected-light-library')),
   createPresetMaterial: async input => presetMaterialReceiptSchema.parse(await invoke('link:ma2-preset-material', presetMaterialRequestSchema.parse(input))),

@@ -8,6 +8,7 @@ export type Ma2SongPlan = {
   changes: Array<{ cue: string; name: string; refs?: Refs; restore?: boolean }>;
   deletions: string[];
   preservedSourceCues?: string[];
+  emptySequenceCue?: string;
   /** Cues the console no longer holds that this sync writes again. */
   restored: string[];
 };
@@ -16,6 +17,7 @@ export type Ma2SongPlan = {
 const milli = (cue: string): number => Math.round(Number(cue) * 1000);
 const cueText = (value: number): string => `${Math.floor(value / 1000)}.${String(value % 1000).padStart(3, '0')}`;
 const MAX_CUE = 9999 * 1000 + 999;
+export const ma2UsesNativeSongSteps = (version: string): boolean => /^3\.3\.4(?:\.|$)/.test(version);
 const byNumber = (fingerprints: Map<string, string>): Map<number, string> => new Map([...fingerprints].map(([number, hash]) => [milli(number), hash]));
 
 /**
@@ -136,5 +138,34 @@ export function planMa2SongSync(request: Ma2SongSyncRequest, remoteXml: string |
   // Overwriting also deletes the Cues on the console that no point uses.
   const taken = new Set(numbers.values());
   const deletions = [...onConsole].filter(value => !preserved.has(value) && (freed.has(value) || mode === 'overwrite' && !taken.has(value))).sort((a, b) => a - b).map(cueText);
-  return { sequence: target, name, points, changes, deletions, restored, ...(preserved.size && { preservedSourceCues: [...preserved].sort((a,b) => a-b).map(cueText) }) };
+  let emptySequenceCue: string | undefined;
+  const needsNativeSteps = ma2UsesNativeSongSteps(request.expectedSource.version);
+  const previousEmpty = binding?.emptySequenceCue;
+  if (previousEmpty && remoteXml && onConsole.has(milli(previousEmpty)) && !taken.has(milli(previousEmpty)) && !preserved.has(milli(previousEmpty))) {
+    const selected = new Set([Number(previousEmpty)]);
+    const original = ma2SequenceCueFingerprints(binding.baselineXml, true, selected).get(previousEmpty);
+    const unchanged = original !== undefined && ma2SequenceCueFingerprints(remoteXml, true, selected).get(previousEmpty) === original;
+    if (unchanged) {
+      const index = deletions.indexOf(previousEmpty);
+      const survivingOthers = onConsole.size - deletions.length - (index < 0 ? 1 : 0);
+      if (needsNativeSteps && !points.length && survivingOthers === 0) {
+        emptySequenceCue = previousEmpty;
+        if (index >= 0) deletions.splice(index, 1);
+      } else if (index < 0) deletions.push(previousEmpty);
+    }
+  }
+  if (needsNativeSteps && !points.length && onConsole.size === deletions.length) {
+    emptySequenceCue = freeMa2GuardCue(deletions);
+    changes.push({ cue: emptySequenceCue, name: 'Empty', refs: [] });
+  }
+  return { sequence: target, name, points, changes, deletions, restored, ...(emptySequenceCue && { emptySequenceCue }), ...(preserved.size && { preservedSourceCues: [...preserved].sort((a,b) => a-b).map(cueText) }) };
+}
+
+/** A number outside both the old and final steps, so the native Sequence never loses its last Cue. */
+export function freeMa2GuardCue(occupied: readonly string[]): string {
+  const taken = new Set(occupied.map(milli));
+  let value = MAX_CUE;
+  while (taken.has(value)) value--;
+  if (value < 1000) throw new Error('歌曲序列没有空闲 Cue 编号，无法保留执行器位置');
+  return cueText(value);
 }
