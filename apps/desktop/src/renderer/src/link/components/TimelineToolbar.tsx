@@ -66,6 +66,7 @@ type Props = {
   editPoints: readonly number[];
   audioRef: RefObject<HTMLAudioElement>;
   onPlayheadChange: (milliseconds: number) => void;
+  onAudioPosition: (milliseconds: number) => void;
   onSeek: (milliseconds: number) => void;
   /** The play button (ReferenceTimeline's, which Space presses too). */
   onPlayPause: () => void;
@@ -82,15 +83,20 @@ export function TimelineToolbar(props: Props): JSX.Element {
   const audioUrl = props.referenceAudio?.url;
   usePreviewMediaLifecycle(props.audioRef, props.externalTransport ? null : audioUrl);
   const { audioRef, onPlaybackError, onPlayingChange, onPlayheadChange, playhead, playing } = props;
+  const callbacks = useRef(props);
+  callbacks.current = props;
   useEffect(() => {
     const audio = audioRef.current;
     if (props.externalTransport || !audio || !audioUrl || !playing || props.playbackReady === false) return;
     const timer = window.setInterval(() => {
-      onPlayheadChange(audio.currentTime * 1000);
-      if (audio.ended) onPlayingChange(false);
+      const ms = audio.currentTime * 1000;
+      // While dragging, the visual cursor follows the pointer. OBS keeps following the actual sound.
+      callbacks.current.onAudioPosition(ms);
+      callbacks.current.onPlayheadChange(ms);
+      if (audio.ended) callbacks.current.onPlayingChange(false);
     }, 16);
     return () => window.clearInterval(timer);
-  }, [audioRef, audioUrl, playing, onPlayheadChange, onPlayingChange, props.playbackReady, props.externalTransport]);
+  }, [audioRef, audioUrl, playing, props.playbackReady, props.externalTransport]);
   const externalTransport = props.externalTransport, playbackReady = props.playbackReady;
   useEffect(() => {
     const audio = audioRef.current;

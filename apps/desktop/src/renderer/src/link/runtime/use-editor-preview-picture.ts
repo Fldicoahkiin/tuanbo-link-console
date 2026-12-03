@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { itemNeedsObs } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
@@ -8,9 +8,10 @@ import { EditorPreviewRevision } from './editor-preview-revision';
 
 /** Only local audition uses this clock. The native player already owns its picture. */
 export function useEditorPreviewPicture(enabled: boolean, itemId: string, audioRef: RefObject<HTMLAudioElement>,
-  clock: { subscribeFrame: (listener: (ms: number) => void) => () => void }, report: (message: string) => void): void {
+  report: (message: string) => void): (positionMs: number) => void {
   const latest = useRef(report);
   latest.current = report;
+  const sample = useRef<((positionMs: number) => void) | null>(null);
   useEffect(() => {
     const audio = audioRef.current;
     if (!enabled || !audio) return;
@@ -48,7 +49,7 @@ export function useEditorPreviewPicture(enabled: boolean, itemId: string, audioR
         preciseSeeking: useDisplayPreferences.getState().preciseSeeking, positionMs: audio.currentTime * 1000 })
         .then(fault => status(id, fault), error => failed(id, error));
     };
-    const position = (): void => {
+    const position = (positionMs = audio.currentTime * 1000): void => {
       if (!session || sending === session.id || audio.paused || audio.ended || audio.seeking || seeking || audio.readyState < audio.HAVE_FUTURE_DATA) return;
       const { project, path, revision, documentId } = useDocumentStore.getState();
       if (!project || path !== session.path || documentId !== session.documentId) { stop(); return; }
@@ -57,7 +58,7 @@ export function useEditorPreviewPicture(enabled: boolean, itemId: string, audioR
       const seek = seekPending;
       seekPending = false;
       sending = id;
-      void desktop.editorPreviewPicture({ kind: 'position', sessionId: id, positionMs: audio.currentTime * 1000,
+      void desktop.editorPreviewPicture({ kind: 'position', sessionId: id, positionMs,
         ...(seek ? { seek: true as const } : {}), ...(snapshot ? { snapshot } : {}) })
         .then(fault => status(id, fault), error => {
           if (snapshot && session?.id === id) warn(error);
@@ -72,7 +73,7 @@ export function useEditorPreviewPicture(enabled: boolean, itemId: string, audioR
     };
     const onWaiting = (): void => { if (!audio.seeking && !seeking && !seekPending) stop(); };
     const onPlaying = (): void => { start(); position(); };
-    const unsubscribe = clock.subscribeFrame(position);
+    sample.current = position;
     const ends = ['pause', 'ended', 'error'] as const;
     for (const event of ends) audio.addEventListener(event, stop);
     audio.addEventListener('playing', onPlaying);
@@ -81,7 +82,7 @@ export function useEditorPreviewPicture(enabled: boolean, itemId: string, audioR
     audio.addEventListener('seeked', onSeeked);
     start();
     return () => {
-      unsubscribe();
+      sample.current = null;
       for (const event of ends) audio.removeEventListener(event, stop);
       audio.removeEventListener('playing', onPlaying);
       audio.removeEventListener('waiting', onWaiting);
@@ -89,5 +90,6 @@ export function useEditorPreviewPicture(enabled: boolean, itemId: string, audioR
       audio.removeEventListener('seeked', onSeeked);
       stop();
     };
-  }, [enabled, audioRef, clock, itemId]);
+  }, [enabled, audioRef, itemId]);
+  return useCallback((positionMs: number) => sample.current?.(positionMs), []);
 }

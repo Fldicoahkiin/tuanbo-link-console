@@ -798,7 +798,7 @@ export class ObsProgramSession {
     // The Cue runtime starts over where the song is, as when it joins music already playing: the Cues at or before the
     // playhead are not due, those after it are, and the ones this run already sent stay sent.
     const runtime = new CueRuntime(project, 100), now = this.dependencies.now();
-    const sample = this.frame >= 0 ? this.sample((this.frame + 0.5) * 1000 / this.fps, this.lastClock?.observedAt ?? now) : null;
+    const sample = this.frame >= 0 ? this.sampleAtFrame(this.frame, this.lastClock?.observedAt ?? now) : null;
     for (const update of [runtime.selectItem(this.itemId), runtime.beginPreflight('live'), runtime.arm(sample)]) {
       if (update.state === 'error') throw new Error(update.reason ?? '新的画面计划不能用');
     }
@@ -1808,7 +1808,10 @@ export class ObsProgramSession {
   }
   private sample(positionMs: number, observedAt = this.dependencies.now()): MtcSample {
     if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs >= 86400000) throw new Error('实际音频位置无效');
-    const frameRate = this.project.timebase.frameRate, totalFrames = millisecondsToFrameNumber(positionMs, frameRate);
+    return this.sampleAtFrame(millisecondsToFrameNumber(positionMs, this.project.timebase.frameRate), observedAt);
+  }
+  private sampleAtFrame(totalFrames: number, observedAt: number): MtcSample {
+    const frameRate = this.project.timebase.frameRate;
     return { frameRate, totalFrames, timecode: frameNumberToTimecode(totalFrames, frameRate), direction: 'forward', receivedAtMs: observedAt };
   }
   private requireCurrent(generation: number): void {

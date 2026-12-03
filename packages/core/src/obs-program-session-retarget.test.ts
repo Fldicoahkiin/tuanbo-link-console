@@ -65,6 +65,21 @@ function setup(project: LinkProject, extra: Partial<ObsProgramSessionDependencie
 const sameNow = (test: ReturnType<typeof setup>) => test.actions.length + test.media.mock.calls.length;
 
 describe('R9 播放中改画面这一遍立即生效（2026-11-10 第 1 题）', () => {
+  it.each(['24', '25', '30', '29.97df'] as const)('%s fps 下改机位后，声卡的新采样仍在同一帧时继续播放', async rate => {
+    const project = cameras();
+    project.timebase.frameRate = rate;
+    const t = setup(project);
+    await t.session.prepare(0);
+    await t.advance(0, 500);
+    const changed = cameras([camera(0), camera(1, '新机位'), camera(2)]);
+    changed.timebase.frameRate = rate;
+    t.session.retarget(changed, 2); await t.session.settled();
+    t.at(502); t.session.clock(502); await t.session.settled();
+    expect(t.session.error).toBeNull();
+    await t.advance(600, 1100);
+    expect(t.scenes().at(-1)).toBe('新机位');
+  });
+
   it('改了下一个机位：到点按新的切；改动不碰此刻的画面时一个请求也不发', async () => {
     const test = setup(cameras());
     await test.session.prepare(0); await test.advance(0, 500);

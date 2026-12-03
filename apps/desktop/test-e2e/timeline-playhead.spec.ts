@@ -72,13 +72,16 @@ test('本地音频播放中拖标尺只在松手定位一次，试听的画面�
       dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [file] });
       const counts = { starts: 0, stops: 0, seeks: 0 };
       Reflect.set(globalThis, '__auditionPictureCounts', counts);
+      const positions: number[] = [];
+      Reflect.set(globalThis, '__auditionPicturePositions', positions);
       ipcMain.removeHandler('link:obs-snapshot');
       ipcMain.handle('link:obs-snapshot', () => ({ status: 'connected', obsVersion: '32.2.2', webSocketVersion: '5.6.3', error: null }));
       ipcMain.removeHandler('link:editor-preview-picture');
-      ipcMain.handle('link:editor-preview-picture', (_event, request: { kind: string; seek?: boolean }) => {
+      ipcMain.handle('link:editor-preview-picture', (_event, request: { kind: string; seek?: boolean; positionMs: number }) => {
         if (request.kind === 'start') counts.starts++;
         if (request.kind === 'stop') counts.stops++;
         if (request.seek) counts.seeks++;
+        if (request.kind === 'position') positions.push(request.positionMs);
         return null;
       });
     }, file);
@@ -94,6 +97,11 @@ test('本地音频播放中拖标尺只在松手定位一次，试听的画面�
     if (!bounds) throw new Error('时间尺不可见');
     const at = (fraction: number) => page.mouse.move(bounds.x + fraction * bounds.width, bounds.y + 8, { steps: 4 });
     await at(0.25); await page.mouse.down(); await at(0.65); await at(0.4);
+    const positions = () => app.evaluate(() => Reflect.get(globalThis, '__auditionPicturePositions') as number[]);
+    const previous = await positions();
+    // Holding still stops changes to the painted cursor; it must not starve the playing picture of audio positions.
+    await expect.poll(async () => (await positions()).length).toBeGreaterThan(previous.length + 10);
+    expect((await positions()).at(-1)!).toBeGreaterThan(previous.at(-1)! + 100);
     await expect(audio).toHaveAttribute('data-seeks', '0');
     await page.mouse.up();
     await expect.poll(counts).toEqual({ starts: 1, stops: 0, seeks: 1 });
