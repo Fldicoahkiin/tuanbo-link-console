@@ -183,9 +183,13 @@ import ffmpegPath from 'ffmpeg-static';
 import { NativeAudioCache } from './link/native-audio-cache';
 import { NativePlayerService } from './link/native-player-service';
 import { pixelVideoSchema, pixelVideoImportSchema, pixelVideoReadSchema, pixelMaterialFileSchema, pixelMaterialSchema } from '@tb/schema';
+import { listPixelFonts } from './link/pixel-fonts';
 import { importPixelVideo } from './link/pixel-video-import';
 import { collectVideo, saveVideo, readPixelVideo } from './link/pixel-video-files';
 import { PixelRelay } from './link/pixel-relay';
+import { pixelWallControlSchema } from '@tb/schema';
+import { PixelWallAudition } from './link/pixel-wall-audition';
+import { PixelProgramOutput } from './link/pixel-program-output';
 import { checkPixelRoute } from './link/pixel-sacn';
 import { NativeMidiCheckService } from './link/native-midi-check';
 import { MidiPortBroker } from './link/midi-port-broker';
@@ -288,6 +292,7 @@ let showState: ShowStateService | null = null;
 /** The one list of lights-off still owed (design 01 R13): the program and the window's previews share it; the quit asks about it. */
 let lightingOff: LightingOffService | null = null;
 let nativeProgramHost: NativeProgramHost | null = null;
+let pixelWall: PixelWallAudition | null = null;
 /** Every MIDI port the window uses is opened here, in main, and only while it is in use. */
 let midiPorts: MidiPortBroker | null = null;
 /** P1 followed in the main process (0.5.9 P3f, p1-follow-wiring.ts): since P4 the only P1 follow, the window only shows it. */
@@ -325,6 +330,7 @@ async function closeEngine(): Promise<void> {
  * returned; otherwise that program closes, then the audio and picture outputs and the runtime, unless the next page
  * opened a program meanwhile: that one keeps them (engine-shutdown.ts, 2026-11-10, 2026-11-11). */
 function releaseGonePage(): Promise<InternalPlayerState | null> {
+  void pixelWall?.release('界面已关闭，实灯试调已停止');
   void editorPreviewPicture?.close().catch((error: unknown) => console.error('关闭试听画面失败', error));
   // The previews the page reported end with it; a P1 follow that runs a song and a program that plays on stay in the show
   // (a follow that follows nothing closes, P1FollowHost.pageGone).
@@ -580,6 +586,7 @@ function createMainWindow(obs: ObsWebSocketAdapter, logger: LinkRunLogger): void
       .catch((error: unknown) => console.error('界面重新加载询问失败', error));
   });
   mainWindow.on('unresponsive', () => {
+    void pixelWall?.release('界面没有响应，实灯试调已停止');
     rendererSaves.failAll('界面没有响应，这次没有保存。未保存的修改已存进恢复副本');
     void logger.record({ level: 'error', category: 'system', message: '界面无响应', result: 'failed' })
       .catch((error: unknown) => console.error('记录界面无响应失败', error));
@@ -636,6 +643,7 @@ function createMainWindow(obs: ObsWebSocketAdapter, logger: LinkRunLogger): void
     requestQuit();
   });
   mainWindow.on('closed', () => {
+    void pixelWall?.release('窗口已关闭，实灯试调已停止');
     rendererSaves.failAll('界面已关闭，无法保存。未保存的修改已存进恢复副本，下次打开工程时可以恢复');
     mainWindow = null;
   });
@@ -904,6 +912,7 @@ function registerIpc(
   });
   let videoImport: AbortController | null = null;
   app.once('will-quit', () => videoImport?.abort());
+  handle('link:pixel-fonts', () => listPixelFonts());
   handle('link:pixel-video-cancel', () => videoImport?.abort());
   handle('link:pixel-video-import', async (_event, value: unknown) => {
     const request = pixelVideoImportSchema.parse(value);
@@ -918,6 +927,26 @@ function registerIpc(
     if (path) projectAccess.requireShown(path);
     return path;
   };
+  pixelWall = new PixelWallAudition({
+    assertStopped: () => holdForShow(showGateNow, 'editor.preview'),
+    prepare: async assertCurrent => {
+      await authorizeOutput();
+      const destination = (await requireProfile(profileStore)).pixelDestination;
+      if (!destination) throw new Error('请先在灯箱输出设置中保存接收器地址');
+      assertCurrent();
+      await nativeProgramHost?.releasePixelsForAudition();
+      return destination;
+    },
+    output: fail => new PixelProgramOutput(fail, pixelVideoCache, shownVideoDocument() ?? undefined),
+    ended: event => {
+      const page = mainWindow?.webContents;
+      if (page && !page.isDestroyed() && !page.isCrashed()) sendToRenderer('link:pixel-wall-ended', event);
+    },
+    report: (message, failed) => { void logger.record({ level: failed ? 'error' : 'info', category: 'device', device: '灯箱', message })
+      .catch((error: unknown) => console.error('实灯试调日志写入失败', error)); }
+  });
+  // Starting checks the license before acquiring the wall. Frames require that session; stopping is always available.
+  handle('link:pixel-wall-control', (_event, value: unknown) => pixelWall!.control(pixelWallControlSchema.parse(value)), 'listener');
   handle('link:pixel-video-keep', async (_event, value: unknown) => {
     const video = pixelVideoSchema.parse(value);
     const path = shownVideoDocument();
@@ -1347,6 +1376,7 @@ function registerIpc(
     };
     const host = new NativeProgramHost(project, request.projectPath, request.revision, {
       pixelVideoCache,
+      releasePixelAudition: () => pixelWall?.release('节目已接管灯箱，实灯试调已停止') ?? null,
       executable: app.isPackaged ? join(process.resourcesPath, 'playback-engine/tblink-playback.exe')
         : process.env.TBLINK_PLAYBACK_ENGINE_EXE ?? join(__dirname, '../../../../tools/playback-engine/bin/tblink-playback.exe'),
       audio: () => nativePlayer?.status ?? null, deskRanges: () => ma2Network.playbackRanges(), authorize: () => authorizeOutput(), configuration: () => callbacks.configuration(),
@@ -1384,7 +1414,10 @@ function registerIpc(
       engineStopped: () => !(nativePlayer?.engineSounding() ?? false) };
   }, event => sendToRenderer('link:native-program-event', event), () => authorizeOutput(), programOutputs.runningChanged, programFaults);
   // A plugin that waited for the show to stop is installed when it has (M5).
-  showState = new ShowStateService(nativeProgram, show => { sendToRenderer('link:show-state', show); ma2Network.showChanged(); }, lightsOff);
+  showState = new ShowStateService(nativeProgram, show => {
+    if (showGateNow('editor.preview').kind === 'wait') void pixelWall?.release('节目已接管，实灯试调已停止');
+    sendToRenderer('link:show-state', show); ma2Network.showChanged();
+  }, lightsOff);
   handle('link:show-state-get', () => showState!.current());
   handle('link:show-activity', (_event, value: unknown) => { showState!.report(value); });
   // P1 followed in the main process (0.5.9 P3f): everything of it is wired in p1-follow-wiring.ts.
@@ -2849,7 +2882,12 @@ async function runQuitFlow(profileStore: SecureProfileStore, processManager: Ext
     program: nativeProgram,
     // What the quit asks about is the lights-off list itself (R13): what the program's close owed and did not send, and
     // any Off still owed from before (a stop, a song change, a preview), once every Off on its way was answered.
-    faults: { collect: async during => { await during(); await p1Follow?.dispose(); await lightingOff?.settled(); return lightingOff?.quitMessages() ?? []; } },
+    faults: { collect: async during => {
+      const wall = pixelWall?.release('正在退出，实灯试调已停止')?.then(() => [],
+        (error: unknown) => ['实灯试调未能关闭：' + toUserErrorReason(error)]);
+      await during(); await p1Follow?.dispose(); await lightingOff?.settled();
+      return [...(await wall ?? []), ...(lightingOff?.quitMessages() ?? [])];
+    } },
     quitWithLightsOn: async lightsLeftOn => {
       // Asked like the audition's (2026-11-10); it is logged and shown in red as well.
       recordQuitStep('节目的灯光没能关闭', { error: lightsLeftOn.join('\n') });

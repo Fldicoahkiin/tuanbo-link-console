@@ -5,7 +5,7 @@ import { assertDocumentSession, useDocumentStore } from '../stores/document-stor
 import { useRuntimeStore } from '../stores/runtime-store';
 import { usePixelMaterialDraft } from '../stores/pixel-material-draft';
 import { pixelMaterialLibrary } from '../stores/pixel-material-library';
-import { materialFromCue, pixelPresets } from '../view-models/pixel-materials';
+import { materialFromCue, pixelPresetCatalog } from '../view-models/pixel-materials';
 
 export const pixelDragType = 'application/x-tblink-lamp-material';
 export function dragPixelMaterial(event: DragEvent, key: string): void {
@@ -75,7 +75,7 @@ export function pixelTimelineActions(item: RundownItem, locked: boolean, select:
           material = usePixelMaterialDraft.getState().draft;
         } else if (key.startsWith('preset:')) {
           const saved = await pixelMaterialLibrary.list();
-          material = saved.some(entry => entry.id === key) ? await pixelMaterialLibrary.load(key) : pixelPresets[Number(key.slice(7))];
+          material = saved.some(entry => entry.id === key) ? await pixelMaterialLibrary.load(key) : pixelPresetCatalog.get(key);
         } else {
           material = await pixelMaterialLibrary.load(key);
         }

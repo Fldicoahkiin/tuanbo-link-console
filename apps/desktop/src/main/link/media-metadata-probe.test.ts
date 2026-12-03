@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MediaMetadataProbe, parseDurationMs, parseVideoDimensions } from './media-metadata-probe';
+import { MediaMetadataProbe, parseDurationMs, parseVideoDimensions, parseVideoDisplaySize } from './media-metadata-probe';
 
 const VIDEO_OUTPUT = `
   Duration: 00:01:02.345, start: 0.000000, bitrate: 8000 kb/s
@@ -24,6 +24,13 @@ describe('MediaMetadataProbe', () => {
     const imageProbe = new MediaMetadataProbe(() => Promise.resolve('Duration: N/A\nStream #0:0: Video: png'), () => 'ffmpeg');
     await expect(audioProbe.inspect('broken.wav', 'audio')).rejects.toThrow('媒体时长');
     await expect(imageProbe.inspect('broken.png', 'image')).rejects.toThrow('画面尺寸');
+  });
+
+  it('灯箱取解码后的方向，并把非方形像素换成显示比例', () => {
+    const rotated = VIDEO_OUTPUT + 'Output #0, null, to pipe:\n  Stream #0:0: Video: wrapped_avframe, yuv420p, 1080x1920 [SAR 1:1 DAR 9:16], 30 fps';
+    expect(parseVideoDisplaySize(rotated)).toEqual({ width: 1080, height: 1920 });
+    expect(parseVideoDisplaySize('Output #0\n  Stream #0:0: Video: wrapped_avframe, 1x8, 30 fps')).toEqual({ width: 1, height: 8 });
+    expect(parseVideoDisplaySize('Output #0\n  Stream #0:0: Video: wrapped_avframe, 720x576 [SAR 16:15 DAR 4:3]')).toEqual({ width: 768, height: 576 });
   });
 
   it('解析器忽略十六进制编解码标签并支持长时素材', () => {

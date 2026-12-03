@@ -17,12 +17,12 @@ export class MediaMetadataProbe {
     private readonly resolveExecutable: () => string = resolveFfmpegExecutable
   ) {}
 
-  async inspect(sourcePath: string, kind: LinkMediaKind): Promise<ProbedMediaMetadata> {
+  async inspect(sourcePath: string, kind: LinkMediaKind, displaySize = false): Promise<ProbedMediaMetadata> {
     const output = await this.executeProbe(this.resolveExecutable(), [
       '-hide_banner', '-i', sourcePath, '-map', '0', '-t', '0', '-f', 'null', '-'
     ]);
     const durationMs = parseDurationMs(output);
-    const dimensions = parseVideoDimensions(output);
+    const dimensions = displaySize ? parseVideoDisplaySize(output) : parseVideoDimensions(output);
     if (kind !== 'image' && durationMs === null) throw new Error('FFmpeg 无法读取媒体时长');
     if (kind !== 'audio' && !dimensions) throw new Error('FFmpeg 无法读取画面尺寸');
     return {
@@ -42,10 +42,20 @@ export function parseDurationMs(output: string): number | null {
 export function parseVideoDimensions(output: string): { width: number; height: number } | null {
   const lines = output.split(/\r?\n/).filter((line) => /Stream #[^:]+:\d+.*Video:/i.test(line));
   for (const line of lines) {
-    const match = /(?:^|[, ])(\d{2,6})x(\d{2,6})(?:[, \[]|$)/.exec(line);
+    const match = /(?:^|[, ])([1-9]\d{0,5})x([1-9]\d{0,5})(?:[, \[]|$)/.exec(line);
     if (match) return { width: Number(match[1]), height: Number(match[2]) };
   }
   return null;
+}
+
+// FFmpeg's output stream includes autorotation. DAR also accounts for non-square source pixels.
+export function parseVideoDisplaySize(output: string): { width: number; height: number } | null {
+  const stream = output.slice(output.lastIndexOf('Output #')).split(/\r?\n/).find(line => /Stream #[^:]+:\d+.*Video:/i.test(line));
+  const size = stream && parseVideoDimensions(stream);
+  if (!size) return null;
+  const ratio = /\bDAR (\d+):(\d+)/.exec(stream);
+  if (!ratio || Number(ratio[2]) === 0 || Number(ratio[1]) === 0) return size;
+  return { width: size.height * Number(ratio[1]) / Number(ratio[2]), height: size.height };
 }
 
 export function resolveFfmpegExecutable(): string {

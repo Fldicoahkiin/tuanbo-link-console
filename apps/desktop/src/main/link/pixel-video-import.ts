@@ -12,10 +12,14 @@ import { watchOutputGrowth } from './ffmpeg-deadline';
 import { cachedVideo, publishVideo } from './pixel-video-files';
 
 /** The source is decoded once. Playback reads only a single matrix frame at the song position. */
-export async function importPixelVideo(cache: string, path: string, width: number, height: number, signal?: AbortSignal): Promise<PixelVideo> {
+export async function importPixelVideo(cache: string, path: string, matrixWidth: number, matrixHeight: number, signal?: AbortSignal): Promise<PixelVideo> {
   const extension = extname(path).toLowerCase();
   if (extension !== '.gif' && !MEDIA_EXTENSIONS.video.has(extension)) throw new Error('请选择 MP4、MOV、WebM、MKV、M4V、AVI 视频或 GIF 动图');
-  const { durationMs } = await new MediaMetadataProbe().inspect(path, 'video');
+  const { durationMs, width: sourceWidth, height: sourceHeight } = await new MediaMetadataProbe().inspect(path, 'video', true);
+  if (!sourceWidth || !sourceHeight) throw new Error('无法读取视频画面的宽高');
+  const maxSide = Math.min(512, Math.max(96, 2 * Math.max(matrixWidth, matrixHeight)));
+  const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
+  const width = Math.max(1, Math.round(sourceWidth * scale)), height = Math.max(1, Math.round(sourceHeight * scale));
   if (!durationMs || durationMs > 86400000) throw new Error('灯箱视频时长必须在一天以内');
   await mkdir(cache, { recursive: true });
   const disk = await statfs(cache);

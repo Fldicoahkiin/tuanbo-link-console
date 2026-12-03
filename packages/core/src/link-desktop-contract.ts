@@ -208,12 +208,15 @@ export type LinkDesktopApi = {
   stopPixelRelay(): Promise<import('@tb/schema').PixelRelayStatus>;
   readPixelRelay(): Promise<import('@tb/schema').PixelRelayStatus>;
   cancelPixelVideoImport(): Promise<void>;
+  listPixelFonts(): Promise<string[]>;
   importPixelVideo(request: { path: string; width: number; height: number }): Promise<import('@tb/schema').PixelVideo>;
   keepPixelVideo(video: import('@tb/schema').PixelVideo): Promise<void>;
   readPixelVideo(video: import('@tb/schema').PixelVideo, frame: number): Promise<Uint8Array>;
   exportPixelVideoMaterial(material: import('@tb/schema').PixelMaterial): Promise<boolean>;
   collectPixelVideoMaterial(path: string): Promise<import('@tb/schema').PixelMaterial>;
   checkPixelOutput(): Promise<import('@tb/schema').PixelRoute>;
+  controlPixelWall(request: import('@tb/schema').PixelWallControl): Promise<void>;
+  onPixelWallEnded(listener: (event: import('@tb/schema').PixelWallEnded) => void): () => void;
   checkNativeMidiOutput(request: import('@tb/schema').NativeMidiCheck): Promise<void>;
   prepareNativePlayback(request: import('@tb/schema').NativePlayerPrepare): Promise<import('@tb/schema').NativePlayerStatus>;
   controlNativePlayback(request: import('@tb/schema').NativePlayerControl): Promise<import('@tb/schema').NativePlayerStatus>;

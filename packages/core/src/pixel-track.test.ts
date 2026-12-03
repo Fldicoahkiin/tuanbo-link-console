@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createEmptyLinkProject, parseLinkProject, pixelTrackSchema, serializeLinkProject, type PixelTrack } from '@tb/schema';
+import { createEmptyLinkProject, parseLinkProject, pixelMaterialFileSchema, pixelTrackSchema, serializeLinkProject, type PixelCue, type PixelTrack } from '@tb/schema';
 import { contentTimeRange, shiftContent } from './content-timeline';
-import { editPixelCue, pixelCueAt, pixelCueSeekPosition, pixelFrameKey, pixelTimelinePosition, pixelVideoFrame, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
+import { editPixelCue, pixelCaptionRect, pixelCueAt, pixelCueSeekPosition, pixelFrameKey, pixelMediaRect, pixelPaintRect, pixelTimelinePosition, pixelVideoFrame, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
 
 const track: PixelTrack = { width: 4, height: 2, cues: [{ id: 'one', name: '追光', startMs: 100, durationMs: 1200,
   color: '#ff0000', secondColor: '#0011ff', periodMs: 400, effect: 'chase' }] };
@@ -12,6 +12,84 @@ function frame(ms: number) {
 }
 
 describe('节目灯箱', () => {
+  it('图片和视频在同一矩形里取样，允许越界，保留镜像和露出的背景', () => {
+    const image = { name: '红阶', width: 4, height: 1, rgba: btoa(String.fromCharCode(...[32, 64, 96, 128].flatMap(r => [r, 0, 0, 255]))) };
+    const rgb = Uint8Array.from([32, 64, 96, 128].flatMap(r => [r, 0, 0]));
+    const video = { name: '红阶', width: 4, height: 1, frames: 1, sha256: '0'.repeat(64) };
+    const rect = { x: -2, y: 1, width: 4, height: 1 };
+    const base = { ...track.cues[0]!, effect: 'solid' as const, color: '#090909', mediaRect: rect };
+    function reds(cue: PixelCue) {
+      const output = new Uint8ClampedArray(32);
+      renderPixelFrame(track, cue, 100, output, rgb);
+      return [...output].filter((_, index) => index % 4 === 0);
+    }
+    expect(pixelMediaRect(track, {})).toEqual({ x: 0, y: 0, width: 4, height: 2 });
+    expect(reds({ ...base, image })).toEqual([9,9,9,9,96,128,9,9]);
+    expect(reds({ ...base, video })).toEqual(reds({ ...base, image }));
+    expect(reds({ ...base, video, mediaMirrorX: true, mediaRect: { ...rect, x: 0.5, width: 2 } })).toEqual([9,9,9,9,128,96,9,9]);
+  });
+
+  it('旧媒体旋转后仍在相同的灯珠边界取色', () => {
+    const pixels = new Uint8ClampedArray(12);
+    const video = { name: '六格', width: 6, height: 1, frames: 1, sha256: '0'.repeat(64) };
+    const cue = { ...track.cues[0]!, video, mediaMirrorY: true, mediaRotation: 90 as const };
+    renderPixelFrame({ width: 1, height: 3, cues: [cue] }, cue, cue.startMs, pixels, Uint8Array.from([0,1,2,3,4,5].flatMap(r => [r,0,0])));
+    expect([pixels[0], pixels[4], pixels[8]]).toEqual([5,3,1]);
+  });
+
+  it('画布裁剪不拉伸几何图案，图层在基底外仍可点亮，反复取帧无残影', () => {
+    const cue = { ...track.cues[0]!, effect: 'slideX' as const, color: '#ff0000', secondColor: '#000000',
+      paintRect: { x: -2, y: 1, width: 4, height: 1 }, layers: [
+        { effect: 'solid' as const, periodMs: 100, color: '#800000', secondColor: '#000000', blend: 'normal' as const,
+          opacity: 1, paintRect: { x: 2, y: 0, width: 3, height: 1 } }
+      ] };
+    const buffer = new Uint8ClampedArray(32).fill(255);
+    function reds(ms: number) {
+      renderPixelFrame(track, cue, ms, buffer);
+      expect([...buffer].filter((_, i) => i % 4 === 3)).toEqual(Array(8).fill(255));
+      return [...buffer].filter((_, i) => i % 4 === 0);
+    }
+    expect(reds(100)).toEqual([0,0,128,128,0,0,0,0]);
+    expect(reds(300)).toEqual([0,0,128,128,0,255,0,0]);
+    expect(reds(100)).toEqual([0,0,128,128,0,0,0,0]);
+    expect(pixelPaintRect(track, { ...cue.layers[0]!, paintRect: undefined, area: { x: 50, y: 0, width: 80, height: 50 } }))
+      .toEqual({ x: 2, y: 0, width: 2, height: 1 });
+  });
+
+  it('排过的字幕使用保存的字形，在所放的位置缩放、滚动和定位', () => {
+    const caption = { text: '一', color: '#ffffff', width: 2, height: 1, alpha: '/wA=', speed: 2, backwards: false,
+      rect: { x: 1, y: 1, width: 4, height: 1 }, fontFamily: 'FangSong', fontWeight: 'bold' as const, fontStyle: 'italic' as const };
+    const cue = { ...track.cues[0]!, startMs: 0, effect: 'solid' as const, color: '#000000', caption };
+    const pixels = new Uint8ClampedArray(32);
+    function reds(ms: number) {
+      renderPixelFrame(track, cue, ms, pixels);
+      return [...pixels].filter((_, i) => i % 4 === 0);
+    }
+    expect(pixelCaptionRect(track, caption, 500)).toEqual({ x: 0, y: 1, width: 4, height: 1 });
+    expect(reds(0)).toEqual([0,0,0,0,0,255,255,0]);
+    expect(reds(500)).toEqual([0,0,0,0,255,255,0,0]);
+    expect(reds(4000)).toEqual(reds(0));
+    expect(pixelMaterialFileSchema.parse({ version: 1, material: { name: cue.name, durationMs: 100, periodMs: 100, effect: 'solid', color: '#000000', secondColor: '#ffffff', caption } }).material.caption).toEqual(caption);
+  });
+
+  it('自由布局、文字字体和几何效果逐项触发格式保护，未用新内容的灯效仍用原格式', () => {
+    const project = parseLinkProject({ ...createEmptyLinkProject('演出'), rundown: [{ id: 'song', title: '歌' }] });
+    const rect = { x: -3, y: 1, width: 4, height: 2 };
+    const original = track.cues[0]!;
+    const caption = { text: '字', color: '#ffffff', width: 1, height: 1, alpha: '/w==', speed: 0, backwards: false };
+    const additions: Partial<PixelCue>[] = [{ mediaRect: rect }, { paintRect: rect }, { caption: { ...caption, rect } },
+      { caption: { ...caption, fontFamily: 'SimSun' } }, { caption: { ...caption, fontStyle: 'italic' } },
+      { caption: { ...caption, fontWeight: 'bold' } }, { caption: { ...caption, height: 512, alpha: btoa('x'.repeat(512)) } }, { effect: 'fillUp' },
+      { layers: [{ effect: 'splitY', periodMs: 1000, color: '#ffffff', secondColor: '#000000', opacity: 1, blend: 'normal' }] }];
+    for (const changed of additions) {
+      const cue = { ...original, ...changed };
+      const saved = setPixelTrackCommand('song', { ...track, cues: [cue] }).execute(project);
+      expect(saved.schemaVersion).toBe(8);
+      expect(parseLinkProject(JSON.parse(serializeLinkProject(saved))).rundown[0]!.pixelTrack!.cues[0]).toEqual(cue);
+      expect(() => parseLinkProject({ ...saved, schemaVersion: 7 })).toThrow('schema 8');
+    }
+    expect(setPixelTrackCommand('song', { ...track, cues: [{ ...original, caption }] }).execute(project).schemaVersion).toBe(6);
+  });
   it('定位和重放按歌曲位置得到同一帧，边界以外熄灭', () => {
     expect(frame(100)).toEqual(frame(500));
     expect(frame(200)).not.toEqual(frame(100));

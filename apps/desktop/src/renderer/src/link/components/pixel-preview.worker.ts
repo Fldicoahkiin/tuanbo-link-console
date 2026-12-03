@@ -1,7 +1,7 @@
-import { renderPixelFrame } from '@tb/core/link';
-import type { PixelCue, PixelTrack } from '@tb/schema';
+import { renderPixelFrame, withPixelCueGeometry } from '@tb/core/link';
+import type { PixelCue, PixelCueGeometry, PixelTrack } from '@tb/schema';
 
-export type PixelPreviewRequest = { ms: number; slice: number; level: number; depth: number; pixels: ArrayBuffer; video?: Uint8Array; setup?: { width: number; height: number; volume: boolean; points: PixelTrack['points']; cue: PixelCue | null } };
+export type PixelPreviewRequest = { ms: number; slice: number; level: number; depth: number; pixels: ArrayBuffer; video?: Uint8Array; cue?: PixelCue | null; geometry?: PixelCueGeometry; setup?: { width: number; height: number; volume: boolean; points: PixelTrack['points']; cue: PixelCue | null } };
 
 let track: PixelTrack | undefined, cue: PixelCue | null = null;
 type Dot = { src: number; x: number; y: number };
@@ -39,7 +39,8 @@ self.onmessage = (event: MessageEvent<PixelPreviewRequest>) => {
     }
     if (dots && plane.length !== track.width * track.height * 4) plane = new Uint8ClampedArray(track.width * track.height * 4);
     cue = setup.cue;
-  }
+  } else if (event.data.geometry) cue = withPixelCueGeometry(cue, event.data.geometry);
+  else if (event.data.cue !== undefined) cue = event.data.cue;
   if (!track) throw new Error('灯箱预览缺少矩阵尺寸');
   track.depth = event.data.depth;
   const target = new Uint8ClampedArray(pixels);

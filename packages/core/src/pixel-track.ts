@@ -1,5 +1,5 @@
 import { applyPixelScript } from './pixel-script';
-import { type NativePlayerStatus, pixelTrackSchema, type PixelCaption, type PixelVideo, type PixelImage, type PixelCue, type PixelLayer, type PixelPaint, type PixelTrack, type LinkProject, type MtcFrameRate } from '@tb/schema';
+import { type NativePlayerStatus, pixelTrackSchema, type PixelCanvasRect, type PixelCaption, type PixelVideo, type PixelImage, type PixelMaterial, type PixelCue, type PixelLayer, type PixelPaint, type PixelTrack, type LinkProject, type MtcFrameRate } from '@tb/schema';
 import type { LinkCommand } from './link-command';
 import { withSchemaVersion } from './project-schema-version';
 
@@ -170,6 +170,37 @@ function ringDistances(track: PixelTrack): Float32Array {
   return values;
 }
 
+type CanvasSize = Pick<PixelTrack, 'width' | 'height'>;
+
+export function pixelMediaRect(track: CanvasSize, material: Pick<PixelMaterial, 'mediaRect'>): PixelCanvasRect {
+  return material.mediaRect ?? { x: 0, y: 0, width: track.width, height: track.height };
+}
+
+export function pixelPaintRect(track: CanvasSize, paint: PixelPaint & Pick<PixelLayer, 'area'>): PixelCanvasRect {
+  if (paint.paintRect) return paint.paintRect;
+  const area = paint.area;
+  if (!area) return { x: 0, y: 0, width: track.width, height: track.height };
+  const x = Math.floor(track.width * area.x / 100), y = Math.floor(track.height * area.y / 100);
+  return { x, y, width: Math.min(track.width - x, Math.max(1, Math.round(track.width * area.width / 100))),
+    height: Math.min(track.height - y, Math.max(1, Math.round(track.height * area.height / 100))) };
+}
+
+export function pixelCaptionRect(track: CanvasSize, caption: PixelCaption, elapsed = 0): PixelCanvasRect {
+  const rect = caption.rect ?? { x: 0, y: Math.floor((track.height - caption.height) / 2), width: caption.width, height: caption.height };
+  if (caption.speed === 0 || elapsed <= 0) return rect;
+  const first = Math.min(-rect.width, rect.x), last = Math.max(track.width, rect.x);
+  const span = last - first;
+  const shift = Math.floor(elapsed * caption.speed / 1000) % span;
+  const position = rect.x + (caption.backwards ? shift : -shift);
+  return { ...rect, x: position < first ? position + span : position > last ? position - span : position };
+}
+
+// An LED belongs to the rectangle when its centre lies inside the half-open bounds.
+function visiblePixels(track: CanvasSize, rect: PixelCanvasRect) {
+  return { left: Math.max(0, Math.ceil(rect.x - 0.5)), top: Math.max(0, Math.ceil(rect.y - 0.5)),
+    right: Math.min(track.width, Math.ceil(rect.x + rect.width - 0.5)), bottom: Math.min(track.height, Math.ceil(rect.y + rect.height - 0.5)) };
+}
+
 function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels: Uint8ClampedArray, layer?: PixelLayer, slice = 0): void {
   if (layer?.opacity === 0) return;
   const a = parseInt(paint.color.slice(1), 16), b = parseInt(paint.secondColor.slice(1), 16);
@@ -179,22 +210,25 @@ function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels
   const phase = paint.reverse ? (1 - forward) % 1 : forward;
   const repeat = paint.repeat ?? 1;
   const pulse = (1 - Math.cos(phase * 2 * Math.PI)) / 2;
-  const area = layer?.area;
-  const left = area ? Math.floor(track.width * area.x / 100) : 0;
-  const top = area ? Math.floor(track.height * area.y / 100) : 0;
-  const width = area ? Math.min(track.width - left, Math.max(1, Math.round(track.width * area.width / 100))) : track.width;
-  const height = area ? Math.min(track.height - top, Math.max(1, Math.round(track.height * area.height / 100))) : track.height;
-  const rings = !area && paint.effect === 'rings' ? ringDistances(track) : null;
-  const variesByRow = rings || paint.effect === 'vertical' || ['checker', 'diagonal', 'wave', 'plasma'].includes(paint.effect);
-  const rows = layer || variesByRow ? height : 1;
-  for (let y = 0; y < rows; y++) for (let x = 0; x < width; x++) {
-    const i = ((top + y) * track.width + left + x) * 4;
+  const rect = pixelPaintRect(track, layer ?? paint);
+  const { width, height } = rect;
+  const bounds = visiblePixels(track, rect);
+  if (!layer && paint.paintRect) clearPixelFrame(pixels);
+  const rings = !layer?.area && !paint.paintRect && paint.effect === 'rings' ? ringDistances(track) : null;
+  const variesByRow = ['rings', 'vertical', 'checker', 'diagonal', 'wave', 'plasma', 'splitY', 'fillUp'].includes(paint.effect);
+  const copyRow = !layer && !paint.paintRect && !variesByRow && height > 1;
+  const bottom = copyRow ? 1 : bounds.bottom;
+  const travel = 1 - Math.abs(forward * 2 - 1);
+  const edge = paint.reverse ? 1 - travel : travel;
+  for (let row = bounds.top; row < bottom; row++) for (let column = bounds.left; column < bounds.right; column++) {
+    const x = column - rect.x, y = row - rect.y;
+    const i = (row * track.width + column) * 4;
     let mix = 0;
     switch (paint.effect) {
       case 'gradient': mix = Math.min(1, (x % Math.ceil(width / repeat)) / Math.max(1, Math.ceil(width / repeat) - 1)); if (paint.reverse) mix = 1 - mix; break;
       case 'chase': mix = (repeat * x / width - phase + 1) % 1; break;
       case 'vertical': mix = (repeat * y / height - phase + 1) % 1; break;
-      case 'checker': mix = (x + y + Math.floor(phase * 2)) % 2; break;
+      case 'checker': mix = (Math.floor(x + 0.5) + Math.floor(y + 0.5) + Math.floor(phase * 2)) % 2; break;
       case 'rings': mix = (repeat * (rings ? rings[i / 4]! : Math.hypot(x + 0.5 - width / 2, y + 0.5 - height / 2) * 2 / Math.max(width, height)) - phase + 1) % 1; break;
       case 'pulse': mix = pulse; break;
       case 'diagonal': mix = ((x / width + y / height) * repeat + 1 - phase) % 1; break;
@@ -202,6 +236,18 @@ function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels
       case 'plasma': mix = (2 + Math.sin(2 * Math.PI * (x * repeat / width - phase)) + Math.cos(2 * Math.PI * (y * repeat / height + phase))) / 4; break;
       case 'wipe': mix = (x * repeat / width) % 1 <= phase ? 1 : 0; break;
       case 'depthChase': mix = (repeat * slice / (track.depth ?? 1) + 1 - phase) % 1; break;
+      case 'slideX': {
+        const position = ((x + 0.5) * repeat / width) % 1;
+        const band = Math.min(1, Math.max(0.25, repeat / width)), start = edge * (1 - band);
+        mix = position >= start && position < start + band ? 0 : 1;
+        break;
+      }
+      case 'splitY': mix = Math.abs(2 * (((y + 0.5) * repeat / height) % 1) - 1) >= edge ? 0 : 1; break;
+      case 'fillUp': {
+        const fromBottom = 1 - (((y + 0.5) * repeat / height) % 1);
+        mix = fromBottom <= Math.min(1, phase * 8 / 7) ? 0 : 1;
+        break;
+      }
       case 'solid': break;
     }
     const red = r + dr * mix, green = g + dg * mix, bl = blue + db * mix;
@@ -213,7 +259,7 @@ function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels
       pixels[i] = red; pixels[i + 1] = green; pixels[i + 2] = bl; pixels[i + 3] = 255;
     }
   }
-  if (!layer && rows === 1 && track.height > 1) {
+  if (copyRow) {
     const stride = track.width * 4;
     for (let at = stride; at < pixels.length; at += stride) pixels.copyWithin(at, 0, stride);
   }
@@ -236,13 +282,17 @@ function drawMedia(track: PixelTrack, image: Pick<PixelImage, 'width' | 'height'
   const filter = [tint >>> 16, tint >>> 8 & 255, tint & 255];
   const opacity = cue.mediaOpacity ?? 1;
   const rotation = cue.mediaRotation ?? 0;
-  for (let y = 0, i = 0; y < track.height; y++) {
-    const v = ((cue.mediaMirrorY ? track.height - y - 1 : y) + 0.5) / track.height;
-    for (let x = 0; x < track.width; x++, i += 4) {
-      const u = ((cue.mediaMirrorX ? track.width - x - 1 : x) + 0.5) / track.width;
+  const rect = pixelMediaRect(track, cue), bounds = visiblePixels(track, rect);
+  for (let y = bounds.top; y < bounds.bottom; y++) {
+    const relativeY = y + 0.5 - rect.y;
+    const v = (cue.mediaMirrorY ? rect.height - relativeY : relativeY) / rect.height;
+    for (let x = bounds.left; x < bounds.right; x++) {
+      const i = (y * track.width + x) * 4;
+      const relativeX = x + 0.5 - rect.x;
+      const u = (cue.mediaMirrorX ? rect.width - relativeX : relativeX) / rect.width;
       const sx = rotation === 90 ? v : rotation === 180 ? 1 - u : rotation === 270 ? 1 - v : u;
       const sy = rotation === 90 ? 1 - u : rotation === 180 ? 1 - v : rotation === 270 ? u : v;
-      const from = (Math.floor(sy * image.height) * image.width + Math.floor(sx * image.width)) * stride;
+      const from = (Math.min(image.height - 1, Math.floor(sy * image.height)) * image.width + Math.min(image.width - 1, Math.floor(sx * image.width))) * stride;
       const alpha = stride === 4 ? opacity * data[from + 3]! / 255 : opacity;
       const gray = cue.mediaGray ? 0.2126 * data[from]! + 0.7152 * data[from + 1]! + 0.0722 * data[from + 2]! : null;
       for (let channel = 0; channel < 3; channel++) {
@@ -262,14 +312,12 @@ function drawCaption(track: PixelTrack, caption: PixelCaption, elapsed: number, 
   }
   const rgb = parseInt(caption.color.slice(1), 16);
   const channels = [rgb >>> 16, rgb >>> 8 & 255, rgb & 255];
-  const span = caption.width + track.width;
-  const shift = Math.floor(elapsed * caption.speed / 1000) % span;
-  const top = Math.floor((track.height - caption.height) / 2);
-  for (let y = Math.max(0, top); y < Math.min(track.height, top + caption.height); y++) {
-    for (let x = 0; x < track.width; x++) {
-      const sx = (x + (caption.backwards ? -shift : shift) + span) % span;
-      if (sx >= caption.width) continue;
-      const opacity = alpha[(y - top) * caption.width + sx]! / 255;
+  const rect = pixelCaptionRect(track, caption, elapsed), bounds = visiblePixels(track, rect);
+  for (let y = bounds.top; y < bounds.bottom; y++) {
+    const sy = Math.min(caption.height - 1, Math.floor((y + 0.5 - rect.y) * caption.height / rect.height));
+    for (let x = bounds.left; x < bounds.right; x++) {
+      const sx = Math.min(caption.width - 1, Math.floor((x + 0.5 - rect.x) * caption.width / rect.width));
+      const opacity = alpha[sy * caption.width + sx]! / 255;
       const at = 4 * (y * track.width + x);
       for (let c = 0; c < 3; c++) pixels[at + c] = pixels[at + c]! + (channels[c]! - pixels[at + c]!) * opacity;
     }
@@ -318,12 +366,16 @@ function macroFilter(macro: NonNullable<PixelCue['macro']>, elapsed: number): nu
   return [16, 8, 0].map(shift => (((a >> shift & 255) * step.gain * (1 - mix)) + ((b >> shift & 255) * next.gain * mix)) / 255);
 }
 
+function clearPixelFrame(pixels: Uint8ClampedArray): void {
+  pixels.fill(0);
+  for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+}
+
 /** The clock is absolute, so a seek, pause or replay resolves the same layer mix and fades. */
 export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: number, pixels: Uint8ClampedArray, videoFrame?: Uint8Array, slice = 0, soundLevel = 0): void {
   if (pixels.length !== track.width * track.height * 4) throw new Error('灯箱尺寸与画面不一致');
   if (!cue) {
-    pixels.fill(0);
-    for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+    clearPixelFrame(pixels);
     return;
   }
   const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);

@@ -3,7 +3,7 @@ import { createEmptyLinkProject, parseLinkProject, type PixelCue } from '@tb/sch
 import { useDocumentStore } from '../stores/document-store';
 import { usePixelMaterialDraft } from '../stores/pixel-material-draft';
 import { pixelMaterialLibrary } from '../stores/pixel-material-library';
-import { pixelPresets } from '../view-models/pixel-materials';
+import { pixelPresetCatalog } from '../view-models/pixel-materials';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { pixelTimelineActions } from './pixel-timeline-actions';
 
@@ -27,12 +27,12 @@ afterEach(() => {
 });
 
 it.each([
-  { kind: '出厂预设', key: 'preset:4', stored: false },
+  { kind: '出厂预设', key: 'preset:16', stored: false },
   { kind: '自定义预设', key: 'preset:4', stored: true },
   { kind: '收藏', key: 'favorite-id', stored: true },
   { kind: '导入素材', key: 'media:import-id', stored: true }
 ])('拖$kind卡片使用卡上保存的版本，拖中央预览才使用未保存的修改', async ({ key, stored }) => {
-  const saved = stored ? replacement : pixelPresets[4]!;
+  const saved = stored ? replacement : pixelPresetCatalog.get(key)!;
   const edited = { ...saved, name: '未保存的调色', color: '#ff0099' };
   vi.spyOn(pixelMaterialLibrary, 'list').mockResolvedValue(stored ? [{ id: key, name: saved.name }] : []);
   const read = vi.spyOn(pixelMaterialLibrary, 'load').mockResolvedValue(saved);

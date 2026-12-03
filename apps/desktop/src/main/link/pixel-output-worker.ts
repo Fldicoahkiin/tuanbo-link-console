@@ -1,31 +1,45 @@
 import { readPixelVideo } from './pixel-video-files';
 import { parentPort, workerData } from 'node:worker_threads';
 import { z } from 'zod';
-import { pixelCueSchema, pixelDestinationSchema, pixelTrackSchema, type PixelTrack } from '@tb/schema';
+import { withPixelCueGeometry } from '@tb/core/link';
+import { pixelCueGeometrySchema, pixelCueSchema, pixelDestinationSchema, pixelTrackSchema, type PixelTrack } from '@tb/schema';
 import { PixelSacnSession } from './pixel-sacn';
 
 const port = parentPort;
 const media = z.object({ cache: z.string().optional(), document: z.string().optional() }).nullish().parse(workerData);
 const setupSchema = z.object({ width: pixelTrackSchema.shape.width, height: pixelTrackSchema.shape.height, depth: pixelTrackSchema.shape.depth, points: pixelTrackSchema.shape.points, sliceOrder: pixelTrackSchema.shape.sliceOrder, destination: pixelDestinationSchema }).strict();
-const frame = z.object({ position: z.number().finite().nonnegative(), level: z.number().min(0).max(1).optional(), setup: setupSchema.optional(), cue: pixelCueSchema.nullable().optional() }).strict();
+const frame = z.object({ position: z.number().finite().nonnegative(), level: z.number().min(0).max(1).optional(), setup: setupSchema.optional(),
+  cue: pixelCueSchema.nullable().optional(), geometry: pixelCueGeometrySchema.optional() }).strict();
 let session: PixelSacnSession | null = null;
 let track: PixelTrack | null = null;
 let positionMs = 0, soundLevel = 0;
 let pending = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let wakeAt = 0;
+let failed = false;
 
 function cancelWake(): void {
   if (timer) clearTimeout(timer);
   timer = null;
 }
 function fail(error: unknown): void {
-  cancelWake(); port?.postMessage({ error: error instanceof Error ? error.message : String(error) });
+  if (failed) return;
+  failed = true;
+  cancelWake();
+  const reason = error instanceof Error ? error.message : String(error);
+  const old = session;
+  session = null;
+  // The parent terminates the worker once it receives the error. Release the previously
+  // lit universes first, including when a later edit failed during rendering or sending.
+  void Promise.resolve(old?.close()).then(() => port?.postMessage({ error: reason }), cleanup => {
+    port?.postMessage({ error: reason + '。灯箱停止输出失败：' + String(cleanup) });
+  });
 }
 async function draw(): Promise<void> {
   if (!session) return;
   const now = performance.now();
   const deadline = now + await session.draw(positionMs, now, soundLevel);
+  if (failed) return;
   if (timer && Math.abs(wakeAt - deadline) < 1) return;
   cancelWake(); wakeAt = deadline;
   const scheduled = setTimeout(() => {
@@ -38,11 +52,12 @@ async function draw(): Promise<void> {
   timer.unref();
 }
 async function receive(value: unknown): Promise<void> {
+  if (failed) return;
   if (value === 'stop') {
     cancelWake();
     const old = session; session = null; track = null; await old?.close();
   } else {
-    const { position, setup, cue, level } = frame.parse(value);
+    const { position, setup, cue, geometry, level } = frame.parse(value);
     if (setup) {
       cancelWake();
       const old = session; session = null; await old?.close();
@@ -54,8 +69,9 @@ async function receive(value: unknown): Promise<void> {
     }
     if (!session || !track) throw new Error('灯箱输出还没有准备好');
     if (cue !== undefined) track.cues = cue ? [cue] : [];
+    else if (geometry) track.cues = [withPixelCueGeometry(track.cues[0] ?? null, geometry)];
     soundLevel = level ?? 0; positionMs = position; await draw();
   }
-  port?.postMessage('ready');
+  if (!failed) port?.postMessage('ready');
 }
 port?.on('message', (value: unknown) => { pending = pending.then(() => receive(value)).catch(fail); });

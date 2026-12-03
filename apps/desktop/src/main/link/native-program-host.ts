@@ -11,6 +11,7 @@ type AudioApi = Pick<LinkDesktopApi, 'prepareNativePlayback' | 'controlNativePla
   | 'prepareNativeObs' | 'stopNativeObs' | 'onNativeObsStatus' | 'preloadNativeObs' | 'cancelNativeObsPreload'> & ProgramNextApi;
 type Dependencies = {
   pixelVideoCache?: string;
+  releasePixelAudition?(): Promise<void> | null;
   executable: string;
   api: AudioApi;
   /** The application's one lights-off ledger (LightingOffService): the console runs the lighting from the timecode, and
@@ -46,18 +47,17 @@ type Dependencies = {
 export class NativeProgramHost {
   readonly controller: NativeProgramPlayer;
   private readonly midi: NativeMidiHost;
-  private readonly pixels: PixelProgramOutput;
+  private pixels: PixelProgramOutput;
+  private pixelRelease: Promise<void> | null = null;
+  private pixelRevision = 0;
   private pixelItem: { project: LinkProject; id: string; track: PixelTrack | undefined } | null = null;
   private readonly listeners = new Set<(status: NativePlayerStatus) => void>();
   private disposed = false;
   private closing: Promise<void> | null = null;
 
-  constructor(project: LinkProject, path: string, revision: number, private readonly dependencies: Dependencies) {
+  constructor(project: LinkProject, private readonly path: string, revision: number, private readonly dependencies: Dependencies) {
     const error = (message: string) => this.controller.reportUnavailable(message);
-    this.pixels = new PixelProgramOutput(reason => {
-      dependencies.notice(reason, this.pixelItem?.id ?? null);
-      this.controller.reportFault(reason);
-    }, dependencies.pixelVideoCache, path);
+    this.pixels = this.makePixels();
     const claim = dependencies.claimMidiOutput;
     this.midi = new NativeMidiHost({ audio: () => dependencies.audio(), profile: () => dependencies.configuration().lightingProfile ?? null,
       executable: dependencies.executable, authorize: () => dependencies.authorize(), changed: state => dependencies.midiChanged(state), error,
@@ -106,6 +106,24 @@ export class NativeProgramHost {
 
   /** `status` feeds this host's own player; the outputs read only `clock`, made from it (`clockFromNativeStatus`). */
   private readonly pixelSound = new PixelSoundInput();
+  private makePixels(): PixelProgramOutput {
+    return new PixelProgramOutput(reason => {
+      this.dependencies.notice(reason, this.pixelItem?.id ?? null);
+      this.controller.reportFault(reason);
+    }, this.dependencies.pixelVideoCache, this.path);
+  }
+
+  /** On an idle show the outgoing program may still be sending its stream-end packets. */
+  releasePixelsForAudition(): Promise<void> {
+    if (this.disposed) return Promise.all([this.pixels.close(), this.pixelRelease]).then(() => undefined);
+    if (this.pixelRelease) return this.pixelRelease;
+    ++this.pixelRevision;
+    const old = this.pixels;
+    this.pixelItem = null;
+    this.pixels = this.makePixels();
+    this.pixelRelease = old.close().finally(() => { this.pixelRelease = null; });
+    return this.pixelRelease;
+  }
   observe(status: NativePlayerStatus, clock: ProgramClock): void {
     if (this.disposed) return;
     this.midi.observe(clock);
@@ -113,12 +131,14 @@ export class NativeProgramHost {
     const destination = this.dependencies.configuration().lightingProfile?.pixelDestination;
     if (!destination || (clock.state !== 'running' && clock.state !== 'held')) {
       if (clock.sessionId === this.controller.sessionId && this.pixelItem && this.controller.pixelProgram(clock.sessionId, clock.generation, clock.itemId)) {
+        ++this.pixelRevision;
         this.pixels.stop(); this.pixelItem = null;
       }
       return;
     }
     const project = this.controller.pixelProgram(clock.sessionId, clock.generation, clock.itemId);
     if (!project) return;
+    const revision = ++this.pixelRevision;
     if (this.pixelItem?.project !== project || this.pixelItem.id !== clock.itemId) {
       this.pixelItem = { project, id: clock.itemId, track: project.rundown.find(item => item.id === clock.itemId)?.pixelTrack };
     }
@@ -127,7 +147,13 @@ export class NativeProgramHost {
       const position = pixelTimelinePosition(clock.positionMs, project.timebase.frameRate, status.offsetMs);
       const band = pixelCueAt(track, position)?.sound?.band;
       const soundLevel = band ? this.pixelSound.read(status, clock.itemId, band) : 0;
-      this.pixels.draw({ ...(band ? { soundLevel } : {}), item: clock.itemId, track, destination, ms: clock.positionMs }, project.timebase.frameRate, status.offsetMs);
+      const draw = (): void => this.pixels.draw({ ...(band ? { soundLevel } : {}), item: clock.itemId, track, destination, ms: clock.positionMs }, project.timebase.frameRate, status.offsetMs);
+      const handoff = this.dependencies.releasePixelAudition?.() ?? this.pixelRelease;
+      if (handoff) {
+        const current = (): boolean => !this.disposed && this.pixelRevision === revision;
+        void handoff.then(() => { if (current()) draw(); },
+          error => { if (current()) this.controller.reportFault('灯箱输出未能交接：' + String(error)); });
+      } else draw();
     } else this.pixels.stop();
   }
 
@@ -136,7 +162,7 @@ export class NativeProgramHost {
   close(): Promise<void> {
     if (this.closing) return this.closing;
     this.disposed = true;
-    this.closing = Promise.allSettled([this.controller.dispose(), this.pixels.close()]).then(results => {
+    this.closing = Promise.allSettled([this.controller.dispose(), this.pixels.close(), this.pixelRelease]).then(results => {
       this.listeners.clear();
       for (const result of results) if (result.status === 'rejected') throw result.reason;
     });

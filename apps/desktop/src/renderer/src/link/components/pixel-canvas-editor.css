@@ -1,0 +1,49 @@
+@layer pages {
+  .pixel-canvas-well {
+    display: grid; place-items: center; container-type: size; overflow: hidden;
+    width: 100%; height: clamp(calc(12 * var(--space-1)), 25vh, calc(32 * var(--space-1)));
+    background: var(--color-canvas); border-radius: var(--radius-sm);
+  }
+  .pixel-work-surface figure.pixel-monitor, .pixel-monitor .pixel-canvas-editor {
+    display: flex; flex-direction: column; flex: 1 1 0%; min-width: 0; min-height: 0;
+  }
+  .pixel-work-surface .pixel-monitor .pixel-canvas-well { flex: 1 1 0%; min-height: calc(9 * var(--space-1)); height: auto; }
+  .pixel-canvas-stage {
+    position: relative; touch-action: none; user-select: none; aspect-ratio: var(--pixel-aspect);
+    width: min(calc(100cqw - 2 * var(--space-1)), calc((100cqh - 2 * var(--space-1)) * var(--pixel-aspect)));
+    outline: 1px solid var(--color-canvas-line);
+  }
+  .pixel-canvas-well .pixel-canvas-stage > canvas.pixel-track-preview {
+    display: block; width: 100%; height: 100%; max-height: none; aspect-ratio: auto; border-radius: 0;
+    image-rendering: pixelated;
+  }
+  .pixel-canvas-editor .pixel-canvas-stage { cursor: move; }
+  .pixel-object-outline {
+    position: absolute; pointer-events: none; outline: 1px solid var(--color-accent);
+  }
+  .pixel-object-outline [data-pixel-handle] {
+    position: absolute; width: var(--space-2); height: var(--space-2);
+    transform: translate(-50%, -50%); pointer-events: auto;
+  }
+  .pixel-object-outline [data-pixel-handle]::after {
+    content: ''; display: block; position: absolute; inset: var(--space-half);
+    box-sizing: border-box; background: var(--color-canvas-text); border: 1px solid var(--color-accent);
+  }
+  .pixel-object-outline :is([data-pixel-handle=nw], [data-pixel-handle=w], [data-pixel-handle=sw]) { left: 0; }
+  .pixel-object-outline :is([data-pixel-handle=n], [data-pixel-handle=s], [data-pixel-handle=move]) { left: 50%; }
+  .pixel-object-outline :is([data-pixel-handle=ne], [data-pixel-handle=e], [data-pixel-handle=se]) { left: 100%; }
+  .pixel-object-outline :is([data-pixel-handle=nw], [data-pixel-handle=n], [data-pixel-handle=ne]) { top: 0; }
+  .pixel-object-outline :is([data-pixel-handle=w], [data-pixel-handle=e], [data-pixel-handle=move]) { top: 50%; }
+  .pixel-object-outline :is([data-pixel-handle=sw], [data-pixel-handle=s], [data-pixel-handle=se]) { top: 100%; }
+  .pixel-object-outline :is([data-pixel-handle=nw], [data-pixel-handle=se]) { cursor: nwse-resize; }
+  .pixel-object-outline :is([data-pixel-handle=ne], [data-pixel-handle=sw]) { cursor: nesw-resize; }
+  .pixel-object-outline :is([data-pixel-handle=w], [data-pixel-handle=e]) { cursor: ew-resize; }
+  .pixel-object-outline :is([data-pixel-handle=n], [data-pixel-handle=s]) { cursor: ns-resize; }
+  .pixel-object-outline [data-pixel-handle=move]::after { border-radius: 50%; }
+  .pixel-canvas-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-half); margin-block: var(--space-half); }
+  .pixel-canvas-tools .ui-select, .pixel-track-editor .pixel-canvas-tools select { width: auto; }
+  .pixel-track-editor .pixel-canvas-tools input.pixel-object-color, .pixel-canvas-tools .pixel-object-color {
+    width: var(--space-4); height: var(--space-3); padding: 0; cursor: pointer;
+  }
+  .pixel-canvas-tools > [aria-pressed=true] { color: var(--color-accent); background: var(--color-accent-soft); }
+}

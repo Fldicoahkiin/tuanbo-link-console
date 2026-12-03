@@ -88,8 +88,8 @@ describe('规则 6：工程格式版本只按用到的内容决定，只升不�
   it('比这一版新的工程打不开也存不了：不认识的内容会在保存时丢掉，所以整份拒绝', () => {
     const newer = latestSchemaVersion + 1;
     expect(() => parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: newer })).toThrow();
-    // Sequence snapshots use v4, a basic pixel track v5 and editable video materials v6.
-    expect(latestSchemaVersion).toBe(7);
+    // Free canvas placement, editable text styles, and geometric pixel effects use v8.
+    expect(latestSchemaVersion).toBe(8);
     expect(legacyReadableSchemaVersion).toBe(2);
     for (const project of [versioned(1, false), versioned(2, true), versioned(2, false), withBeats(versioned(2, true))]) expect(requiredSchemaVersion(project)).toBeLessThanOrEqual(latestSchemaVersion);
   });

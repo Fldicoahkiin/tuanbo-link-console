@@ -1,8 +1,12 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import { resolveFfmpegExecutable } from './media-metadata-probe';
+import { importPixelVideo } from './pixel-video-import';
 import { cachedVideo, collectVideo, readPixelVideo, saveVideo } from './pixel-video-files';
 
 const folders: string[] = [];
@@ -22,4 +26,19 @@ it('视频随工程和素材副本跨目录，首次打开按帧读取；收藏�
   await rm(folder, { recursive: true });
   expect(await readPixelVideo(other, video, 0)).toEqual(rgb.subarray(0, 3));
   await expect(readPixelVideo(other, video, 2)).rejects.toThrow('超出范围');
+});
+
+it('2:1 视频导入 4:1 灯箱保留原比例，按时间读取不同画面', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tblamp-')); folders.push(root);
+  const path = join(root, '双色.mkv');
+  await promisify(execFile)(resolveFfmpegExecutable(), ['-nostdin', '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'color=red:size=160x80:rate=30:duration=0.1',
+    '-f', 'lavfi', '-i', 'color=blue:size=160x80:rate=30:duration=0.1',
+    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'ffv1', path], { windowsHide: true });
+  const video = await importPixelVideo(root, path, 32, 8);
+  expect(video.width / video.height).toBe(2);
+  expect(video.width).toBeGreaterThan(32);
+  const first = await readPixelVideo(root, video, 0), last = await readPixelVideo(root, video, video.frames - 1);
+  expect(first[0]).toBeGreaterThan(220);
+  expect(last[2]).toBeGreaterThan(220);
 });

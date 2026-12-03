@@ -26,7 +26,7 @@ import { projectArchiveRequestSchema, projectArchiveResultSchema, projectArchive
 import { linkProjectAssetFilesPayloadSchema, linkProjectAssetRelinkPayloadSchema, linkProjectAssetRelinkResultSchema } from '@tb/schema';
 import { includesAiLighting, MA2_READ_CANCELLED, toUserErrorMessage } from '@tb/core/link';
 import { ma2PlaybackPrepareSchema, ma2ReadProgressSchema, linkP1ProjectImportProgressSchema } from '@tb/schema';
-import { pixelMaterialSchema, pixelVideoSchema, pixelVideoReadSchema, pixelVideoImportSchema, pixelRelayStatusSchema, pixelRouteSchema, nativePlaybackDevicesSchema, nativePlayerPrepareSchema, nativePlayerControlSchema, nativePlayerStatusSchema, nativeMidiCheckSchema } from '@tb/schema';
+import { pixelWallEndedSchema, pixelMaterialSchema, pixelVideoSchema, pixelVideoReadSchema, pixelVideoImportSchema, pixelRelayStatusSchema, pixelRouteSchema, nativePlaybackDevicesSchema, nativePlayerPrepareSchema, nativePlayerControlSchema, nativePlayerStatusSchema, nativeMidiCheckSchema } from '@tb/schema';
 import { midiPortEventSchema, midiPortHandleSchema, midiPortListRequestSchema, midiPortListSchema, midiPortOpenSchema, midiPortSendSchema } from '@tb/schema';
 import { nativeObsPrepareSchema, nativeObsPreloadSchema, nativeObsStopSchema, nativeObsStatusSchema, obsMediaPreparationSchema } from '@tb/schema';
 import type { LinkDesktopApi, LinkDesktopBridgeApi, LinkFileBridge, LinkObsSnapshot, LinkProcessSnapshot, LinkUpdateStatus } from '@tb/core/link';
@@ -110,6 +110,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   startPixelRelay: async () => pixelRelayStatusSchema.parse(await invoke('link:pixel-relay-start')),
   stopPixelRelay: async () => pixelRelayStatusSchema.parse(await invoke('link:pixel-relay-stop')),
   readPixelRelay: async () => pixelRelayStatusSchema.parse(await invoke('link:pixel-relay-status')),
+  listPixelFonts: async () => z.array(z.string().min(1).max(128)).parse(await invoke('link:pixel-fonts')),
   cancelPixelVideoImport: async () => { await invoke('link:pixel-video-cancel'); },
   importPixelVideo: async request => pixelVideoSchema.parse(await invoke('link:pixel-video-import', pixelVideoImportSchema.parse(request))),
   keepPixelVideo: async video => { await invoke('link:pixel-video-keep', pixelVideoSchema.parse(video)); },
@@ -117,6 +118,12 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   collectPixelVideoMaterial: async path => pixelMaterialSchema.parse(await invoke('link:pixel-video-collect', path)),
   exportPixelVideoMaterial: async material => z.boolean().parse(await invoke('link:pixel-video-export', material)),
   checkPixelOutput: async () => pixelRouteSchema.parse(await invoke('link:pixel-output-check')),
+  controlPixelWall: request => invoke('link:pixel-wall-control', request),
+  onPixelWallEnded: listener => {
+    const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => listener(pixelWallEndedSchema.parse(value));
+    ipcRenderer.on('link:pixel-wall-ended', receive);
+    return () => ipcRenderer.removeListener('link:pixel-wall-ended', receive);
+  },
   checkNativeMidiOutput: request => invoke('link:native-midi-check', nativeMidiCheckSchema.parse(request)),
   prepareNativePlayback: async request => nativePlayerStatusSchema.parse(await invoke('link:native-player-prepare', nativePlayerPrepareSchema.parse(request))),
   controlNativePlayback: async request => nativePlayerStatusSchema.parse(await invoke('link:native-player-control', nativePlayerControlSchema.parse(request))),

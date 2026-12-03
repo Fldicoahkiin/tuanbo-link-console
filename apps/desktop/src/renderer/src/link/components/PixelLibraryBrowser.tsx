@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
+import { Bookmark, ChevronLeft, ChevronRight, ImagePlus, Trash2 } from 'lucide-react';
 import type { MtcFrameRate, PixelCue, PixelMaterial } from '@tb/schema';
 import { Button, IconButton, TextInput } from '../ui';
 import type { MaterialEntry } from '../stores/pixel-material-library';
@@ -20,9 +20,9 @@ function viewFor(source: string): LibraryView {
   return { tab, query: '', page: 0, reveal: tab === 'timeline' ? source.slice('timeline:'.length) : source };
 }
 
-export function PixelLibraryBrowser({ entries, imports, source, busy, select, remove, presets, timeline, rate, selectedId, read }: {
-  timeline: PixelCue[]; rate: MtcFrameRate; selectedId: string | undefined; read: (cue: PixelCue) => void;
-  entries: MaterialEntry[]; imports: MaterialEntry[]; source: string; busy: boolean; select: (id: string) => void; remove: (entry: MaterialEntry) => void; presets: PixelMaterial[];
+export function PixelLibraryBrowser({ entries, imports, source, busy, select, remove, presets, timeline, rate, selectedId, read, insertMedia }: {
+  insertMedia?: ((key: string) => void) | undefined; timeline: PixelCue[]; rate: MtcFrameRate; selectedId: string | undefined; read: (cue: PixelCue) => void;
+  entries: MaterialEntry[]; imports: MaterialEntry[]; source: string; busy: boolean; select: (id: string) => void; remove: (entry: MaterialEntry) => void; presets: { key: string; material: PixelMaterial }[];
 }): JSX.Element {
   const [view, setView] = useState(() => viewFor(source));
   const libraryPick = useRef<string | null>(null);
@@ -40,8 +40,7 @@ export function PixelLibraryBrowser({ entries, imports, source, busy, select, re
   const collection: (MaterialEntry | PixelCue)[] = tab === 'timeline' ? timeline : tab === 'imports' ? imports : entries;
   const names = useMemo<(MaterialEntry | PixelCue)[]>(() => term ? collection.filter(entry =>
     'startMs' in entry ? matchesPixelPreset(entry, term) : entry.name.toLocaleLowerCase().includes(term)) : collection, [collection, term]);
-  const tiles = useMemo(() => presets.map((material, index) => ({ key: 'preset:' + index, material }))
-    .filter(({ material }) => !term || matchesPixelPreset(material, term)), [presets, term]);
+  const tiles = useMemo(() => presets.filter(({ material }) => !term || matchesPixelPreset(material, term)), [presets, term]);
   const pages = Math.max(1, Math.ceil(names.length / pageSize));
   const revealed = view.reveal && tab !== 'preset' ? names.findIndex(entry => entry.id === view.reveal) : -1;
   const current = revealed >= 0 ? Math.floor(revealed / pageSize) : Math.min(view.page, pages - 1);
@@ -54,7 +53,7 @@ export function PixelLibraryBrowser({ entries, imports, source, busy, select, re
       </div>
     </header>
     {(tab === 'preset' || collection.length > 0 || query) && <TextInput type="search" aria-label={{ preset: '搜索预设', timeline: '搜索节目灯效', imports: '搜索导入素材', favorites: '搜索收藏' }[tab]}
-      placeholder={tab === 'preset' ? '搜名称、效果或用途，如「转场」' : '搜索' + tabs[tab]} value={query} onChange={e => setView({ tab, query: e.currentTarget.value, page: 0 })} />}
+      placeholder={tab === 'preset' ? '搜索几何预设' : '搜索' + tabs[tab]} value={query} onChange={e => setView({ tab, query: e.currentTarget.value, page: 0 })} />}
     {tab !== 'preset' ? <>
       <div className="pixel-favorite-list">{names.slice(current * pageSize, (current + 1) * pageSize).map(entry => {
         const cue = 'startMs' in entry ? entry : null;
@@ -62,6 +61,7 @@ export function PixelLibraryBrowser({ entries, imports, source, busy, select, re
           draggable={!cue} onDragStart={event => dragPixelMaterial(event, entry.id)}
           aria-pressed={(cue ? selectedId : source) === entry.id} onClick={() => cue ? read(cue) : pick(entry.id)}>
           {cue && <time>{formatTimelineTimecode(cue.startMs, rate)}</time>}{entry.name}</Button>
+          {tab === 'imports' && insertMedia && <IconButton size="sm" icon={ImagePlus} label={'置入当前画布 ' + entry.name} disabled={busy} onClick={() => insertMedia(entry.id)} />}
           {!cue && <IconButton size="sm" icon={Trash2} label={(tab === 'imports' ? '删除导入素材 ' : '删除收藏 ') + entry.name} disabled={busy} onClick={() => remove(entry)} />}
         </div>;
       })}</div>

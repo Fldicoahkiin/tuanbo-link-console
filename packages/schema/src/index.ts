@@ -1,5 +1,6 @@
 export * from './link-project';
 export * from './pixel-track';
+export * from './pixel-wall';
 export * from './audio-edit';
 export * from './integration-profile';
 export * from './link-ipc';

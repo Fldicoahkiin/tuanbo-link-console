@@ -2,7 +2,6 @@ import { useEffect, useId, useState } from 'react';
 import type { PixelLayer, PixelMaterial, PixelPaint } from '@tb/schema';
 import { Button, Select, TextInput } from '../ui';
 import { PixelAutomationFields } from './PixelAutomationFields';
-import { PixelCaptionFields } from './PixelCaptionFields';
 import { pixelEffects } from '../view-models/pixel-materials';
 
 const blendNames: Record<PixelLayer['blend'], string> = {
@@ -54,7 +53,7 @@ function PaintFields({ paint, onChange }: PaintFieldsProps): JSX.Element {
 export function NumberField({ label, min, max, value, change }: { label: string; min: number; max: number; value: number; change: (value: number) => void }): JSX.Element {
   return <label>{label}<TextInput type="number" min={min} max={max} value={Number.isFinite(value) ? value : ''} onChange={e => change(e.currentTarget.valueAsNumber)} /></label>;
 }
-export function PixelMaterialFields({ draft, matrixHeight, change }: { draft: PixelMaterial; matrixHeight: number; change: (patch: Partial<PixelMaterial>) => void }): JSX.Element {
+export function PixelMaterialFields({ draft, change }: { draft: PixelMaterial; change: (patch: Partial<PixelMaterial>) => void }): JSX.Element {
   const layers = draft.layers ?? [];
   function editLayer(index: number, patch: Partial<PixelLayer>): void {
     change({ layers: layers.map((value, i) => i === index ? { ...value, ...patch } : value) });
@@ -111,12 +110,11 @@ export function PixelMaterialFields({ draft, matrixHeight, change }: { draft: Pi
       })}
       <Button size="sm" variant="ghost" onClick={() => change({ layers: layers.filter((_, i) => i !== index) })}>移除图层</Button></div>
     </details>)}
-    <Button size="sm" variant="secondary" onClick={() => change({ layers: [...layers, { effect: 'rings', color: '#50a8ce', secondColor: '#111526', periodMs: 2400, opacity: 0.5, blend: 'screen' }] })}>添加效果层</Button>
+    <Button size="sm" variant="secondary" onClick={() => change({ layers: [...layers, { effect: 'solid', color: '#ffffff', secondColor: '#000000', periodMs: 2000, opacity: 1, blend: 'normal', area: { x: 25, y: 25, width: 50, height: 50 } }] })}>添加效果层</Button>
     <details><summary>淡入淡出</summary>
       <NumberField label="淡入（毫秒）" min={0} max={86400000} value={draft.fadeInMs ?? 0} change={fadeInMs => change({ fadeInMs })} />
       <NumberField label="淡出（毫秒）" min={0} max={86400000} value={draft.fadeOutMs ?? 0} change={fadeOutMs => change({ fadeOutMs })} />
     </details>
     <PixelAutomationFields draft={draft} change={change} />
-    <PixelCaptionFields caption={draft.caption} matrixHeight={matrixHeight} change={caption => change({ caption })} />
   </div>;
 }

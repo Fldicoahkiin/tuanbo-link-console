@@ -22,7 +22,7 @@ test('灯箱素材库在窄侧栏用键盘挑效果，选片段后保留分类�
       function Harness() {
         const [source, choose] = useState('preset:0');
         return <><aside style={{ width: 188 }}><PixelLibraryBrowser entries={entries} imports={imports} source={source} busy={false}
-          select={choose} remove={() => {}} presets={presets} timeline={timeline} rate="25" selectedId={source.slice(9)}
+          select={choose} remove={() => {}} presets={presets.map((material, i) => ({ key: 'preset:' + i, material }))} timeline={timeline} rate="25" selectedId={source.slice(9)}
           read={cue => choose('timeline:' + cue.id)} /></aside>
           <output>{source}</output><button onClick={() => choose('timeline:cue-1')}>点击时间线片段</button>
           <button onClick={() => choose('media:17')}>导入新素材</button>

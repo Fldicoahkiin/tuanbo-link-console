@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
-import { pixelCueAt, pixelFrameKey, pixelTimelinePosition } from '@tb/core/link';
+import { pixelCueAt, pixelCueFrameUpdate, pixelFrameKey, pixelTimelinePosition } from '@tb/core/link';
 import type { MtcFrameRate, PixelCue, PixelDestination, PixelTrack } from '@tb/schema';
 
 type Frame = { item: string; track: PixelTrack; destination: PixelDestination; ms: number; soundLevel?: number };
@@ -14,6 +14,7 @@ function same(a: Frame | null, b: Frame): boolean {
  * an explicit stop still retires the previous stream before any subsequent frame. */
 export class PixelProgramOutput {
   private worker: Worker | null = null;
+  private termination: Promise<number> | null = null;
   private sent: Frame | null = null;
   private sentCue: PixelCue | null = null;
   private sentFrameNumber = -1;
@@ -23,26 +24,41 @@ export class PixelProgramOutput {
   private busy = false;
   private retirement = false;
   private closing: (() => void) | null = null;
+  private closed: Promise<void> | null = null;
   constructor(private readonly fault: (reason: string) => void, private readonly videoCache?: string, private readonly document?: string) {}
 
   draw(frame: Frame, frameRate: MtcFrameRate, offsetMs: number): void {
-    if (this.closing || same(this.failed, frame)) return;
-    this.next = { ...frame, ms: pixelTimelinePosition(frame.ms, frameRate, offsetMs) }; this.dispatch();
+    this.drawAtPosition({ ...frame, ms: pixelTimelinePosition(frame.ms, frameRate, offsetMs) });
+  }
+  drawAtPosition(frame: Frame): void {
+    if (this.closed || this.closing || same(this.failed, frame)) return;
+    this.next = frame; this.dispatch();
   }
   stop(): void {
     this.next = null; this.failed = null;
     if (this.sent) this.retirement = true;
     this.dispatch();
   }
-  async close(): Promise<void> {
-    if (!this.worker) return;
-    await new Promise<void>(resolve => {
-      const timer = setTimeout(() => { this.fault('灯箱停止输出超时，请核对接收器'); this.closing?.(); }, 2500);
-      this.closing = () => { clearTimeout(timer); resolve(); };
-      this.stop();
-    });
-    const worker = this.worker; this.worker = null;
-    await worker?.terminate();
+  close(): Promise<void> {
+    return this.closed ??= this.finish();
+  }
+  private async finish(): Promise<void> {
+    if (this.worker) {
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(() => { this.fault('灯箱停止输出超时，请核对接收器'); this.closing?.(); }, 2500);
+        this.closing = () => { clearTimeout(timer); resolve(); };
+        this.stop();
+      });
+      if (this.worker) this.terminate(this.worker);
+    }
+    await this.termination;
+  }
+  private terminate(worker: Worker): void {
+    this.worker = null;
+    const termination = worker.terminate();
+    this.termination = termination;
+    void termination.then(() => { if (this.termination === termination) this.termination = null; },
+      (error: unknown) => this.fault('灯箱输出未能关闭：' + String(error)));
   }
   private dispatch(): void {
     if (this.busy) return;
@@ -65,10 +81,7 @@ export class PixelProgramOutput {
             this.breakOutput(worker, typeof value === 'object' && value !== null && 'error' in value && typeof value.error === 'string' ? value.error : '灯箱输出返回的状态无效'); return;
           }
           this.busy = false;
-          if (!this.sent && !this.next) {
-            this.worker = null;
-            void worker.terminate().catch((error: unknown) => this.fault('灯箱输出未能关闭：' + String(error)));
-          }
+          if (!this.sent && !this.next) this.terminate(worker);
           this.dispatch();
         });
         worker.on('error', error => this.breakOutput(worker, String(error)));
@@ -82,17 +95,18 @@ export class PixelProgramOutput {
       // The worker holds this exact colour and refreshes the receiver on its own clock.
       const level = cue?.sound ? next.soundLevel ?? 0 : 0;
       if (!cueChanged && number === this.sentFrameNumber && level === this.sentLevel) return;
+      const update = cueChanged ? pixelCueFrameUpdate(setup ? null : this.sentCue, cue) : {};
       this.busy = true; this.sent = next; this.sentCue = cue; this.sentFrameNumber = number; this.sentLevel = level;
       this.worker.postMessage({ position: next.ms, ...(cue?.sound ? { level } : {}),
         ...(setup ? { setup: { destination: next.destination, width: next.track.width, height: next.track.height, ...(next.track.depth ? { depth: next.track.depth } : {}), ...(next.track.points ? { points: next.track.points } : {}), ...(next.track.sliceOrder ? { sliceOrder: next.track.sliceOrder } : {}) } } : {}),
-        ...(cueChanged ? { cue } : {}) });
+        ...update });
     } catch (error) { this.failed = next; this.breakOutput(this.worker, String(error)); }
   }
   private breakOutput(worker: Worker | null, reason: string): void {
     if (this.worker !== worker) return;
     this.failed = this.sent ?? this.failed; this.sent = null; this.sentCue = null; this.next = null;
-    this.worker = null; this.retirement = false; this.busy = false;
+    this.retirement = false; this.busy = false;
+    if (worker) this.terminate(worker);
     this.fault('灯箱输出失败：' + reason); this.closing?.();
-    if (worker) void worker.terminate().catch((error: unknown) => this.fault('灯箱输出未能关闭：' + String(error)));
   }
 }

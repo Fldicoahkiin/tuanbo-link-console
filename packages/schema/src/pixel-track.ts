@@ -11,11 +11,19 @@ export const pixelVideoImportSchema = pixelVideoSchema.pick({ width: true, heigh
 }).strict();
 export const pixelVideoReadSchema = z.object({ video: pixelVideoSchema, frame: z.number().int().nonnegative() }).strict();
 
+export const pixelCanvasRectLimit = 32768;
+const canvasCoordinate = z.number().min(-pixelCanvasRectLimit).max(pixelCanvasRectLimit);
+const canvasExtent = z.number().positive().max(pixelCanvasRectLimit);
+export const pixelCanvasRectSchema = z.object({
+  x: canvasCoordinate, y: canvasCoordinate, width: canvasExtent, height: canvasExtent
+}).strict();
+export type PixelCanvasRect = z.infer<typeof pixelCanvasRectSchema>;
+
 export const pixelPaintSchema = z.object({
-  effect: z.enum(['solid', 'gradient', 'chase', 'vertical', 'pulse', 'checker', 'rings', 'wave', 'plasma', 'wipe', 'diagonal', 'depthChase']),
+  effect: z.enum(['solid', 'gradient', 'chase', 'vertical', 'pulse', 'checker', 'rings', 'wave', 'plasma', 'wipe', 'diagonal', 'depthChase', 'slideX', 'splitY', 'fillUp']),
   color: z.string().regex(/^#[0-9a-f]{6}$/i), secondColor: z.string().regex(/^#[0-9a-f]{6}$/i),
   reverse: z.boolean().optional(), repeat: z.number().int().min(1).max(32).optional(),
-  periodMs: z.number().int().min(100).max(600_000)
+  periodMs: z.number().int().min(100).max(600_000), paintRect: pixelCanvasRectSchema.optional()
 }).strict();
 export const pixelLayerSchema = pixelPaintSchema.extend({
   blend: z.enum(['normal', 'add', 'multiply', 'screen', 'difference', 'subtract', 'lighten', 'darken']),
@@ -41,12 +49,14 @@ export type PixelImage = z.infer<typeof pixelImageSchema>;
 
 export const pixelCaptionSchema = z.object({
   text: z.string().min(1).max(256), color: z.string().regex(/^#[0-9a-f]{6}$/i),
-  width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(64),
+  width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(512),
   alpha: z.string().max(699052).regex(/^[A-Za-z0-9+/]+={0,2}$/),
-  speed: z.number().int().min(0).max(1024), backwards: z.boolean()
+  speed: z.number().int().min(0).max(1024), backwards: z.boolean(),
+  rect: pixelCanvasRectSchema.optional(), fontFamily: z.string().trim().min(1).max(128).optional(),
+  fontWeight: z.enum(['normal', 'bold']).optional(), fontStyle: z.enum(['normal', 'italic']).optional()
 }).strict().refine(value => {
   const size = value.width * value.height, padding = (3 - size % 3) % 3;
-  return value.alpha.length === Math.ceil(size / 3) * 4 && value.alpha.indexOf('=') === (padding ? value.alpha.length - padding : -1);
+  return size <= 524288 && value.alpha.length === Math.ceil(size / 3) * 4 && value.alpha.indexOf('=') === (padding ? value.alpha.length - padding : -1);
 }, '文字尺寸与内容不符');
 export type PixelCaption = z.infer<typeof pixelCaptionSchema>;
 
@@ -73,7 +83,7 @@ export const pixelCueSchema = pixelPaintSchema.extend({
     }).strict()).min(1).max(128)
   }).strict().optional(),
   image: pixelImageSchema.optional(),
-  video: pixelVideoSchema.optional(), caption: pixelCaptionSchema.optional(),
+  video: pixelVideoSchema.optional(), caption: pixelCaptionSchema.optional(), mediaRect: pixelCanvasRectSchema.optional(),
   mediaMirrorX: z.boolean().optional(), mediaMirrorY: z.boolean().optional(),
   mediaRotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
   mediaGray: z.boolean().optional(), mediaTint: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
@@ -124,6 +134,12 @@ export type PixelCue = z.infer<typeof pixelCueSchema>;
 export type PixelTrack = z.infer<typeof pixelTrackSchema>;
 const originalEffects = new Set(['solid', 'gradient', 'chase', 'vertical', 'pulse', 'checker', 'rings']);
 const originalBlends = new Set(['normal', 'add', 'multiply', 'screen']);
+export function usesPixelCanvasLayout(cue: PixelCue): boolean {
+  const geometry = (paint: PixelPaint) => paint.paintRect || paint.effect === 'slideX' || paint.effect === 'splitY' || paint.effect === 'fillUp';
+  return !!(cue.mediaRect || cue.caption?.rect || cue.caption?.fontFamily || cue.caption?.fontWeight || cue.caption?.fontStyle
+    || (cue.caption?.height ?? 0) > 64 || geometry(cue) || cue.layers?.some(geometry));
+}
+
 export function usesExtendedPixelMaterial(cue: PixelCue): boolean {
   const newPaint = (paint: PixelPaint) => !originalEffects.has(paint.effect) || paint.repeat !== undefined || paint.reverse !== undefined;
   return !!cue.caption || !!cue.video || cue.mediaOpacity !== undefined || cue.mediaGray !== undefined || cue.mediaRotation !== undefined

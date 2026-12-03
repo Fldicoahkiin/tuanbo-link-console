@@ -1,6 +1,9 @@
 import { expect, it, vi } from 'vitest';
+import { clockFromNativeStatus } from '@tb/core/link';
 import { createEmptyLinkProject, parseLinkProject, type LinkProject, type NativeObsPrepare, type NativeObsRetarget, type NativeObsStatus, type NativePlayerPrepare, type NativePlayerStatus } from '@tb/schema';
+import { createDefaultIntegrationProfile } from '../../renderer/src/link/view-models/local-integration-profile';
 import { NativeProgramHost } from './native-program-host';
+import { PixelProgramOutput } from './pixel-program-output';
 
 /** The projects action MIDI was prepared with (NativeMidiHost.prepare), in order. */
 const prepared = vi.hoisted(() => [] as LinkProject[]);
@@ -12,6 +15,45 @@ vi.mock('./native-midi-host', () => ({
     interrupt(): void { /* no MIDI device in this test */ }
   }
 }));
+
+it('节目接管等实灯清场，只送最新有效帧；找回试调只等灯箱，不会卡在旧节目的其他输出上', async () => {
+  const project = parseLinkProject({ ...createEmptyLinkProject('试调交接'), schemaVersion: 5, rundown: [{ id: 'song', title: '歌曲',
+    pixelTrack: { width: 1, height: 1, cues: [{ id: 'lamp', name: '红色', effect: 'solid', startMs: 0, durationMs: 6000, periodMs: 900,
+      color: '#ff0000', secondColor: '#000000' }] } }] });
+  const lightingProfile = createDefaultIntegrationProfile();
+  lightingProfile.pixelDestination = { address: '127.0.0.1', universe: 1, universes: 1, cid: crypto.randomUUID() };
+  let releaseWall = (): void => { throw new Error('尚未关试调'); };
+  const handoff = new Promise<void>(resolve => { releaseWall = resolve; });
+  const host = new NativeProgramHost(project, 'C:/test/show.tblink', 1, {
+    executable: 'engine.exe', audio: () => null, midiOutputs: vi.fn(), authorize: vi.fn(), preciseSeeking: () => false,
+    configuration: () => ({ outputDeviceId: 'default', audioSampleRate: 48000, mtcPortName: null, preload: false, lightingProfile }),
+    releasePixelAudition: () => handoff, changed: vi.fn(), notice: vi.fn(), midiChanged: vi.fn(), midiRecovered: vi.fn(), closedFault: vi.fn(),
+    api: { prepareNativePlayback: vi.fn(), controlNativePlayback: vi.fn(), getNativePlaybackDevices: vi.fn(), prepareNativeObs: vi.fn(),
+      stopNativeObs: vi.fn(), onNativeObsStatus: () => () => undefined, preloadNativeObs: vi.fn(), prepareNextNativePlayback: vi.fn(),
+      prepareNextNativeObs: vi.fn(), cancelNativeObsPreload: vi.fn() },
+    lighting: { change: vi.fn(), stop: vi.fn(), widen: vi.fn() }
+  });
+  vi.spyOn(host.controller, 'pixelProgram').mockImplementation((_session, generation) => generation === 5 ? project : null);
+  const draw = vi.spyOn(PixelProgramOutput.prototype, 'draw').mockImplementation(() => undefined);
+  const observe = (generation: number, positionMs: number): void => {
+    const status: NativePlayerStatus = { version: 1, sessionId: host.controller.sessionId, generation, itemId: 'song', status: 'playing',
+      positionMs, offsetMs: 0, sampleRate: 48000, enginePid: 1, engineTitle: 'engine', mtcPortName: null, mtcSent: 0, audioError: null,
+      mtcError: null, underruns: 0, mtcInterruptions: 0, gain: 1, analysis: null };
+    host.observe(status, clockFromNativeStatus(status, null));
+  };
+  let finishSong = (): void => { throw new Error('还没有关闭节目'); };
+  vi.spyOn(host.controller, 'dispose').mockImplementation(() => new Promise(resolve => { finishSong = resolve; }));
+  try {
+    observe(5, 34); observe(5, 68); observe(4, 500);
+    expect(draw).not.toHaveBeenCalled();
+    releaseWall(); await handoff;
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(draw.mock.calls[0]![0].ms).toBe(68);
+    const closing = host.close();
+    await host.releasePixelsForAudition();
+    finishSong(); await closing;
+  } finally { draw.mockRestore(); }
+});
 
 // 0.5.9 S7：节目不再随修改重建，动作 MIDI 准备时读的是播放器现在的那一版，不是建宿主时的那一版。
 it('动作 MIDI 按播放器现在的那一版工程准备：停着时换上的新一版，下一首就用它', async () => {
