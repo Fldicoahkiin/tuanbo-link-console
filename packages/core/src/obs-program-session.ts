@@ -1086,17 +1086,29 @@ export class ObsProgramSession {
     this.locate(targets, parts, frame, paused);
     const moving = paused ? [] : targets.filter(entry => entry.event.assetKind !== 'image');
     let joined: MediaEntry | null = null;
+    const passed = new Set<MediaEntry>();
     const tally: Tally = { succeeded: 0, failed: [] };
     if (!(await this.send(parts, current, null, false, tally)).complete) return cancelled();
     for (const entry of targets) {
       if (!current()) return cancelled();
       const [decoder, ...program] = entry.writes, located = paused && entry.event.assetKind !== 'image' ? pausedDecoder(decoder) : decoder;
       for (const write of [located, ...program]) if (write) this.ledger.sent(write, this.dependencies.now());
+      const start = moving.length === 1 && moving[0] === entry && entry.event.assetKind === 'video'
+        ? this.starts.get(entry.event.clipId) : undefined;
+      const canLocate = (): boolean => {
+        if (!current()) return false;
+        if (!start || this.frame === frame) return true;
+        const picture = this.timeline.pictureAt(this.frame);
+        if (picture.clips.some(clip => clip.clipId === start.clipId) || picture.covered.some(clip => clip.clipId === start.clipId)) return true;
+        passed.add(entry);
+        return false;
+      };
       try {
-        const start = this.starts.get(entry.event.clipId);
-        const running = start && moving.length === 1 && moving[0] === entry && entry.event.assetKind === 'video'
-          ? { sourcePosition: () => this.sourcePosition(start), playing: () => { joined = entry; } } : undefined;
-        this.lookProblem(entry.event, await this.dependencies.guardOutput(current, () => this.dependencies.seekMedia(entry.event, running)));
+        const running = start ? { sourcePosition: () => {
+          if (!canLocate()) throw new Error('节目已离开要定位的片段');
+          return this.sourcePosition(start);
+        }, playing: () => { joined = entry; } } : undefined;
+        this.lookProblem(entry.event, await this.dependencies.guardOutput(canLocate, () => this.dependencies.seekMedia(entry.event, running)));
         tally.succeeded++; this.settle(program, 'ok');
         if (joined === entry && decoder?.element === 'decoder') this.settle([decoder], 'ok');
         // Paused, a located clip is what OBS holds now: paused there, which the resume plays.
@@ -1104,11 +1116,16 @@ export class ObsProgramSession {
       }
       catch (error) {
         if (!current()) return cancelled();
+        if (passed.has(entry)) {
+          // The layout may already have reached OBS. The queued cut must still stop this decoder.
+          for (const write of entry.writes) this.ledger.unanswered(write, '节目已离开要定位的片段');
+          continue;
+        }
         tally.failed.push({ label: `素材“${entry.event.assetName}”对准音乐的位置`, reason: errorText(error) });
         this.settle([located, ...program].filter((write): write is LedgerWrite => write !== undefined), { failed: errorText(error) });
       }
     }
-    const playing = moving.filter(entry => entry !== joined);
+    const playing = moving.filter(entry => entry !== joined && !passed.has(entry));
     for (const entry of targets) if (entry.event.assetKind === 'image') this.settle(entry.writes.slice(0, 1), 'ok');
     if (playing.length && current()) {
       let report: CueExecutionReport;
@@ -1141,7 +1158,7 @@ export class ObsProgramSession {
       // A plan taken while OBS was away went out with this rebuild (R9).
       this.reportApplied();
     }
-    return { sent: parts.length + targets.length, ...tally };
+    return { sent: parts.length + targets.length - passed.size, ...tally };
   }
 
   /** Sends in timeline order. Lateness never drops an action. A step that started

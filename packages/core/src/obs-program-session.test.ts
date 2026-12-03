@@ -312,6 +312,40 @@ it('播放中定位只解最后一次松手处，向后跳过的点动作不补�
   expect(test.session.error).toBeNull();
 });
 
+it.each(['排队中的读取', '已返回的游标', '真实设备故障'])('播放中跳到视频最后三帧，越过片尾后处理%s并切到下一机位', async mode => {
+  const project = videoFixture(), item = project.rundown[0]!;
+  const camera = fixture().rundown[0]!.cues[1]!;
+  item.cues = [{ ...camera, timecode: { ...camera.timecode, seconds: 10 } }];
+  const test = setup(project);
+  await test.session.prepare(0); await test.advance(0, 300);
+  test.actions.length = 0;
+  let canSend = (): boolean => true;
+  test.dependencies.guardOutput = (allowed, operation) => { canSend = allowed; return operation(); };
+  test.dependencies.seekMedia.mockImplementation(async (_event, running) => {
+    expect(running?.sourcePosition()).toBe(9900);
+    expect(canSend()).toBe(true);
+    for (const delta of [40, 80, 120]) {
+      test.time(300 + delta); test.session.clock(9900 + delta);
+    }
+    if (mode === '真实设备故障') throw new Error('OBS 连接意外断开');
+    // A queued read checks its guard before dispatch. An in-flight read checks the music on return.
+    if (mode === '排队中的读取' && !canSend()) throw new Error('已取消读取');
+    running!.sourcePosition();
+    throw new Error('视频已到片尾，游标无法继续前进');
+  });
+  test.session.clock(9900, 300, true);
+  await test.session.settled();
+  await test.session.settled();
+  if (mode === '真实设备故障') expect(test.faults).toContainEqual(expect.stringContaining('OBS 连接意外断开'));
+  else {
+    expect(test.faults).toEqual([]);
+    expect(test.actions.some(action => action.kind === 'obs.mediaAction' && action.action === 'start')).toBe(false);
+    expect(test.dependencies.executeManagedMediaEvent.mock.calls.some(([{ event }]) => event.phase === 'stop' && event.clipId === 'clip')).toBe(true);
+  }
+  expect(test.actions.filter(action => action.kind === 'obs.setProgramScene').at(-1)).toMatchObject({ sceneName: '场景 1' });
+  expect(test.session.error).toBeNull();
+});
+
 it('OBS 重新连接后先重新准备场景，再按当前位置重建：素材定位到对齐位置后统一播放，不走预热起播', async () => {
   const project = videoFixture(); project.rundown[0]!.referenceMediaClips[0]!.startTimecode.seconds = 1;
   const test = setup(project), calls = test.dependencies.executeManagedMediaEvent.mock.calls, order: string[] = [];
