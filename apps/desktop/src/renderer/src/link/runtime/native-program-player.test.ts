@@ -80,7 +80,7 @@ it('播放中松开标尺，声卡确认新位置后就继续音乐和时间码�
   await f.player.dispose();
 });
 
-it('播放中松开标尺，重建 MIDI 动作时按暂停，画面就绪后也继续停在落点', async () => {
+it.each(['pause', 'stop'] as const)('播放中松开标尺，重建 MIDI 动作时收到 %s，完成后不再播放', async operation => {
   const f = fixture();
   await f.player.play('song-0');
   let finish: () => void = () => { throw new Error('尚未接到 MIDI 定位'); };
@@ -88,11 +88,12 @@ it('播放中松开标尺，重建 MIDI 动作时按暂停，画面就绪后也�
   f.api.controlNativePlayback.mockClear();
   const moving = f.player.scrub('song-0', 4800, true);
   await vi.waitFor(() => expect(f.deps.prepare).toHaveBeenCalledTimes(2));
-  const paused = f.player.pause();
+  const command = f.player[operation]();
   finish();
-  await Promise.all([moving, paused]);
-  expect(f.state()).toMatchObject({ status: 'paused', positionMs: 4800 });
-  expect(f.api.controlNativePlayback.mock.calls.map(([request]) => request.kind)).toEqual(['seek']);
+  await Promise.all([moving, command]);
+  if (operation === 'pause') expect(f.state()).toMatchObject({ status: 'paused', positionMs: 4800 });
+  else expect(f.state().status).toBe('stopped');
+  expect(f.api.controlNativePlayback.mock.calls.map(([request]) => request.kind)).toEqual(operation === 'pause' ? ['seek'] : ['seek', 'stop']);
   await f.player.dispose();
 });
 

@@ -42,7 +42,7 @@ test.beforeAll(async () => {
     let clock = 0;
     const listeners = new Set();
     const view = { readClock: () => ({ positionMs: clock }), subscribeClock: listener => { listeners.add(listener); return () => listeners.delete(listener); } };
-    const controller = { scrub: async (id, position) => { calls.push({ kind: 'scrub', position }); clock = position; for (const listener of listeners) listener(); },
+    const controller = { scrub: async (id, position, continuePlaying = false) => { calls.push({ kind: 'scrub', position, continuePlaying }); clock = position; for (const listener of listeners) listener(); },
       resume: async () => { calls.push({ kind: 'resume' }); }, play: async () => { calls.push({ kind: 'play' }); }, pause: async () => {}, stop: async () => {} };
     window.pictureCalls = () => calls;
     window.pictureEdits = () => edits;
@@ -105,7 +105,8 @@ test('未播放、未保存：点击场景立即定位，连续点击同一位�
 for (const mode of ['暂停', '播放']) test(`${mode}时点击场景交给同一播放器定位`, async ({ page }) => {
   await page.getByRole('button', { name: `${mode}状态` }).click();
   await page.locator('[data-id="camera-1"]').click({ position: { x: 60, y: 25 } });
-  await expect.poll(() => page.evaluate('window.pictureCalls().map(call => call.kind)')).toEqual(mode === '播放' ? ['scrub', 'resume'] : ['scrub']);
+  await expect.poll(() => page.evaluate('window.pictureCalls().map(call => call.kind)')).toEqual(['scrub']);
+  expect(await page.evaluate('window.pictureCalls()[0].continuePlaying')).toBe(mode === '播放');
   expect(await page.evaluate('window.pictureCalls()[0].position')).toBeCloseTo(5600, -1);
   await expect(page.getByRole('alert')).toBeEmpty();
 });
@@ -118,7 +119,7 @@ test('播放中拖动标尺继续播放，松手只定位一次并续播，取�
   await page.evaluate("window.rulerPosition(0, 'cancelled')");
   await expect.poll(() => page.evaluate('window.picturePosition()')).toBe(0);
   await page.evaluate("window.rulerPosition(3000, 'moving'); window.rulerPosition(6500, 'released'); window.rulerPosition(0, 'cancelled')");
-  await expect.poll(() => page.evaluate('window.pictureCalls()')).toEqual([{ kind: 'scrub', position: 6500 }, { kind: 'resume' }]);
+  await expect.poll(() => page.evaluate('window.pictureCalls()')).toEqual([{ kind: 'scrub', position: 6500, continuePlaying: true }]);
 });
 
 test('移动和修剪只编辑，不误切画面；右键菜单也不触发定位', async ({ page }) => {
