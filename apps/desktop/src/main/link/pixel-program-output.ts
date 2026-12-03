@@ -5,6 +5,7 @@ import type { PixelDestination, PixelTrack } from '@tb/schema';
 type Frame = { item: string; track: PixelTrack; destination: PixelDestination; ms: number };
 function same(a: Frame | null, b: Frame): boolean {
   return a?.item === b.item && a.track === b.track && a.destination.address === b.destination.address
+    && a.destination.layout === b.destination.layout && a.destination.origin === b.destination.origin && a.destination.channels === b.destination.channels
     && a.destination.universe === b.destination.universe && a.destination.universes === b.destination.universes && a.destination.cid === b.destination.cid;
 }
 

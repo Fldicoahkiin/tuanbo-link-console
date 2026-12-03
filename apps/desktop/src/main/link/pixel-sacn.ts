@@ -1,9 +1,22 @@
 import { createSocket, type Socket } from 'node:dgram';
-import { pixelCueAt, renderPixelFrame } from '@tb/core/link';
+import { pixelCueAt, renderPixelFrame, pixelFrameNumber, PIXELS_PER_UNIVERSE, pixelUniverseCount } from '@tb/core/link';
 import type { PixelCue, PixelDestination, PixelTrack } from '@tb/schema';
 
-const PIXELS_PER_UNIVERSE = 170;
 const PORT = 5568;
+
+// Ask the OS for the local route without putting a DMX frame on the wire.
+export async function checkPixelRoute(destination: PixelDestination): Promise<{ address: string; localAddress: string }> {
+  const socket = createSocket('udp4');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once('error', reject);
+      socket.connect(PORT, destination.address, resolve);
+    });
+    return { address: destination.address, localAddress: socket.address().address };
+  } finally {
+    socket.close();
+  }
+}
 
 /** ANSI E1.31 data PDU. Each reserved universe starts at DMX channel 1, row-major RGB. */
 function packet(destination: PixelDestination, offset: number, slots: number): Buffer {
@@ -19,8 +32,26 @@ function packet(destination: PixelDestination, offset: number, slots: number): B
   return bytes;
 }
 
+function wiringMap(width: number, height: number, { layout = 'rows', origin = 'topLeft' }: PixelDestination): Uint32Array | null {
+  if (layout === 'rows' && origin === 'topLeft') return null;
+  const map = new Uint32Array(width * height);
+  const columns = layout === 'columns' || layout === 'snakeColumns';
+  const snake = layout === 'snakeRows' || layout === 'snakeColumns';
+  const run = columns ? height : width;
+  for (let i = 0; i < map.length; i++) {
+    const line = Math.floor(i / run), pos = snake && line % 2 ? run - 1 - i % run : i % run;
+    let x = columns ? line : pos, y = columns ? pos : line;
+    if (origin === 'topRight' || origin === 'bottomRight') x = width - 1 - x;
+    if (origin === 'bottomLeft' || origin === 'bottomRight') y = height - 1 - y;
+    map[i] = (y * width + x) * 4;
+  }
+  return map;
+}
+
 export class PixelSacnSession {
   private readonly packets: Buffer[];
+  private readonly wiring: Uint32Array | null;
+  private readonly channels: number[];
   private readonly pixels: Uint8ClampedArray;
   private socket: Socket | null = null;
   private sequence = 0;
@@ -29,24 +60,29 @@ export class PixelSacnSession {
   private sentAt = -Infinity;
   constructor(private readonly destination: PixelDestination, private readonly track: PixelTrack, private readonly fail: (reason: Error) => void, private readonly port = PORT) {
     const count = track.width * track.height;
-    const used = Math.ceil(count / PIXELS_PER_UNIVERSE);
+    const used = pixelUniverseCount(track);
     if (used > destination.universes) throw new Error('灯箱超过本机指定的输出范围，请核对矩阵尺寸和灯箱占用的域数');
+    this.wiring = wiringMap(track.width, track.height, destination);
+    this.channels = [...(destination.channels ?? 'RGB')].map(channel => 'RGB'.indexOf(channel));
     this.pixels = new Uint8ClampedArray(count * 4);
     this.packets = Array.from({ length: used }, (_, i) => packet(destination, i, Math.min(PIXELS_PER_UNIVERSE, count - i * PIXELS_PER_UNIVERSE) * 3));
   }
 
   /** Called serially by the output worker. Never extrapolate a missing sound-card timestamp. */
   async draw(ms: number, now = performance.now()): Promise<void> {
-    const cue = pixelCueAt(this.track, ms), frame = Math.floor(ms * 30 / 1000);
+    const cue = pixelCueAt(this.track, ms), frame = pixelFrameNumber(cue, ms);
     if (now - this.sentAt < 1000 / 44) return;
-    const changed = this.lastCue !== cue || (cue?.effect === 'chase' && this.lastFrame !== frame);
+    const changed = this.lastCue !== cue || this.lastFrame !== frame;
     if (!changed && now - this.sentAt < 800) return;
     if (changed) {
       renderPixelFrame(this.track, cue, ms, this.pixels);
       let pixel = 0;
       for (const bytes of this.packets) {
-        for (let i = 126; i < bytes.length; i += 3, pixel += 4) {
-          bytes[i] = this.pixels[pixel]!; bytes[i + 1] = this.pixels[pixel + 1]!; bytes[i + 2] = this.pixels[pixel + 2]!;
+        for (let i = 126; i < bytes.length; i += 3, pixel++) {
+          const at = this.wiring?.[pixel] ?? pixel * 4;
+          bytes[i] = this.pixels[at + this.channels[0]!]!;
+          bytes[i + 1] = this.pixels[at + this.channels[1]!]!;
+          bytes[i + 2] = this.pixels[at + this.channels[2]!]!;
         }
       }
     }

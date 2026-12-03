@@ -1,6 +1,26 @@
-import { pixelTrackSchema, type PixelCue, type PixelTrack } from '@tb/schema';
+import { pixelTrackSchema, type PixelImage, type PixelCue, type PixelLayer, type PixelPaint, type PixelTrack, type LinkProject } from '@tb/schema';
 import type { LinkCommand } from './link-command';
 import { withSchemaVersion } from './project-schema-version';
+
+export const PIXELS_PER_UNIVERSE = 170;
+export function pixelUniverseCount(track: Pick<PixelTrack, 'width' | 'height'>): number {
+  return Math.ceil(track.width * track.height / PIXELS_PER_UNIVERSE);
+}
+
+const demands = new WeakMap<LinkProject, { title: string; universes: number } | null>();
+export function projectPixelDemand(project: LinkProject | null): { title: string; universes: number } | null {
+  if (!project || project.playbackSource !== 'internal') return null;
+  const cached = demands.get(project);
+  if (cached !== undefined) return cached;
+  let demand: { title: string; universes: number } | null = null;
+  for (const item of project.rundown) {
+    if (!item.enabled || !item.pixelTrack?.cues.length) continue;
+    const universes = pixelUniverseCount(item.pixelTrack);
+    if (!demand || demand.universes < universes) demand = { title: item.title, universes };
+  }
+  demands.set(project, demand);
+  return demand;
+}
 
 export function setPixelTrackCommand(itemId: string, track: PixelTrack): LinkCommand {
   const parsed = pixelTrackSchema.parse(track);
@@ -27,22 +47,110 @@ export function pixelCueAt(track: PixelTrack, ms: number): PixelCue | null {
   return cue && ms < cue.startMs + cue.durationMs ? cue : null;
 }
 
-/** RGBA display pixels. A frame depends only on song position, including after pause, seek and replay. */
+/** Static frames can be held without recalculating the matrix. Both the editor and output use this key. */
+export function pixelFrameNumber(cue: PixelCue | null, ms: number): number {
+  if (!cue) return -1;
+  const elapsed = ms - cue.startMs;
+  const animates = (paint: PixelPaint) => paint.effect !== 'solid' && paint.effect !== 'gradient';
+  if (elapsed < (cue.fadeInMs ?? 0) || cue.durationMs - elapsed <= (cue.fadeOutMs ?? 0)
+    || animates(cue) || cue.layers?.some(layer => layer.opacity > 0 && animates(layer))) return Math.floor(ms * 30 / 1000);
+  return -1;
+}
+
+function blendChannel(background: number, value: number, mode: PixelLayer['blend'], opacity: number): number {
+  let mixed = value;
+  if (mode === 'add') mixed = Math.min(255, background + value);
+  if (mode === 'multiply') mixed = background * value / 255;
+  if (mode === 'screen') mixed = 255 - (255 - background) * (255 - value) / 255;
+  return background + (mixed - background) * opacity;
+}
+
+const distances = new WeakMap<PixelTrack, Float32Array>();
+function ringDistances(track: PixelTrack): Float32Array {
+  const known = distances.get(track);
+  if (known) return known;
+  const values = new Float32Array(track.width * track.height);
+  const scale = 2 / Math.max(track.width, track.height);
+  for (let y = 0; y < track.height; y++) for (let x = 0; x < track.width; x++) {
+    values[y * track.width + x] = Math.hypot(x + 0.5 - track.width / 2, y + 0.5 - track.height / 2) * scale;
+  }
+  distances.set(track, values);
+  return values;
+}
+
+function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels: Uint8ClampedArray, layer?: PixelLayer): void {
+  if (layer?.opacity === 0) return;
+  const a = parseInt(paint.color.slice(1), 16), b = parseInt(paint.secondColor.slice(1), 16);
+  const r = a >>> 16, g = a >>> 8 & 255, blue = a & 255;
+  const dr = (b >>> 16) - r, dg = (b >>> 8 & 255) - g, db = (b & 255) - blue;
+  const phase = (elapsed % paint.periodMs) / paint.periodMs;
+  const pulse = (1 - Math.cos(phase * 2 * Math.PI)) / 2;
+  const rings = paint.effect === 'rings' ? ringDistances(track) : null;
+  const variesByRow = rings || paint.effect === 'vertical' || paint.effect === 'checker';
+  const rows = layer || variesByRow ? track.height : 1;
+  let i = 0;
+  for (let y = 0; y < rows; y++) for (let x = 0; x < track.width; x++, i += 4) {
+    let mix = 0;
+    switch (paint.effect) {
+      case 'gradient': mix = x / Math.max(1, track.width - 1); break;
+      case 'chase': mix = (x / track.width - phase + 1) % 1; break;
+      case 'vertical': mix = (y / track.height - phase + 1) % 1; break;
+      case 'checker': mix = (x + y + Math.floor(phase * 2)) % 2; break;
+      case 'rings': mix = (rings![i / 4]! - phase + 1) % 1; break;
+      case 'pulse': mix = pulse; break;
+      case 'solid': break;
+    }
+    const red = r + dr * mix, green = g + dg * mix, bl = blue + db * mix;
+    if (layer) {
+      pixels[i] = blendChannel(pixels[i]!, red, layer.blend, layer.opacity);
+      pixels[i + 1] = blendChannel(pixels[i + 1]!, green, layer.blend, layer.opacity);
+      pixels[i + 2] = blendChannel(pixels[i + 2]!, bl, layer.blend, layer.opacity);
+    } else {
+      pixels[i] = red; pixels[i + 1] = green; pixels[i + 2] = bl; pixels[i + 3] = 255;
+    }
+  }
+  if (rows === 1 && track.height > 1) {
+    const stride = track.width * 4;
+    for (let at = stride; at < pixels.length; at += stride) pixels.copyWithin(at, 0, stride);
+  }
+}
+
+const imagePixels = new WeakMap<PixelImage, Uint8Array>();
+function drawImage(track: PixelTrack, image: PixelImage, pixels: Uint8ClampedArray): void {
+  let rgba = imagePixels.get(image);
+  if (!rgba) {
+    const bytes = atob(image.rgba);
+    rgba = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) rgba[i] = bytes.charCodeAt(i);
+    imagePixels.set(image, rgba);
+  }
+  for (let y = 0, i = 0; y < track.height; y++) {
+    const row = Math.floor(y * image.height / track.height) * image.width;
+    for (let x = 0; x < track.width; x++, i += 4) {
+      const from = (row + Math.floor(x * image.width / track.width)) * 4;
+      const alpha = rgba[from + 3]! / 255;
+      for (let channel = 0; channel < 3; channel++) {
+        const base = pixels[i + channel]!;
+        pixels[i + channel] = base + (rgba[from + channel]! - base) * alpha;
+      }
+    }
+  }
+}
+
+/** The clock is absolute, so a seek, pause or replay resolves the same layer mix and fades. */
 export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: number, pixels: Uint8ClampedArray): void {
   if (pixels.length !== track.width * track.height * 4) throw new Error('灯箱尺寸与画面不一致');
-  const first = cue ? parseInt(cue.color.slice(1), 16) : 0;
-  const last = cue ? parseInt(cue.secondColor.slice(1), 16) : 0;
-  const phase = cue ? ((ms - cue.startMs) % cue.periodMs) / cue.periodMs : 0;
-  const r = first >> 16, g = first >> 8 & 255, b = first & 255;
-  for (let x = 0; x < track.width; x++) {
-    const u = track.width === 1 ? 0 : x / (track.width - 1);
-    const mix = cue?.effect === 'chase' ? ((x / track.width - phase + 1) % 1) : cue?.effect === 'gradient' ? u : 0;
-    const i = x * 4;
-    pixels[i] = r + ((last >> 16) - r) * mix;
-    pixels[i + 1] = g + ((last >> 8 & 255) - g) * mix;
-    pixels[i + 2] = b + ((last & 255) - b) * mix;
-    pixels[i + 3] = 255;
+  if (!cue) {
+    pixels.fill(0);
+    for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+    return;
   }
-  const stride = track.width * 4;
-  for (let offset = stride; offset < pixels.length; offset += stride) pixels.copyWithin(offset, 0, stride);
+  const elapsed = ms - cue.startMs;
+  drawPaint(track, cue, elapsed, pixels);
+  if (cue.image) drawImage(track, cue.image, pixels);
+  for (const layer of cue.layers ?? []) drawPaint(track, layer, elapsed, pixels, layer);
+  const gain = Math.max(0, Math.min(1, cue.fadeInMs ? elapsed / cue.fadeInMs : 1, cue.fadeOutMs ? (cue.durationMs - elapsed) / cue.fadeOutMs : 1));
+  if (gain < 1) for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i] = pixels[i]! * gain; pixels[i + 1] = pixels[i + 1]! * gain; pixels[i + 2] = pixels[i + 2]! * gain;
+  }
 }

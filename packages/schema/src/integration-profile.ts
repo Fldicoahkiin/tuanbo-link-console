@@ -20,8 +20,13 @@ export const pixelDestinationSchema = z.object({
   }, '请输入灯箱接收器的单播 IPv4 地址'),
   universe: z.number().int().min(1).max(63999),
   universes: z.number().int().min(1).max(63999),
+  layout: z.enum(['rows', 'snakeRows', 'columns', 'snakeColumns']).optional(),
+  origin: z.enum(['topLeft', 'topRight', 'bottomLeft', 'bottomRight']).optional(),
+  channels: z.enum(['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR']).optional(),
   cid: z.uuid()
 }).strict().refine(value => value.universe + value.universes - 1 <= 63999, '灯箱输出范围超过 63999');
+export const pixelRouteSchema = z.object({ address: z.ipv4(), localAddress: z.ipv4() }).strict();
+export type PixelRoute = z.infer<typeof pixelRouteSchema>;
 export type PixelDestination = z.infer<typeof pixelDestinationSchema>;
 
 export const integrationProfileSchema = z.object({

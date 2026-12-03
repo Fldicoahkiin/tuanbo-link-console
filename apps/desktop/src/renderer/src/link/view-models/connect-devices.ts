@@ -11,6 +11,8 @@ import { linkDesktopViewModel as desktop } from './link-desktop-view-model';
 import { selectConnectionMidiPorts } from './local-integration-midi';
 import { midiConnectionTargets, usesNativeMidiOutput } from './connection-targets';
 import { obsPreviewSession } from './obs-preview-session';
+import { pixelOutputStatus } from './status-center';
+import { checkPixelOutput } from './pixel-output-check';
 import { assertAudioOutputAvailable } from './audio-output-route';
 
 export type DeviceConnectionOptions = {
@@ -27,7 +29,7 @@ export type DeviceConnectionOptions = {
 };
 // Execution order. Saving the profile needs the MIDI inventory; OBS precedes
 // lighting so a lighting fault does not hide whether video is usable.
-const tasks = ['discovery', 'loop', 'midi', 'profile', 'obs', 'obs-inventory', 'preview', 'audio', 'p1', 'ma2-app', 'ma2', 'bridge', 'ma2-read', 'ma3d'];
+const tasks = ['pixel', 'discovery', 'loop', 'midi', 'profile', 'obs', 'obs-inventory', 'preview', 'audio', 'p1', 'ma2-app', 'ma2', 'bridge', 'ma2-read', 'ma3d'];
 const pictureTasks = new Set(['obs', 'obs-inventory', 'preview']);
 const stepDeadlineMs = 60_000;
 /** A dead saved address is followed by a search of up to 45 s and one more login. */
@@ -41,6 +43,13 @@ function withDeadline<T>(operation: Promise<T>, deadlineMs: number, label: strin
     timer = setTimeout(() => reject(new Error(`${label}超过 ${Math.round(deadlineMs / 1000)} 秒还没完成，可能仍在后台进行`)), deadlineMs);
   });
   return Promise.race([operation, deadline]).finally(() => clearTimeout(timer));
+}
+
+async function connectPixelDevice(profile: IntegrationProfile, run: ConnectionStep, skip: (id: string, detail: string) => void): Promise<void> {
+  const wait = currentShowWait('connections.check');
+  if (wait) useConnectionCheckStore.getState().waitForShow('pixel', wait);
+  else if (profile.pixelDestination) await run('pixel', '灯箱输出', checkPixelOutput, detail => detail);
+  else skip('pixel', '本机未启用灯箱输出');
 }
 
 async function connectMa2Devices(run: ConnectionStep, skip: (id: string, detail: string) => void): Promise<void> {
@@ -107,7 +116,7 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
       const message = `${label}：${toUserErrorMessage(technicalError)}`;
       checks.finish(id, 'error', message); issues.push(message); options.onIssues([...issues]);
       if (pictureTasks.has(id)) pictureStoppedBy = label;
-      else if (id !== unresolvedMidiLine) stoppedBy = label;
+      else if (id !== 'pixel' && id !== unresolvedMidiLine) stoppedBy = label;
       await desktop.recordLog({ level: 'warning', category: 'device', message, result: 'failed', details: { step: id, technicalError } }).catch(console.error);
       return null;
     }
@@ -117,6 +126,9 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
   const internal = !options.project || options.project.playbackSource === 'internal';
 
   try {
+    await connectPixelDevice(profile, run, skip);
+    const pixel = pixelOutputStatus(profile.pixelDestination, undefined, options.project);
+    if (pixel.state === 'error') issues.push(pixel.detail);
     const detection = await run('discovery', '程序识别', () => desktop.detectLocalIntegrations());
     if (detection) {
       options.onDetection(detection.value);

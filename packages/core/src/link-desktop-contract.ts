@@ -204,6 +204,7 @@ export type LinkDesktopApi = {
   onNativeObsStatus(listener: (status: import('@tb/schema').NativeObsStatus) => void): () => void;
   onObsMediaPreparation(listener: (progress: import('@tb/schema').ObsMediaPreparation) => void): () => void;
   getNativePlaybackDevices(scope?: import('@tb/schema').NativeDeviceQueryRequest['scope'], recheck?: boolean): Promise<import('@tb/schema').NativePlaybackDevices>;
+  checkPixelOutput(): Promise<import('@tb/schema').PixelRoute>;
   checkNativeMidiOutput(request: import('@tb/schema').NativeMidiCheck): Promise<void>;
   prepareNativePlayback(request: import('@tb/schema').NativePlayerPrepare): Promise<import('@tb/schema').NativePlayerStatus>;
   controlNativePlayback(request: import('@tb/schema').NativePlayerControl): Promise<import('@tb/schema').NativePlayerStatus>;

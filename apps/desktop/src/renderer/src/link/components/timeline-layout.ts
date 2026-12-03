@@ -4,6 +4,7 @@ import { TRACK_HEIGHT } from './drag-preview';
 
 type LayoutInput = {
   lightingWorkspace?: boolean;
+  pixelRow?: boolean;
   sectionRow?: boolean;
   musicRow?: boolean;
   lighting?: { document: { markers: readonly { id: string }[]; tracks: readonly unknown[]; laneIndex?: number | undefined } };
@@ -30,6 +31,7 @@ export function timelineLayout(props: LayoutInput, contentWidth: number, pixelsP
   const lightingIndex = Math.min(props.layers.length, props.lighting?.document.laneIndex ?? 0);
   const lightingHeight = props.lighting && !props.lightingWorkspace ? TRACK_HEIGHT : 0;
   if (lightingHeight) rows.splice(1 + audioRows + lightingIndex, 0, `${lightingHeight}px`);
+  if (props.pixelRow) rows.push(`${TRACK_HEIGHT}px`);
   rows.push(props.lightingWorkspace ? 'minmax(0, 1fr)' : 'minmax(90px, 1fr)');
   const contentStyle: TimelineStyle = { width: contentWidth, gridTemplateRows: rows.join(' '), '--timeline-grid-size': `${gridSize}px` };
   return {

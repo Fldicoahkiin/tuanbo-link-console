@@ -1,4 +1,4 @@
-import { AudioLines, Cable, MonitorUp, Palette, Monitor, SlidersHorizontal, Wrench, Play, Keyboard, Timer, Download, KeyRound, FileText, ListMusic, FolderArchive, LifeBuoy, MessageSquareWarning, FolderOpen, type LucideIcon } from 'lucide-react';
+import { Grid2X2, AudioLines, Cable, MonitorUp, Palette, Monitor, SlidersHorizontal, Wrench, Play, Keyboard, Timer, Download, KeyRound, FileText, ListMusic, FolderArchive, LifeBuoy, MessageSquareWarning, FolderOpen, type LucideIcon } from 'lucide-react';
 
 /**
  * Where each setting is saved decides its group (2026-10-30 rework): devices, playing and picture are
@@ -20,6 +20,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'audio', group: 'devices', scope: 'machine', name: '音频与 MIDI', detail: '声音从哪个设备放出来，时间码和 MIDI 走哪个接口', icon: AudioLines },
   { id: 'obs', group: 'devices', scope: 'machine', name: 'OBS Studio', detail: '连接 OBS，控制节目画面与声音', icon: Monitor },
   { id: 'ma2', group: 'devices', scope: 'machine', name: 'MA2 控台', detail: '连接灯光控台，读取和同步节目 Cue', icon: SlidersHorizontal },
+  { id: 'pixel', group: 'devices', scope: 'machine', name: '灯箱输出', detail: '设置灯箱接收器和输出域，检查本机发送网卡', icon: Grid2X2 },
   { id: 'virtual', group: 'devices', scope: 'machine', name: '虚拟 MIDI', detail: '让同一台电脑上的软件传递 MIDI 信号', icon: Cable },
   { id: 'maintenance', group: 'devices', scope: 'machine', name: '程序维护', detail: '修复 OBS 预览、设置程序启动位置', icon: Wrench },
   { id: 'songs', group: 'project', scope: 'project', name: '歌曲导入', detail: '导入 P1 工程或本地歌曲，建立节目单', icon: ListMusic },

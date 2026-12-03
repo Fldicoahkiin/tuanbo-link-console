@@ -1,10 +1,11 @@
 import type { LinkObsSnapshot, LinkProcessSnapshot, ShowGate } from '@tb/core/link';
-import type { Ma2NetworkStatus } from '@tb/schema';
+import type { Ma2NetworkStatus, PixelDestination } from '@tb/schema';
 import type { ConnectionCheck } from '../stores/connection-check-store';
 
 /** The live sources a one-click result depends on (2026-11-11, S11). */
 export type CheckBasisInput = {
   processes: Readonly<Record<'p1' | 'ma2' | 'ma3d', Pick<LinkProcessSnapshot, 'status' | 'pid' | 'startTime'>>>;
+  pixelDestination?: PixelDestination | undefined;
   obs: Pick<LinkObsSnapshot, 'status' | 'connection'>;
   network: Pick<Ma2NetworkStatus, 'state' | 'connection'> | null;
 };
@@ -22,6 +23,7 @@ export const SHOW_WAIT_BASIS = 'show';
  */
 export function checkBasis(id: string, live: CheckBasisInput): string | null | undefined {
   switch (id) {
+    case 'pixel': return live.pixelDestination ? JSON.stringify(live.pixelDestination) : null;
     case 'ma2-app': return processBasis(live.processes.ma2);
     case 'ma3d': return processBasis(live.processes.ma3d);
     case 'p1': return processBasis(live.processes.p1);

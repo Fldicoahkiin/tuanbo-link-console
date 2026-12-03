@@ -1,6 +1,27 @@
 import { SaxesParser } from 'saxes';
 
 export type LampColor = { r: number; g: number; b: number; w?: number };
+type Thumbnail = { width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> };
+function bitmapThumbnail(fields: ReadonlyMap<string, string>): Thumbnail | null {
+  const width = Number(fields.get('width')), signedHeight = Number(fields.get('height')), height = Math.abs(signedHeight);
+  const stride = Number(fields.get('width_bytes')), bits = Number(fields.get('bits_pixel'));
+  const bytesPerPixel = bits / 8, raw = fields.get('data_raw');
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 512 || height > 512
+    || ![24, 32].includes(bits) || fields.get('planes') !== '1' || !Number.isInteger(stride) || stride !== Math.ceil(width * bytesPerPixel / 4) * 4
+    || !raw || raw.length !== 4 * Math.ceil(stride * height / 3) || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw)) return null;
+  const data = atob(raw);
+  if (data.length !== stride * height) return null;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const row = (signedHeight < 0 ? y : height - 1 - y) * stride;
+    for (let x = 0; x < width; x++) {
+      const at = row + x * bytesPerPixel, i = (y * width + x) * 4;
+      rgba[i] = data.charCodeAt(at + 2); rgba[i + 1] = data.charCodeAt(at + 1); rgba[i + 2] = data.charCodeAt(at); rgba[i + 3] = 255;
+    }
+  }
+  return { width, height, rgba };
+}
+
 type Entry = { effect: string; start: number; end: number; color: LampColor };
 const channels = ['r', 'g', 'b', 'w'] as const;
 const encoder = new TextEncoder();
@@ -11,7 +32,7 @@ function validChannel(n: number): boolean { return Number.isInteger(n) && n >= 0
  * a Blob. Only known RGB(W) attributes on the selected layer's color element are replaced. */
 export class MadrixStorageFile {
   private readonly edits = new Map<number, LampColor>();
-  private constructor(private readonly xml: Blob, private readonly compressed: boolean, private readonly entries: Entry[]) {}
+  private constructor(private readonly xml: Blob, private readonly compressed: boolean, private readonly entries: Entry[], readonly effects: readonly string[], readonly thumbnail: Thumbnail | null) {}
   get count(): number { return this.entries.length; }
   color(index: number): { effect: string; color: LampColor } {
     const entry = this.entries[index];
@@ -32,6 +53,7 @@ export class MadrixStorageFile {
     const xml = compressed ? await new Response(source.stream().pipeThrough(new DecompressionStream('gzip'))).blob() : source;
     const parser = new SaxesParser();
     const path: string[] = [], entries: Entry[] = [];
+    const effects: string[] = [], thumb = new Map<string, string>();
     let effect = '', root = '', text = '', chars = 0, bytes = 0, previousOpen = -1;
     let mappedChar = 0, mappedByte = 0;
     function byteAt(index: number): number {
@@ -50,7 +72,11 @@ export class MadrixStorageFile {
         if (root !== 'madrix_storage_place') throw new Error('请选择 MADRIX 的单个灯效素材');
       }
       const a = tag.attributes;
-      if (path.length === 3 && parent === 'place' && tag.name === 'effect') effect = a.info || '效果层';
+      if (path.length === 3 && parent === 'place' && tag.name === 'effect') { effect = a.info || '效果层'; effects.push(effect); }
+      if (path.length === 4 && path[1] === 'place' && parent === 'thumb') {
+        const value = tag.name === 'data_raw' ? a.value_base64 : a.value;
+        if (value && value.length <= 1_400_000) thumb.set(tag.name, value);
+      }
       if (tag.name !== 'color' || path[1] !== 'place' || path[2] !== 'effect' || path[3] !== 'facade' || path[4] !== 'renderer'
         || (parent !== 'color_list' && parent !== 'effect_feature_base_color')) return;
       const color: LampColor = { r: Number(a.r), g: Number(a.g), b: Number(a.b), ...(a.w === undefined ? {} : { w: Number(a.w) }) };
@@ -74,7 +100,7 @@ export class MadrixStorageFile {
       parser.close();
     } finally { await reader.cancel(); reader.releaseLock(); }
     if (!root) throw new Error('灯箱素材为空');
-    return new MadrixStorageFile(xml, compressed, entries);
+    return new MadrixStorageFile(xml, compressed, entries, effects, bitmapThumbnail(thumb));
   }
 
   async export(): Promise<Blob> {

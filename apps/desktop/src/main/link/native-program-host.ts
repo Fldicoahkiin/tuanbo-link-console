@@ -120,7 +120,7 @@ export class NativeProgramHost {
       this.pixelItem = { project, id: clock.itemId, track: project.rundown.find(item => item.id === clock.itemId)?.pixelTrack };
     }
     const track = this.pixelItem.track;
-    if (track) this.pixels.draw({ item: clock.itemId, track, destination, ms: clock.positionMs });
+    if (track?.cues.length) this.pixels.draw({ item: clock.itemId, track, destination, ms: clock.positionMs });
     else this.pixels.stop();
   }
 

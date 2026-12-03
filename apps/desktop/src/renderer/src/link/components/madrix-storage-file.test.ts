@@ -25,3 +25,12 @@ describe('灯箱素材', () => {
     await expect(MadrixStorageFile.open(new Blob(['<unrelated/>']), false)).rejects.toThrow();
   });
 });
+
+it('读取文件自带的缩略图和效果层清单，保留原始文件', async () => {
+  const thumb = '<thumb><width value="1"/><height value="2"/><width_bytes value="4"/><planes value="1"/><bits_pixel value="32"/><data_raw value_base64="AP8AAAAA/wA="/></thumb>';
+  const source = material('').replace('<place>', '<place>' + thumb);
+  const file = await MadrixStorageFile.open(new Blob([source]), false);
+  expect(file.effects).toEqual(['追光']);
+  expect([...(file.thumbnail?.rgba ?? [])]).toEqual([255,0,0,255, 0,255,0,255]);
+  expect(await (await file.export()).arrayBuffer()).toEqual(await new Blob([source]).arrayBuffer());
+});

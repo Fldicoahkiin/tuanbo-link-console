@@ -1,4 +1,4 @@
-import { lightsStillRunningText, lightsUnconfirmedText, mtcOutputSettings, type ConsoleFollow, type LightingOffCheck, type LinkObsSnapshot } from '@tb/core/link';
+import { projectPixelDemand, lightsStillRunningText, lightsUnconfirmedText, mtcOutputSettings, type ConsoleFollow, type LightingOffCheck, type LinkObsSnapshot } from '@tb/core/link';
 import type { IntegrationProfile, LinkProject, Ma2NetworkStatus, ObsPictureFollow, ObsPictureItem, P1FollowPicture, P1FollowState } from '@tb/schema';
 import type { ConnectionCheck } from '../stores/connection-check-store';
 import type { Ma2ConnectionMethod } from '../stores/ma2-mode-store';
@@ -6,7 +6,7 @@ import { midiConnectionTargets, usesNativeMidiOutput } from './connection-target
 import { lightingConnectionDestination, ma2EditingConnectionStatus, ma2NetworkWaitStatus, midiConnectionStatus, obsConnectionStatus, type ConnectionStatus } from './connection-status';
 
 /** Where the settings for a status live. */
-export type StatusDestination = { category: 'ma2' | 'obs' | 'audio' | 'virtual' | 'source' | 'maintenance'; focus?: 'audio-output' | 'lighting-mtc' | 'obs-connection' | 'ma2-connection' };
+export type StatusDestination = { category: 'ma2' | 'pixel' | 'obs' | 'audio' | 'virtual' | 'source' | 'maintenance'; focus?: 'audio-output' | 'lighting-mtc' | 'obs-connection' | 'ma2-connection' };
 export type StatusRow = ConnectionStatus & { id: string; name: string; destination: StatusDestination };
 export type StatusOverview = { name: '音频' | '视频' | 'MIDI 触发' | '编辑灯光'; status: ConnectionStatus | undefined; destination: StatusDestination };
 
@@ -42,11 +42,23 @@ export type StatusCenter = { rows: StatusRow[]; overview: StatusOverview[]; midi
 /** The details panel lists the rows by device, in the order of the top bar (音频, 视频, 灯光). */
 export type StatusGroup = { id: 'audio' | 'obs' | 'ma2' | 'other'; name: string; rows: StatusRow[] };
 
+const row = (id: string, name: string, destination: StatusDestination, status: ConnectionStatus): StatusRow => ({ id, name, destination, ...status });
 const checkLabel = { checking: '连接中', ready: '已就绪', error: '待处理', skipped: '未启用' };
 /** A one-click connection result stands for the row until the live state says otherwise. */
 function checked(row: StatusRow, check: ConnectionCheck | undefined): StatusRow {
   if (check?.state === 'waiting' || check?.state === 'blocked') return { ...row, state: 'idle', value: check.state === 'waiting' ? '等待中' : '未执行', detail: check.detail };
   return check ? { ...row, state: check.state, value: checkLabel[check.state], detail: check.detail } : row;
+}
+
+export function pixelOutputStatus(destination: IntegrationProfile['pixelDestination'], check?: ConnectionCheck, project?: LinkProject | null): StatusRow {
+  const demand = projectPixelDemand(project ?? null);
+  if (destination && demand && demand.universes > destination.universes) return {
+    id: 'pixel', name: '灯箱输出', destination: { category: 'pixel' }, state: 'error', value: '输出域不足',
+    detail: `「${demand.title}」需要 ${demand.universes} 个域，接收器只分配了 ${destination.universes} 个。`
+  };
+  const status = checked(row('pixel', '灯箱输出', { category: 'pixel' }, { state: destination ? 'idle' : 'skipped',
+    value: destination ? '待检查' : '已关闭', detail: destination ? `接收器 ${destination.address}，可用域 ${destination.universe}–${destination.universe + destination.universes - 1}` : '在设备设置中启用灯箱单播输出' }), destination ? check : undefined);
+  return status.state === 'ready' ? { ...status, value: '本机路由可用' } : status;
 }
 
 /** The lighting status while the song's timecode goes out: whether the console follows it, when that can be read. */
@@ -84,10 +96,10 @@ function midiTriggerStatus(input: StatusCenterInput, port: StatusRow | undefined
 export function statusCenter(input: StatusCenterInput): StatusCenter {
   const { project, profile, method, local, obs, processes, checks, network, networkError } = input;
   const internal = project?.playbackSource === 'internal';
-  const row = (id: string, name: string, destination: StatusDestination, status: ConnectionStatus): StatusRow => ({ id, name, destination, ...status });
   // Logging in again on its own during the show, or a plugin waiting for the stop (M5): the live state, not the last check.
   const ma2Wait = method === 'network' ? ma2NetworkWaitStatus(network) : null;
   const rows: StatusRow[] = [
+    ...(profile?.pixelDestination || projectPixelDemand(project) ? [pixelOutputStatus(profile?.pixelDestination, checks.pixel, project)] : []),
     checked(row('ma2-app', 'MA2 onPC 程序', { category: 'ma2' }, { value: processes.ma2.status === 'running' ? '运行中' : '未运行', state: processes.ma2.status === 'running' ? 'ready' : 'idle', detail: processes.ma2.error ?? '一键连接会启动选好的本机 onPC；网络通信另外检查' }), checks['ma2-app']),
     checked(row('ma3d', 'MA 3D 预演', { category: 'ma2' }, { value: processes.ma3d.status === 'running' ? '运行中' : '未运行', state: processes.ma3d.status === 'running' ? 'ready' : 'idle', detail: processes.ma3d.error ?? '一键连接会启动选好的 MA 3D；请在 MA 3D 里加入对应控台的 Session' }), checks.ma3d),
     row('obs', 'OBS 控制', { category: 'obs' }, obsConnectionStatus(obs)),
@@ -228,7 +240,7 @@ function statusGroupOf(row: StatusRow): StatusGroup['id'] {
     case 'audio': case 'virtual': return 'audio';
     case 'obs': return 'obs';
     case 'ma2': return 'ma2';
-    case 'source': case 'maintenance': return 'other';
+    case 'pixel': case 'source': case 'maintenance': return 'other';
   }
 }
 

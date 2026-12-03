@@ -34,3 +34,15 @@ describe('独立灯箱 sACN 单播输出', () => {
     expect(() => new PixelSacnSession({ ...device, universes: 1 }, track, vi.fn())).toThrow('超过本机指定的输出范围');
   });
 });
+
+it('二维矩阵从右上角逐行蛇形接线，按 GRB 发出', async () => {
+  const receiver = createSocket('udp4');
+  const ready = once(receiver, 'listening'); receiver.bind(0, '127.0.0.1'); await ready;
+  const source: PixelTrack = { width: 2, height: 2, cues: [{ ...track.cues[0]!, effect: 'gradient', color: '#ff0000', secondColor: '#00ff00' }] };
+  const session = new PixelSacnSession({ ...device, origin: 'topRight', layout: 'snakeRows', channels: 'GRB' }, source, vi.fn(), receiver.address().port);
+  try {
+    const first = new Promise<Buffer>(resolve => receiver.once('message', resolve)); await session.draw(20);
+    const packet = await first;
+    expect([...packet.subarray(126)]).toEqual([255,0,0, 0,255,0, 0,255,0, 255,0,0]);
+  } finally { await session.close(); receiver.close(); }
+});

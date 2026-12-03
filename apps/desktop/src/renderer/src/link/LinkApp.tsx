@@ -25,6 +25,7 @@ import { useSettingsLocation } from './useSettingsLocation';
 import { SettingsNavigation, UpdateDot } from './components/SettingsNavigation';
 import { usePendingUpdate } from './view-models/update-availability';
 import { StandaloneLightingWorkspace } from './components/StandaloneLightingWorkspace';
+import type { ResourceSection } from './components/ResourceLibrary';
 import { CueWorkspace } from './components/CueWorkspace';
 import { IntegrationWorkspace } from './components/IntegrationWorkspace';
 import { useAppearanceTheme } from './components/AppearanceControl';
@@ -78,6 +79,7 @@ export function LinkApp(): JSX.Element {
   const [licenseNotices, dismissLicenseNotice] = useLicenseReminders();
   const { newProjectOpen, setNewProjectOpen, newProjectName, setNewProjectName } = useNewProjectDialog();
   const [newProjectError, setNewProjectError] = useState<string | null>(null);
+  const [resourceSection, setResourceSection] = useState<ResourceSection>('local');
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('obs');
   const [settingsOpen, setSettingsOpen] = useState(false); const [settingsLocation, setSettingsLocation] = useState<SettingsLocation | null>(null);
   const settingsLocator = useSettingsLocation(settingsLocation, settingsOpen, settingsCategory);
@@ -225,7 +227,7 @@ export function LinkApp(): JSX.Element {
   };
   const fileCommands = { replaceDisabled: locks.replaceLocked || !project, openDisabled: locks.replaceLocked, onSaveAs: () => void saveProjectAs(), onRevert: () => void revertProject() };
   const pageContent = <><div className="workspace-page" hidden={page !== 'project' || connectionsOpen}><ProjectWorkspace toolbarHost={page === 'project' && !connectionsOpen ? toolbarHost : null} playlistHost={playlistHost} onOpenLighting={openIndependent} onCreate={beginCreateProject} onOpen={() => void openProject()} onImportSongs={() => { setSettingsCategory('songs'); setSettingsLocation({ category: 'songs' }); openSettings(); }} player={internalPlayer} editingLocked={editingLocked} coordinator={coordinator} notify={notify} onOpenCueEditor={() => setPage('cues')} documentActions={documentActions} fileCommands={fileCommands} /></div>{standaloneOpen ? <StandaloneLightingWorkspace sidebar={editorSidebarHost} toolbar={toolbarHost} notify={notify}
-      /> : (page === 'cues' || page === 'lighting') && !connectionsOpen ? <CueWorkspace onIndependent={openIndependent} onOpenProject={() => void openProject()} onShowProject={() => setPage('project')} syncHost={syncHost} key={page} workspace={page === 'lighting' ? 'lighting' : 'visual'} player={internalPlayer} playbackProject={internalPlayer.pictureProject} sidebarHost={editorSidebarHost} toolbarHost={toolbarHost} coordinator={coordinator} notify={notify} documentActions={documentActions} /> : null}
+      /> : (page === 'cues' || page === 'lighting') && !connectionsOpen ? <CueWorkspace resourceMenu={{ section: resourceSection, select: setResourceSection, openOutput: () => { setSettingsCategory('pixel'); setSettingsLocation({ category: 'pixel' }); openSettings(); } }} onIndependent={openIndependent} onOpenProject={() => void openProject()} onShowProject={() => setPage('project')} syncHost={syncHost} key={page} workspace={page === 'lighting' ? 'lighting' : 'visual'} player={internalPlayer} playbackProject={internalPlayer.pictureProject} sidebarHost={editorSidebarHost} toolbarHost={toolbarHost} coordinator={coordinator} notify={notify} documentActions={documentActions} /> : null}
   </>;
 
   return <RendererErrorBoundary><SettingsSaves.Provider value={forms}><TitlebarSaveHost.Provider value={saveHost}>

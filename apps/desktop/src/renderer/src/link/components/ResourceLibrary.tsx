@@ -1,13 +1,12 @@
-import type { LinkMediaAsset, LinkMediaFolder, LinkMediaKind, MtcFrameRate, ObsSourceKind, RundownItem } from '@tb/schema';
+import type { LinkMediaAsset, LinkMediaFolder, LinkMediaKind, ObsSourceKind } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
-import type { EditorPlayhead } from './editor-playhead';
 import { Button } from '../ui';
 import { ObsSourceDialog } from './ObsSourceDialog';
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { LinkObsInventory, LinkObsSnapshot } from '@tb/core/link';
 import {
   FolderPlus, FolderOpen, Grid2X2, MonitorPlay,
@@ -28,14 +27,10 @@ import { buildObsVisualResources, type ObsResource } from './resource-library-mo
 export { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE } from './resource-library-model';
 export type { ObsResource } from './resource-library-model';
 
-const PixelTrackEditor = lazy(async () => ({ default: (await import('./PixelTrackEditor')).PixelTrackEditor }));
-const MadrixCueEditor = lazy(async () => ({ default: (await import('./MadrixCueEditor')).MadrixCueEditor }));
-
+export type ResourceSection = 'local' | 'obs' | 'pixel';
 type Props = {
-  item: RundownItem | null;
-  playhead: EditorPlayhead;
-  frameRate: MtcFrameRate;
-  mtcPosition: () => number;
+  section: ResourceSection;
+  onSection: (section: ResourceSection) => void;
   folders: LinkMediaFolder[];
   assets: LinkMediaAsset[];
   assetAvailability: Record<string, { fileAvailable: boolean }> | null;
@@ -69,7 +64,7 @@ function pickMedia(input: HTMLInputElement | null, kind: LinkMediaKind | 'all' |
 }
 
 export function ResourceLibrary(props: Props): JSX.Element {
-  const [madrixOpen, setMadrixOpen] = useState(false);
+  const { section } = props;
   const inputRef = useRef<HTMLInputElement>(null);
   const importVj = useRef(false);
   const importFolderId = useRef<string | null>(null);
@@ -77,7 +72,6 @@ export function ResourceLibrary(props: Props): JSX.Element {
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState('');
   const [query, setQuery] = useState('');
-  const [section, setSection] = useState<'local' | 'obs' | 'pixel'>('local');
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [sort, setSort] = useState<MediaSort>('name');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
@@ -112,38 +106,33 @@ export function ResourceLibrary(props: Props): JSX.Element {
     setPublishing(false);
   };
 
-  const show = (next: typeof section) => { setSection(next); setContext(null); };
+  const show = (next: typeof section) => { props.onSection(next); setContext(null); };
   return <div className="editor-resource-sidebar"><div className="lighting-workbench-nav effect-library-actions"><nav className="lighting-material-navigation" aria-label="编辑器素材菜单">
     <Button icon={FolderOpen} data-section="local" aria-pressed={section === 'local'} onClick={() => show('local')}>本地素材</Button>
     <Button icon={MonitorPlay} data-section="obs" aria-pressed={section === 'obs'} onClick={() => show('obs')}>OBS 场景</Button>
     <Button icon={Grid2X2} data-section="pixel" aria-pressed={section === 'pixel'} onClick={() => show('pixel')}>灯箱</Button>
-  </nav></div><aside
-    aria-label={{ local: '本地素材库', obs: 'OBS 场景列表', pixel: '灯箱编排面板' }[section]}
+  </nav></div>{section !== 'pixel' && <aside
+    aria-label={{ local: '本地素材库', obs: 'OBS 场景列表' }[section]}
     className={`resource-library panel ${fileDropActive ? 'is-file-drop-active' : ''}`}
     onDragEnter={(event) => {
-      if (section !== 'pixel' && event.dataTransfer.types.includes('Files')) setFileDropActive(true);
+      if (event.dataTransfer.types.includes('Files')) setFileDropActive(true);
     }}
     onDragOver={(event) => {
       if (!event.dataTransfer.types.includes('Files')) return;
-      if (section === 'pixel' && event.target instanceof HTMLInputElement && event.target.type === 'file') return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = section === 'pixel' ? 'none' : 'copy';
+      event.dataTransfer.dropEffect = 'copy';
     }}
     onDragLeave={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFileDropActive(false);
     }}
     onDrop={(event) => {
       if (!event.dataTransfer.types.includes('Files')) return;
-      if (section === 'pixel' && event.target instanceof HTMLInputElement && event.target.type === 'file') return;
       event.preventDefault();
       setFileDropActive(false);
-      if (section === 'pixel') return;
       const files = Array.from(event.dataTransfer.files);
       if (files.length > 0) props.onImport(files, selectedFolderId);
     }}
   >
-    {madrixOpen ? <Suspense fallback={<p>正在打开灯效列表…</p>}><MadrixCueEditor rate={props.frameRate} position={props.mtcPosition} onClose={() => setMadrixOpen(false)} /></Suspense> : null}
-    {section === 'pixel' ? props.item ? <Suspense fallback={<p>正在打开灯箱…</p>}><PixelTrackEditor key={props.item.id} item={props.item} playhead={props.playhead} onFile={() => setMadrixOpen(true)} /></Suspense> : <p>选择节目后即可编排灯箱。</p> : <>
     <div className="resource-toolbar">
       <div className="resource-filterbar">
       {section === 'local' ? <select aria-label="素材类型" value={filter} onChange={(event) => setFilter(event.currentTarget.value as MediaFilter)}>
@@ -204,7 +193,6 @@ export function ResourceLibrary(props: Props): JSX.Element {
       onSelectObsResource={props.onSelectObsResource}
       onAddObsResource={props.onAddObsResource}
     />
-    </>}
     {publishError ? <p role="alert" className="device-error">{publishError}</p> : null}
     {context ? <ResourceContextMenu
       {...context}
@@ -228,7 +216,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
       onClose={() => setContext(null)}
     /> : null}
     {sourceKind ? <ObsSourceDialog kind={sourceKind} scenes={props.inventory?.scenes ?? []} onClose={() => setSourceKind(null)} /> : null}
-  </aside></div>;
+  </aside>}</div>;
 }
 
 function NewFolderEditor(props: { parentName: string; onCommit: (name: string) => void; onCancel: () => void }): JSX.Element {

@@ -182,6 +182,7 @@ import desktopPackage from '../../package.json';
 import ffmpegPath from 'ffmpeg-static';
 import { NativeAudioCache } from './link/native-audio-cache';
 import { NativePlayerService } from './link/native-player-service';
+import { checkPixelRoute } from './link/pixel-sacn';
 import { NativeMidiCheckService } from './link/native-midi-check';
 import { MidiPortBroker } from './link/midi-port-broker';
 import { NativeMidiOutput } from './link/native-midi-output';
@@ -876,6 +877,18 @@ function registerIpc(
   });
   const midiCheck = new NativeMidiCheckService(engineExecutable, () => showRunning() || nativePlaybackActive(), undefined,
     name => midiPortBroker.claimFormal(name, '接口检查'));
+  handle('link:pixel-output-check', async () => {
+    const destination = (await requireProfile(profileStore)).pixelDestination;
+    if (!destination) throw new Error('请先在灯箱输出设置中保存接收器地址');
+    try {
+      const route = await checkPixelRoute(destination);
+      await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `灯箱发送网卡 ${route.localAddress} → ${route.address}`, result: 'succeeded' });
+      return route;
+    } catch (error) {
+      await logger.record({ level: 'error', category: 'device', device: '灯箱', message: String(error), result: 'failed' });
+      throw error;
+    }
+  });
   handle('link:native-midi-check', async (_event, value: import('@tb/schema').NativeMidiCheck) => {
     try {
       await midiCheck.check(value);

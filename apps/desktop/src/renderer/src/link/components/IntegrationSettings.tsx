@@ -11,6 +11,7 @@ import { LogsWorkspace } from './LogsWorkspace';
 import { LoopMidiSettings } from './LoopMidiSettings';
 import { PlaybackPreferences } from './PlaybackPreferences';
 import { PlaybackSourceSettings } from './ProjectSettings';
+import { PixelOutputSettings } from './PixelOutputSettings';
 import { PictureSettings } from './PictureSettings';
 import { SettingsPage } from './SettingsPage';
 import { SETTINGS_SECTIONS, type SettingsCategory } from './settings-navigation';
@@ -24,7 +25,7 @@ type Notify = (message: string, tone?: 'info' | 'error') => void;
 /** Pages kept mounted while settings are open: their forms hold unsaved input (OBS, 程序维护) or a host the MA2 page fills. */
 const keptMounted: ReadonlySet<SettingsCategory> = new Set<SettingsCategory>(['audio', 'obs', 'ma2', 'virtual', 'maintenance', 'songs']);
 /** Pages whose settings cannot change while the show runs. */
-const lockedWhilePlaying: ReadonlySet<SettingsCategory> = new Set<SettingsCategory>(['audio', 'obs', 'ma2', 'virtual', 'maintenance', 'songs', 'source', 'timecode', 'archives', 'preferences']);
+const lockedWhilePlaying: ReadonlySet<SettingsCategory> = new Set<SettingsCategory>(['audio', 'obs', 'ma2', 'pixel', 'virtual', 'maintenance', 'songs', 'source', 'timecode', 'archives', 'preferences']);
 
 /**
  * The settings window (2026-10-30 rework): one SettingsPage per entry of the navigation, all with the
@@ -70,6 +71,7 @@ export function IntegrationSettingsDialog({ category, busy, runtimeActive, secur
       case 'audio': return <AudioMidiSettings {...common} internal={internal} onRefreshMidi={onRefreshMidi} onNavigate={onNavigate} />;
       case 'obs': return children;
       case 'ma2': return <Ma2Settings {...common} onNavigate={onNavigate} />;
+      case 'pixel': return <PixelOutputSettings disabled={disabled} onBusy={onBusy} />;
       case 'virtual': return <LoopMidiSettings {...common} onChoosePorts={() => onNavigate('audio')} onRefreshMidi={onRefreshMidi} />;
       case 'maintenance': return <MaintenanceSettings disabled={disabled} onRefresh={onRefresh}>{maintenance}</MaintenanceSettings>;
       case 'songs': return <SongImportSettings disabled={disabled} notify={notify}>{songTools}</SongImportSettings>;

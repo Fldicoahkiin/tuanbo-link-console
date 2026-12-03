@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, pixelTrackSchema, serializeLinkProject, type PixelTrack } from '@tb/schema';
-import { pixelCueAt, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
+import { pixelCueAt, pixelFrameNumber, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
 
 const track: PixelTrack = { width: 4, height: 2, cues: [{ id: 'one', name: '追光', startMs: 100, durationMs: 1200,
   color: '#ff0000', secondColor: '#0011ff', periodMs: 400, effect: 'chase' }] };
@@ -29,4 +29,29 @@ describe('节目灯箱', () => {
     expect(project.schemaVersion).toBe(1);
     expect(() => pixelTrackSchema.parse({ ...track, cues: [...track.cues, ...track.cues] })).toThrow();
   });
+});
+
+it('叠加层按顺序混合，淡入淡出使用歌曲位置；预览与节目共享同一帧', () => {
+  const cue = { ...track.cues[0]!, effect: 'solid' as const, color: '#ff0000', fadeInMs: 200, fadeOutMs: 200,
+    layers: [{ effect: 'solid' as const, color: '#0000ff', secondColor: '#000000', periodMs: 1000, blend: 'normal' as const, opacity: 0.5 }] };
+  const pixels = new Uint8ClampedArray(32);
+  for (const [ms, expected] of [[100, [0,0,0,255]], [200, [64,0,64,255]], [450, [128,0,128,255]], [1200, [64,0,64,255]]] as const) {
+    renderPixelFrame(track, cue, ms, pixels);
+    expect([...pixels.subarray(0, 4)]).toEqual(expected);
+  }
+  expect(pixelFrameNumber(cue, 450)).toBe(-1);
+  expect(pixelFrameNumber(cue, 1200)).toBeGreaterThan(0);
+  expect(pixelFrameNumber({ ...cue, layers: [{ ...cue.layers[0]!, effect: 'rings' }] }, 450)).toBeGreaterThan(0);
+});
+
+it('图片保留透明度、随矩阵缩放并随节目和图层保存', () => {
+  const image = { name: '标志.png', width: 2, height: 1, rgba: btoa(String.fromCharCode(0, 255, 0, 255, 255, 255, 255, 0)) };
+  const cue = { ...track.cues[0]!, effect: 'solid' as const, image };
+  const saved = pixelTrackSchema.parse({ ...track, cues: [cue] });
+  const pixels = new Uint8ClampedArray(32);
+  renderPixelFrame(saved, saved.cues[0]!, 200, pixels);
+  expect([...pixels.slice(0, 16)]).toEqual([0,255,0,255,0,255,0,255,255,0,0,255,255,0,0,255]);
+  expect(pixels.slice(16)).toEqual(pixels.slice(0, 16));
+  expect(pixelFrameNumber(cue, 200)).toBe(-1);
+  expect(pixelTrackSchema.safeParse({ ...track, cues: [{ ...cue, image: { ...image, width: 3 } }] }).success).toBe(false);
 });

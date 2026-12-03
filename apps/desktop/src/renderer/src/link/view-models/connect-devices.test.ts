@@ -10,6 +10,7 @@ import { useIntegrationStore } from '../stores/integration-store';
 import { useDocumentStore } from '../stores/document-store';
 
 const api = vi.hoisted(() => ({
+  checkPixelOutput: vi.fn<LinkDesktopApi['checkPixelOutput']>(),
   detectLocalIntegrations: vi.fn<LinkDesktopApi['detectLocalIntegrations']>(),
   saveIntegrationProfile: vi.fn<LinkDesktopApi['saveIntegrationProfile']>(),
   loopMidi: vi.fn<LinkDesktopApi['loopMidi']>(),
@@ -413,4 +414,16 @@ it('MA 3D 已从另一安装目录运行时复核并复用，保留启动配置�
   expect(useIntegrationStore.getState().processes.ma3d.pid).toBe(40524);
   expect(useIntegrationStore.getState().profile?.ma3d?.executablePath).toBe('D:/MA/MA3D.exe');
   expect(useConnectionCheckStore.getState().checks.ma3d?.state).toBe('ready');
+});
+
+it('灯箱路由检查独立运行，路由失败也继续检查音频和控台', async () => {
+  const config = options();
+  config.draft.pixelDestination = { address: '127.0.0.1', universe: 42, universes: 2, cid: crypto.randomUUID() };
+  api.checkPixelOutput.mockRejectedValueOnce(new Error('找不到发送网卡'));
+  await connectDevices(config);
+  const checks = useConnectionCheckStore.getState().checks;
+  expect(checks.pixel?.state).toBe('error');
+  expect(checks.pixel?.detail).toContain('网卡');
+  expect(checks.audio?.state).toBe('ready');
+  expect(api.detectLocalIntegrations).toHaveBeenCalled();
 });

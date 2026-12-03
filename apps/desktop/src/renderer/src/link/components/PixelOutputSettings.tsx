@@ -1,41 +1,97 @@
+import './pixel-track.css';
+import { pixelUniverseCount } from '@tb/core/link';
+import type { PixelTrack } from '@tb/schema';
+import { useLiveConnectionChecks } from '../useStatusCenter';
+import { useDocumentStore } from '../stores/document-store';
+import { useConnectionCheckStore } from '../stores/connection-check-store';
+import { currentShowWait } from '../stores/show-state-store';
+import { checkPixelOutput } from '../view-models/pixel-output-check';
+import { pixelOutputStatus } from '../view-models/status-center';
 import { useState } from 'react';
 import { pixelDestinationSchema } from '@tb/schema';
 import { useIntegrationStore } from '../stores/integration-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { createDefaultIntegrationProfile } from '../view-models/local-integration-profile';
-import { Button, TextInput } from '../ui';
+import { Button, Card, Field, Select, TextInput } from '../ui';
 
-export function PixelOutputSettings(): JSX.Element {
+function usePixelStatus() {
+  const destination = useIntegrationStore(state => state.profile?.pixelDestination);
+  const project = useDocumentStore(state => state.project);
+  return pixelOutputStatus(destination, useLiveConnectionChecks().pixel, project);
+}
+
+export function PixelOutputSummary({ track, onSettings }: { track: PixelTrack; onSettings: () => void }): JSX.Element {
+  const destination = useIntegrationStore(state => state.profile?.pixelDestination);
+  const status = usePixelStatus();
+  const used = pixelUniverseCount(track);
+  return <section className="pixel-output-summary" aria-label="灯箱输出">
+    <div><strong>节目输出</strong><span>{status.value}</span></div>
+    <p>{destination ? `${destination.address} · 从域 ${destination.universe} 开始` : '本机预览'}</p>
+    <p role={destination && used > destination.universes ? 'alert' : undefined}>矩阵需要 {used} 个域{destination ? `，已分配 ${destination.universes} 个` : ''}</p>
+    <Button size="sm" variant="secondary" onClick={onSettings}>打开灯箱输出设置</Button>
+  </section>;
+}
+
+export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; onBusy: (busy: boolean) => void }): JSX.Element {
+  const status = usePixelStatus();
   const destination = useIntegrationStore(state => state.profile?.pixelDestination);
   const playing = useRuntimeStore(state => state.state !== 'idle');
+  const [layout, setLayout] = useState(destination?.layout ?? 'rows');
+  const [origin, setOrigin] = useState(destination?.origin ?? 'topLeft');
+  const [channels, setChannels] = useState(destination?.channels ?? 'RGB');
   const [address, setAddress] = useState(destination?.address ?? '');
   const [first, setFirst] = useState(String(destination?.universe ?? 1));
   const [count, setCount] = useState(String(destination?.universes ?? 1));
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const locked = busy || playing || disabled;
   async function save(enabled: boolean): Promise<void> {
-    setBusy(true); setError('');
+    if (locked) return;
+    setBusy(true); onBusy(true); setError('');
     try {
+      const wait = currentShowWait('connections.check');
+      if (wait) throw new Error(wait);
       if (useRuntimeStore.getState().state !== 'idle') throw new Error('请先停止节目再改灯箱输出');
       const previous = useIntegrationStore.getState().profile ?? createDefaultIntegrationProfile();
       const next = { ...previous, updatedAt: new Date().toISOString() };
       if (enabled) {
-        const result = pixelDestinationSchema.safeParse({ address: address.trim(), universe: Number(first), universes: Number(count), cid: previous.pixelDestination?.cid ?? crypto.randomUUID() });
+        const result = pixelDestinationSchema.safeParse({ address: address.trim(), layout, origin, channels, universe: Number(first), universes: Number(count), cid: previous.pixelDestination?.cid ?? crypto.randomUUID() });
         if (!result.success) throw new Error('请填写灯箱接收器的 IPv4 地址和有效的域范围（1 至 63999）');
         next.pixelDestination = result.data;
       } else delete next.pixelDestination;
       await linkDesktopViewModel.saveIntegrationProfile({ profile: next });
       useIntegrationStore.getState().setProfile(next);
+      if (enabled) {
+        const checks = useConnectionCheckStore.getState();
+        checks.checking('pixel');
+        try { checks.finish('pixel', 'ready', await checkPixelOutput()); }
+        catch (reason) { checks.finish('pixel', 'error', String(reason)); throw reason; }
+      }
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onBusy(false); }
   }
-  return <details><summary>本机灯箱输出 · {destination ? '已启用' : '已关闭'}</summary>
-    <p>联动台播放节目时，按行发送 RGB。每域从 DMX 地址 1 开始，最多 170 个像素。请只填写灯箱接收器及分配给灯箱的域。</p>
-    <label>E1.31 接收器 IP<TextInput value={address} onChange={e => setAddress(e.currentTarget.value)} /></label>
-    <label>起始域<TextInput type="number" min="1" max="63999" value={first} onChange={e => setFirst(e.currentTarget.value)} /></label>
-    <label>可用域数<TextInput type="number" min="1" max="63999" value={count} onChange={e => setCount(e.currentTarget.value)} /></label>
-    <Button variant="secondary" size="sm" disabled={playing || busy} onClick={() => void save(true)}>启用单播输出</Button>
-    <Button variant="secondary" size="sm" disabled={playing || busy || !destination} onClick={() => void save(false)}>停用输出</Button>
-    {error ? <p role="alert">{error}</p> : null}
-  </details>;
+  return <Card title="E1.31 单播接收器" description="联动台播放节目时，按声卡位置输出 RGB。每个域从地址 1 开始，最多容纳 170 个像素。">
+    <form className="pixel-device-form" onSubmit={event => { event.preventDefault(); void save(true); }}>
+      <Field label="接收器 IP">{field => <TextInput {...field} required disabled={locked} value={address} onChange={e => setAddress(e.currentTarget.value)} />}</Field>
+      <Field label="起始域">{field => <TextInput {...field} type="number" required min="1" max="63999" disabled={locked} value={first} onChange={e => setFirst(e.currentTarget.value)} />}</Field>
+      <Field label="可用域数">{field => <TextInput {...field} type="number" required min="1" max="63999" disabled={locked} value={count} onChange={e => setCount(e.currentTarget.value)} />}</Field>
+      <details className="pixel-wiring"><summary>灯带接线 · {channels}</summary>
+        <Field label="走线方向">{field => <Select {...field} disabled={locked} value={layout} onChange={e => setLayout(e.currentTarget.value as typeof layout)}>
+          <option value="rows">逐行</option><option value="snakeRows">逐行蛇形</option><option value="columns">逐列</option><option value="snakeColumns">逐列蛇形</option>
+        </Select>}</Field>
+        <Field label="第一颗灯">{field => <Select {...field} disabled={locked} value={origin} onChange={e => setOrigin(e.currentTarget.value as typeof origin)}>
+          <option value="topLeft">左上</option><option value="topRight">右上</option><option value="bottomLeft">左下</option><option value="bottomRight">右下</option>
+        </Select>}</Field>
+        <Field label="颜色顺序">{field => <Select {...field} disabled={locked} value={channels} onChange={e => setChannels(e.currentTarget.value as typeof channels)}>
+          {['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR'].map(value => <option key={value}>{value}</option>)}
+        </Select>}</Field>
+      </details>
+      <div className="pixel-device-actions">
+        <Button type="submit" variant="primary" disabled={locked}>保存并检查输出</Button>
+        <Button type="button" variant="secondary" disabled={locked || !destination} onClick={() => void save(false)}>停用输出</Button>
+      </div>
+    </form>
+    <p role="status">{status.value} · {status.detail}</p>
+    {error && <p role="alert">{error}</p>}
+  </Card>;
 }

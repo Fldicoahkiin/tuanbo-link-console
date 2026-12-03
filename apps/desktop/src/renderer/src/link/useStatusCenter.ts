@@ -17,6 +17,7 @@ import type { ConnectionCheck } from './stores/connection-check-store';
 /** The one-click results that still stand on the live connections and the show (check-basis.ts), computed again on
  * every change. Every view that shows a result reads it here, not from useConnectionCheckStore. */
 export function useLiveConnectionChecks(): Record<string, ConnectionCheck> {
+  const pixelDestination = useIntegrationStore(state => state.profile?.pixelDestination);
   const checks = useConnectionCheckStore(state => state.checks);
   const obs = useIntegrationStore(state => state.obs);
   const p1 = useIntegrationStore(state => state.processes.p1);
@@ -24,8 +25,8 @@ export function useLiveConnectionChecks(): Record<string, ConnectionCheck> {
   const ma3d = useIntegrationStore(state => state.processes.ma3d);
   const network = useMa2NetworkStatusStore(state => state.status);
   const show = useShowStateStore(state => state.show);
-  return useMemo(() => liveChecks(checks, { obs, network, processes: { p1, ma2, ma3d }, connectionsCheck: showGate('connections.check', show) }),
-    [checks, obs, network, p1, ma2, ma3d, show]);
+  return useMemo(() => liveChecks(checks, { pixelDestination, obs, network, processes: { p1, ma2, ma3d }, connectionsCheck: showGate('connections.check', show) }),
+    [pixelDestination, checks, obs, network, p1, ma2, ma3d, show]);
 }
 
 /** The status center for the open project and the playing song. */

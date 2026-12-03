@@ -15,7 +15,7 @@ export type ConnectionCheck = {
 
 function liveBasis(): CheckBasisInput {
   const integration = useIntegrationStore.getState();
-  return { processes: integration.processes, obs: integration.obs, network: useMa2NetworkStatusStore.getState().status };
+  return { pixelDestination: integration.profile?.pixelDestination, processes: integration.processes, obs: integration.obs, network: useMa2NetworkStatusStore.getState().status };
 }
 function settled(id: string, state: ConnectionCheck['state'], detail: string): ConnectionCheck {
   const basis = checkBasis(id, liveBasis());
