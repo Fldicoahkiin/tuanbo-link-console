@@ -223,4 +223,4 @@ onPC 原生轨道的播放箭头读写 `Track.muted`，省略表示参与播放�
 
 ## 节目灯箱在某一刻的画面
 
-独立灯箱的时间和像素值只由 `packages/core/src/pixel-track.ts` 计算。编辑器按实际播放头位置取帧。节目暂停、定位或重播时按位置直接取帧。视频帧号同时考虑素材修剪、播放速度、倒放与循环；预览和实际灯箱输出都使用这一个结果。由 `packages/core/src/pixel-track.test.ts` 守着。
+独立灯箱的时间和像素值只由 `packages/core/src/pixel-track.ts` 计算。编辑器按实际播放头位置取帧。停播点选灯箱片段时，`pixelCueSeekPosition` 按工程帧率、歌曲 MTC 起始码定位到能显示这段的第一帧。片段短到没有一帧落在其中时，界面提示延长片段。节目暂停、定位或重播时按位置直接取帧。视频帧号同时考虑素材修剪、播放速度、倒放与循环。预览和实际灯箱输出都使用这一个结果。由 `packages/core/src/pixel-track.test.ts` 守着。

@@ -5,6 +5,23 @@ import { PixelAutomationFields } from './PixelAutomationFields';
 import { PixelCaptionFields } from './PixelCaptionFields';
 import { pixelEffects } from '../view-models/pixel-materials';
 
+const blendNames: Record<PixelLayer['blend'], string> = {
+  normal: '正常', add: '相加', multiply: '正片叠底', screen: '滤色',
+  subtract: '相减', difference: '差值', lighten: '变亮', darken: '变暗'
+};
+const wholeMatrix = { x: 0, y: 0, width: 100, height: 100 };
+
+function LayerSummary({ layer, number }: { layer: PixelLayer; number: number }): JSX.Element {
+  const area = layer.area ?? wholeMatrix;
+  return <summary><span className="pixel-layer-summary">
+    <span className="pixel-layer-area" role="img"
+      aria-label={`从左 ${area.x}%、上 ${area.y}% 开始，覆盖宽 ${area.width}%、高 ${area.height}%`}>
+      <span style={{ left: area.x + '%', top: area.y + '%', width: area.width + '%', height: area.height + '%', backgroundColor: layer.color }} />
+    </span>
+    图层 {number} · {pixelEffects[layer.effect]}<small>{blendNames[layer.blend]}</small>
+  </span></summary>;
+}
+
 function ColorField({ label, color, change }: { label: string; color: string; change: (color: string) => void }): JSX.Element {
   const id = useId();
   const [hex, setHex] = useState(color);
@@ -45,7 +62,6 @@ export function PixelMaterialFields({ draft, matrixHeight, change }: { draft: Pi
   return <div className="pixel-fields">
     <label>素材名称<TextInput value={draft.name} onChange={e => change({ name: e.currentTarget.value })} /></label>
     <NumberField label="时长（毫秒）" min={1} max={86400000} value={draft.durationMs} change={durationMs => change({ durationMs })} />
-    <PixelAutomationFields draft={draft} change={change} />
     <NumberField label="总亮度（%）" min={0} max={100} value={Math.round((draft.brightness ?? 1) * 100)} change={n => change({ brightness: n / 100 })} />
     {(draft.image || draft.video) && <NumberField label="媒体不透明度（%）" min={0} max={100} value={Math.round((draft.mediaOpacity ?? 1) * 100)} change={n => change({ mediaOpacity: n / 100 })} />}
     {(draft.image || draft.video) && <details><summary>媒体画面</summary>
@@ -70,23 +86,17 @@ export function PixelMaterialFields({ draft, matrixHeight, change }: { draft: Pi
     {draft.image && <div className="pixel-device-actions"><span>底图 · {draft.image.name}</span>
       <Button size="sm" variant="ghost" onClick={() => change({ image: undefined })}>移除底图</Button>
     </div>}
-    {draft.image || draft.video
+    {draft.image || draft.video || layers.length > 0
       ? <details><summary>底层灯效</summary><PaintFields paint={draft} onChange={change} /></details>
       : <PaintFields paint={draft} onChange={change} />}
-    <PixelCaptionFields caption={draft.caption} matrixHeight={matrixHeight} change={caption => change({ caption })} />
-    <details><summary>淡入淡出</summary>
-      <NumberField label="淡入（毫秒）" min={0} max={86400000} value={draft.fadeInMs ?? 0} change={fadeInMs => change({ fadeInMs })} />
-      <NumberField label="淡出（毫秒）" min={0} max={86400000} value={draft.fadeOutMs ?? 0} change={fadeOutMs => change({ fadeOutMs })} />
-    </details>
-    {layers.map((layer, index) => <details key={index} name="pixel-effect-layers" open={index === layers.length - 1}><summary>图层 {index + 1} · {pixelEffects[layer.effect]}</summary>
+    {layers.map((layer, index) => <details key={index} name="pixel-effect-layers"><LayerSummary layer={layer} number={index + 1} />
       <PaintFields paint={layer} onChange={patch => editLayer(index, patch)} />
       <label>混合<Select aria-label="混合" value={layer.blend} onChange={e => editLayer(index, { blend: e.currentTarget.value as PixelLayer['blend'] })}>
-        <option value="normal">正常</option><option value="add">相加</option><option value="multiply">正片叠底</option><option value="screen">滤色</option>
-        <option value="subtract">相减</option><option value="difference">差值</option><option value="lighten">变亮</option><option value="darken">变暗</option>
+        {Object.entries(blendNames).map(([mode, label]) => <option value={mode} key={mode}>{label}</option>)}
       </Select></label>
       <details><summary>图层位置与大小</summary>
         {(['x', 'y', 'width', 'height'] as const).map(key => {
-          const area = layer.area ?? { x: 0, y: 0, width: 100, height: 100 };
+          const area = layer.area ?? wholeMatrix;
           const position = key === 'x' || key === 'y';
           return <NumberField key={key} label={{ x: '左边距（%）', y: '上边距（%）', width: '覆盖宽度（%）', height: '覆盖高度（%）' }[key]}
             min={position ? 0 : 1} max={position ? 99 : 100} value={area[key]} change={value => editLayer(index, { area: { ...area, [key]: value } })} />;
@@ -102,5 +112,11 @@ export function PixelMaterialFields({ draft, matrixHeight, change }: { draft: Pi
       <Button size="sm" variant="ghost" onClick={() => change({ layers: layers.filter((_, i) => i !== index) })}>移除图层</Button></div>
     </details>)}
     <Button size="sm" variant="secondary" onClick={() => change({ layers: [...layers, { effect: 'rings', color: '#50a8ce', secondColor: '#111526', periodMs: 2400, opacity: 0.5, blend: 'screen' }] })}>添加效果层</Button>
+    <details><summary>淡入淡出</summary>
+      <NumberField label="淡入（毫秒）" min={0} max={86400000} value={draft.fadeInMs ?? 0} change={fadeInMs => change({ fadeInMs })} />
+      <NumberField label="淡出（毫秒）" min={0} max={86400000} value={draft.fadeOutMs ?? 0} change={fadeOutMs => change({ fadeOutMs })} />
+    </details>
+    <PixelAutomationFields draft={draft} change={change} />
+    <PixelCaptionFields caption={draft.caption} matrixHeight={matrixHeight} change={caption => change({ caption })} />
   </div>;
 }

@@ -107,6 +107,20 @@ export function pixelTimelinePosition(ms: number, frameRate: MtcFrameRate, offse
   return Math.max(0, Math.round((frame - origin) * denominator / numerator));
 }
 
+/** First whole-millisecond seek whose outgoing MTC frame samples this clip. */
+export function pixelCueSeekPosition(cue: Pick<PixelCue, 'startMs' | 'durationMs'>, frameRate: MtcFrameRate, offsetMs: number): number | null {
+  const end = cue.startMs + cue.durationMs;
+  let from = cue.startMs, to = end;
+  if (pixelTimelinePosition(from, frameRate, offsetMs) === from) return from;
+  while (from < to) {
+    const middle = Math.floor((from + to) / 2);
+    if (pixelTimelinePosition(middle, frameRate, offsetMs) < cue.startMs) from = middle + 1;
+    else to = middle;
+  }
+  const sampled = pixelTimelinePosition(from, frameRate, offsetMs);
+  return sampled >= cue.startMs && sampled < end ? from : null;
+}
+
 export function pixelVideoFrame(cue: PixelCue, elapsed: number): number {
   const video = cue.video!;
   const speed = cue.videoSpeed ?? 1;

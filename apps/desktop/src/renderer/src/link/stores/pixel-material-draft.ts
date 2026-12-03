@@ -8,7 +8,7 @@ export const usePixelMaterialDraft = create<{
   choose: (draft: PixelMaterial, source: string) => void;
   change: (patch: Partial<PixelMaterial>) => void;
 }>((set) => ({
-  draft: pixelPresets[0]!, source: 'preset:0',
+  draft: pixelPresets[4]!, source: 'preset:4',
   choose: (draft, source) => set({ draft, source }),
   change: patch => set(state => ({ draft: { ...state.draft, ...patch } }))
 }));

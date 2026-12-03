@@ -30,6 +30,7 @@ export type { ObsResource } from './resource-library-model';
 export type ResourceSection = 'local' | 'obs' | 'pixel';
 type Props = {
   section: ResourceSection;
+  pixelLibraryRef?: (node: HTMLDivElement | null) => void;
   onSection: (section: ResourceSection) => void;
   folders: LinkMediaFolder[];
   assets: LinkMediaAsset[];
@@ -111,7 +112,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
     <Button icon={FolderOpen} data-section="local" aria-pressed={section === 'local'} onClick={() => show('local')}>本地素材</Button>
     <Button icon={MonitorPlay} data-section="obs" aria-pressed={section === 'obs'} onClick={() => show('obs')}>OBS 场景</Button>
     <Button icon={Grid2X2} data-section="pixel" aria-pressed={section === 'pixel'} onClick={() => show('pixel')}>灯箱</Button>
-  </nav></div>{section !== 'pixel' && <aside
+  </nav></div>{section === 'pixel' && <div className="pixel-library-host" ref={props.pixelLibraryRef} />}{section !== 'pixel' && <aside
     aria-label={{ local: '本地素材库', obs: 'OBS 场景列表' }[section]}
     className={`resource-library panel ${fileDropActive ? 'is-file-drop-active' : ''}`}
     onDragEnter={(event) => {

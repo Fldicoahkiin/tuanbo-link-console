@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, pixelTrackSchema, serializeLinkProject, type PixelTrack } from '@tb/schema';
 import { contentTimeRange, shiftContent } from './content-timeline';
-import { editPixelCue, pixelCueAt, pixelFrameKey, pixelTimelinePosition, pixelVideoFrame, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
+import { editPixelCue, pixelCueAt, pixelCueSeekPosition, pixelFrameKey, pixelTimelinePosition, pixelVideoFrame, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
 
 const track: PixelTrack = { width: 4, height: 2, cues: [{ id: 'one', name: '追光', startMs: 100, durationMs: 1200,
   color: '#ff0000', secondColor: '#0011ff', periodMs: 400, effect: 'chase' }] };
@@ -148,4 +148,17 @@ it('字幕随节目定位并保留原字形，变向和静止都使用相同的�
   renderPixelFrame(small, { ...cue, caption: { ...caption, backwards: true } }, 1000, pixels);
   expect([pixels[1], pixels[5]]).toEqual([0,255]);
   expect(pixelFrameKey({ ...cue, caption: { ...caption, speed: 0 } }, 0)).toBe(-1);
+});
+it('选中任意毫秒起点时定位到片段实际出现的第一帧', () => {
+  const clip = { startMs: 10, durationMs: 100 };
+  expect(pixelCueSeekPosition(clip, '25', 79)).toBe(41);
+  expect(pixelCueSeekPosition({ startMs: 41, durationMs: 1 }, '25', 79)).toBe(41);
+  expect(pixelCueSeekPosition({ startMs: 10, durationMs: 30 }, '25', 79)).toBeNull();
+  // At 30 fps the frame sampled as 33 ms is first visible at 34 whole milliseconds.
+  expect(pixelCueSeekPosition({ startMs: 33, durationMs: 1 }, '30', 0)).toBe(34);
+  for (const rate of ['24', '25', '29.97df', '30'] as const) {
+    const position = pixelCueSeekPosition(clip, rate, 60060)!;
+    expect(pixelTimelinePosition(position, rate, 60060)).toBeGreaterThanOrEqual(clip.startMs);
+    expect(pixelTimelinePosition(position - 1, rate, 60060)).toBeLessThan(clip.startMs);
+  }
 });

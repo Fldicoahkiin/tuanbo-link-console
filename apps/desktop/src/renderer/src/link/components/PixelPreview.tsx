@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
+import { pixelAuditionLevelPercent } from '../view-models/pixel-materials';
 import { Pause, Play } from 'lucide-react';
 import { Button, IconButton } from '../ui';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
@@ -72,7 +73,7 @@ function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead
   const [error, setError] = useState('');
   const [view, setView] = useState<'volume' | 'slice'>('volume');
   const volume = (track.depth ?? 1) > 1 && view === 'volume';
-  const [slice, setSlice] = useState(0), [testLevel, setTestLevel] = useState(0);
+  const [slice, setSlice] = useState(0), [testLevel, setTestLevel] = useState(pixelAuditionLevelPercent);
   const native = useRef<NativePlayerStatus | null>(null);
   const sound = useRef(new PixelSoundInput());
   const trackUsesSound = useMemo(() => track.cues.some(cue => !!cue.sound), [track.cues]);

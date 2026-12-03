@@ -129,7 +129,7 @@ type Props = {
   selectedPixelId?: string | null;
   pixelLocked?: boolean;
   onPixelEdit?: (cue: import('@tb/schema').PixelCue, change: import('@tb/core/link').PixelTimelineChange) => void;
-  onPixelSelect?: ((index: number) => void) | undefined;
+  onPixelSelect?: ((index: number, seek?: (ms: number) => void) => void) | undefined;
   musicItem?: RundownItem | undefined;
   playing: boolean;
   /** The show is being prepared (联动台播放). */
@@ -300,7 +300,7 @@ export function ReferenceTimeline(input: Props): JSX.Element {
     playheadDrag.begin(event.currentTarget, event.pointerId, event.pointerId);
     playheadFrame.flush(event.clientX);
   };
-  const pixels = pixelTimeline(props, viewport, ms => seekTo(ms, true, false), seekSnapPointsMs, snapEnabled, snapThresholdMs);
+  const pixels = pixelTimeline(props, viewport, ms => seekPosition(ms, true), seekSnapPointsMs, snapEnabled, snapThresholdMs);
   const lanePointer = playheadPointers(beginPlayhead, playheadDrag, playheadFrame);
 
   const stamping = useTimelineStamp({ lighting: props.lightingWorkspace ? props.lighting : undefined, get playheadMs() { return props.playhead.read(); }, durationMs: props.referenceAudio?.durationMs ?? props.durationMs, playing: props.playing, frameRate: props.frameRate, clock, onPlayPause: playPause, onPlayingChange: props.onPlayingChange, seek: keySeek });
@@ -414,7 +414,7 @@ function pixelTimeline(props: Props, viewport: ReturnType<typeof useTimelineView
     lane: <PixelLane key={props.musicItem?.id} cues={cues ?? []} drop={props.onPixelDrop} atX={viewport.editTimeAtClientX} scale={viewport.pixelsPerSecond} left={viewport.view.left} width={viewport.view.width}
       selected={props.selectedPixelId ?? null} locked={Boolean(props.pixelLocked)} points={points} snapping={snapping} threshold={threshold}
       frameRate={props.frameRate} playhead={props.playhead} edit={(cue, change) => props.onPixelEdit?.(cue, change)}
-      select={i => { select(i); if (!props.playing) seek(cues![i]!.startMs); }} />
+      select={i => select(i, props.playing || props.preparing ? undefined : seek)} />
   };
 }
 

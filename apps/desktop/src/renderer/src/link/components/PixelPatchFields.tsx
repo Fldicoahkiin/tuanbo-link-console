@@ -3,14 +3,14 @@ import type { PixelTrack } from '@tb/schema';
 import { Button, Select, TextArea, TextInput } from '../ui';
 
 type Patch = Pick<PixelTrack, 'depth' | 'points' | 'sliceOrder'>;
-type Props = { track: PixelTrack; apply: (width: number, height: number, patch: Patch) => boolean };
-export function PixelPatchFields({ track, apply }: Props): JSX.Element {
+type Props = { track: PixelTrack; disabled: boolean; apply: (width: number, height: number, patch: Patch) => boolean };
+export function PixelPatchFields({ track, disabled, apply }: Props): JSX.Element {
   const [open, setOpen] = useState(false);
   return <details onToggle={e => setOpen(e.currentTarget.open)}><summary>灯箱尺寸与三维配灯 · {track.width} × {track.height} × {track.depth ?? 1}</summary>
-    {open && <PatchForm key={[track.width, track.height, track.depth, track.sliceOrder?.join(','), track.points?.length].join(':')} track={track} apply={apply} />}
+    {open && <PatchForm key={[track.width, track.height, track.depth, track.sliceOrder?.join(','), track.points?.length].join(':')} track={track} disabled={disabled} apply={apply} />}
   </details>;
 }
-function PatchForm({ track, apply }: Props): JSX.Element {
+function PatchForm({ track, disabled, apply }: Props): JSX.Element {
   const [mode, setMode] = useState(track.points ? 'points' : 'planes');
   const [notice, setNotice] = useState('');
   const [coordinates, setCoordinates] = useState('');
@@ -52,7 +52,7 @@ function PatchForm({ track, apply }: Props): JSX.Element {
     {mode === 'planes' ? <label>接线层序<TextInput name="order" placeholder="留空按前到后接线" defaultValue={track.sliceOrder?.join(', ')} /></label>
       : <><label>接线坐标<TextArea name="points" rows={5} required placeholder={'1,1,1\n1,1,2'} value={coordinates} onChange={e => setCoordinates(e.currentTarget.value)} /></label>
         <p>按实际接线顺序每行填写 X、Y、Z，从 1 开始。只向列出的像素分配 DMX 地址。</p></>}
-    <Button type="submit" variant="secondary" size="sm">应用尺寸与配灯</Button>
+    <Button type="submit" variant="secondary" size="sm" disabled={disabled}>应用尺寸与配灯</Button>
     {notice && <p role="status">{notice}</p>}
   </form>;
 }
