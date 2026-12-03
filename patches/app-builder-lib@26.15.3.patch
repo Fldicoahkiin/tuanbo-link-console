@@ -1,0 +1,21 @@
+diff --git a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh b/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
+--- a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
++++ b/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
+@@ -20,11 +20,17 @@
+     loop:
+       FindWindow $1 "#32770" "" "" $1
+       StrCmp 0 $1 notfound
++      StrCmp $1 $HWNDPARENT loop
++      System::Call 'user32::IsWindowVisible(p r1) i.r2'
++      StrCmp $2 0 loop
+       System::Call 'user32::GetWindowText(${SYSTYPE_PTR}r1, t.r2, ir0)'
+       StrCmp $2 "$(^SetupCaption)" 0 loop
+       SendMessage $1 0x112 0xF120 0 /TIMEOUT=2000 ; WM_SYSCOMMAND:SC_RESTORE to restore the window if it is minimized
+       System::Call "user32::SetForegroundWindow(${SYSTYPE_PTR}r1)"
++      Abort
+     notfound:
++      IfSilent +2
++      MessageBox MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND "另一个${PRODUCT_NAME}安装程序正在运行。如果看不到安装窗口，请稍后再试。"
+       Abort
+   launch:
+ !macroend
