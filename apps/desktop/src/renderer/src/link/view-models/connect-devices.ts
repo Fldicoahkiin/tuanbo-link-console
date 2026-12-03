@@ -92,7 +92,9 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
   let stoppedBy: string | null = null;
   let pictureStoppedBy: string | null = null;
   let unresolvedMidiLine: string | null = null;
-  const blockedBy = (id: string): string | null => stoppedBy ?? (pictureTasks.has(id) ? pictureStoppedBy : null);
+  // Automatic local OBS discovery reads the selected installation and its WebSocket settings itself.
+  // Manual connections depend on the saved address and credentials from the profile step.
+  const blockedBy = (id: string): string | null => pictureTasks.has(id) ? pictureStoppedBy : stoppedBy;
   const skip = (id: string, detail: string): void => {
     const blocker = blockedBy(id);
     checks.finish(id, blocker ? 'blocked' : 'skipped', blocker ? `没有执行，因为“${blocker}”没通过` : detail);
@@ -108,7 +110,10 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
       const message = `${label}：${toUserErrorMessage(technicalError)}`;
       checks.finish(id, 'error', message); issues.push(message); options.onIssues([...issues]);
       if (pictureTasks.has(id)) pictureStoppedBy = label;
-      else if (id !== unresolvedMidiLine) stoppedBy = label;
+      else if (id !== unresolvedMidiLine) {
+        stoppedBy = label;
+        if (id === 'profile' || options.draft.obs.connectionMethod === 'manual') pictureStoppedBy ??= label;
+      }
       await desktop.recordLog({ level: 'warning', category: 'device', message, result: 'failed', details: { step: id, technicalError } }).catch(console.error);
       return null;
     }

@@ -362,7 +362,29 @@ it('一键登录不会核对 Show 或把读写通信标为就绪', async () => {
   expect(api.getMa2CurrentShow).not.toHaveBeenCalled();
   expect(useConnectionCheckStore.getState().checks.bridge?.state).toBe('skipped');
 });
-it('程序识别未通过即停止，不再保存配置或连接设备', async () => {
+it.each(['discovery', 'loop', 'midi'] as const)('顶部一键连接：%s 故障时仍单独连接本机 OBS 并实际读取场景', async step => {
+  const config = options();
+  config.draft.obs.connectionMethod = 'automatic';
+  const detection = nothingDetected();
+  detection.applications.obs.running = true;
+  api.detectLocalIntegrations.mockResolvedValue(detection);
+  const failure = new Error('本机 MIDI 检查失败');
+  if (step === 'discovery') api.detectLocalIntegrations.mockRejectedValueOnce(failure);
+  if (step === 'loop') api.loopMidi.mockRejectedValueOnce(failure);
+  if (step === 'midi') config.readMidiPorts = vi.fn().mockRejectedValueOnce(failure);
+  const snapshot = { status: 'connected' as const, obsVersion: '33.0.3', webSocketVersion: '5.7.6', error: null, connection: 1 };
+  api.connectLocalObs.mockResolvedValue({ version: 1, address: 'ws://127.0.0.1:4455', password: '', snapshot });
+  api.loadIntegrationProfile.mockResolvedValue(config.draft);
+  await connectDevices(config);
+  expect(api.connectLocalObs).toHaveBeenCalledOnce();
+  expect(api.readObsInventory).toHaveBeenCalledOnce();
+  expect(api.saveIntegrationProfile).not.toHaveBeenCalled();
+  const checks = useConnectionCheckStore.getState().checks;
+  expect(checks[step]?.state).toBe('error');
+  expect(checks.obs?.state).toBe('ready');
+  expect(checks.preview?.state).toBe('ready');
+});
+it('手动连接时程序识别未通过即停止，不再保存配置或连接设备', async () => {
   api.detectLocalIntegrations.mockRejectedValueOnce(new Error('系统命令组件暂不可用'));
   await connectDevices(options());
   expect(useConnectionCheckStore.getState().checks.discovery?.state).toBe('error');
