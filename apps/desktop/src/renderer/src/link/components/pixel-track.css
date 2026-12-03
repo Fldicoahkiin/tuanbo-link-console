@@ -1,7 +1,36 @@
 @layer pages {
-  .pixel-track-editor { min-height: 0; overflow: auto; display: grid; align-content: start; gap: var(--space-1); padding: var(--space-1); }
-  .pixel-track-editor form, .pixel-track-editor details[open] { display: grid; gap: var(--space-1); }
-  .pixel-track-editor label { display: grid; gap: var(--space-1); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
-  .pixel-track-editor input, .pixel-track-editor select { min-width: 0; max-width: 100%; }
-  .pixel-track-preview { width: 100%; max-height: 28vh; object-fit: contain; image-rendering: pixelated; }
+  .pixel-track-editor {
+    display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-1);
+    min-height: 0; overflow: auto; overscroll-behavior: contain; padding-inline-end: var(--space-half);
+    color: var(--color-text); font-size: var(--type-control);
+  }
+  .pixel-monitor { margin: 0; }
+  .pixel-track-preview {
+    display: block; width: 100%; height: var(--space-6); object-fit: contain;
+    background: var(--color-canvas); border-radius: var(--radius-sm); image-rendering: pixelated;
+  }
+  .pixel-monitor figcaption, .pixel-cue-navigation, .pixel-edit-actions {
+    display: flex; align-items: center; gap: var(--space-half);
+  }
+  .pixel-monitor figcaption {
+    justify-content: space-between; padding-block: var(--space-half);
+    font-size: var(--type-caption); color: var(--color-text-secondary);
+  }
+  .pixel-preset-tools, .pixel-track-editor form, .pixel-track-editor details[open] { display: grid; gap: var(--space-half); min-width: 0; }
+  .pixel-track-editor label {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-1);
+    font-size: var(--type-caption); color: var(--color-text-secondary);
+  }
+  .pixel-track-editor label[hidden] { display: none; }
+  .pixel-track-editor :is(input, select) { width: 100%; min-width: 0; max-width: 100%; }
+  .pixel-track-editor form label { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .pixel-track-editor input[type="color"] { height: var(--space-3); padding: 0; cursor: pointer; }
+  .pixel-track-editor :is(summary, .pixel-cue-navigation) {
+    min-height: var(--space-4); padding-block: var(--space-half); border-top: 1px solid var(--color-separator);
+  }
+  .pixel-track-editor summary { cursor: pointer; }
+  .pixel-cue-navigation { font-variant-numeric: tabular-nums; }
+  .pixel-cue-navigation > span, .pixel-edit-actions > button:first-child { flex: 1; }
+  .pixel-track-editor p { margin: 0; overflow-wrap: anywhere; font-size: var(--type-caption); }
+  .pixel-track-editor [role="alert"] { color: var(--color-danger); }
 }

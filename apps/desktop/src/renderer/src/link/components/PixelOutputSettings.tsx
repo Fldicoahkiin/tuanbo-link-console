@@ -4,7 +4,7 @@ import { useIntegrationStore } from '../stores/integration-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { createDefaultIntegrationProfile } from '../view-models/local-integration-profile';
-import { Button } from '../ui';
+import { Button, TextInput } from '../ui';
 
 export function PixelOutputSettings(): JSX.Element {
   const destination = useIntegrationStore(state => state.profile?.pixelDestination);
@@ -31,11 +31,11 @@ export function PixelOutputSettings(): JSX.Element {
   }
   return <details><summary>本机灯箱输出 · {destination ? '已启用' : '已关闭'}</summary>
     <p>联动台播放节目时，按行发送 RGB。每域从 DMX 地址 1 开始，最多 170 个像素。请只填写灯箱接收器及分配给灯箱的域。</p>
-    <label>E1.31 接收器 IP<input value={address} onChange={e => setAddress(e.currentTarget.value)} /></label>
-    <label>起始域<input type="number" min="1" max="63999" value={first} onChange={e => setFirst(e.currentTarget.value)} /></label>
-    <label>可用域数<input type="number" min="1" max="63999" value={count} onChange={e => setCount(e.currentTarget.value)} /></label>
-    <Button disabled={playing || busy} onClick={() => void save(true)}>启用单播输出</Button>
-    <Button disabled={playing || busy || !destination} onClick={() => void save(false)}>停用输出</Button>
+    <label>E1.31 接收器 IP<TextInput value={address} onChange={e => setAddress(e.currentTarget.value)} /></label>
+    <label>起始域<TextInput type="number" min="1" max="63999" value={first} onChange={e => setFirst(e.currentTarget.value)} /></label>
+    <label>可用域数<TextInput type="number" min="1" max="63999" value={count} onChange={e => setCount(e.currentTarget.value)} /></label>
+    <Button variant="secondary" size="sm" disabled={playing || busy} onClick={() => void save(true)}>启用单播输出</Button>
+    <Button variant="secondary" size="sm" disabled={playing || busy || !destination} onClick={() => void save(false)}>停用输出</Button>
     {error ? <p role="alert">{error}</p> : null}
   </details>;
 }
