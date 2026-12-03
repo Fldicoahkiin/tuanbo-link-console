@@ -88,7 +88,7 @@
  			m->v_seek_cb(m->opaque, frame);
  		} else if (!m->request_preload) {
  			m->v_preload_cb(m->opaque, frame);
-@@ -493,6 +498,18 @@
+@@ -493,6 +498,19 @@
  	} else {
  		m->v_cb(m->opaque, frame);
  	}
@@ -100,6 +100,7 @@
 +		int64_t origin = m->fmt->start_time == AV_NOPTS_VALUE ? 0 : m->fmt->start_time;
 +		m->presented_ms = av_rescale(d->frame_pts, m->speed, 100000000) - origin / 1000;
 +		m->can_resume_decode = true;
++		m->held_seek_us = AV_NOPTS_VALUE;
 +		if (seek_frame)
 +			m->seek_pending = false;
 +	}
@@ -107,7 +108,7 @@
  }
  
  static void mp_media_calc_next_ns(mp_media_t *m)
-@@ -517,10 +534,34 @@
+@@ -517,10 +535,43 @@
  	m->next_pts_ns = min_next_ns;
  }
  
@@ -127,6 +128,15 @@
 +	if (!m->can_resume_decode || !m->seek_next_ts || !m->has_video || !m->v.frame_ready ||
 +	    m->eof || m->v.eof || m->v.last_duration <= 0)
 +		return false;
++	/* The requested millisecond may lie just before the chosen frame's
++	 * PTS. Reuse that exact paused selection only while it is still held. */
++	if (m->held_seek_us == position_us) {
++		pthread_mutex_lock(&m->mutex);
++		bool paused = m->pause;
++		pthread_mutex_unlock(&m->mutex);
++		if (paused)
++			return true;
++	}
 +	int64_t target = av_rescale(position_us, 100000, m->speed);
 +	if (m->v.frame_pts > target || (m->has_audio && (!m->a.frame_ready || m->a.frame_pts > target)))
 +		return false;
@@ -145,7 +155,7 @@
  	int seek_flags;
  
  	if (m->fmt->duration == AV_NOPTS_VALUE)
-@@ -532,20 +573,83 @@
+@@ -532,20 +583,87 @@
  				      ? av_rescale_q(seek_pos, AV_TIME_BASE_Q, stream->time_base)
  				      : seek_pos;
  
@@ -154,6 +164,7 @@
 +	bool reuse = m->is_local_file && seek_flags == AVSEEK_FLAG_BACKWARD &&
 +		    can_advance_from_decoded_frame(m, stream, seek_pos, seek_target);
 +	m->can_resume_decode = false;
++	m->held_seek_us = AV_NOPTS_VALUE;
 +	if (!reuse)
 +		m->eof = false;
 +
@@ -226,8 +237,11 @@
 +				advance = true;
 +			}
 +			if (!advance) {
-+				if (m->has_video && m->v_seek_cb)
++				if (m->has_video && m->v_seek_cb) {
 +					mp_media_next_video(m, true);
++					if (m->can_resume_decode && !playing)
++						m->held_seek_us = seek_pos;
++				}
 +				break;
 +			}
 +		}
@@ -239,7 +253,7 @@
  }
  
  bool mp_media_reset(mp_media_t *m)
-@@ -563,12 +667,14 @@
+@@ -563,12 +681,14 @@
  	m->base_ts += next_ts;
  	m->seek_next_ts = false;
  
@@ -255,7 +269,7 @@
  	pthread_mutex_unlock(&m->mutex);
  
  	if (!mp_media_prepare_frames(m))
-@@ -586,7 +692,10 @@
+@@ -586,7 +706,10 @@
  		m->next_ns = 0;
  	}
  
@@ -267,7 +281,7 @@
  
  	if (!active && m->is_local_file && m->v_preload_cb)
  		mp_media_next_video(m, true);
-@@ -751,6 +860,7 @@
+@@ -751,6 +874,7 @@
  	for (;;) {
  		bool reset, kill, is_active, seek, pause, reset_time, preload_frame;
  		int64_t seek_pos;
@@ -275,7 +289,7 @@
  		bool timeout = false;
  
  		pthread_mutex_lock(&m->mutex);
-@@ -777,7 +887,10 @@
+@@ -777,7 +901,10 @@
  		preload_frame = m->preload_frame;
  		pause = m->pause;
  		seek_pos = m->seek_pos;
@@ -286,7 +300,7 @@
  		reset_time = m->reset_ts;
  		m->preload_frame = false;
  		m->seek = false;
-@@ -788,14 +901,20 @@
+@@ -788,14 +915,20 @@
  		if (kill) {
  			break;
  		}
@@ -309,7 +323,7 @@
  			continue;
  		}
  
-@@ -875,6 +994,7 @@
+@@ -875,6 +1008,7 @@
  bool mp_media_init(mp_media_t *media, const struct mp_media_info *info)
  {
  	memset(media, 0, sizeof(*media));
@@ -317,7 +331,7 @@
  	pthread_mutex_init_value(&media->mutex);
  	media->opaque = info->opaque;
  	media->v_cb = info->v_cb;
-@@ -1000,7 +1120,10 @@
+@@ -1000,7 +1134,10 @@
  
  int64_t mp_media_get_current_time(mp_media_t *m)
  {
@@ -329,7 +343,7 @@
  }
  
  int64_t mp_media_get_frames(mp_media_t *m)
-@@ -1043,6 +1166,9 @@
+@@ -1043,6 +1180,9 @@
  {
  	pthread_mutex_lock(&m->mutex);
  	if (m->active) {
@@ -341,7 +355,7 @@
  	}
 --- a/shared/media-playback/media-playback/media.h
 +++ b/shared/media-playback/media-playback/media.h
-@@ -103,6 +103,17 @@
+@@ -103,6 +103,18 @@
  	bool seek;
  	bool seek_next_ts;
  	int64_t seek_pos;
@@ -351,6 +365,7 @@
 +	uint64_t decoded_generation;
 +	uint64_t seek_requested_ns;
 +	bool seek_pending;
++	int64_t held_seek_us; /* absolute position of the last confirmed paused seek */
 +	bool can_resume_decode; /* decoder thread only, set after handing a current frame to OBS */
 +	bool scan_video; /* decoder-thread-only, keep skipped frames on the GPU */
 +	int64_t skip_before_pts; /* video stream time base; AV_NOPTS_VALUE disables the H.264 shortcut */
