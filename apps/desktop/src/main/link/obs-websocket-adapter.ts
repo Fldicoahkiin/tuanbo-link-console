@@ -287,7 +287,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     return () => this.programListeners.delete(listener);
   }
 
-  async connect(url: string, password: string, timeoutMs = 10_000): Promise<ObsConnectionSnapshot> {
+  async connect(url: string, password: string, timeoutMs = 10_000, diagnoseLocal?: (error: unknown) => Promise<string | null>): Promise<ObsConnectionSnapshot> {
     this.requests.invalidate(new Error('OBS 正在更换连接，旧请求已取消'));
     const connection = ++this.connection;
     const deadline = performance.now() + timeoutMs;
@@ -324,7 +324,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.checkingReadiness = false;
       await this.client.disconnect();
       this.requireCurrentConnection(connection);
-      const message = obsConnectFailure(error);
+      const message = await diagnoseLocal?.(error) ?? obsConnectFailure(error);
+      this.requireCurrentConnection(connection);
       this.updateSnapshot({ status: 'error', error: message });
       throw new Error(`OBS WebSocket 连接失败：${message}`, { cause: error });
     }

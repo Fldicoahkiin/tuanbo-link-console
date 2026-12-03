@@ -37,7 +37,7 @@ import { localObsConfigDirectory, portableObsCommand, prepareLocalObsConnection,
 import { localObsInstallation } from './link/local-obs-installation';
 import { prepareOriginalVideoCollection, supportsOriginalVideo, type MediaCollectionCopy } from './link/obs-media-collection';
 import { localObsConnectionResultSchema } from '@tb/schema';
-import { waitForObsEndpoint } from './link/obs-startup';
+import { localObsConnectFailure, waitForObsEndpoint } from './link/obs-startup';
 import { obsLiveEditSchema, obsMediaPreparationSchema } from '@tb/schema';
 import { ObsLivePreview } from './link/obs-live-preview';
 import { ObsNativeSeek } from './link/obs-native-seek';
@@ -2281,7 +2281,9 @@ function registerIpc(
       const password = await profileStore.loadObsPassword(profile.obs.credentialId);
       knownSecrets.add(password);
       checkObsStartupAllowed();
-      connected = await obs.connect(profile.obs.webSocketUrl, password, profile.obs.startupTimeoutMs);
+      const address = profile.obs.webSocketUrl;
+      connected = await obs.connect(address, password, profile.obs.startupTimeoutMs, error => localObsConnectFailure(address, error,
+        async () => (await integrationDetector.detectObs(profile.obs.executablePath)).running, locateLocalObs));
     } catch (error) {
       if (logFailure) await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed',
         message: `OBS 连接失败：${error instanceof Error ? error.message : String(error)}`, details: { address: profile.obs.webSocketUrl } });
@@ -2434,7 +2436,8 @@ function registerIpc(
         targetPid = started.pid;
       }
       if (targetPid === null) throw new Error('还没确认 OBS 程序身份，请重新点“一键连接”');
-      await waitForObsEndpoint(local.address, targetPid, profile.obs.startupTimeoutMs, locateLocalObs);
+      await waitForObsEndpoint(local.address, targetPid, profile.obs.startupTimeoutMs, locateLocalObs,
+        async () => (await processManager.refresh('obs', processConfiguration(profile, 'obs'))).pid === targetPid);
       // Already the operator's connect: not counted as a second one.
       await connectWith(true, profile);
       if (obs.getSnapshot().videoPositioning === 'component' && await supportsOriginalVideo(profile.obs.executablePath, obs.getSnapshot().obsVersion) === false)

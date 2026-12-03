@@ -113,9 +113,9 @@ export async function findLocalObsPid(address: string, helper = processIdentityE
   const listeners = [...new Set(owners.filter(row => row.remotePort === 0).map(row => row.pid))];
   const [pid] = listeners;
   if (pid === undefined) return null;
-  if (listeners.length !== 1) throw new Error('多个程序正在监听这个端口，无法确认本机 OBS');
+  if (listeners.length !== 1) throw new Error(`多个程序正在监听 ${port} 端口，无法确认本机 OBS`);
   const [identity] = await readProcessIdentities(helper, [pid]);
   if (!identity || 'error' in identity) throw new Error('无法确认本机 OBS 进程');
-  if (!['obs64.exe', 'obs32.exe'].includes(win32.basename(identity.path).toLowerCase())) throw new Error('这个端口不属于 OBS');
+  if (!['obs64.exe', 'obs32.exe'].includes(win32.basename(identity.path).toLowerCase())) throw new Error(`${port} 端口不属于 OBS，已被另一个程序占用。请在「设备连接」里核对 OBS 的端口。`);
   return pid;
 }
