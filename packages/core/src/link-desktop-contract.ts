@@ -30,6 +30,8 @@ export type LinkAppInfo = {
   electronVersion: string;
   nodeVersion: string;
   availableDiskBytes: number;
+  /** File format accepted by this running desktop process. Older hosts omit it. */
+  maxProjectSchemaVersion?: number;
 };
 
 /** Keep large project graphs out of Electron's synchronous contextBridge copy.

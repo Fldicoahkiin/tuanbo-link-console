@@ -8,6 +8,10 @@ import { parseLinkProject, validateLinkProjectRelations, type LinkProject } from
 import { migrateSongMusic, normalizeContentTimeline, obsSceneOutputCommand, showGate, songStructureChanges, toUserErrorMessage, withContentTimeline, withMa2Pairings,
   type DroppedSongBeats, type LinkCommand, type ShowState } from '@tb/core/link';
 import { useShowStateStore } from './show-state-store';
+import { useIntegrationStore } from './integration-store';
+import { DevelopmentProjectFormat } from './development-project-format';
+
+const developmentFormat = import.meta.hot ? new DevelopmentProjectFormat() : null;
 
 type HistoryFrame = {
   command: LinkCommand;
@@ -36,7 +40,12 @@ function historyStep(project: LinkProject, frame: HistoryFrame, direction: 'undo
  * the show as `show` has it; null when `next` may be committed. Only 联动台播放 holds a version: P1 follow and the
  * editor's preview keep the rules they had before (onInternalStage).
  */
-function stageWait(before: LinkProject, next: LinkProject, show: ShowState): string | null {
+function editWait(before: LinkProject, next: LinkProject, show: ShowState): string | null {
+  // In development the renderer can learn a new file format while the writer is still running the old code.
+  if (developmentFormat && next.schemaVersion > before.schemaVersion) {
+    const wait = developmentFormat.wait(next.schemaVersion, useIntegrationStore.getState().appInfo);
+    if (wait) return wait;
+  }
   if (!onInternalStage(show)) return null;
   const changes = songStructureChanges(before, next);
   const wait = (op: 'song.remove', itemId: string): string | null => {
@@ -172,7 +181,7 @@ const documentState: StateCreator<DocumentStoreState> = (set, get) => {
         const prepared = withMa2Pairings(withContentTimeline(command));
         const next = shareProjectStructure(state.project, prepared.execute(state.project));
         // Not committed: the song on stage cannot take it. Said as a wait, and thrown like any edit that was not made.
-        const wait = stageWait(state.project, next, currentShow());
+        const wait = editWait(state.project, next, currentShow());
         if (wait) throw new Error(wait);
         const rebase = prepared.rebaseHistory;
         const stateId = crypto.randomUUID();
@@ -211,7 +220,7 @@ const documentState: StateCreator<DocumentStoreState> = (set, get) => {
       if (!frame || !state.project) return;
       const restored = historyStep(state.project, frame, 'undo');
       // The song on stage cannot take it: said as a wait, the step stays where it is (the button says it beforehand).
-      const wait = stageWait(state.project, restored, currentShow());
+      const wait = editWait(state.project, restored, currentShow());
       if (wait) { set({ error: wait }); return; }
       set({
         project: restored,
@@ -228,7 +237,7 @@ const documentState: StateCreator<DocumentStoreState> = (set, get) => {
       const frame = state.future.at(-1);
       if (!frame || !state.project) return;
       const applied = historyStep(state.project, frame, 'redo');
-      const wait = stageWait(state.project, applied, currentShow());
+      const wait = editWait(state.project, applied, currentShow());
       if (wait) { set({ error: wait }); return; }
       set({
         project: applied,
@@ -260,6 +269,14 @@ if (import.meta.hot && hotData) {
     useDocumentStore.setState({ ...actions, project, path, dirty, documentId, revision, stateId, savedStateId, sessionId, upgradeBackupPending, consoleSynced, songMusicOpening, past, future, error }, true);
   }
   hotData.documentStore = useDocumentStore;
+  const inspect = () => {
+    void developmentFormat?.inspect(useIntegrationStore.getState().appInfo, useDocumentStore.getState().path,
+      (path, project) => window.tbLink.inspectProjectAssets(path, project));
+  };
+  inspect();
+  const offPath = useDocumentStore.subscribe(state => state.path, inspect);
+  const offInfo = useIntegrationStore.subscribe((state, previous) => { if (state.appInfo !== previous.appInfo) inspect(); });
+  import.meta.hot.dispose(() => { offPath(); offInfo(); });
   import.meta.hot.accept();
 }
 
@@ -275,10 +292,10 @@ export const selectCanRedo = (state: DocumentStoreState): boolean => state.futur
 export function historyWait(state: Pick<DocumentStoreState, 'project' | 'past' | 'future'>, direction: 'undo' | 'redo', show: ShowState): string | null {
   const frame = direction === 'undo' ? state.past.at(-1) : state.future.at(-1);
   if (!frame || !state.project || !onInternalStage(show) || showGate('song.remove', show).kind === 'allow') return null;
-  if (direction === 'undo') return stageWait(state.project, frame.before, show);
+  if (direction === 'undo') return editWait(state.project, frame.before, show);
   let next: LinkProject;
   try { next = historyStep(state.project, frame, direction); } catch (error) { return toUserErrorMessage(error); }
-  return stageWait(state.project, next, show);
+  return editWait(state.project, next, show);
 }
 /** `historyWait` for the undo and redo buttons: worked out again when the step, the project or the show changes. */
 export function useHistoryWait(direction: 'undo' | 'redo'): string | null {

@@ -1,4 +1,4 @@
-import type { LinkProject } from '@tb/schema';
+import { latestSchemaVersion, type LinkProject } from '@tb/schema';
 import { projectCodecResponseSchema, type ProjectCodecResponse } from './project-codec-protocol';
 
 const validated = new WeakSet<LinkProject>();
@@ -11,9 +11,17 @@ type CodecWords = { timeout: string; busy: string };
 class ProjectCodec {
   private worker: Worker | null = null;
   private failure: Error | null = null;
+  private retiring = false;
   private sequence = 0;
   private pending = new Map<number, Pending>();
   constructor(private readonly words: CodecWords) {}
+
+  /** Existing requests finish on the worker that accepted them. The next request uses the upgraded format. */
+  replaceForNewSchema(): ProjectCodec {
+    this.retiring = true;
+    if (!this.pending.size) this.worker?.terminate();
+    return new ProjectCodec(this.words);
+  }
 
   async decode(content: string): Promise<LinkProject> {
     const result = await this.request({ kind: 'decode', content });
@@ -45,6 +53,7 @@ class ProjectCodec {
           const result = projectCodecResponseSchema.parse(event.data), pending = this.pending.get(result.id);
           if (!pending) throw new Error('工程处理返回了未知请求');
           this.pending.delete(result.id); clearTimeout(pending.timer);
+          if (this.retiring && !this.pending.size) this.worker?.terminate();
           if (result.kind === 'error') pending.reject(new Error(result.message)); else pending.resolve(result);
         } catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
       };
@@ -65,14 +74,25 @@ class ProjectCodec {
     this.pending.clear();
   }
 }
-export const projectCodec = new ProjectCodec({
+export let projectCodec = new ProjectCodec({
   timeout: '工程处理超过 30 秒还没完成。原文件没有改动，可以在提示里重启工程处理后重试',
   busy: '工程处理任务太多，这次操作没有执行，请等当前任务完成后重试'
 });
 /** The whole project as the background program gets it (0.5.9 S9): its own worker, so the versions sent while editing
  * never queue behind or ahead of opening and saving the file. Its words follow 「这次修改没送进节目：」 (0.5.9 S8a); the
  * next edit or play sends the newest version again and starts the worker again (encodeProgramDocument). */
-export const programDocumentCodec = new ProjectCodec({
+export let programDocumentCodec = new ProjectCodec({
   timeout: '整理这一版工程超过 30 秒还没完成，节目还在用上一版。下一次修改或按播放时会再送一次',
   busy: '前面还有几版没整理完，这一版没有送。下一次修改或按播放时会再送一次'
 });
+
+if (import.meta.hot) {
+  let workerSchema: number = latestSchemaVersion;
+  import.meta.hot.accept('@tb/schema', (next: { latestSchemaVersion?: unknown } | undefined) => {
+    if (typeof next?.latestSchemaVersion === 'number' && next.latestSchemaVersion !== workerSchema) {
+      workerSchema = next.latestSchemaVersion;
+      projectCodec = projectCodec.replaceForNewSchema();
+      programDocumentCodec = programDocumentCodec.replaceForNewSchema();
+    }
+  });
+}
