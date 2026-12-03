@@ -88,13 +88,20 @@ export function pixelCueAt(track: PixelTrack, ms: number): PixelCue | null {
   return cue && ms < cue.startMs + cue.durationMs ? cue : null;
 }
 
+// A frame is sampled from the effect's source clock, including any trim or split.
+const PIXEL_FRAME_RATE = 30;
+function sourceFrame(cue: PixelCue, ms: number): number {
+  return Math.floor((ms - cue.startMs + (cue.sourceOffsetMs ?? 0)) * PIXEL_FRAME_RATE / 1000);
+}
+
 /** Static frames can be held without recalculating the matrix. Both the editor and output use this key. */
 export function pixelFrameNumber(cue: PixelCue | null, ms: number): number {
   if (!cue) return -1;
-  const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
+  const frame = sourceFrame(cue, ms);
+  const elapsed = frame * 1000 / PIXEL_FRAME_RATE;
   const animates = (paint: PixelPaint) => paint.effect !== 'solid' && paint.effect !== 'gradient';
   if (elapsed < (cue.fadeInMs ?? 0) || (cue.sourceDurationMs ?? cue.durationMs) - elapsed <= (cue.fadeOutMs ?? 0)
-    || animates(cue) || cue.layers?.some(layer => layer.opacity > 0 && animates(layer))) return Math.floor(ms * 30 / 1000);
+    || animates(cue) || cue.layers?.some(layer => layer.opacity > 0 && animates(layer))) return frame;
   return -1;
 }
 
@@ -186,7 +193,7 @@ export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: nu
     for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
     return;
   }
-  const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
+  const elapsed = sourceFrame(cue, ms) * 1000 / PIXEL_FRAME_RATE;
   drawPaint(track, cue, elapsed, pixels);
   if (cue.image) drawImage(track, cue.image, pixels);
   for (const layer of cue.layers ?? []) drawPaint(track, layer, elapsed, pixels, layer);

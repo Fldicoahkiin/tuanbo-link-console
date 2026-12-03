@@ -71,11 +71,11 @@ export class PixelSacnSession {
   }
 
   /** Called serially by the output worker. Never extrapolate a missing sound-card timestamp. */
-  async draw(ms: number, now = performance.now()): Promise<void> {
+  async draw(ms: number, now = performance.now()): Promise<number> {
     const cue = pixelCueAt(this.track, ms), frame = pixelFrameNumber(cue, ms);
-    if (now - this.sentAt < 1000 / 44) return;
     const changed = this.lastCue !== cue || this.lastFrame !== frame;
-    if (!changed && now - this.sentAt < 800) return;
+    const remaining = this.sentAt + (changed ? 1000 / 44 : 800) - now;
+    if (remaining > 0) return remaining;
     if (changed) {
       renderPixelFrame(this.track, cue, ms, this.pixels);
       let pixel = 0;
@@ -91,6 +91,7 @@ export class PixelSacnSession {
     this.lastCue = cue; this.lastFrame = frame;
     if (!this.socket) { this.socket = createSocket('udp4'); this.socket.on('error', this.fail); }
     await this.send(false); this.sentAt = now;
+    return 800;
   }
   async close(): Promise<void> {
     if (!this.socket) return;

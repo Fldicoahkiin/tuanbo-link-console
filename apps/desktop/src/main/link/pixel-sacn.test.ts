@@ -46,3 +46,21 @@ it('二维矩阵从右上角逐行蛇形接线，按 GRB 发出', async () => {
     expect([...packet.subarray(126)]).toEqual([255,0,0, 0,255,0, 0,255,0, 255,0,0]);
   } finally { await session.close(); receiver.close(); }
 });
+
+it('紧接着定位到空白或另一片段时，用剩余的发送间隔唤醒输出，暂停期间只保活', async () => {
+  const receiver = createSocket('udp4');
+  const ready = once(receiver, 'listening'); receiver.bind(0, '127.0.0.1'); await ready;
+  const colors: number[] = [];
+  receiver.on('message', bytes => colors.push(bytes[126]!));
+  const session = new PixelSacnSession(device, { ...track, width: 1 }, vi.fn(), receiver.address().port);
+  try {
+    await session.draw(20, 0);
+    const delay = await session.draw(3015, 4);
+    expect(delay).toBeGreaterThan(0); expect(delay).toBeLessThan(20);
+    await session.draw(3015, 24);
+    expect(await session.draw(3015, 100)).toBe(724);
+    await session.draw(3015, 824);
+    await session.draw(25, 849);
+    await vi.waitFor(() => expect(colors).toEqual([6, 0, 0, 6]));
+  } finally { await session.close(); receiver.close(); }
+});

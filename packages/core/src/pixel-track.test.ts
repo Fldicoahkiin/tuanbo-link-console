@@ -82,3 +82,15 @@ it('只含灯箱的节目也能识别片段边界，加前置空白时灯箱和�
   expect(shifted.pixelTrack?.cues[0]?.startMs).toBe(1100);
   expect(() => shiftContent(song, -25, '25')).toThrow();
 });
+
+it('同一个灯效帧内，无论预览和输出先观察到哪一毫秒，颜色都相同', () => {
+  const cue = { ...track.cues[0]!, startMs: 107, effect: 'pulse' as const, periodMs: 100 };
+  const source = { ...track, cues: [cue] };
+  const paint = (ms: number) => {
+    const data = new Uint8ClampedArray(32);
+    renderPixelFrame(source, cue, ms, data); return data;
+  };
+  expect(pixelFrameNumber(cue, 111)).toBe(pixelFrameNumber(cue, 133));
+  expect(paint(111)).toEqual(paint(133));
+  expect(paint(141)).not.toEqual(paint(133));
+});

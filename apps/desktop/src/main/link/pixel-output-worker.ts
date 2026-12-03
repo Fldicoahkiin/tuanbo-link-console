@@ -1,43 +1,56 @@
 import { parentPort } from 'node:worker_threads';
 import { z } from 'zod';
-import { pixelDestinationSchema, pixelTrackSchema } from '@tb/schema';
+import { pixelCueSchema, pixelDestinationSchema, pixelTrackSchema, type PixelTrack } from '@tb/schema';
 import { PixelSacnSession } from './pixel-sacn';
 
 const port = parentPort;
-const frame = z.object({ position: z.number().finite().nonnegative(), setup: z.object({ destination: pixelDestinationSchema, track: pixelTrackSchema }).optional() }).strict();
+const setupSchema = z.object({ width: pixelTrackSchema.shape.width, height: pixelTrackSchema.shape.height, destination: pixelDestinationSchema }).strict();
+const frame = z.object({ position: z.number().finite().nonnegative(), setup: setupSchema.optional(), cue: pixelCueSchema.nullable().optional() }).strict();
 let session: PixelSacnSession | null = null;
-const fail = (error: unknown) => port?.postMessage({ error: error instanceof Error ? error.message : String(error) });
+let track: PixelTrack | null = null;
 let positionMs = 0;
-let timer: ReturnType<typeof setInterval> | null = null;
 let pending = Promise.resolve();
-let refreshing = false;
-function clearRefresh(): void {
-  if (timer) clearInterval(timer);
+let timer: ReturnType<typeof setTimeout> | null = null;
+let wakeAt = 0;
+
+function cancelWake(): void {
+  if (timer) clearTimeout(timer);
   timer = null;
 }
-function keepAlive(): void {
-  if (timer) return;
-  timer = setInterval(() => {
-    if (refreshing) return;
-    refreshing = true;
-    pending = pending.then(async () => { await session?.draw(positionMs); })
-      .catch(error => { clearRefresh(); fail(error); }).finally(() => { refreshing = false; });
-  }, 800);
+function fail(error: unknown): void {
+  cancelWake(); port?.postMessage({ error: error instanceof Error ? error.message : String(error) });
+}
+async function draw(): Promise<void> {
+  if (!session) return;
+  const now = performance.now();
+  const deadline = now + await session.draw(positionMs, now);
+  if (timer && Math.abs(wakeAt - deadline) < 1) return;
+  cancelWake(); wakeAt = deadline;
+  const scheduled = setTimeout(() => {
+    pending = pending.then(async () => {
+      if (timer !== scheduled) return;
+      timer = null; await draw();
+    }).catch(fail);
+  }, Math.max(1, Math.ceil(deadline - performance.now())));
+  timer = scheduled;
   timer.unref();
 }
-async function receive(value: unknown) {
+async function receive(value: unknown): Promise<void> {
   if (value === 'stop') {
-    clearRefresh();
-    const old = session; session = null; await old?.close();
+    cancelWake();
+    const old = session; session = null; track = null; await old?.close();
   } else {
-    const { position, setup } = frame.parse(value);
+    const { position, setup, cue } = frame.parse(value);
     if (setup) {
+      cancelWake();
       const old = session; session = null; await old?.close();
-      session = new PixelSacnSession(setup.destination, setup.track, fail);
+      track = { width: setup.width, height: setup.height, cues: [] };
+      session = new PixelSacnSession(setup.destination, track, fail);
     }
-    if (!session) throw new Error('灯箱输出还没有准备好');
-    positionMs = position; await session.draw(position); keepAlive();
+    if (!session || !track) throw new Error('灯箱输出还没有准备好');
+    if (cue !== undefined) track.cues = cue ? [cue] : [];
+    positionMs = position; await draw();
   }
   port?.postMessage('ready');
 }
-port?.on('message', (value: unknown) => { pending = pending.then(() => receive(value)).catch(error => { clearRefresh(); fail(error); }); });
+port?.on('message', (value: unknown) => { pending = pending.then(() => receive(value)).catch(fail); });

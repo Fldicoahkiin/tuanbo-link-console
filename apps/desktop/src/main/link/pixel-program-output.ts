@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
-import type { PixelDestination, PixelTrack } from '@tb/schema';
+import { pixelCueAt, pixelFrameNumber } from '@tb/core/link';
+import type { PixelCue, PixelDestination, PixelTrack } from '@tb/schema';
 
 type Frame = { item: string; track: PixelTrack; destination: PixelDestination; ms: number };
 function same(a: Frame | null, b: Frame): boolean {
@@ -14,6 +15,8 @@ function same(a: Frame | null, b: Frame): boolean {
 export class PixelProgramOutput {
   private worker: Worker | null = null;
   private sent: Frame | null = null;
+  private sentCue: PixelCue | null = null;
+  private sentFrameNumber = -1;
   private next: Frame | null = null;
   private failed: Frame | null = null;
   private busy = false;
@@ -43,7 +46,7 @@ export class PixelProgramOutput {
   private dispatch(): void {
     if (this.busy) return;
     if (this.retirement) {
-      this.retirement = false; this.sent = null; this.busy = true;
+      this.retirement = false; this.sent = null; this.sentCue = null; this.busy = true;
       try { this.worker!.postMessage('stop'); } catch (error) { this.breakOutput(this.worker, String(error)); }
       return;
     }
@@ -68,13 +71,21 @@ export class PixelProgramOutput {
         worker.on('exit', code => this.breakOutput(worker, '灯箱输出已退出（' + code + '）'));
         worker.unref();
       }
-      const setup = !same(this.sent, next); this.busy = true; this.sent = next;
-      this.worker.postMessage({ position: next.ms, ...(setup ? { setup: { destination: next.destination, track: next.track } } : {}) });
+      const setup = !same(this.sent, next);
+      const cue = pixelCueAt(next.track, next.ms);
+      const cueChanged = setup || this.sentCue !== cue;
+      const number = pixelFrameNumber(cue, next.ms);
+      // The worker holds this exact colour and refreshes the receiver on its own clock.
+      if (!cueChanged && number === this.sentFrameNumber) return;
+      this.busy = true; this.sent = next; this.sentCue = cue; this.sentFrameNumber = number;
+      this.worker.postMessage({ position: next.ms,
+        ...(setup ? { setup: { destination: next.destination, width: next.track.width, height: next.track.height } } : {}),
+        ...(cueChanged ? { cue } : {}) });
     } catch (error) { this.failed = next; this.breakOutput(this.worker, String(error)); }
   }
   private breakOutput(worker: Worker | null, reason: string): void {
     if (this.worker !== worker) return;
-    this.failed = this.sent ?? this.failed; this.sent = null; this.next = null;
+    this.failed = this.sent ?? this.failed; this.sent = null; this.sentCue = null; this.next = null;
     this.worker = null; this.retirement = false; this.busy = false;
     this.fault('灯箱输出失败：' + reason); this.closing?.();
     if (worker) void worker.terminate().catch((error: unknown) => this.fault('灯箱输出未能关闭：' + String(error)));
