@@ -1,12 +1,28 @@
 import { z } from 'zod';
 
+export const pixelVideoSchema = z.object({
+  name: z.string().trim().min(1).max(512), sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  width: z.number().int().min(1).max(512), height: z.number().int().min(1).max(512),
+  frames: z.number().int().min(1).max(2592000)
+}).strict();
+export type PixelVideo = z.infer<typeof pixelVideoSchema>;
+export const pixelVideoImportSchema = pixelVideoSchema.pick({ width: true, height: true }).extend({
+  path: z.string().min(1).max(32768)
+}).strict();
+export const pixelVideoReadSchema = z.object({ video: pixelVideoSchema, frame: z.number().int().nonnegative() }).strict();
+
 export const pixelPaintSchema = z.object({
-  effect: z.enum(['solid', 'gradient', 'chase', 'vertical', 'pulse', 'checker', 'rings']),
+  effect: z.enum(['solid', 'gradient', 'chase', 'vertical', 'pulse', 'checker', 'rings', 'wave', 'plasma', 'wipe', 'diagonal']),
   color: z.string().regex(/^#[0-9a-f]{6}$/i), secondColor: z.string().regex(/^#[0-9a-f]{6}$/i),
+  reverse: z.boolean().optional(), repeat: z.number().int().min(1).max(32).optional(),
   periodMs: z.number().int().min(100).max(600_000)
 }).strict();
 export const pixelLayerSchema = pixelPaintSchema.extend({
-  blend: z.enum(['normal', 'add', 'multiply', 'screen']),
+  blend: z.enum(['normal', 'add', 'multiply', 'screen', 'difference', 'subtract', 'lighten', 'darken']),
+  area: z.object({
+    x: z.number().min(0).max(99), y: z.number().min(0).max(99),
+    width: z.number().min(1).max(100), height: z.number().min(1).max(100)
+  }).strict().optional(),
   opacity: z.number().min(0).max(1)
 }).strict();
 export type PixelPaint = z.infer<typeof pixelPaintSchema>;
@@ -23,11 +39,29 @@ const pixelImageSchema = z.object({
 }, '图片内容与灯箱尺寸不符');
 export type PixelImage = z.infer<typeof pixelImageSchema>;
 
+export const pixelCaptionSchema = z.object({
+  text: z.string().min(1).max(256), color: z.string().regex(/^#[0-9a-f]{6}$/i),
+  width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(64),
+  alpha: z.string().max(699052).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  speed: z.number().int().min(0).max(1024), backwards: z.boolean()
+}).strict().refine(value => {
+  const size = value.width * value.height, padding = (3 - size % 3) % 3;
+  return value.alpha.length === Math.ceil(size / 3) * 4 && value.alpha.indexOf('=') === (padding ? value.alpha.length - padding : -1);
+}, '文字尺寸与内容不符');
+export type PixelCaption = z.infer<typeof pixelCaptionSchema>;
+
 export const pixelCueSchema = pixelPaintSchema.extend({
   id: z.string().min(1), name: z.string().trim().min(1),
   startMs: z.number().int().min(0).max(86_399_999),
   durationMs: z.number().int().positive().max(86_400_000),
   image: pixelImageSchema.optional(),
+  video: pixelVideoSchema.optional(), caption: pixelCaptionSchema.optional(),
+  mediaMirrorX: z.boolean().optional(), mediaMirrorY: z.boolean().optional(),
+  mediaRotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+  mediaGray: z.boolean().optional(), mediaTint: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  mediaOpacity: z.number().min(0).max(1).optional(),
+  videoSpeed: z.number().min(0.1).max(4).optional(), videoReverse: z.boolean().optional(),
+  videoLoop: z.boolean().optional(), brightness: z.number().min(0).max(1).optional(),
   sourceOffsetMs: z.number().int().nonnegative().optional(),
   sourceDurationMs: z.number().int().positive().optional(),
   layers: z.array(pixelLayerSchema).optional(),
@@ -52,3 +86,12 @@ export const pixelTrackSchema = z.object({
 });
 export type PixelCue = z.infer<typeof pixelCueSchema>;
 export type PixelTrack = z.infer<typeof pixelTrackSchema>;
+const originalEffects = new Set(['solid', 'gradient', 'chase', 'vertical', 'pulse', 'checker', 'rings']);
+const originalBlends = new Set(['normal', 'add', 'multiply', 'screen']);
+export function usesExtendedPixelMaterial(cue: PixelCue): boolean {
+  const newPaint = (paint: PixelPaint) => !originalEffects.has(paint.effect) || paint.repeat !== undefined || paint.reverse !== undefined;
+  return !!cue.caption || !!cue.video || cue.mediaOpacity !== undefined || cue.mediaGray !== undefined || cue.mediaRotation !== undefined
+    || cue.mediaMirrorX !== undefined || cue.mediaMirrorY !== undefined || cue.mediaTint !== undefined || cue.brightness !== undefined
+    || cue.videoSpeed !== undefined || cue.videoLoop !== undefined || cue.videoReverse !== undefined || newPaint(cue)
+    || !!cue.layers?.some(layer => newPaint(layer) || !!layer.area || !originalBlends.has(layer.blend));
+}

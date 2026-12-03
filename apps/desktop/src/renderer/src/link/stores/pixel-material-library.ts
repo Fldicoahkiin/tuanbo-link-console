@@ -34,6 +34,10 @@ export const pixelMaterialLibrary = {
       };
     });
   },
+  async presets(entries: MaterialEntry[]): Promise<Map<string, PixelMaterial>> {
+    const overrides = entries.filter(entry => entry.id.startsWith('preset:'));
+    return new Map(await Promise.all(overrides.map(async entry => [entry.id, await pixelMaterialLibrary.load(entry.id)] as const)));
+  },
   async load(id: string): Promise<PixelMaterial> {
     const value = await transaction<unknown>('readonly', (store, done) => {
       const req = store.get(id); req.onsuccess = () => done(req.result);

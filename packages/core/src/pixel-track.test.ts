@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, pixelTrackSchema, serializeLinkProject, type PixelTrack } from '@tb/schema';
 import { contentTimeRange, shiftContent } from './content-timeline';
-import { editPixelCue, pixelCueAt, pixelFrameKey, pixelTimelinePosition, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
+import { editPixelCue, pixelCueAt, pixelFrameKey, pixelTimelinePosition, pixelVideoFrame, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
 
 const track: PixelTrack = { width: 4, height: 2, cues: [{ id: 'one', name: '追光', startMs: 100, durationMs: 1200,
   color: '#ff0000', secondColor: '#0011ff', periodMs: 400, effect: 'chase' }] };
@@ -111,4 +111,41 @@ it('取同一时间码帧上的片段和灯色，暂停后前后定位不积累�
   const song = { ...track, cues: [cue] };
   const pick = (ms: number) => pixelCueAt(song, pixelTimelinePosition(ms, '25', 79))?.id ?? null;
   expect([40, 41, 119, 121, 80, 40].map(pick)).toEqual([null, cue.id, cue.id, null, cue.id, null]);
+});
+
+it('视频按源帧定位，倍速、倒放、保持末帧及修剪在预览和节目共用', () => {
+  const video = { name: '片头.mp4', sha256: '0'.repeat(64), frames: 4, width: 2, height: 1 };
+  const cue = { ...track.cues[0]!, effect: 'solid' as const, video };
+  expect([0, 33, 67, 100, 133].map(ms => pixelVideoFrame(cue, ms))).toEqual([0, 1, 2, 3, 0]);
+  expect(pixelFrameKey({ ...cue, sourceOffsetMs: 67 }, cue.startMs)).toBe(2);
+  expect(pixelVideoFrame({ ...cue, videoSpeed: 2, videoReverse: true }, 33)).toBe(1);
+  expect(pixelVideoFrame({ ...cue, videoLoop: false }, 9000)).toBe(3);
+  const data = new Uint8ClampedArray(8), rgb = Uint8Array.from([255,0,0, 0,255,0]);
+  renderPixelFrame({ width: 2, height: 1, cues: [cue] }, { ...cue, mediaMirrorX: true, brightness: 0.5 }, 100, data, rgb);
+  expect([...data]).toEqual([0,128,0,255, 128,0,0,255]);
+  expect(() => renderPixelFrame({ width: 2, height: 1, cues: [cue] }, cue, 100, data)).toThrow('缺少当前灯箱视频帧');
+  const project = parseLinkProject({ ...createEmptyLinkProject('演出'), rundown: [{ id: 'song', title: '歌' }] });
+  const saved = setPixelTrackCommand('song', { ...track, cues: [cue] }).execute(project);
+  expect(saved.schemaVersion).toBe(6);
+  expect(parseLinkProject(JSON.parse(serializeLinkProject(saved))).rundown[0]!.pixelTrack!.cues[0]!.video).toEqual(video);
+  expect(() => parseLinkProject({ ...saved, schemaVersion: 5 })).toThrow();
+});
+
+it('图层位置限定混合范围，一个像素高的图层也不会覆盖相邻行', () => {
+  const cue = { ...track.cues[0]!, effect: 'solid' as const, color: '#000000', layers: [
+    { ...track.cues[0]!, effect: 'solid' as const, color: '#00ff00', opacity: 1, blend: 'lighten' as const, area: { x: 50, y: 0, width: 50, height: 50 } }
+  ] };
+  const data = new Uint8ClampedArray(32);
+  renderPixelFrame(track, cue, 100, data);
+  expect([...data].filter((_, i) => i % 4 === 1)).toEqual([0,0,255,255,0,0,0,0]);
+});
+
+it('字幕随节目定位并保留原字形，变向和静止都使用相同的蒙版', () => {
+  const caption = { text: '一', color: '#00ff00', width: 2, height: 1, alpha: '/wA=', backwards: false, speed: 1 };
+  const cue = { ...track.cues[0]!, startMs: 0, effect: 'solid' as const, color: '#000000', caption };
+  const pixels = new Uint8ClampedArray(8), small = { width: 2, height: 1, cues: [cue] };
+  renderPixelFrame(small, cue, 0, pixels); expect(pixels[1]).toBe(255);
+  renderPixelFrame(small, { ...cue, caption: { ...caption, backwards: true } }, 1000, pixels);
+  expect([pixels[1], pixels[5]]).toEqual([0,255]);
+  expect(pixelFrameKey({ ...cue, caption: { ...caption, speed: 0 } }, 0)).toBe(-1);
 });

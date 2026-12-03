@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '../ui';
+import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
+import { Pause, Play } from 'lucide-react';
+import { Button, IconButton } from '../ui';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
-import { pixelCueAt, pixelFrameKey, pixelTimelinePosition } from '@tb/core/link';
+import { pixelCueAt, pixelFrameKey, pixelVideoFrame, pixelTimelinePosition } from '@tb/core/link';
 import type { MtcFrameRate, PixelCue, PixelMaterial, PixelTrack } from '@tb/schema';
 import type { EditorPlayhead } from './editor-playhead';
 import type { PixelPreviewRequest } from './pixel-preview.worker';
@@ -14,14 +16,26 @@ function previewSurface(canvas: HTMLCanvasElement, fail: (error: string) => void
   const worker = new Worker(new URL('./pixel-preview.worker.ts', import.meta.url), { type: 'module' });
   let sent: Frame | null = null, pending: Frame | null = null, busy = false, closed = false;
   let buffer: ArrayBuffer | undefined;
+  let failedCue: PixelCue | undefined;
   function dispatch(): void {
     if (closed || busy || !pending) return;
     const frame = pending; pending = null;
+    if (frame.cue && frame.cue === failedCue) return;
+    if (failedCue) { failedCue = undefined; fail(''); }
     const setup = !sent || frame.cue !== sent.cue || frame.width !== sent.width || frame.height !== sent.height;
     const length = frame.width * frame.height * 4;
     const pixels = buffer?.byteLength === length ? buffer : new ArrayBuffer(length);
     const request: PixelPreviewRequest = { ms: frame.ms, pixels, ...(setup ? { setup: { width: frame.width, height: frame.height, cue: frame.cue } } : {}) };
-    sent = frame; busy = true; buffer = undefined; worker.postMessage(request, [pixels]);
+    sent = frame; busy = true; buffer = undefined;
+    if (!frame.cue?.video) { worker.postMessage(request, [pixels]); return; }
+    const cue = frame.cue;
+    void linkDesktopViewModel.readPixelVideo(frame.cue.video, pixelVideoFrame(cue, frame.ms - cue.startMs + (cue.sourceOffsetMs ?? 0))).then(video => {
+      if (!closed) worker.postMessage({ ...request, video }, [pixels, video.buffer]);
+    }).catch((reason: unknown) => {
+      if (closed) return;
+      busy = false; buffer = pixels; sent = null; failedCue = cue;
+      ctx?.clearRect(0, 0, canvas.width, canvas.height); fail(String(reason)); dispatch();
+    });
   }
   worker.onmessage = (event: MessageEvent<ArrayBuffer>) => {
     buffer = event.data; busy = false;
@@ -37,7 +51,7 @@ function previewSurface(canvas: HTMLCanvasElement, fail: (error: string) => void
   };
 }
 
-type PreviewProps = { frameRate: MtcFrameRate; offsetMs: number; track: PixelTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean };
+type PreviewProps = { sourceKey: string; frameRate: MtcFrameRate; offsetMs: number; track: PixelTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean };
 
 export function PixelPreview(props: PreviewProps): JSX.Element {
   const lowPower = useDisplayPreferences(state => state.lowPower);
@@ -52,18 +66,20 @@ function LowPowerPreview(props: PreviewProps): JSX.Element {
     </Button></>;
 }
 
-function PreviewCanvas({ frameRate, offsetMs, track, playhead, material, audition }: PreviewProps): JSX.Element {
+function PreviewCanvas({ sourceKey, frameRate, offsetMs, track, playhead, material, audition }: PreviewProps): JSX.Element {
   const canvas = useRef<HTMLCanvasElement>(null);
   const surface = useRef<ReturnType<typeof previewSurface> | null>(null);
   const [error, setError] = useState('');
-  const origin = useRef(0);
+  const origin = useRef(0), slider = useRef<HTMLInputElement>(null);
+  const [held, setHeld] = useState<number | null>(null);
+  const time = (duration: number) => Math.max(0, performance.now() - origin.current) % duration;
   useEffect(() => {
     if (!canvas.current) return;
     try { surface.current = previewSurface(canvas.current, setError); }
     catch (reason) { setError(String(reason)); }
     return () => { surface.current?.close(); surface.current = null; };
   }, []);
-  useEffect(() => { origin.current = performance.now(); }, [audition]);
+  useEffect(() => { origin.current = performance.now(); setHeld(null); }, [audition, sourceKey]);
   useEffect(() => {
     let last: PixelCue | null | undefined, frame = -2;
     function paint(cue: PixelCue | null, ms: number): void {
@@ -80,13 +96,26 @@ function PreviewCanvas({ frameRate, offsetMs, track, playhead, material, auditio
       draw(playhead.read()); return playhead.subscribeFrame(draw);
     }
     const draft = material && { ...material, id: 'preview', startMs: 0 };
-    const draw = () => paint(draft, draft ? pixelTimelinePosition((performance.now() - origin.current) % draft.durationMs, frameRate, 0) : 0);
+    let lastSlider = -Infinity;
+    const draw = () => {
+      const ms = draft ? Math.min(draft.durationMs - 1, held ?? time(draft.durationMs)) : 0;
+      paint(draft, pixelTimelinePosition(ms, frameRate, 0));
+      const now = performance.now();
+      if (slider.current && now - lastSlider >= 100) { slider.current.value = String(Math.floor(ms)); lastSlider = now; }
+    };
     draw();
-    if (!draft || (pixelFrameKey(draft, 0) < 0 && !draft.fadeOutMs)) return;
+    if (held !== null || !draft || (pixelFrameKey(draft, 0) < 0 && !draft.fadeOutMs)) return;
     let id: number;
     const loop = () => { draw(); id = requestAnimationFrame(loop); };
     id = requestAnimationFrame(loop); return () => cancelAnimationFrame(id);
-  }, [track, playhead, material, audition, frameRate, offsetMs]);
+  }, [track, playhead, material, audition, frameRate, offsetMs, held, sourceKey]);
   return <><canvas className="pixel-track-preview" ref={canvas} width={track.width} height={track.height} aria-label="灯箱画面预览" role="img" />
+    {audition && material && (pixelFrameKey({ ...material, id: 'preview', startMs: 0 }, 0) >= 0 || !!material.fadeOutMs) && <div className="pixel-preview-transport" onDragStart={event => event.preventDefault()}>
+      <IconButton size="sm" label={held === null ? '暂停素材预览' : '继续素材预览'} icon={held === null ? Pause : Play} onClick={() => {
+        if (held === null) setHeld(time(material.durationMs)); else { origin.current = performance.now() - held; setHeld(null); }
+      }} />
+      <input ref={slider} type="range" min={0} max={material.durationMs - 1} step={1} aria-label="素材预览位置（毫秒）"
+        onChange={event => setHeld(event.currentTarget.valueAsNumber)} />
+    </div>}
     {error && <p role="alert">{error}</p>}</>;
 }

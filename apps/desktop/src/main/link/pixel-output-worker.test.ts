@@ -8,7 +8,7 @@ vi.mock('node:worker_threads', async () => {
   const { EventEmitter: Emitter } = await import('node:events');
   const port = Object.assign(new Emitter(), { postMessage: parent.post });
   parent.port = port;
-  return { parentPort: port };
+  return { parentPort: port, workerData: null };
 });
 
 it('暂停定位后没有新位置也会发出最终颜色，停播后取消待发帧和保活', async () => {

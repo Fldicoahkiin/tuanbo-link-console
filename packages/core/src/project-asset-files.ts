@@ -1,3 +1,4 @@
+import { pixelVideoRelativePath } from './pixel-track';
 import type { LinkMediaKind, LinkProject } from '@tb/schema';
 
 /** A file the project keeps inside its own folder, addressed by a path relative to the .tblink. */
@@ -12,6 +13,7 @@ export const MEDIA_EXTENSIONS: Readonly<Record<LinkMediaKind, ReadonlySet<string
   image: new Set(['.bmp', '.gif', '.jpeg', '.jpg', '.png', '.webp'])
 };
 const ASSET_FOLDER_EXTENSIONS = new Map<string, ReadonlySet<string>>([
+  ['pixel-video', new Set(['.rgb'])],
   ['reference-audio', REFERENCE_AUDIO_EXTENSIONS],
   ['reference-media', new Set(Object.values(MEDIA_EXTENSIONS).flatMap(extensions => [...extensions]))]
 ]);
@@ -47,7 +49,12 @@ export function projectFileReferences(project: LinkProject): ProjectAssetFile[] 
 
 /** The referenced files kept in the asset folders; paths of hand-written projects are left out. */
 export function projectAssetFiles(project: LinkProject): ProjectAssetFile[] {
-  return projectFileReferences(project).filter(file => isProjectAssetPath(file.relativePath));
+  const files = projectFileReferences(project).filter(file => isProjectAssetPath(file.relativePath));
+  const videos = new Map<string, ProjectAssetFile>();
+  for (const item of project.rundown) for (const cue of item.pixelTrack?.cues ?? []) {
+    if (cue.video) videos.set(cue.video.sha256, { relativePath: pixelVideoRelativePath(cue.video), sha256: cue.video.sha256, label: cue.video.name });
+  }
+  return [...files, ...videos.values()];
 }
 
 const MEDIA_KIND_LABELS: Record<LinkMediaKind, string> = { audio: '音频素材', video: '视频素材', image: '图片素材' };

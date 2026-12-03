@@ -16,6 +16,8 @@
   .pixel-drop-hint { position: sticky; left: 0; display: inline-flex; padding: var(--space-1); color: var(--color-text-secondary); }
   .pixel-favorite-list time { font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
   .pixel-monitor { margin: 0; }
+  .pixel-preview-transport { display: flex; align-items: center; gap: var(--space-1); cursor: default; }
+  .pixel-preview-transport input { flex: 1; min-width: 0; accent-color: var(--color-accent); }
   .pixel-track-preview {
     display: block; width: 100%; height: var(--space-6); object-fit: contain;
     background: var(--color-canvas); border-radius: var(--radius-sm); image-rendering: pixelated;
@@ -93,9 +95,28 @@
   .pixel-fields { display: grid; gap: var(--space-1); min-width: 0; }
   .pixel-materials details > div { min-width: 0; display: grid; gap: var(--space-1); }
   .pixel-primary-actions, .pixel-library-tools { display: flex; align-items: center; gap: var(--space-half); }
-  .pixel-primary-actions > button:first-child, .pixel-library-tabs { flex: 1; }
+  .pixel-library-tabs { flex: 1; }
+  .pixel-primary-actions { flex-wrap: wrap; }
+  .pixel-primary-actions > button { flex: 1 0 auto; max-width: 100%; }
+  @media (min-width: 1081px) and (max-width: 1440px) {
+    .editor-picture-area[data-pixels=true][data-picture=true] > .pixel-stage-grid {
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.8fr) minmax(0, 1.25fr);
+    }
+    .pixel-stage-grid > .pixel-track-editor { gap: var(--space-1); padding: var(--space-1); }
+    .pixel-materials .pixel-track-preview { max-height: 10vh; }
+  }
   .pixel-library { display: grid; gap: var(--space-1); }
-  .pixel-library-tabs { display: flex; }
+  .pixel-media-flips > button[aria-pressed=true] { background: var(--color-accent-soft-strong); }
+  .pixel-media-flips, .pixel-import-actions, .pixel-remove-confirm {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1);
+  }
+  .pixel-import-actions { margin-block-end: var(--space-1); }
+  .pixel-import-actions > button { flex: 1 1 auto; }
+  .pixel-remove-confirm { padding: var(--space-1); background: var(--color-input); border-radius: var(--radius-md); }
+  .pixel-library-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-half); }
+  .pixel-library-row > .ui-button { justify-content: start; white-space: normal; overflow-wrap: anywhere; }
+  .pixel-library-row > .ui-button[aria-pressed=true] { background: var(--color-accent-soft-strong); }
+  .pixel-library-tabs { display: flex; flex-wrap: wrap; }
   .pixel-library-tabs > button { color: var(--color-text-secondary); }
   .pixel-library-tabs > button[aria-pressed=true] { color: var(--color-text-strong); background: var(--color-input-hover); }
   .pixel-preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(3 * var(--space-3)), 1fr)); gap: var(--space-1); }
@@ -108,14 +129,16 @@
   .pixel-favorite-list { display: grid; gap: var(--space-half); }
   .pixel-favorite-list > button { justify-content: start; white-space: normal; overflow-wrap: anywhere; }
   .pixel-properties .pixel-fields label { grid-template-columns: min(42%, calc(10 * var(--space-1))) minmax(0, 1fr); }
+  .pixel-color-row { display: grid; grid-template-columns: min(42%, calc(10 * var(--space-1))) minmax(0, 1fr); align-items: center; }
+  .pixel-color-row .pixel-color-field > input { min-width: 0; background: transparent; border: 0; padding: 0; }
   .pixel-color-field {
     position: relative; display: flex; align-items: center; gap: var(--space-1);
     min-height: var(--space-4); padding-inline: var(--space-1); background: var(--color-input);
     border: 1px solid var(--color-border); border-radius: var(--radius-md); font-variant-numeric: tabular-nums;
   }
   .pixel-color-field:focus-within { outline: 2px solid var(--color-accent); }
-  .pixel-color-chip { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-sm); border: 1px solid var(--color-border-strong); }
-  .pixel-track-editor .pixel-color-field input[type=color] { position: absolute; inset: 0; height: 100%; opacity: 0; }
+  .pixel-color-chip { position: relative; flex-shrink: 0; width: var(--space-2); height: var(--space-2); border-radius: var(--radius-sm); border: 1px solid var(--color-border-strong); }
+  .pixel-track-editor .pixel-color-field input[type=color] { position: absolute; inset: 0; height: 100%; width: 100%; padding: 0; opacity: 0; cursor: pointer; }
   .pixel-mode button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--color-accent-border); }
   .madrix-file-thumb { margin: 0; color: var(--color-text-secondary); font-size: var(--type-caption); }
   .madrix-file-thumb canvas { max-width: 100%; height: auto; }

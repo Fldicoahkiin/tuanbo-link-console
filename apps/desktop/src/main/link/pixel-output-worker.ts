@@ -1,9 +1,11 @@
-import { parentPort } from 'node:worker_threads';
+import { readPixelVideo } from './pixel-video-files';
+import { parentPort, workerData } from 'node:worker_threads';
 import { z } from 'zod';
 import { pixelCueSchema, pixelDestinationSchema, pixelTrackSchema, type PixelTrack } from '@tb/schema';
 import { PixelSacnSession } from './pixel-sacn';
 
 const port = parentPort;
+const media = z.object({ cache: z.string().optional(), document: z.string().optional() }).nullish().parse(workerData);
 const setupSchema = z.object({ width: pixelTrackSchema.shape.width, height: pixelTrackSchema.shape.height, destination: pixelDestinationSchema }).strict();
 const frame = z.object({ position: z.number().finite().nonnegative(), setup: setupSchema.optional(), cue: pixelCueSchema.nullable().optional() }).strict();
 let session: PixelSacnSession | null = null;
@@ -45,7 +47,10 @@ async function receive(value: unknown): Promise<void> {
       cancelWake();
       const old = session; session = null; await old?.close();
       track = { width: setup.width, height: setup.height, cues: [] };
-      session = new PixelSacnSession(setup.destination, track, fail);
+      session = new PixelSacnSession(setup.destination, track, fail, undefined, (video, index) => {
+        if (!media?.cache) throw new Error('无法访问灯箱视频素材库');
+        return readPixelVideo(media.cache, video, index, media.document);
+      }, error => port?.postMessage({ mediaError: error.message }));
     }
     if (!session || !track) throw new Error('灯箱输出还没有准备好');
     if (cue !== undefined) track.cues = cue ? [cue] : [];

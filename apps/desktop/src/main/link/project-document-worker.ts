@@ -1,4 +1,6 @@
-import { parentPort } from 'node:worker_threads';
+import { saveVideo } from './pixel-video-files';
+import type { LinkProject } from '@tb/schema';
+import { parentPort, workerData } from 'node:worker_threads';
 import { parseLinkProject, schemaVersion3Reasons } from '@tb/schema';
 import { LinkProjectService } from './link-project-service';
 import { projectDocumentRequestSchema, projectDocumentResponseSchema, type ProjectDocumentRequest, type ProjectDocumentResponse } from './project-document-contract';
@@ -6,11 +8,29 @@ import { projectDocumentRequestSchema, projectDocumentResponseSchema, type Proje
 // One service for the lifetime of the app: all manual and automatic document
 // saves share its existing per-path write queue and atomic/upgrade-backup rules.
 const projects = new LinkProjectService();
+const videoOrigins = new Map<string, string>();
+async function videoAssets(project: LinkProject, document: string, id: number): Promise<void> {
+  const seen = new Set<string>();
+  let lastProgress = 0;
+  function advanced(): void {
+    if (Date.now() - lastProgress < 1000) return;
+    lastProgress = Date.now(); parentPort?.postMessage({ version: 1, id, kind: 'copying-video' });
+  }
+  for (const item of project.rundown) for (const cue of item.pixelTrack?.cues ?? []) {
+    if (!cue.video || seen.has(cue.video.sha256)) continue;
+    if (typeof workerData !== 'string') throw new Error('无法访问灯箱视频素材库');
+    await saveVideo(workerData, document, cue.video, videoOrigins.get(cue.video.sha256), advanced);
+    seen.add(cue.video.sha256);
+  }
+}
 async function execute(request: ProjectDocumentRequest): Promise<ProjectDocumentResponse> {
   const envelope = { version: 1 as const, id: request.id };
   switch (request.kind) {
     case 'open': {
       const opened = await projects.openDocument(request.path);
+      for (const item of opened.project.rundown) for (const cue of item.pixelTrack?.cues ?? []) {
+        if (cue.video) videoOrigins.set(cue.video.sha256, request.path);
+      }
       return { ...envelope, kind: 'opened', content: JSON.stringify(opened.project), upgraded: opened.upgraded };
     }
     case 'inspect': return { ...envelope, kind: 'inspected', name: parseLinkProject(JSON.parse(request.content)).name };
@@ -18,6 +38,7 @@ async function execute(request: ProjectDocumentRequest): Promise<ProjectDocument
       // Validate before admitting to the write queue. An invalid intermediate
       // request must fail even when a later valid revision supersedes it.
       const project = parseLinkProject(JSON.parse(request.content));
+      await videoAssets(project, request.path, request.id);
       const kept = await projects.save(request.path, project, { backupOriginal: request.backupOriginal, replaceOlderFormat: request.replaceOlderFormat });
       return { ...envelope, kind: 'saved', ...(kept ? { keptOlderFormat: kept } : {}) };
     }
@@ -28,7 +49,9 @@ async function execute(request: ProjectDocumentRequest): Promise<ProjectDocument
       return { ...envelope, kind: 'save-checked', olderFormat: file && { ...file, reasons: schemaVersion3Reasons(parseLinkProject(JSON.parse(request.content))) } };
     }
     case 'copy': {
-      await projects.writeCopy(request.path, parseLinkProject(JSON.parse(request.content)));
+      const project = parseLinkProject(JSON.parse(request.content));
+      await videoAssets(project, request.path, request.id);
+      await projects.writeCopy(request.path, project);
       return { ...envelope, kind: 'saved' };
     }
   }

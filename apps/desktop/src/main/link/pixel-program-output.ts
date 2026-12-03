@@ -22,7 +22,7 @@ export class PixelProgramOutput {
   private busy = false;
   private retirement = false;
   private closing: (() => void) | null = null;
-  constructor(private readonly fault: (reason: string) => void) {}
+  constructor(private readonly fault: (reason: string) => void, private readonly videoCache?: string, private readonly document?: string) {}
 
   draw(frame: Frame, frameRate: MtcFrameRate, offsetMs: number): void {
     if (this.closing || same(this.failed, frame)) return;
@@ -54,9 +54,12 @@ export class PixelProgramOutput {
     if (!next) { this.closing?.(); return; }
     try {
       if (!this.worker) {
-        const worker = new Worker(join(__dirname, 'pixel-output-worker.cjs')); this.worker = worker;
+        const worker = new Worker(join(__dirname, 'pixel-output-worker.cjs'), { workerData: { cache: this.videoCache, document: this.document } }); this.worker = worker;
         worker.on('message', (value: unknown) => {
           if (this.worker !== worker) return;
+          if (typeof value === 'object' && value !== null && 'mediaError' in value && typeof value.mediaError === 'string') {
+            this.fault(value.mediaError); return;
+          }
           if (value !== 'ready') {
             this.breakOutput(worker, typeof value === 'object' && value !== null && 'error' in value && typeof value.error === 'string' ? value.error : '灯箱输出返回的状态无效'); return;
           }

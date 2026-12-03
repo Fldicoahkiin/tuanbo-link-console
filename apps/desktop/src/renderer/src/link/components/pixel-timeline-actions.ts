@@ -48,8 +48,10 @@ export function pixelTimelineActions(item: RundownItem, locked: boolean, select:
     },
     async onPixelDrop(key: string, ms: number, active: () => boolean): Promise<void> {
       try {
-        const draft = key === 'draft' ? usePixelMaterialDraft.getState().draft
-          : key.startsWith('preset:') ? pixelPresets[Number(key.slice(7))] : await pixelMaterialLibrary.load(key);
+        const activeDraft = usePixelMaterialDraft.getState();
+        const draft = key === 'draft' || activeDraft.source === key ? activeDraft.draft
+          : key.startsWith('preset:') && !(await pixelMaterialLibrary.list()).some(entry => entry.id === key)
+            ? pixelPresets[Number(key.slice(7))] : await pixelMaterialLibrary.load(key);
         if (!draft) throw new Error('找不到拖入的灯箱素材');
         const current = useDocumentStore.getState().project?.rundown.find(value => value.id === item.id);
         if (!active() || !current || current.pixelTrack !== item.pixelTrack) throw new Error('时间线已变化，请重新拖入素材');

@@ -1,7 +1,7 @@
 import { pixelMaterialSchema, pixelMaterialFileSchema, type PixelCue, type PixelMaterial, type PixelPaint, type PixelImage } from '@tb/schema';
 
 export const pixelEffects: Record<PixelPaint['effect'], string> = {
-  solid: '固定颜色', gradient: '双色渐变', chase: '横向追光', vertical: '纵向追光', pulse: '呼吸', checker: '棋盘', rings: '扩散光环'
+  solid: '固定颜色', gradient: '双色渐变', chase: '横向追光', vertical: '纵向追光', pulse: '呼吸', checker: '棋盘', rings: '扩散光环', wave: '波浪', plasma: '流光', wipe: '扫光', diagonal: '斜向追光'
 };
 function preset(name: string, effect: PixelPaint['effect'], color: string, secondColor: string, periodMs = 1800): PixelMaterial {
   return { name, effect, color, secondColor, periodMs, durationMs: 4000 };
@@ -11,8 +11,16 @@ export const pixelPresets = [
   preset('蓝紫渐变', 'gradient', '#367dff', '#ab57ec'), preset('琥珀渐变', 'gradient', '#ffb84f', '#a52c50'),
   preset('青蓝追光', 'chase', '#52e4d5', '#183e88'), preset('落日光幕', 'vertical', '#ff8f56', '#552964'),
   preset('暖色呼吸', 'pulse', '#ffd197', '#412523', 3600), preset('蓝紫棋盘', 'checker', '#6268cb', '#33275c', 3200),
-  preset('涟漪', 'rings', '#53cfd4', '#142c55', 2600)
+  preset('涟漪', 'rings', '#53cfd4', '#142c55', 2600),
+  preset('海浪', 'wave', '#00518a', '#62f5ff'), preset('紫色流光', 'plasma', '#251558', '#ff67cb'),
+  preset('金色扫光', 'wipe', '#191206', '#ffd262'), preset('斜向灯带', 'diagonal', '#51dba5', '#151a56')
 ];
+
+export function encodePixelBytes(data: Uint8Array | Uint8ClampedArray): string {
+  const chunks: string[] = [];
+  for (let at = 0; at < data.length; at += 8192) chunks.push(String.fromCharCode(...data.subarray(at, at + 8192)));
+  return btoa(chunks.join(''));
+}
 
 export async function loadPixelImage(file: File, width: number, height: number): Promise<PixelImage> {
   const image = await createImageBitmap(file, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' });
@@ -22,11 +30,7 @@ export async function loadPixelImage(file: File, width: number, height: number):
     if (!context) throw new Error('无法读取图片颜色');
     context.drawImage(image, 0, 0);
     const { data } = context.getImageData(0, 0, width, height);
-    const chunks: string[] = [];
-    for (let at = 0; at < data.length; at += 8192) {
-      chunks.push(String.fromCharCode(...data.subarray(at, at + 8192)));
-    }
-    return { name: file.name, width, height, rgba: btoa(chunks.join('')) };
+    return { name: file.name, width, height, rgba: encodePixelBytes(data) };
   } finally { image.close(); }
 }
 

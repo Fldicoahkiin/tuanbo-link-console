@@ -13,7 +13,7 @@ export class ProjectDocumentService {
   private sequence = 0;
   private failure: Error | null = null;
   private readonly pending = new Map<number, Pending>();
-  constructor(private readonly workerPath = join(__dirname, 'project-document-worker.cjs')) {}
+  constructor(private readonly workerPath = join(__dirname, 'project-document-worker.cjs'), private readonly videoCache?: string) {}
 
   async read(path: string): Promise<string> {
     return (await this.open(path)).content;
@@ -83,11 +83,14 @@ export class ProjectDocumentService {
     if (this.pending.size >= 64) return Promise.reject(new Error('工程处理排队已满，这次请求没有处理'));
     const request = projectDocumentRequestSchema.parse({ version: 1, id: ++this.sequence, ...payload });
     if (!this.worker) {
-      this.worker = new Worker(this.workerPath);
+      this.worker = new Worker(this.workerPath, { workerData: this.videoCache });
       this.worker.on('message', (value: unknown) => {
         try {
           const response = projectDocumentResponseSchema.parse(value), pending = this.pending.get(response.id);
           if (!pending) throw new Error('工程处理收到未知请求结果');
+          if (response.kind === 'copying-video' && (pending.kind === 'save' || pending.kind === 'copy')) {
+            pending.timer.refresh(); return;
+          }
           if (response.kind !== 'error' && response.kind !== resultKinds[pending.kind]) throw new Error('工程处理返回的结果对不上；保存是否成功需要重新确认');
           this.pending.delete(response.id); clearTimeout(pending.timer);
           if (!this.pending.size) this.worker?.unref();

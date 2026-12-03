@@ -1,4 +1,4 @@
-import { pixelTrackSchema, type PixelImage, type PixelCue, type PixelLayer, type PixelPaint, type PixelTrack, type LinkProject, type MtcFrameRate } from '@tb/schema';
+import { pixelTrackSchema, type PixelCaption, type PixelVideo, type PixelImage, type PixelCue, type PixelLayer, type PixelPaint, type PixelTrack, type LinkProject, type MtcFrameRate } from '@tb/schema';
 import type { LinkCommand } from './link-command';
 import { withSchemaVersion } from './project-schema-version';
 
@@ -104,18 +104,36 @@ export function pixelTimelinePosition(ms: number, frameRate: MtcFrameRate, offse
   return Math.max(0, Math.round((frame - origin) * denominator / numerator));
 }
 
+export function pixelVideoFrame(cue: PixelCue, elapsed: number): number {
+  const video = cue.video!;
+  const speed = cue.videoSpeed ?? 1;
+  const position = Math.max(0, elapsed) * speed * 30 / 1000;
+  const nearest = Math.round(position);
+  const frame = Math.round(nearest * 1000 / (30 * speed)) === elapsed ? nearest : Math.floor(position);
+  const at = cue.videoLoop === false ? Math.min(frame, video.frames - 1) : frame % video.frames;
+  return cue.videoReverse ? video.frames - 1 - at : at;
+}
+
+export function pixelVideoRelativePath(video: PixelVideo): string {
+  return 'assets/pixel-video/' + video.sha256 + '.rgb';
+}
+
 /** Both inputs are already on the same timeline frame. A static colour can be held. */
 export function pixelFrameKey(cue: PixelCue | null, ms: number): number {
   if (!cue) return -1;
   const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
   const animates = (paint: PixelPaint) => paint.effect !== 'solid' && paint.effect !== 'gradient';
   if (elapsed < (cue.fadeInMs ?? 0) || (cue.sourceDurationMs ?? cue.durationMs) - elapsed <= (cue.fadeOutMs ?? 0)
-    || animates(cue) || cue.layers?.some(layer => layer.opacity > 0 && animates(layer))) return elapsed;
-  return -1;
+    || (cue.caption?.speed ?? 0) > 0 || animates(cue) || cue.layers?.some(layer => layer.opacity > 0 && animates(layer))) return elapsed;
+  return cue.video ? pixelVideoFrame(cue, elapsed) : -1;
 }
 
 function blendChannel(background: number, value: number, mode: PixelLayer['blend'], opacity: number): number {
   let mixed = value;
+  if (mode === 'difference') mixed = Math.abs(background - value);
+  if (mode === 'subtract') mixed = Math.max(0, background - value);
+  if (mode === 'lighten') mixed = Math.max(background, value);
+  if (mode === 'darken') mixed = Math.min(background, value);
   if (mode === 'add') mixed = Math.min(255, background + value);
   if (mode === 'multiply') mixed = background * value / 255;
   if (mode === 'screen') mixed = 255 - (255 - background) * (255 - value) / 255;
@@ -140,21 +158,32 @@ function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels
   const a = parseInt(paint.color.slice(1), 16), b = parseInt(paint.secondColor.slice(1), 16);
   const r = a >>> 16, g = a >>> 8 & 255, blue = a & 255;
   const dr = (b >>> 16) - r, dg = (b >>> 8 & 255) - g, db = (b & 255) - blue;
-  const phase = (elapsed % paint.periodMs) / paint.periodMs;
+  const forward = (elapsed % paint.periodMs) / paint.periodMs;
+  const phase = paint.reverse ? (1 - forward) % 1 : forward;
+  const repeat = paint.repeat ?? 1;
   const pulse = (1 - Math.cos(phase * 2 * Math.PI)) / 2;
-  const rings = paint.effect === 'rings' ? ringDistances(track) : null;
-  const variesByRow = rings || paint.effect === 'vertical' || paint.effect === 'checker';
-  const rows = layer || variesByRow ? track.height : 1;
-  let i = 0;
-  for (let y = 0; y < rows; y++) for (let x = 0; x < track.width; x++, i += 4) {
+  const area = layer?.area;
+  const left = area ? Math.floor(track.width * area.x / 100) : 0;
+  const top = area ? Math.floor(track.height * area.y / 100) : 0;
+  const width = area ? Math.min(track.width - left, Math.max(1, Math.round(track.width * area.width / 100))) : track.width;
+  const height = area ? Math.min(track.height - top, Math.max(1, Math.round(track.height * area.height / 100))) : track.height;
+  const rings = !area && paint.effect === 'rings' ? ringDistances(track) : null;
+  const variesByRow = rings || paint.effect === 'vertical' || ['checker', 'diagonal', 'wave', 'plasma'].includes(paint.effect);
+  const rows = layer || variesByRow ? height : 1;
+  for (let y = 0; y < rows; y++) for (let x = 0; x < width; x++) {
+    const i = ((top + y) * track.width + left + x) * 4;
     let mix = 0;
     switch (paint.effect) {
-      case 'gradient': mix = x / Math.max(1, track.width - 1); break;
-      case 'chase': mix = (x / track.width - phase + 1) % 1; break;
-      case 'vertical': mix = (y / track.height - phase + 1) % 1; break;
+      case 'gradient': mix = Math.min(1, (x % Math.ceil(width / repeat)) / Math.max(1, Math.ceil(width / repeat) - 1)); if (paint.reverse) mix = 1 - mix; break;
+      case 'chase': mix = (repeat * x / width - phase + 1) % 1; break;
+      case 'vertical': mix = (repeat * y / height - phase + 1) % 1; break;
       case 'checker': mix = (x + y + Math.floor(phase * 2)) % 2; break;
-      case 'rings': mix = (rings![i / 4]! - phase + 1) % 1; break;
+      case 'rings': mix = (repeat * (rings ? rings[i / 4]! : Math.hypot(x + 0.5 - width / 2, y + 0.5 - height / 2) * 2 / Math.max(width, height)) - phase + 1) % 1; break;
       case 'pulse': mix = pulse; break;
+      case 'diagonal': mix = ((x / width + y / height) * repeat + 1 - phase) % 1; break;
+      case 'wave': mix = (1 + Math.sin(2 * Math.PI * ((x / width + y / height) * repeat - phase))) / 2; break;
+      case 'plasma': mix = (2 + Math.sin(2 * Math.PI * (x * repeat / width - phase)) + Math.cos(2 * Math.PI * (y * repeat / height + phase))) / 4; break;
+      case 'wipe': mix = (x * repeat / width) % 1 <= phase ? 1 : 0; break;
       case 'solid': break;
     }
     const red = r + dr * mix, green = g + dg * mix, bl = blue + db * mix;
@@ -166,14 +195,14 @@ function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels
       pixels[i] = red; pixels[i + 1] = green; pixels[i + 2] = bl; pixels[i + 3] = 255;
     }
   }
-  if (rows === 1 && track.height > 1) {
+  if (!layer && rows === 1 && track.height > 1) {
     const stride = track.width * 4;
     for (let at = stride; at < pixels.length; at += stride) pixels.copyWithin(at, 0, stride);
   }
 }
 
 const imagePixels = new WeakMap<PixelImage, Uint8Array>();
-function drawImage(track: PixelTrack, image: PixelImage, pixels: Uint8ClampedArray): void {
+function imageData(image: PixelImage): Uint8Array {
   let rgba = imagePixels.get(image);
   if (!rgba) {
     const bytes = atob(image.rgba);
@@ -181,21 +210,56 @@ function drawImage(track: PixelTrack, image: PixelImage, pixels: Uint8ClampedArr
     for (let i = 0; i < bytes.length; i++) rgba[i] = bytes.charCodeAt(i);
     imagePixels.set(image, rgba);
   }
+  return rgba;
+}
+
+function drawMedia(track: PixelTrack, image: Pick<PixelImage, 'width' | 'height'>, data: Uint8Array, stride: 3 | 4, cue: PixelCue, pixels: Uint8ClampedArray): void {
+  const tint = parseInt((cue.mediaTint ?? '#ffffff').slice(1), 16);
+  const filter = [tint >>> 16, tint >>> 8 & 255, tint & 255];
+  const opacity = cue.mediaOpacity ?? 1;
+  const rotation = cue.mediaRotation ?? 0;
   for (let y = 0, i = 0; y < track.height; y++) {
-    const row = Math.floor(y * image.height / track.height) * image.width;
+    const v = ((cue.mediaMirrorY ? track.height - y - 1 : y) + 0.5) / track.height;
     for (let x = 0; x < track.width; x++, i += 4) {
-      const from = (row + Math.floor(x * image.width / track.width)) * 4;
-      const alpha = rgba[from + 3]! / 255;
+      const u = ((cue.mediaMirrorX ? track.width - x - 1 : x) + 0.5) / track.width;
+      const sx = rotation === 90 ? v : rotation === 180 ? 1 - u : rotation === 270 ? 1 - v : u;
+      const sy = rotation === 90 ? 1 - u : rotation === 180 ? 1 - v : rotation === 270 ? u : v;
+      const from = (Math.floor(sy * image.height) * image.width + Math.floor(sx * image.width)) * stride;
+      const alpha = stride === 4 ? opacity * data[from + 3]! / 255 : opacity;
+      const gray = cue.mediaGray ? 0.2126 * data[from]! + 0.7152 * data[from + 1]! + 0.0722 * data[from + 2]! : null;
       for (let channel = 0; channel < 3; channel++) {
         const base = pixels[i + channel]!;
-        pixels[i + channel] = base + (rgba[from + channel]! - base) * alpha;
+        const source = (gray ?? data[from + channel]!) * filter[channel]! / 255;
+        pixels[i + channel] = base + (source - base) * alpha;
       }
     }
   }
 }
 
+const captionAlpha = new WeakMap<PixelCaption, Uint8Array>();
+function drawCaption(track: PixelTrack, caption: PixelCaption, elapsed: number, pixels: Uint8ClampedArray): void {
+  let alpha = captionAlpha.get(caption);
+  if (!alpha) {
+    alpha = Uint8Array.from(atob(caption.alpha), char => char.charCodeAt(0)); captionAlpha.set(caption, alpha);
+  }
+  const rgb = parseInt(caption.color.slice(1), 16);
+  const channels = [rgb >>> 16, rgb >>> 8 & 255, rgb & 255];
+  const span = caption.width + track.width;
+  const shift = Math.floor(elapsed * caption.speed / 1000) % span;
+  const top = Math.floor((track.height - caption.height) / 2);
+  for (let y = Math.max(0, top); y < Math.min(track.height, top + caption.height); y++) {
+    for (let x = 0; x < track.width; x++) {
+      const sx = (x + (caption.backwards ? -shift : shift) + span) % span;
+      if (sx >= caption.width) continue;
+      const opacity = alpha[(y - top) * caption.width + sx]! / 255;
+      const at = 4 * (y * track.width + x);
+      for (let c = 0; c < 3; c++) pixels[at + c] = pixels[at + c]! + (channels[c]! - pixels[at + c]!) * opacity;
+    }
+  }
+}
+
 /** The clock is absolute, so a seek, pause or replay resolves the same layer mix and fades. */
-export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: number, pixels: Uint8ClampedArray): void {
+export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: number, pixels: Uint8ClampedArray, videoFrame?: Uint8Array): void {
   if (pixels.length !== track.width * track.height * 4) throw new Error('灯箱尺寸与画面不一致');
   if (!cue) {
     pixels.fill(0);
@@ -204,9 +268,14 @@ export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: nu
   }
   const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
   drawPaint(track, cue, elapsed, pixels);
-  if (cue.image) drawImage(track, cue.image, pixels);
+  if (cue.image) drawMedia(track, cue.image, imageData(cue.image), 4, cue, pixels);
+  if (cue.video) {
+    if (videoFrame?.length !== cue.video.width * cue.video.height * 3) throw new Error('缺少当前灯箱视频帧');
+    drawMedia(track, cue.video, videoFrame, 3, cue, pixels);
+  }
   for (const layer of cue.layers ?? []) drawPaint(track, layer, elapsed, pixels, layer);
-  const gain = Math.max(0, Math.min(1, cue.fadeInMs ? elapsed / cue.fadeInMs : 1, cue.fadeOutMs ? ((cue.sourceDurationMs ?? cue.durationMs) - elapsed) / cue.fadeOutMs : 1));
+  if (cue.caption) drawCaption(track, cue.caption, elapsed, pixels);
+  const gain = (cue.brightness ?? 1) * Math.max(0, Math.min(1, cue.fadeInMs ? elapsed / cue.fadeInMs : 1, cue.fadeOutMs ? ((cue.sourceDurationMs ?? cue.durationMs) - elapsed) / cue.fadeOutMs : 1));
   if (gain < 1) for (let i = 0; i < pixels.length; i += 4) {
     pixels[i] = pixels[i]! * gain; pixels[i + 1] = pixels[i + 1]! * gain; pixels[i + 2] = pixels[i + 2]! * gain;
   }

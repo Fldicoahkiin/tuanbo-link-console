@@ -13,6 +13,7 @@ export const projectDocumentRequestSchema = z.discriminatedUnion('kind', [
   z.object({ ...envelope, kind: z.literal('inspect'), content: projectDocumentTextSchema }).strict()
 ]);
 export const projectDocumentResponseSchema = z.discriminatedUnion('kind', [
+  z.object({ ...envelope, kind: z.literal('copying-video') }).strict(),
   z.object({ ...envelope, kind: z.literal('opened'), content: projectDocumentTextSchema, upgraded: z.boolean() }).strict(),
   /** `keptOlderFormat`: the backup of the older-format file this save kept beside it. */
   z.object({ ...envelope, kind: z.literal('saved'), keptOlderFormat: z.string().min(1).max(32768).optional() }).strict(),

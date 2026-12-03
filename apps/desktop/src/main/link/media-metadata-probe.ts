@@ -48,7 +48,7 @@ export function parseVideoDimensions(output: string): { width: number; height: n
   return null;
 }
 
-function resolveFfmpegExecutable(): string {
+export function resolveFfmpegExecutable(): string {
   if (!ffmpegPath) throw new Error('缺少 FFmpeg 组件，请重新安装联动台');
   return ffmpegPath.includes('app.asar') ? ffmpegPath.replace('app.asar', 'app.asar.unpacked') : ffmpegPath;
 }

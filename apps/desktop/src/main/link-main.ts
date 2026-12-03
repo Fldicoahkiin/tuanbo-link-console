@@ -182,6 +182,9 @@ import desktopPackage from '../../package.json';
 import ffmpegPath from 'ffmpeg-static';
 import { NativeAudioCache } from './link/native-audio-cache';
 import { NativePlayerService } from './link/native-player-service';
+import { pixelVideoSchema, pixelVideoImportSchema, pixelVideoReadSchema, pixelMaterialFileSchema, pixelMaterialSchema } from '@tb/schema';
+import { importPixelVideo } from './link/pixel-video-import';
+import { collectVideo, saveVideo, readPixelVideo } from './link/pixel-video-files';
 import { PixelRelay } from './link/pixel-relay';
 import { checkPixelRoute } from './link/pixel-sacn';
 import { NativeMidiCheckService } from './link/native-midi-check';
@@ -356,7 +359,8 @@ const midiHealth = new WindowsMidiHealth(recheck => midiProbe.check(recheck));
 app.once('will-quit', () => midiProbe.close());
 
 const projectService = new LinkProjectService();
-const projectDocuments = new ProjectDocumentService();
+const pixelVideoCache = join(app.getPath('userData'), 'pixel-video');
+const projectDocuments = new ProjectDocumentService(undefined, pixelVideoCache);
 const p1ProjectService = new P1ProjectService(projectService);
 const mediaMetadataProbe = new MediaMetadataProbe();
 const mediaPreviewService = new MediaPreviewService(projectService);
@@ -898,6 +902,48 @@ function registerIpc(
     await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `已停止灯箱转发，收到 ${status.received} 包，转发 ${status.forwarded} 包`, result: 'succeeded' });
     return status;
   });
+  let videoImport: AbortController | null = null;
+  app.once('will-quit', () => videoImport?.abort());
+  handle('link:pixel-video-cancel', () => videoImport?.abort());
+  handle('link:pixel-video-import', async (_event, value: unknown) => {
+    const request = pixelVideoImportSchema.parse(value);
+    chosenFiles.require(request.path);
+    if (videoImport) throw new Error('请等待正在导入的视频完成，或先取消导入');
+    videoImport = new AbortController();
+    try { return await importPixelVideo(pixelVideoCache, request.path, request.width, request.height, videoImport.signal); }
+    finally { videoImport = null; }
+  });
+  const shownVideoDocument = (): string | null => {
+    const path = documentState.projectPath;
+    if (path) projectAccess.requireShown(path);
+    return path;
+  };
+  handle('link:pixel-video-keep', async (_event, value: unknown) => {
+    const video = pixelVideoSchema.parse(value);
+    const path = shownVideoDocument();
+    if (path) await collectVideo(pixelVideoCache, path, video);
+  });
+  handle('link:pixel-video-frame', async (_event, value: unknown) => {
+    const { video, frame } = pixelVideoReadSchema.parse(value);
+    return readPixelVideo(pixelVideoCache, video, frame, shownVideoDocument());
+  });
+  handle('link:pixel-video-collect', async (_event, value: unknown) => {
+    const path = linkFilePathSchema.parse(value);
+    chosenFiles.require(path);
+    if (extname(path).toLowerCase() !== '.tblamp' || (await stat(path)).size > 8 * 1024 * 1024) throw new Error('请选择灯箱素材文件');
+    const { material } = pixelMaterialFileSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+    if (material.video) await collectVideo(pixelVideoCache, path, material.video);
+    return material;
+  });
+  handle('link:pixel-video-export', async (_event, value: unknown) => {
+    const material = pixelMaterialSchema.parse(value);
+    const result = await dialog.showSaveDialog(mainWindow!, { title: '导出视频灯效与配套素材', defaultPath: safeFileName(material.name) + '.tblamp',
+      filters: [{ name: '灯箱素材', extensions: ['tblamp'] }] });
+    if (result.canceled || !result.filePath) return false;
+    if (material.video) await saveVideo(pixelVideoCache, result.filePath, material.video, shownVideoDocument() ?? undefined);
+    await writeFileAtomically(result.filePath, JSON.stringify({ version: 1, material }));
+    return true;
+  });
   handle('link:pixel-output-check', async () => {
     const destination = (await requireProfile(profileStore)).pixelDestination;
     if (!destination) throw new Error('请先在灯箱输出设置中保存接收器地址');
@@ -1300,6 +1346,7 @@ function registerIpc(
         ...(itemId ? { itemId } : {}), message }).catch((error: unknown) => console.error('后台节目提示日志未能保存', error));
     };
     const host = new NativeProgramHost(project, request.projectPath, request.revision, {
+      pixelVideoCache,
       executable: app.isPackaged ? join(process.resourcesPath, 'playback-engine/tblink-playback.exe')
         : process.env.TBLINK_PLAYBACK_ENGINE_EXE ?? join(__dirname, '../../../../tools/playback-engine/bin/tblink-playback.exe'),
       audio: () => nativePlayer?.status ?? null, deskRanges: () => ma2Network.playbackRanges(), authorize: () => authorizeOutput(), configuration: () => callbacks.configuration(),

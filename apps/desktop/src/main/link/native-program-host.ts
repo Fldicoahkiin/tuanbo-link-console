@@ -9,6 +9,7 @@ import type { MidiClaim, MidiClaimOwner } from './midi-port-broker';
 type AudioApi = Pick<LinkDesktopApi, 'prepareNativePlayback' | 'controlNativePlayback' | 'getNativePlaybackDevices'
   | 'prepareNativeObs' | 'stopNativeObs' | 'onNativeObsStatus' | 'preloadNativeObs' | 'cancelNativeObsPreload'> & ProgramNextApi;
 type Dependencies = {
+  pixelVideoCache?: string;
   executable: string;
   api: AudioApi;
   /** The application's one lights-off ledger (LightingOffService): the console runs the lighting from the timecode, and
@@ -55,7 +56,7 @@ export class NativeProgramHost {
     this.pixels = new PixelProgramOutput(reason => {
       dependencies.notice(reason, this.pixelItem?.id ?? null);
       this.controller.reportFault(reason);
-    });
+    }, dependencies.pixelVideoCache, path);
     const claim = dependencies.claimMidiOutput;
     this.midi = new NativeMidiHost({ audio: () => dependencies.audio(), profile: () => dependencies.configuration().lightingProfile ?? null,
       executable: dependencies.executable, authorize: () => dependencies.authorize(), changed: state => dependencies.midiChanged(state), error,

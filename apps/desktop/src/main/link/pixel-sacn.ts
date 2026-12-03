@@ -1,5 +1,6 @@
+import type { PixelVideo } from '@tb/schema';
 import { createSocket, type Socket } from 'node:dgram';
-import { pixelCueAt, renderPixelFrame, pixelFrameKey, PIXELS_PER_UNIVERSE, pixelUniverseCount } from '@tb/core/link';
+import { pixelCueAt, renderPixelFrame, pixelFrameKey, pixelVideoFrame, PIXELS_PER_UNIVERSE, pixelUniverseCount } from '@tb/core/link';
 import type { PixelCue, PixelDestination, PixelRoute, PixelTrack } from '@tb/schema';
 import { checkPixelUnicast, checkRelayReply, pixelNodePort, pixelRelayPort } from './pixel-relay';
 
@@ -58,8 +59,10 @@ export class PixelSacnSession {
   private sequence = 0;
   private lastCue: PixelCue | null | undefined;
   private lastFrame = -1;
+  private failedMedia: PixelTrack['cues'][number] | null = null;
   private sentAt = -Infinity;
-  constructor(private readonly destination: PixelDestination, private readonly track: PixelTrack, private readonly fail: (reason: Error) => void, private readonly port = destination.viaRelay ? pixelRelayPort : pixelNodePort) {
+  constructor(private readonly destination: PixelDestination, private readonly track: PixelTrack, private readonly fail: (reason: Error) => void, private readonly port = destination.viaRelay ? pixelRelayPort : pixelNodePort,
+    private readonly readVideo?: (video: PixelVideo, index: number) => Promise<Uint8Array>, private readonly mediaFault = fail) {
     checkPixelUnicast(destination.address);
     const count = track.width * track.height;
     const used = pixelUniverseCount(track);
@@ -72,12 +75,24 @@ export class PixelSacnSession {
 
   /** Called serially by the output worker. Never extrapolate a missing sound-card timestamp. */
   async draw(ms: number, now = performance.now()): Promise<number> {
-    const cue = pixelCueAt(this.track, ms), frame = pixelFrameKey(cue, ms);
+    let cue = pixelCueAt(this.track, ms);
+    if (this.failedMedia === cue) cue = null; else this.failedMedia = null;
+    let frame = pixelFrameKey(cue, ms);
     const changed = this.lastCue !== cue || this.lastFrame !== frame;
     const remaining = this.sentAt + (changed ? 1000 / 44 : 800) - now;
     if (remaining > 0) return remaining;
     if (changed) {
-      renderPixelFrame(this.track, cue, ms, this.pixels);
+      let video: Uint8Array | undefined;
+      if (cue?.video) {
+        try {
+          if (!this.readVideo) throw new Error('无法打开灯箱视频');
+          video = await this.readVideo(cue.video, pixelVideoFrame(cue, ms - cue.startMs + (cue.sourceOffsetMs ?? 0)));
+        } catch (error) {
+          this.mediaFault(error instanceof Error ? error : new Error(String(error)));
+          this.failedMedia = cue; cue = null; frame = -1;
+        }
+      }
+      renderPixelFrame(this.track, cue, ms, this.pixels, video);
       let pixel = 0;
       for (const bytes of this.packets) {
         for (let i = 126; i < bytes.length; i += 3, pixel++) {

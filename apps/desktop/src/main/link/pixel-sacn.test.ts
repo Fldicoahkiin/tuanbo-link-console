@@ -64,3 +64,19 @@ it('紧接着定位到空白或另一片段时，用剩余的发送间隔唤醒�
     await vi.waitFor(() => expect(colors).toEqual([6, 0, 0, 6]));
   } finally { await session.close(); receiver.close(); }
 });
+
+it('缺失的视频只报告一次并熄灭该片段，下一段照常输出', async () => {
+  const receiver = createSocket('udp4'), colors: number[] = [];
+  const ready = once(receiver, 'listening'); receiver.bind(0, '127.0.0.1'); await ready;
+  receiver.on('message', packet => colors.push(packet[126]!));
+  const video = { sha256: '1'.repeat(64), name: '找不到.mp4', width: 1, height: 1, frames: 30 };
+  const cue = { ...track.cues[0]!, startMs: 0, durationMs: 1000, video };
+  const read = vi.fn(() => Promise.reject(new Error('找不到灯箱视频'))), mediaFault = vi.fn();
+  const session = new PixelSacnSession(device, { width: 1, height: 1, cues: [cue, { ...track.cues[0]!, startMs: 1000 }] },
+    vi.fn(), receiver.address().port, read, mediaFault);
+  try {
+    await session.draw(0, 0); await session.draw(80, 80); await session.draw(1000, 1000);
+    await vi.waitFor(() => expect(colors).toEqual([0, 6]));
+    expect(read).toHaveBeenCalledTimes(1); expect(mediaFault).toHaveBeenCalledTimes(1);
+  } finally { await session.close(); receiver.close(); }
+});
