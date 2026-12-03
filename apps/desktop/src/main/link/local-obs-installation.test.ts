@@ -48,4 +48,3 @@ function Get-ItemProperty { @() }
   profile.obs.executablePath = paths[1]!;
   await expect(localObsInstallation(profile, detect)).resolves.toMatchObject({ profile: { obs: { executablePath: paths[1]! } } });
 });
-
