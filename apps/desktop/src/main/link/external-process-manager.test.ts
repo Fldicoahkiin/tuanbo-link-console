@@ -15,9 +15,9 @@ describe('ExternalProcessManager', () => {
     const stale = { ...configuration(), executablePath: resolve('removed', 'obs64.exe') };
     const current = { ...configuration(), executablePath: resolve('OBS', 'bin', '64bit', 'obs64.exe') };
     const paths: Array<string | null> = [];
-    tools.findByExecutable = async path => {
+    tools.findByExecutable = path => {
       paths.push(path);
-      return path === current.executablePath ? [{ ...processInfo(406), executablePath: path, access: 'limited' }] : [];
+      return Promise.resolve(path === current.executablePath ? [{ ...processInfo(406), executablePath: path, access: 'limited' }] : []);
     };
     await manager.refresh('obs', stale);
     await expect(manager.refresh('obs', current)).resolves.toMatchObject({ pid: 406, owned: false, executablePath: current.executablePath });
