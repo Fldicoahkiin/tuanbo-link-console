@@ -88,9 +88,11 @@ export let programDocumentCodec = new ProjectCodec({
 
 if (import.meta.hot) {
   let workerSchema: number = latestSchemaVersion;
-  import.meta.hot.accept('@tb/schema', (next: { latestSchemaVersion?: unknown } | undefined) => {
-    if (typeof next?.latestSchemaVersion === 'number' && next.latestSchemaVersion !== workerSchema) {
-      workerSchema = next.latestSchemaVersion;
+  import.meta.hot.accept('@tb/schema', (next: unknown) => {
+    if (!next || typeof next !== 'object' || !('latestSchemaVersion' in next)) return;
+    const version = next.latestSchemaVersion;
+    if (typeof version === 'number' && version !== workerSchema) {
+      workerSchema = version;
       projectCodec = projectCodec.replaceForNewSchema();
       programDocumentCodec = programDocumentCodec.replaceForNewSchema();
     }
