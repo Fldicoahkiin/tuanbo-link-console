@@ -40,20 +40,23 @@ const browserClock: LiveFrameClock = { frames: animationFrames, now: () => perfo
 export class LiveFrameLoop<F> {
   private frame: number | null = null;
   private paint: number | null = null;
+  private paintDeadline: ReturnType<typeof setTimeout> | null = null;
   private latest: { value: F } | null = null;
   private last = Number.NEGATIVE_INFINITY;
   private over = false;
 
   constructor(private readonly work: LiveFrameWork<F>, private readonly clock: LiveFrameClock = browserClock) {}
 
-  start(): void { this.wait(); }
+  start(): void {
+    if (this.work.freshFrameStream && !this.over) this.read(this.clock.now());
+    else this.wait();
+  }
 
   /** No more frames are asked for or drawn; a request already out is let go. */
   stop(): void {
     this.over = true;
     if (this.frame !== null) this.clock.frames.cancel(this.frame);
-    if (this.paint !== null) this.clock.frames.cancel(this.paint);
-    this.paint = null; this.latest = null;
+    this.cancelPaint(); this.latest = null;
     this.frame = null;
   }
 
@@ -67,13 +70,23 @@ export class LiveFrameLoop<F> {
     return liveFrameInterval({ editingCanvas: this.work.editingCanvas(), playing: this.work.playing?.(), timelineMoving: this.clock.timelineMoving() });
   }
 
-  private drawLatest(): void {
+  private cancelPaint(): void {
+    if (this.paint !== null) this.clock.frames.cancel(this.paint);
+    if (this.paintDeadline !== null) clearTimeout(this.paintDeadline);
     this.paint = null;
+    this.paintDeadline = null;
+  }
+
+  private readonly drawLatest = (): void => {
+    this.cancelPaint();
     const frame = this.latest; this.latest = null;
     if (this.over || !frame) return;
-    this.work.draw(frame.value);
-    this.read(this.clock.now());
-  }
+    try {
+      this.work.draw(frame.value);
+      this.last = this.clock.now();
+      this.read(this.last);
+    } catch (reason) { this.fail(reason); }
+  };
 
   private fail(reason: unknown): void {
     if (this.over) return;
@@ -96,19 +109,21 @@ export class LiveFrameLoop<F> {
     this.work.fetch().then((frame) => {
       if (this.over) return;
       if (this.work.freshFrameStream) {
-        // Submit a fresh picture immediately. If another arrives before the
-        // display refreshes, retain it and apply backpressure until that refresh.
-        if (this.paint !== null) { this.latest = { value: frame }; return; }
+        // Allow one fresh frame to wait for paint. Chromium can withhold rAF even in
+        // a visible window. Once the next 60 Hz frame is due, release the waiting read.
+        if (this.paint !== null) {
+          this.latest = { value: frame };
+          const remaining = this.last + MOVING_FRAME_MS - this.clock.now();
+          if (remaining <= EARLY_MS) this.drawLatest();
+          else this.paintDeadline = setTimeout(this.drawLatest, remaining);
+          return;
+        }
         this.work.draw(frame);
-        this.paint = this.clock.frames.request(() => {
-          try { this.drawLatest(); } catch (reason) { this.fail(reason); }
-        });
+        this.paint = this.clock.frames.request(this.drawLatest);
         this.last = this.clock.now();
         this.read(this.last);
         return;
       }
-      if (this.paint !== null) this.clock.frames.cancel(this.paint);
-      this.latest = null; this.paint = null;
       this.work.draw(frame);
       // A slow IPC read can already span the next display refresh. Ask for the current
       // picture immediately if due. Fast reads and uncapped canvas drags still follow rAF.

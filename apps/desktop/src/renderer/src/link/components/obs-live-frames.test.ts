@@ -110,6 +110,30 @@ describe('OBS 实时画布的帧数上限', () => {
     expect(fetches).toBe(2);
   });
 
+  it('可见画布的显示刷新回调停了，原生新帧仍按时交给画布；退出取消待画帧', async () => {
+    vi.useFakeTimers();
+    try {
+      const display = testDisplay(1), drawn: number[] = [];
+      let deliver!: (id: number) => void;
+      const fetch = vi.fn(() => new Promise<number>(resolve => { deliver = resolve; }));
+      const loop = new LiveFrameLoop({ fetch, freshFrameStream: true, editingCanvas: () => false,
+        draw: (id) => drawn.push(id), failed: vi.fn() }, { ...display.clock, now: Date.now });
+      loop.start();
+      expect(fetch).toHaveBeenCalledOnce();
+      for (let id = 1; id <= 60; id++) {
+        deliver(id); await vi.advanceTimersByTimeAsync(1000 / 60);
+      }
+      expect(drawn).toEqual(Array.from({ length: 60 }, (_, index) => index + 1));
+      expect(fetch).toHaveBeenCalledTimes(61);
+      deliver(61); await Promise.resolve();
+      loop.stop(); const count = drawn.length;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(drawn).toHaveLength(count);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(display.waiting()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each([true, false])('播放状态 %s 下原生帧抵达后并行取下一帧，慢屏幕只画最新一帧', async playing => {
     const display = testDisplay(60), drawn: number[] = [];
     let deliver!: (id: number) => void;
