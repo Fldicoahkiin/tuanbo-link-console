@@ -16,6 +16,7 @@ import {
 } from '@tb/schema';
 import { isProjectAssetPath, MEDIA_EXTENSIONS, REFERENCE_AUDIO_EXTENSIONS, type LinkProjectAssetInspection } from '@tb/core/link';
 import { writeFileAtomically } from './atomic-file';
+import { inspectProjectDestination, rememberProjectContent, verifyProjectDestination } from './project-file-version';
 import { recoverMa2Read } from './ma2-read-recovery';
 import { recoverMa2Material } from './ma2-material-recovery';
 import { VerifiedMediaFiles } from './verified-media-files';
@@ -103,6 +104,7 @@ export class LinkProjectService {
       throw new Error(`工程文件格式不对，可能已损坏：${projectPath}`, { cause: error });
     }
     const parsed = parseLinkProject(value);
+    rememberProjectContent(content, parsed.schemaVersion);
     if (parsed.schemaVersion >= 4) await verifyProjectSequences(parsed);
     const project = await recoverMa2Material(projectPath, await recoverMa2Read(projectPath, parsed));
     return { project, upgraded: project !== parsed || JSON.stringify(value) !== JSON.stringify(parsed) };
@@ -125,25 +127,33 @@ export class LinkProjectService {
   async olderFormatFile(projectPath: string, schemaVersion: number): Promise<OlderFormatFile | null> {
     assertProjectExtension(projectPath);
     // Large lighting projects keep the old file automatically at the first v4 save.
-    if (schemaVersion !== 3) return null;
-    return this.withProjectFile(projectPath, async () => await diskIsOlderFormat(projectPath, legacyReadableSchemaVersion) ? { backupName: basename(await freeBackupPath(projectPath)) } : null);
+    return this.withProjectFile(projectPath, async () => {
+      const existing = await inspectProjectDestination(projectPath);
+      return schemaVersion === 3 && existing && existing.version <= legacyReadableSchemaVersion
+        ? { backupName: basename(await freeBackupPath(projectPath)) } : null;
+    });
   }
 
   /** A copy outside any project file, e.g. a recovery copy: atomic, without upgrade backups. */
   async writeCopy(copyPath: string, project: LinkProject): Promise<void> {
     assertProjectExtension(copyPath);
     return this.withProjectFile(copyPath, async () => {
+      const existing = await inspectProjectDestination(copyPath);
       if (project.schemaVersion >= 4) await verifyProjectSequences(project);
-      await this.writeProject(copyPath, serializeLinkProject(project));
+      const content = serializeLinkProject(project);
+      rememberProjectContent(content, project.schemaVersion);
+      await this.writeProject(copyPath, content, () => verifyProjectDestination(copyPath, existing));
     });
   }
 
   private async writeSavedProject(absolutePath: string, project: LinkProject, options: ProjectSaveOptions): Promise<string | null> {
     const content = serializeLinkProject(project);
+    rememberProjectContent(content, project.schemaVersion);
+    const existing = await inspectProjectDestination(absolutePath);
     // Checked here, in the write queue, against the file as it is now: a save never makes a 0.5.8 file unopenable unasked.
     const largeFormat = project.schemaVersion >= 4;
     if (largeFormat) await verifyProjectSequences(project);
-    const olderFormat = project.schemaVersion > legacyReadableSchemaVersion && await diskIsOlderFormat(absolutePath, largeFormat ? 3 : legacyReadableSchemaVersion);
+    const olderFormat = existing && project.schemaVersion > legacyReadableSchemaVersion && existing.version <= (largeFormat ? 3 : legacyReadableSchemaVersion);
     if (olderFormat && !largeFormat && !options.replaceOlderFormat) throw new Error('这次没有保存：保存后 0.5.8 和更早的版本打不开这个工程，要先确认。请再保存一次，在提示里点“保存”');
     let kept = olderFormat ? await this.keepOlderFormat(absolutePath) : null;
     // The older-format backup is the file as it was; a second copy of it as .bak would add nothing.
@@ -174,7 +184,7 @@ export class LinkProjectService {
           }
         } catch (error) { if (!isErrorWithCode(error, 'ENOENT')) throw error; }
       }
-      await this.writeProject(absolutePath, content);
+      await this.writeProject(absolutePath, content, () => verifyProjectDestination(absolutePath, existing));
       return kept;
   }
 
@@ -573,18 +583,6 @@ async function pathExists(filePath: string): Promise<boolean> {
     if (isErrorWithCode(error, 'ENOENT')) return false;
     throw error;
   }
-}
-
-/** The file at `path` is one 0.5.8 and earlier open, or one that cannot be read as a project at all (kept rather than
- * overwritten unasked). False when nothing is there or the file is already newer. */
-async function diskIsOlderFormat(path: string, lastReadable: number): Promise<boolean> {
-  let content: string;
-  try { content = await readFile(path, 'utf8'); }
-  catch (error) { if (isErrorWithCode(error, 'ENOENT')) return false; throw error; }
-  let version: unknown;
-  try { version = (JSON.parse(content) as { schemaVersion?: unknown }).schemaVersion; }
-  catch (error) { if (error instanceof SyntaxError) return true; throw error; }
-  return !(typeof version === 'number' && version > lastReadable);
 }
 
 /** `演出（旧版本可打开的备份）.tblink`, then `演出（旧版本可打开的备份 2）.tblink` and on, beside the project. */

@@ -393,7 +393,7 @@ export const rundownItemSchema = z.object({
 export const rundownItemContentSchema = rundownItemSchema.pick({ visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)], { error: issue => newerProjectMessage(issue.input) }),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -453,6 +453,7 @@ export type RundownItemContent = z.infer<typeof rundownItemContentSchema>;
 export type LinkProject = z.infer<typeof linkProjectSchema>;
 
 export function parseLinkProject(value: unknown): LinkProject {
+  if (value !== null && typeof value === 'object' && 'schemaVersion' in value) assertReadableProjectVersion(value.schemaVersion);
   return linkProjectSchema.parse(value);
 }
 
@@ -521,6 +522,15 @@ export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4;
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
 export const latestSchemaVersion: LinkProjectSchemaVersion = 4;
+function newerProjectMessage(version: unknown): string | undefined {
+  if (typeof version === 'number' && version > latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
+  return undefined;
+}
+
+export function assertReadableProjectVersion(version: unknown): void {
+  const message = newerProjectMessage(version);
+  if (message) throw new Error(message);
+}
 /** The newest file version 0.5.8 and earlier open. Overwriting such a file with a newer version is asked first and
  * keeps the file as it was beside it (main process link-project-service), because going back to 0.5.8 is the rollback. */
 export const legacyReadableSchemaVersion: LinkProjectSchemaVersion = 2;
@@ -570,9 +580,8 @@ export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' 
 }
 
 function validateProjectInvariants(project: z.infer<typeof linkProjectSchema>, ctx: z.RefinementCtx): void {
-  if (project.schemaVersion > latestSchemaVersion) {
-    ctx.addIssue({ code: 'custom', message: '这个工程是用更新版本的联动台保存的。请先更新联动台再打开，免得丢掉新版本才有的内容', path: ['schemaVersion'] });
-  }
+  const newer = newerProjectMessage(project.schemaVersion);
+  if (newer) ctx.addIssue({ code: 'custom', message: newer, path: ['schemaVersion'] });
   const required = requiredSchemaVersion(project);
   if (project.schemaVersion < required) {
     ctx.addIssue({ code: 'custom', message: required === 2 ? '含灯光编排的工程必须使用 schema 2，防止旧版本丢失数据' : `工程用到了新版本的内容，必须使用 schema ${required}，防止旧版本丢失数据`, path: ['schemaVersion'] });

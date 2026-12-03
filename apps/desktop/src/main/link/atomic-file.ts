@@ -1,4 +1,4 @@
-import { mkdir, rename, open } from 'node:fs/promises';
+import { mkdir, rename, open, unlink } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -8,13 +8,17 @@ import { createGzip } from 'node:zlib';
 
 const committing = new Map<string, Promise<void>>();
 
-async function commitTemporaryFile(temporaryPath: string, filePath: string): Promise<void> {
+async function commitTemporaryFile(temporaryPath: string, filePath: string, beforeReplace?: () => Promise<void>): Promise<void> {
   const key = process.platform === 'win32' ? resolve(filePath).toLowerCase() : resolve(filePath);
   const replace = async (): Promise<void> => {
     // A Windows reader can temporarily withhold FILE_SHARE_DELETE. The flushed
     // temporary file stays intact while we wait. Never replay the console write.
     const waits = [20, 50, 100, 200, 400];
     for (let attempt = 0; ; attempt++) {
+      if (beforeReplace) {
+        try { await beforeReplace(); }
+        catch (error) { await unlink(temporaryPath); throw error; }
+      }
       try { await rename(temporaryPath, filePath); return; }
       catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -35,7 +39,7 @@ async function commitTemporaryFile(temporaryPath: string, filePath: string): Pro
   finally { if (committing.get(key) === current) committing.delete(key); }
 }
 
-export async function writeFileAtomically(filePath: string, content: string | Uint8Array): Promise<void> {
+export async function writeFileAtomically(filePath: string, content: string | Uint8Array, beforeReplace?: () => Promise<void>): Promise<void> {
   const parentDirectory = dirname(filePath);
   await mkdir(parentDirectory, { recursive: true });
   const temporaryPath = join(parentDirectory, `.${crypto.randomUUID()}.tmp`);
@@ -43,7 +47,7 @@ export async function writeFileAtomically(filePath: string, content: string | Ui
   try { await file.writeFile(content); await file.sync(); }
   finally { await file.close(); }
 
-  await commitTemporaryFile(temporaryPath, filePath);
+  await commitTemporaryFile(temporaryPath, filePath, beforeReplace);
 }
 
 /** Streams `chunks` (optionally gzipped) into a temporary file, syncs it, then renames it over `filePath`;

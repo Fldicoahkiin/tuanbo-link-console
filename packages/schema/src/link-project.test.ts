@@ -41,6 +41,8 @@ describe('link project schema', () => {
     expect(beat.rundown[0]?.music).toEqual(music);
     expect(() => parseLinkProject({ ...beat, schemaVersion: 2 })).toThrow('必须使用 schema 3');
     expect(linkProjectSchema.safeParse({ ...empty, schemaVersion: 5 }).success).toBe(false);
+    expect(() => linkProjectSchema.parse({ ...empty, schemaVersion: 5 })).toThrow('请用创建它的版本打开');
+    expect(() => parseLinkProject({ ...empty, schemaVersion: 6 })).toThrow('要另存当前工程，请选择其他文件名');
     expect(linkProjectSchema.safeParse({ ...lit, schemaVersion: 1 }).success).toBe(false);
     for (const schemaVersion of [1, 2, 3, 4] as const) {
       expect(parseLinkProject(JSON.parse(serializeLinkProject({ ...empty, schemaVersion }))).schemaVersion).toBe(schemaVersion);
