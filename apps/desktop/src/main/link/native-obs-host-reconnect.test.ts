@@ -36,7 +36,7 @@ function setup() {
   const observe = (patch: Partial<NativePlayerStatus>, time: number): void => {
     now = time; audio = { ...audio, ...patch }; host.observe(clockFromNativeStatus(audio, (process.hrtime.bigint() / 100n).toString()));
   };
-  const control = (kind: 'play' | 'pause', generation: number): void => host.interrupt({ version: 1, sessionId: audio.sessionId, generation, kind });
+  const control = (kind: 'play' | 'pause', generation: number): void => { host.interrupt({ version: 1, sessionId: audio.sessionId, generation, kind }); };
   /** Plays 0 → 1450 ms; OBS drops at 500 ms, so the 1 s switch to 机位1 fails in red. */
   const playIntoOutage = async (): Promise<void> => {
     await host.prepare(request);

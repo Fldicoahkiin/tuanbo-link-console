@@ -851,8 +851,8 @@ function registerIpc(
           }
         },
         beforeControl: request => {
-          nativeObs?.interrupt(request); nativeProgramHost?.interrupt(request);
-          if (request.kind === 'stop' || request.kind === 'seek') void obsPreload.cancelNext(request.sessionId)
+          const picture = nativeObs?.interrupt(request); nativeProgramHost?.interrupt(request);
+          if (request.kind === 'stop' || request.kind === 'seek' && picture !== 'retained') void obsPreload.cancelNext(request.sessionId)
             .catch((error: unknown) => { void logger.record({ level: 'error', category: 'device', device: '后台画面',
               message: `清理下一个节目的准备失败：${String(error)}`, result: 'failed' })
               .catch((failure: unknown) => console.error('节目预备清理日志写入失败', failure)); });
@@ -1287,6 +1287,7 @@ function registerIpc(
       api: {
         selectNativeAudio: (path, snapshot, device, port) => snapshot ? player().selectAudio(path, snapshot, device, port) : nativePlayer?.selectAudio(path, null) ?? Promise.resolve(),
         pictureConnected: () => obs.getSnapshot().status === 'connected',
+        retainPlayingPicture: (picture, itemId, generation) => nativeObs?.retainPlayingPicture(picture, itemId, generation) ?? false,
         prepareNativePlayback: value => playbackRequests.prepare(value), controlNativePlayback: value => playbackRequests.control(value),
         getNativePlaybackDevices: scope => player().devices(scope), prepareNativeObs: value => obsRequests.prepare(value),
         stopNativeObs: value => obsRequests.stop(value), preloadNativeObs: value => obsPreload.preload(value),

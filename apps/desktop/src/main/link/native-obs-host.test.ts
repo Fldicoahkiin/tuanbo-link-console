@@ -344,6 +344,74 @@ it('准备已经迟到不能中途加入播放，旧请求仍明确失败', asyn
   expect(test.execute).not.toHaveBeenCalled();
 });
 
+it('同一首歌播放中连续定位只接最新声卡读回，保留画面、拒绝旧的准备，未授权倒退仍出错', async () => {
+  const t = setup(), id = t.request.sessionId;
+  await t.host.prepare(t.request);
+  t.observe({ status: 'playing', positionMs: 0 }, 0);
+  expect(t.host.retainPlayingPicture(t.request, 'next', 2)).toBe(false);
+  expect(t.host.retainPlayingPicture({ ...t.request, generation: 2 }, 'song', 2)).toBe(false);
+  expect(t.host.retainPlayingPicture(t.request, 'song', 2)).toBe(true);
+  expect(t.host.interrupt({ version: 1, sessionId: id, generation: 2, kind: 'seek', positionMs: 500 })).toBe('retained');
+  t.observe({ status: 'stopped', generation: 2 }, 60);
+  t.observe({ status: 'ready', generation: 2, positionMs: 500 }, 90);
+  expect(t.host.status?.state).toBe('running');
+  t.observe({ status: 'paused', generation: 2, positionMs: 500 }, 100);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 3, kind: 'play' });
+  t.change({ generation: 3, status: 'playing' });
+  expect(t.host.retainPlayingPicture(t.request, 'song', 4)).toBe(true);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 4, kind: 'seek', positionMs: 1200 });
+  t.observe({ generation: 3, status: 'playing', positionMs: 510 }, 110);
+  expect(t.host.status?.positionMs).toBe(0);
+  t.observe({ generation: 4, status: 'paused', positionMs: 1200 }, 120);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 5, kind: 'play' });
+  t.change({ generation: 5, status: 'playing', positionMs: 1220 });
+  t.host.observe(clockFromNativeStatus(t.audio(), null));
+  expect(t.host.status?.positionMs).toBe(0);
+  t.observe({ positionMs: 1240 }, 150);
+  expect(t.host.status).toMatchObject({ state: 'running', positionMs: 1240, generation: 5 });
+  expect(t.prepareOutputs).toHaveBeenCalledOnce();
+  expect(t.releaseOutputs).not.toHaveBeenCalled();
+  await expect(t.host.prepare(t.request)).rejects.toThrow('不是当前这首歌');
+  t.observe({ positionMs: 0 }, 180);
+  expect(t.host.status?.reason).toContain('倒退');
+  await t.host.close();
+});
+
+it('播放定位后首个真实设备时钟已经结束，也确认这个位置；停止无需等待新一帧', async () => {
+  const t = setup(), id = t.request.sessionId;
+  await t.host.prepare(t.request); t.observe({ status: 'playing', positionMs: 0 }, 0);
+  expect(t.host.retainPlayingPicture(t.request, 'song', 2)).toBe(true);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 2, kind: 'seek', positionMs: 1000 });
+  t.change({ status: 'paused', generation: 2, positionMs: 1000 });
+  t.host.interrupt({ version: 1, sessionId: id, generation: 3, kind: 'play' });
+  t.observe({ generation: 3, status: 'ended', positionMs: 1001 }, 110);
+  expect(t.host.status).toMatchObject({ state: 'running', positionMs: 1001, generation: 3 });
+  expect(t.host.retainPlayingPicture(t.request, 'song', 4)).toBe(false);
+  await t.host.stopOwned({ version: 1, sessionId: id, generation: 1 });
+  await t.host.close();
+});
+
+it.each(['stop', 'error'] as const)('保留来源后，%s 在第一帧读回之前终止，陈旧时钟不能恢复画面', async end => {
+  const t = setup(), id = t.request.sessionId;
+  await t.host.prepare(t.request); t.observe({ status: 'playing', positionMs: 0 }, 0);
+  expect(t.host.retainPlayingPicture(t.request, 'song', 2)).toBe(true);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 2, kind: 'seek', positionMs: 900 });
+  t.observe({ generation: 2, status: 'stopped' }, 40);
+  if (end === 'stop') t.host.interrupt({ version: 1, sessionId: id, generation: 3, kind: 'stop' });
+  else t.observe({ generation: 2, status: 'error', audioError: '声卡已断开' }, 50);
+  await vi.waitFor(() => expect(t.host.status?.state).toBe('stopped'));
+  t.observe({ generation: 2, status: 'playing', positionMs: 900, audioError: null }, 90);
+  expect(t.host.status?.state).toBe('stopped');
+  await t.host.close();
+});
+
+it('OBS 断线期间不能保留画面来源用于新定位', async () => {
+  const other = setup(); await other.host.prepare(other.request); other.observe({ status: 'playing', positionMs: 0 }, 0);
+  other.host.disconnect('OBS 连接已断开');
+  expect(other.host.retainPlayingPicture(other.request, 'song', 2)).toBe(false);
+  await other.host.close();
+});
+
 it('播放中定位后声卡已经续播时，画面只接已确认的这次定位，使用最新设备时钟', async () => {
   const t = setup(), id = t.request.sessionId;
   t.change({ status: 'playing', positionMs: 200 });

@@ -21,6 +21,8 @@ import { savedSongVolume } from './link-command';
 /** The program's own asks for the next song while one is held (0.5.9 S8b), in the main process beside the song's audio
  * and picture: never a control of theirs, so nothing of the song that plays is cancelled or sent again. */
 export type ProgramNextApi = {
+  /** Reuse this program's already running picture for a confirmed internal-audio seek. */
+  retainPlayingPicture?(picture: NativeObsStop, itemId: string, seekGeneration: number): boolean;
   selectNativeAudio?(projectPath: string, snapshot: PlaybackSnapshot | null, audioDeviceId?: string, midiPort?: string | null): Promise<void>;
   pictureConnected?(): boolean;
   /** The next song's audio prepared ahead again (NativePlayerService.prepareNext). */
@@ -680,15 +682,10 @@ export class NativeProgramPlayer {
     this.start = { leftover: null, obs: null, fault: null };
     return this.enqueue(token, async () => {
       try {
+        const retained = continuePlaying && this.obsSession !== null && this.api.retainPlayingPicture?.(this.obsSession, itemId, this.nativeGeneration + 1);
         await this.command({ kind: 'seek', positionMs }); if (!this.current(token)) return;
         const placedMs = this.native!.positionMs;
-        const cleanup = this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '定位时画面清理失败'));
-        if (!continuePlaying) await cleanup;
-        if (!this.current(token)) return;
-        // The host serializes decoder cleanup and preparation for the confirmed audio generation.
-        // A playing seek can resume audio and timecode while that picture catches up.
-        const picture = this.prepareObs(itemId, token);
-        if (!continuePlaying) await picture;
+        if (!retained) await this.replaceScrubPicture(itemId, token, !continuePlaying);
         if (!this.current(token)) return;
         this.update({ status: 'paused', positionMs: placedMs });
         if (this.runtimePrepared && this.dependencies.scrub) await this.optionalRuntime(() => this.dependencies.scrub!(placedMs), '联动定位失败');
@@ -698,8 +695,18 @@ export class NativeProgramPlayer {
           await this.playOn(token);
           if (this.current(token) && this.intends('paused') && this.native?.status === 'playing') await this.pauseNow(token);
         }
+        // A pause while the sound card was placing the song supersedes the running
+        // seek. With no new running clock, show the confirmed still through normal placement.
+        if (retained && this.current(token) && this.intends('paused')) await this.replaceScrubPicture(itemId, token, true);
       } finally { if (this.scrubbing === scrub) this.scrubbing = null; }
     });
+  }
+  private async replaceScrubPicture(itemId: string, token: number, wait: boolean): Promise<void> {
+    const cleanup = this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '定位时画面清理失败'));
+    if (wait) await cleanup;
+    if (!this.current(token)) return;
+    const picture = this.prepareObs(itemId, token);
+    if (wait) await picture;
   }
   skip(direction: -1 | 1): Promise<void> {
     const items = this.items(), index = items.findIndex(item => item.id === this.state.itemId);

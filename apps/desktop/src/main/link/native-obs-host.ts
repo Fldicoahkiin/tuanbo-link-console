@@ -24,6 +24,7 @@ type Outputs = Omit<ObsProgramSessionDependencies, 'state' | 'cueReport' | 'medi
  * whose outputs and session are of one snapshot; `wanted`: the newest version that arrived meanwhile, handed to the new
  * session once it is up (0.5.9 R9). */
 type Entry = { request: NativeObsPrepare; project: LinkProject; session: ObsProgramSession; state: NativeObsStatus; awaitingPause: boolean; ended: boolean; filesStarted: boolean;
+  movingSeek?: { seekGeneration: number; playGeneration: number | null };
   now: () => number; restoreScenes: Outputs['restoreScenes']; cleanup: Promise<void> | null; leftover: ObsPictureLeftover | null;
   connection: ObsPictureItem | null; parts: ObsPictureItem[]; counts: NonNullable<NativeObsStatus['recoveries']>; restores: OutputRecovery;
   lost: boolean; rejoin: Rejoin | null; outputs: Outputs; started: boolean; released: Promise<void> | null;
@@ -261,9 +262,24 @@ export class NativeObsHost {
     entry.request.snapshot = request.snapshot; entry.project = project;
   }
 
+  /** The in-process program controller asks before sending a seek to its sound card.
+   * Keep only a running picture of this exact preparation and transport. */
+  retainPlayingPicture(picture: NativeObsStop, itemId: string, seekGeneration: number): boolean {
+    const entry = this.entry, audio = this.dependencies.audio();
+    if (!entry || entry.source || entry.state.state !== 'running' || entry.ended || entry.cleanup || entry.awaitingPause) return false;
+    if (entry.lost || entry.connection || entry.rejoin || entry.repreparing) return false;
+    if (this.requested !== entry.request || entry.request.sessionId !== picture.sessionId ||
+      entry.request.generation !== picture.generation || entry.state.itemId !== itemId) return false;
+    if (!audio || audio.sessionId !== picture.sessionId || audio.itemId !== itemId || audio.audioError || audio.generation + 1 !== seekGeneration) return false;
+    const placing = audio.status === 'paused' && entry.movingSeek?.seekGeneration === audio.generation;
+    if (audio.status !== 'playing' && !placing) return false;
+    entry.movingSeek = { seekGeneration, playGeneration: null };
+    return true;
+  }
+
   /** Called after audio request validation, before it waits behind in-flight
    * native work. Queue cancellation cannot wait for the eventual acknowledgement. */
-  interrupt(request: NativePlayerControl): void {
+  interrupt(request: NativePlayerControl): 'retained' | void {
     if (request.kind === 'play' || request.kind === 'pause') {
       const audio = this.dependencies.audio();
       if (audio?.sessionId === request.sessionId && this.audioStart?.sessionId === audio.sessionId
@@ -284,6 +300,11 @@ export class NativeObsHost {
     // The player's controls reach only the player's song.
     if (!entry || entry.source || request.sessionId !== entry.request.sessionId || request.generation < entry.state.generation
       || ['failed', 'stopped'].includes(entry.state.state)) return;
+    const moving = entry.movingSeek;
+    if (moving && request.kind === 'seek' && moving.seekGeneration === request.generation) return 'retained';
+    if (moving && request.kind === 'play' && this.audioStart?.prepared === moving.seekGeneration
+      && this.audioStart.transport === request.generation) moving.playGeneration = request.generation;
+    else if (request.kind === 'stop' || request.kind === 'seek' || request.kind === 'pause' || request.kind === 'play') delete entry.movingSeek;
     if (request.kind === 'stop' || request.kind === 'seek') {
       void this.stop().catch(error => this.dependencies.error(String(error))); return;
     }
@@ -464,10 +485,17 @@ export class NativeObsHost {
       if (current?.sessionId === entry.request.sessionId && current.itemId === entry.request.snapshot.item.id) return;
       void this.stop().catch(error => this.dependencies.error(String(error))); return;
     }
-    if (clock.generation < entry.state.generation) return;
+    const moving = entry.movingSeek;
+    if (clock.generation < entry.state.generation || moving && clock.generation < moving.seekGeneration) return;
     if (clock.state === 'stopped') {
+      // NativePlayerService stops the old PCM buffer before opening the one at
+      // the requested position. An operator stop has already revoked this seek in interrupt().
+      if (moving?.seekGeneration === clock.generation && moving.playGeneration === null && !clock.reason
+        && this.dependencies.audio()?.status === 'stopped') return;
       void this.stop().catch(error => this.dependencies.error(String(error))); return;
     }
+    if (moving && clock.source === 'internal' &&
+      (clock.generation !== moving.playGeneration || clock.state !== 'running' && clock.state !== 'ended' || clock.observedAtMs === null)) return;
     if (entry.awaitingPause) {
       if (clock.state !== 'held') return;
       entry.awaitingPause = false;
@@ -496,7 +524,8 @@ export class NativeObsHost {
       const rejoin = clock.state === 'running' ? entry.rejoin : null;
       if (rejoin) { entry.rejoin = null; entry.session.joinNextClock(); }
       const first = !entry.started; entry.started = true;
-      entry.session.clock(clock.positionMs, entry.now() - ageMs, previewSeek && clock.source === 'preview' && !rejoin);
+      if (moving) delete entry.movingSeek;
+      entry.session.clock(clock.positionMs, entry.now() - ageMs, !rejoin && (Boolean(moving) || previewSeek && clock.source === 'preview'));
       entry.ended = clock.state === 'ended';
       if (entry.session.error) { this.fail(entry.session.error.message); return; }
       this.patch({ state: 'running', generation: clock.generation, positionMs: clock.positionMs, pendingCount: entry.session.pendingCount, nextCueId: entry.session.nextCueId });

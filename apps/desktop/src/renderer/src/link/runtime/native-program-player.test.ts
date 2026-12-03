@@ -55,6 +55,25 @@ function fixture() {
   return { player, project, deps, api, lighting, emit, state: () => state };
 }
 
+it('正在播放的同一节目复用画面后，连续松开标尺不重复准备来源；明确暂停后再拖仍走定帧', async () => {
+  const f = fixture(), retain = vi.fn(() => true);
+  Object.assign(f.api, { retainPlayingPicture: retain });
+  await f.player.play('song-0');
+  f.api.stopNativeObs.mockClear(); f.api.prepareNativeObs.mockClear(); f.api.controlNativePlayback.mockClear();
+  await f.player.scrub('song-0', 6200, true);
+  await f.player.scrub('song-0', 1200, true);
+  expect(retain).toHaveBeenCalledTimes(2);
+  expect(f.api.controlNativePlayback.mock.calls.map(([c]) => c.kind)).toEqual(['seek', 'play', 'seek', 'play']);
+  expect(f.api.stopNativeObs).not.toHaveBeenCalled();
+  expect(f.api.prepareNativeObs).not.toHaveBeenCalled();
+  await f.player.pause(); await f.player.scrub('song-0', 980);
+  expect(retain).toHaveBeenCalledTimes(2);
+  expect(f.api.stopNativeObs).toHaveBeenCalledOnce();
+  expect(f.api.prepareNativeObs).toHaveBeenCalledOnce();
+  expect(f.state()).toMatchObject({ status: 'paused', positionMs: 980 });
+  await f.player.dispose();
+});
+
 it('播放中松开标尺，声卡确认新位置后就继续音乐和时间码，画面在后台接上', async () => {
   const f = fixture();
   await f.player.play('song-0');
