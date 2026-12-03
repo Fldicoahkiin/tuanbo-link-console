@@ -327,6 +327,7 @@ it.each(['排队中的读取', '已返回的游标', '真实设备故障'])('播
     for (const delta of [40, 80, 120]) {
       test.time(300 + delta); test.session.clock(9900 + delta);
     }
+    await new Promise<void>(resolve => setImmediate(resolve));
     if (mode === '真实设备故障') throw new Error('OBS 连接意外断开');
     // A queued read checks its guard before dispatch. An in-flight read checks the music on return.
     if (mode === '排队中的读取' && !canSend()) throw new Error('已取消读取');
