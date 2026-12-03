@@ -31,9 +31,9 @@ it('未报告能力的后台只检查一次空工程，同版本号的开发后�
 
 it('旧后台拒绝新版工程时保留原有格式，其他检查错误给出各自的原因', async () => {
   const format = new DevelopmentProjectFormat();
-  await format.inspect({}, path, async () => { throw new Error('工程目录不可用'); });
+  await format.inspect({}, path, () => Promise.reject(new Error('工程目录不可用')));
   expect(format.wait(latestSchemaVersion, { version: 'development' })).toContain('工程目录不可用');
-  await format.inspect({}, 'D:/elsewhere/show.tblink', async () => { throw new Error('操作未能完成：Invalid input（字段 schemaVersion）'); });
+  await format.inspect({}, 'D:/elsewhere/show.tblink', () => Promise.reject(new Error('操作未能完成：Invalid input（字段 schemaVersion）')));
   expect(format.wait(latestSchemaVersion, old)).toContain('保存已有修改');
   expect(format.wait(2, old)).toBeNull();
 });
