@@ -16,6 +16,7 @@ export * from './ma2-show-identity';
 export * from './link-desktop-contract';
 export * from './ma2-program-version';
 export * from './project-asset-files';
+export * from './pixel-track';
 export * from './project-version-change';
 export * from './managed-media-timeline';
 export * from './media-obs-transform';

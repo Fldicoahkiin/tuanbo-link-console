@@ -8,6 +8,7 @@ export function copyRundownItem(source: RundownItem, createId: () => string): Ru
     cue.id = createId();
     for (const action of cue.actions) action.id = createId();
   }
+  for (const cue of copy.pixelTrack?.cues ?? []) cue.id = createId();
   if (copy.p1StartTrigger) copy.p1StartTrigger.id = createId();
   delete copy.p1Media;
   delete copy.p1UnavailableSourceKey;

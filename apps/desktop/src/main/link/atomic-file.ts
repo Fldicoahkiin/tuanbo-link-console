@@ -48,7 +48,7 @@ export async function writeFileAtomically(filePath: string, content: string | Ui
 
 /** Streams `chunks` (optionally gzipped) into a temporary file, syncs it, then renames it over `filePath`;
  * memory stays at one chunk however long the content is. */
-export async function writeChunksAtomically(filePath: string, chunks: AsyncIterable<string>, options: { gzip?: boolean } = {}): Promise<void> {
+export async function writeChunksAtomically(filePath: string, chunks: AsyncIterable<string> | Iterable<string>, options: { gzip?: boolean } = {}): Promise<void> {
   const parentDirectory = dirname(filePath);
   await mkdir(parentDirectory, { recursive: true });
   const temporaryPath = join(parentDirectory, `.${crypto.randomUUID()}.tmp`);
@@ -60,7 +60,7 @@ export async function writeChunksAtomically(filePath: string, chunks: AsyncItera
 }
 
 /** Joins small chunks into pieces of about 64 KB so streaming many short lines stays fast. */
-async function* batched(chunks: AsyncIterable<string>): AsyncGenerator<string> {
+async function* batched(chunks: AsyncIterable<string> | Iterable<string>): AsyncGenerator<string> {
   let pending = '';
   for await (const chunk of chunks) {
     pending += chunk;

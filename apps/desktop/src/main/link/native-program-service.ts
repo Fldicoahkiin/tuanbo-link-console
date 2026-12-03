@@ -5,7 +5,7 @@ import { nativeProgramOpenSchema, nativeProgramControlSchema, nativeProgramDocum
   type NativeProgramConfiguration, type NativeProgramEvent } from '@tb/schema';
 import type { ClosedProgramFaults } from './main-process-errors';
 
-type Host = { controller: Pick<NativeProgramPlayer, keyof NativeProgramPlayer>; close(): Promise<void>;
+type Host = { controller: Omit<NativeProgramPlayer, 'pixelProgram'>; close(): Promise<void>;
   /** Reads the audio engine now, not a status kept from before (0.5.9 S6): true once it has stopped. Asked only after
    * this host's close failed. A host that cannot tell is taken as still sounding. */
   engineStopped?(): boolean };

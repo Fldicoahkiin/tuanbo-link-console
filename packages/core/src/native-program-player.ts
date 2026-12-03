@@ -199,6 +199,13 @@ export class NativeProgramPlayer {
    * or a newer one its picture session reported applied (`appliedRevision`); otherwise the newest version, which the
    * next song plays. The program's events report it as `pictureVersion`. */
   currentProject(): LinkProject { return this.heldAir(this.state.itemId)?.picture.project ?? this.songVersion(this.state.itemId).project; }
+  /** A lamp frame must belong to the current audio session and generation. A held
+   * song uses the pixel track it started with until the next play. */
+  pixelProgram(sessionId: string, generation: number, itemId: string): LinkProject | null {
+    if (sessionId !== this.sessionId || generation !== this.nativeGeneration) return null;
+    return this.heldAir(itemId)?.project ?? this.songVersion(itemId).project;
+  }
+
   /** The version whose action MIDI the song on stage sends (0.5.9 S8b): while a song is held, the newest one that changed
    * its actions and not its audio, else the one it started with; otherwise the newest version. Its actions are prepared
    * from it as it starts, plays on after a pause, or is placed again (a seek, a scrub, a loop). */

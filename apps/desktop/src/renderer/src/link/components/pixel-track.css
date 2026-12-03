@@ -1,0 +1,7 @@
+@layer pages {
+  .pixel-track-editor { min-height: 0; overflow: auto; display: grid; align-content: start; gap: var(--space-1); padding: var(--space-1); }
+  .pixel-track-editor form, .pixel-track-editor details[open] { display: grid; gap: var(--space-1); }
+  .pixel-track-editor label { display: grid; gap: var(--space-1); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+  .pixel-track-editor input, .pixel-track-editor select { min-width: 0; max-width: 100%; }
+  .pixel-track-preview { width: 100%; max-height: 28vh; object-fit: contain; image-rendering: pixelated; }
+}

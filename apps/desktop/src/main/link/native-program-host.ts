@@ -1,6 +1,8 @@
 import { NativeProgramPlayer, type InternalPlayerDependencies, type InternalPlayerState, type LinkDesktopApi, type ProgramClock, type ProgramLightingOutput,
   type ProgramNextApi } from '@tb/core/link';
 import type { LinkProject, NativeObsRetarget, NativePlayerControl, NativePlayerStatus } from '@tb/schema';
+import { PixelProgramOutput } from './pixel-program-output';
+import type { PixelTrack } from '@tb/schema';
 import { NativeMidiHost, type ActionMidiRecovery, type NativeMidiChannelState } from './native-midi-host';
 import type { MidiClaim, MidiClaimOwner } from './midi-port-broker';
 
@@ -42,12 +44,18 @@ type Dependencies = {
 export class NativeProgramHost {
   readonly controller: NativeProgramPlayer;
   private readonly midi: NativeMidiHost;
+  private readonly pixels: PixelProgramOutput;
+  private pixelItem: { project: LinkProject; id: string; track: PixelTrack | undefined } | null = null;
   private readonly listeners = new Set<(status: NativePlayerStatus) => void>();
   private disposed = false;
   private closing: Promise<void> | null = null;
 
   constructor(project: LinkProject, path: string, revision: number, private readonly dependencies: Dependencies) {
     const error = (message: string) => this.controller.reportUnavailable(message);
+    this.pixels = new PixelProgramOutput(reason => {
+      dependencies.notice(reason, this.pixelItem?.id ?? null);
+      this.controller.reportFault(reason);
+    });
     const claim = dependencies.claimMidiOutput;
     this.midi = new NativeMidiHost({ audio: () => dependencies.audio(), profile: () => dependencies.configuration().lightingProfile ?? null,
       executable: dependencies.executable, authorize: () => dependencies.authorize(), changed: state => dependencies.midiChanged(state), error,
@@ -99,6 +107,21 @@ export class NativeProgramHost {
     if (this.disposed) return;
     this.midi.observe(clock);
     for (const listener of this.listeners) listener(status);
+    const destination = this.dependencies.configuration().lightingProfile?.pixelDestination;
+    if (!destination || (clock.state !== 'running' && clock.state !== 'held')) {
+      if (clock.sessionId === this.controller.sessionId && this.pixelItem && this.controller.pixelProgram(clock.sessionId, clock.generation, clock.itemId)) {
+        this.pixels.stop(); this.pixelItem = null;
+      }
+      return;
+    }
+    const project = this.controller.pixelProgram(clock.sessionId, clock.generation, clock.itemId);
+    if (!project) return;
+    if (this.pixelItem?.project !== project || this.pixelItem.id !== clock.itemId) {
+      this.pixelItem = { project, id: clock.itemId, track: project.rundown.find(item => item.id === clock.itemId)?.pixelTrack };
+    }
+    const track = this.pixelItem.track;
+    if (track) this.pixels.draw({ item: clock.itemId, track, destination, ms: clock.positionMs });
+    else this.pixels.stop();
   }
 
   interrupt(request: NativePlayerControl): void { this.midi.interrupt(request); }
@@ -106,7 +129,10 @@ export class NativeProgramHost {
   close(): Promise<void> {
     if (this.closing) return this.closing;
     this.disposed = true;
-    this.closing = this.controller.dispose().finally(() => this.listeners.clear());
+    this.closing = Promise.allSettled([this.controller.dispose(), this.pixels.close()]).then(results => {
+      this.listeners.clear();
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+    });
     return this.closing;
   }
 }

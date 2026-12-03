@@ -270,7 +270,10 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
     {toolbarHost ? createPortal(<CueRundownHeader lightingWorkspace={lightingWorkspace} item={item} onAddFirst={project.rundown.length ? undefined : () => addBlankProgram(project)} notify={notify} documentActions={documentActions} />, toolbarHost) : null}
     {lightingWorkspace && syncHost ? createPortal(<Ma2PendingChanges key={item?.id} lighting={lightingDocument} selectedEvent={lightingSelection?.eventId} notify={notify} {...sidebarPlayback} />, syncHost) : null}
     <div className={`cue-studio-grid${lightingSelection ? ' has-lighting-editor' : ''}`} style={workspaceLayout.style}>
-      {sidebarHost && !lightingWorkspace ? createPortal(<ResourceLibrary
+      {sidebarHost && !lightingWorkspace ? createPortal(<ResourceLibrary item={item} playhead={playhead} frameRate={project.timebase.frameRate} mtcPosition={() => {
+        if (!item) throw new Error('请先选择节目，再用播放头设置灯箱时间码');
+        return programTimeOrigin(item) + playhead.read();
+      }}
         folders={project.mediaFolders} assets={project.mediaAssets}
         assetAvailability={assetAvailability}
         projectPath={projectPath}
@@ -278,13 +281,13 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
         obsStatus={obs.status}
         selectedAssetId={selectedAsset?.id ?? selectedAssetId}
         selectedObsResourceId={selectedObsResource?.id ?? null}
-        onImport={(files, folderId) => void importMedia(files, folderId)}
+        onImport={(files, folderId, pictureOnly) => void importMedia(files, folderId, pictureOnly)}
         onAddFolder={(name, parentId) => { runCommand(addMediaFolderCommand({ id: crypto.randomUUID(), name, parentId })); }}
         onRenameFolder={(folderId, name) => { runCommand(renameMediaFolderCommand(folderId, name)); }}
         onMoveFolder={(folderId, parentId) => { runCommand(moveMediaFolderCommand(folderId, parentId)); }}
         onRemoveFolder={(folderId) => { runCommand(removeMediaFolderCommand(folderId)); }}
         onSelectAsset={(assetId) => { setSelectedAssetId(assetId); setSelectedClipId(null); setSelectedObsResource(null); }}
-        onAddAssetToTimeline={(assetId) => addAssetClip(assetId, playhead.read())}
+        onAddAssetToTimeline={(assetId, pictureOnly) => addAssetClip(assetId, playhead.read(), undefined, pictureOnly)}
         onRenameAsset={(assetId, name) => runCommand(renameMediaAssetCommand(assetId, name))}
         onMoveAsset={(assetId, folderId) => runCommand(moveMediaAssetCommand(assetId, folderId))}
         onRemoveAsset={(assetId) => {

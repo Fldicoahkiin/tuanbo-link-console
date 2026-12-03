@@ -10,6 +10,7 @@ import type { ObsResource } from './ResourceLibrary';
 
 export async function importWorkspaceMedia(input: {
   projectPath: string;
+  pictureOnly?: boolean;
   files: File[];
   folderId: string | null;
   documentId: number;
@@ -23,6 +24,7 @@ export async function importWorkspaceMedia(input: {
       assertDocumentSession(input.documentId);
       input.notify(`正在导入并读取素材信息：${file.name}`);
       const metadata = { kind: detectMediaKind(file) };
+      if (input.pictureOnly && metadata.kind !== 'video') throw new Error('请选择视频文件作为 VJ 画面');
       const asset = await linkDesktopViewModel.importMediaAsset({
         projectPath: input.projectPath,
         sourcePath: linkFileViewModel.getPathForFile(file),
@@ -30,7 +32,7 @@ export async function importWorkspaceMedia(input: {
         kind: metadata.kind,
       });
       assertDocumentSession(input.documentId);
-      if (asset.kind === 'video') {
+      if (asset.kind === 'video' && !input.pictureOnly) {
         if (!asset.durationMs) throw new Error('读不到视频时长，无法提取原声');
         const directory = input.projectPath.slice(0, Math.max(input.projectPath.lastIndexOf('/'), input.projectPath.lastIndexOf('\\')) + 1);
         try {
@@ -43,6 +45,7 @@ export async function importWorkspaceMedia(input: {
       // A newly imported video becomes draggable only after its sound is ready.
       // Preparation does not hold a document command or expose a half-ready clip.
       input.execute(input.addAsset({ ...asset, folderId: input.folderId }));
+      if (input.pictureOnly) input.onImported(asset.id, asset.name);
       if (document.project && useIntegrationStore.getState().obs.status === 'connected' && useRuntimeStore.getState().state === 'idle') {
         await linkDesktopViewModel.prepareObsMediaScenes(input.projectPath, { ...document.project, rundown: [], mediaAssets: [asset] }, useDisplayPreferences.getState().preciseSeeking);
         assertDocumentSession(input.documentId);
@@ -50,7 +53,7 @@ export async function importWorkspaceMedia(input: {
         assertDocumentSession(input.documentId);
         useIntegrationStore.getState().setInventory(inventory);
       } else input.notify(`${asset.name} 已导入。停止播放并连接 OBS 后，点“同步素材到 OBS”完成准备。`);
-      input.onImported(asset.id, asset.name);
+      if (!input.pictureOnly) input.onImported(asset.id, asset.name);
     } catch (error) {
       input.notify(`${file.name}：${toMessage(error)}`, 'error');
     }

@@ -220,3 +220,7 @@ onPC 原生轨道的播放箭头读写 `Track.muted`，省略表示参与播放�
 ## 舞台画面 Cue
 
 21 条舞台 Cue 的选灯、组合、拍数与菜单名字写在 `packages/core/src/stage-cue-library.ts`，点位与灯组配器由 `packages/core/src/stage-cue-score.ts` 生成。每种拍型的控制点只在 `packages/core/src/stage-effect-forms.ts` 定义，`apps/desktop/src/main/link/ma2-dimmer-sequence.ts` 将它们转换成 MA2 原生 Form 和 Sequence。位置校准和机位避让仍由 `packages/core/src/music-stage-shapes.ts` 执行。完整灯组、切割排除、八字双周期与曲线闭合由 `packages/core/src/stage-cue-score.test.ts` 覆盖。
+
+## 节目灯箱在某一刻的画面
+
+独立灯箱的时间和像素值只由 `packages/core/src/pixel-track.ts` 计算。编辑器按实际播放头位置取帧。节目暂停、定位或重播不累加动画帧数。由 `packages/core/src/pixel-track.test.ts` 守着。

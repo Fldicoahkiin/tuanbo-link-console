@@ -58,6 +58,15 @@ export const ITEMS_CHANGE_LIMITS = { songs: 512, songLength: 16 * 1024 * 1024, o
 export const nativeProgramItemsChangeSchema = z.object({
   kind: z.literal('items'),
   items: z.array(z.string().min(1).max(ITEMS_CHANGE_LIMITS.songLength)).max(ITEMS_CHANGE_LIMITS.songs),
+  patches: z.array(z.object({
+    id: z.string().min(1),
+    header: z.string().min(1).max(ITEMS_CHANGE_LIMITS.songLength).optional(),
+    ranges: z.array(z.object({
+      field: z.enum(['cues', 'referenceMediaClips', 'visualLayers']),
+      start: z.number().int().nonnegative(), remove: z.number().int().nonnegative(),
+      records: z.string().min(2).max(ITEMS_CHANGE_LIMITS.songLength)
+    }).strict()).max(3)
+  }).strict()).max(ITEMS_CHANGE_LIMITS.songs).optional(),
   removed: z.array(z.string().min(1)).max(ITEMS_CHANGE_LIMITS.songs),
   order: z.array(z.string().min(1)).max(ITEMS_CHANGE_LIMITS.order).optional(),
   shell: z.string().min(1).max(ITEMS_CHANGE_LIMITS.shellLength).optional()

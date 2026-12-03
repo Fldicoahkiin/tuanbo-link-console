@@ -1,0 +1,81 @@
+import { Worker } from 'node:worker_threads';
+import { join } from 'node:path';
+import type { PixelDestination, PixelTrack } from '@tb/schema';
+
+type Frame = { item: string; track: PixelTrack; destination: PixelDestination; ms: number };
+function same(a: Frame | null, b: Frame): boolean {
+  return a?.item === b.item && a.track === b.track && a.destination.address === b.destination.address
+    && a.destination.universe === b.destination.universe && a.destination.universes === b.destination.universes && a.destination.cid === b.destination.cid;
+}
+
+/** At most one frame is in flight. The next position replaces queued frames, and
+ * an explicit stop still retires the previous stream before any subsequent frame. */
+export class PixelProgramOutput {
+  private worker: Worker | null = null;
+  private sent: Frame | null = null;
+  private next: Frame | null = null;
+  private failed: Frame | null = null;
+  private busy = false;
+  private retirement = false;
+  private closing: (() => void) | null = null;
+  constructor(private readonly fault: (reason: string) => void) {}
+
+  draw(frame: Frame): void {
+    if (this.closing || same(this.failed, frame)) return;
+    this.next = frame; this.dispatch();
+  }
+  stop(): void {
+    this.next = null; this.failed = null;
+    if (this.sent) this.retirement = true;
+    this.dispatch();
+  }
+  async close(): Promise<void> {
+    if (!this.worker) return;
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(() => { this.fault('灯箱停止输出超时，请核对接收器'); this.closing?.(); }, 2500);
+      this.closing = () => { clearTimeout(timer); resolve(); };
+      this.stop();
+    });
+    const worker = this.worker; this.worker = null;
+    await worker?.terminate();
+  }
+  private dispatch(): void {
+    if (this.busy) return;
+    if (this.retirement) {
+      this.retirement = false; this.sent = null; this.busy = true;
+      try { this.worker!.postMessage('stop'); } catch (error) { this.breakOutput(this.worker, String(error)); }
+      return;
+    }
+    const next = this.next; this.next = null;
+    if (!next) { this.closing?.(); return; }
+    try {
+      if (!this.worker) {
+        const worker = new Worker(join(__dirname, 'pixel-output-worker.cjs')); this.worker = worker;
+        worker.on('message', (value: unknown) => {
+          if (this.worker !== worker) return;
+          if (value !== 'ready') {
+            this.breakOutput(worker, typeof value === 'object' && value !== null && 'error' in value && typeof value.error === 'string' ? value.error : '灯箱输出返回的状态无效'); return;
+          }
+          this.busy = false;
+          if (!this.sent && !this.next) {
+            this.worker = null;
+            void worker.terminate().catch((error: unknown) => this.fault('灯箱输出未能关闭：' + String(error)));
+          }
+          this.dispatch();
+        });
+        worker.on('error', error => this.breakOutput(worker, String(error)));
+        worker.on('exit', code => this.breakOutput(worker, '灯箱输出已退出（' + code + '）'));
+        worker.unref();
+      }
+      const setup = !same(this.sent, next); this.busy = true; this.sent = next;
+      this.worker.postMessage({ position: next.ms, ...(setup ? { setup: { destination: next.destination, track: next.track } } : {}) });
+    } catch (error) { this.failed = next; this.breakOutput(this.worker, String(error)); }
+  }
+  private breakOutput(worker: Worker | null, reason: string): void {
+    if (this.worker !== worker) return;
+    this.failed = this.sent ?? this.failed; this.sent = null; this.next = null;
+    this.worker = null; this.retirement = false; this.busy = false;
+    this.fault('灯箱输出失败：' + reason); this.closing?.();
+    if (worker) void worker.terminate().catch((error: unknown) => this.fault('灯箱输出未能关闭：' + String(error)));
+  }
+}

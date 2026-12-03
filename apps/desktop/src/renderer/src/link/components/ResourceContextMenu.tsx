@@ -30,8 +30,9 @@ type Props = {
   sort: MediaSort;
   activeFolderId: string | null;
   folders: LinkMediaFolder[];
-  onImport: (kind: LinkMediaKind, folderId: string | null) => void;
+  onImport: (kind: LinkMediaKind | 'vj', folderId: string | null) => void;
   onCreateFolder: (parentId: string | null) => void;
+  onAddVj: (assetId: string) => void;
   onPreviewAsset: (assetId: string) => void;
   onPublishAsset: (assetId: string) => void;
   onRename: (target: Exclude<MediaContextTarget, { kind: 'blank' }>) => void;
@@ -60,6 +61,7 @@ export function ResourceContextMenu(props: Props): JSX.Element {
       <div className="obs-source-menu-grid">{(Object.keys(obsSourceKinds) as ObsSourceKind[]).map((kind) => <MenuItem key={kind} icon={sourceIcons[kind]} onSelect={() => props.onCreateObsSource(kind)}>{obsSourceKinds[kind].label}</MenuItem>)}</div>
       <MenuSeparator />
       <MenuItem icon={Film} onSelect={() => props.onImport('video', folderId)}>导入视频素材</MenuItem>
+      <MenuItem icon={Film} onSelect={() => props.onImport('vj', folderId)}>导入 VJ 画面到播放头</MenuItem>
       <MenuItem icon={FileAudio} onSelect={() => props.onImport('audio', folderId)}>添加音频</MenuItem>
       <MenuItem icon={FileImage} onSelect={() => props.onImport('image', folderId)}>添加图片</MenuItem>
       <MenuItem icon={FolderPlus} onSelect={() => props.onCreateFolder(folderId)}>新建文件夹</MenuItem>
@@ -73,6 +75,7 @@ export function ResourceContextMenu(props: Props): JSX.Element {
       <MenuItem icon={ChevronsDownUp} onSelect={props.onCollapseAll}>折叠全部文件夹</MenuItem>
     </> : null}
     {asset ? <>
+      {asset.kind === 'video' ? <MenuItem icon={Film} onSelect={() => props.onAddVj(asset.id)}>在播放头添加 VJ 画面（静音）</MenuItem> : null}
       <MenuItem icon={Search} onSelect={() => props.onPreviewAsset(asset.id)}>参考预览</MenuItem>
       <MenuItem icon={Monitor} onSelect={() => props.onPublishAsset(asset.id)}>同步素材到 OBS</MenuItem>
       <MenuItem icon={Pencil} onSelect={() => props.onRename({ kind: 'asset', asset })}>重命名</MenuItem>

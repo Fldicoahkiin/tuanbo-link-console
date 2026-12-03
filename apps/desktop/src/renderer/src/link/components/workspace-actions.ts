@@ -69,12 +69,15 @@ export function createWorkspaceActions(input: WorkspaceActionsInput) {
 }
 
 function createMediaActions(input: WorkspaceActionsInput) {
-  const importMedia = async (files: File[], folderId: string | null): Promise<void> => {
+  const importMedia = async (files: File[], folderId: string | null, pictureOnly = false): Promise<void> => {
     if (!input.projectPath) {
       input.notify('请先保存工程，再导入本地素材。', 'error');
       return;
     }
+    if (pictureOnly && !input.item) { input.notify('请先选择节目，再导入 VJ 画面。', 'error'); return; }
+    const position = input.playheadMs;
     await importWorkspaceMedia({
+      pictureOnly,
       projectPath: input.projectPath,
       files,
       folderId,
@@ -83,19 +86,25 @@ function createMediaActions(input: WorkspaceActionsInput) {
       addAsset: addMediaAssetCommand,
       onImported: (assetId, assetName) => {
         input.setSelectedAssetId(assetId);
+        if (pictureOnly) {
+          const document = useDocumentStore.getState();
+          if (document.documentId !== input.documentId || !document.project) throw new Error('工程已经切换');
+          addAssetClip(assetId, position, undefined, true, document.project);
+          return;
+        }
         input.notify(`已导入参考素材：${assetName}`);
       },
       notify: input.notify
     });
   };
-  const addAssetClip = (assetId: string, startMs: number, layerId?: string | null): boolean => {
+  const addAssetClip = (assetId: string, startMs: number, layerId?: string | null, pictureOnly = false, project = input.project): boolean => {
     if (!input.item) {
       input.notify('请先选择当前节目。', 'error');
       return false;
     }
     const item = input.item;
     return runMutation(input, () => {
-      const asset = requireAsset(input, assetId);
+      const asset = requireAsset(project, assetId);
       const requestedDurationMs = asset.durationMs ?? 5_000;
       const quantizedStartMs = timecodeToMilliseconds(timecodeAt(input, startMs), input.project.timebase.frameRate);
       const maximumEndMs = asset.durationMs === undefined ? undefined : quantizedStartMs + asset.durationMs;
@@ -110,7 +119,7 @@ function createMediaActions(input: WorkspaceActionsInput) {
         canvasTransform: DEFAULT_REFERENCE_CANVAS_TRANSFORM
       };
       const target = trackTarget(layerId, 'top');
-      if (asset.kind === 'video') {
+      if (asset.kind === 'video' && !pictureOnly) {
         const video = { ...next, embeddedAudioEnabled: false };
         const command = placeContentCommand(item.id, { clip: video }, target, '添加视频');
         // A locked or missing track is reported now, not after the sound is extracted.
@@ -118,7 +127,8 @@ function createMediaActions(input: WorkspaceActionsInput) {
         void importVideoAudio(input, asset, video, range.startMs, command);
         return;
       }
-      input.execute(placeContentCommand(item.id, { clip: next }, target, '添加素材'));
+      const clip = pictureOnly ? { ...next, embeddedAudioEnabled: false } : next;
+      input.execute(placeContentCommand(item.id, { clip }, target, pictureOnly ? '添加 VJ 画面' : '添加素材'));
       input.setSelectedClipId(next.id);
       input.setSelectedAssetId(asset.id);
       input.setSelectedCueId(null);
@@ -349,14 +359,14 @@ function assertLayerUnlocked(input: WorkspaceActionsInput, layerId: string | und
   if (layer.locked) throw new Error(lockedLayerMessage(layer));
 }
 
-function requireAsset(input: WorkspaceActionsInput, assetId: string): LinkProject['mediaAssets'][number] {
-  const asset = input.project.mediaAssets.find((candidate) => candidate.id === assetId);
+function requireAsset(project: LinkProject, assetId: string): LinkProject['mediaAssets'][number] {
+  const asset = project.mediaAssets.find((candidate) => candidate.id === assetId);
   if (!asset) throw new Error(`媒体素材不存在：${assetId}`);
   return asset;
 }
 
 function assertClipUnlocked(input: WorkspaceActionsInput, clip: ReferenceMediaClip): LinkProject['mediaAssets'][number] {
-  const asset = requireAsset(input, clip.assetId);
+  const asset = requireAsset(input.project, clip.assetId);
   assertLayerUnlocked(input, clip.layerId);
   return asset;
 }

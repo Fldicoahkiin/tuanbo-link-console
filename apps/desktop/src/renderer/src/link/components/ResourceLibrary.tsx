@@ -1,12 +1,13 @@
-import type { ObsSourceKind } from '@tb/schema';
+import type { LinkMediaAsset, LinkMediaFolder, LinkMediaKind, MtcFrameRate, ObsSourceKind, RundownItem } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
+import type { EditorPlayhead } from './editor-playhead';
+import { Button } from '../ui';
 import { ObsSourceDialog } from './ObsSourceDialog';
-import { useMemo, useRef, useState } from 'react';
-import type { LinkMediaAsset, LinkMediaFolder, LinkMediaKind } from '@tb/schema';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import type { LinkObsInventory, LinkObsSnapshot } from '@tb/core/link';
 import {
   FolderPlus,
@@ -27,7 +28,14 @@ import { buildObsVisualResources, type ObsResource } from './resource-library-mo
 export { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE } from './resource-library-model';
 export type { ObsResource } from './resource-library-model';
 
+const PixelTrackEditor = lazy(async () => ({ default: (await import('./PixelTrackEditor')).PixelTrackEditor }));
+const MadrixCueEditor = lazy(async () => ({ default: (await import('./MadrixCueEditor')).MadrixCueEditor }));
+
 type Props = {
+  item: RundownItem | null;
+  playhead: EditorPlayhead;
+  frameRate: MtcFrameRate;
+  mtcPosition: () => number;
   folders: LinkMediaFolder[];
   assets: LinkMediaAsset[];
   assetAvailability: Record<string, { fileAvailable: boolean }> | null;
@@ -36,13 +44,13 @@ type Props = {
   obsStatus: LinkObsSnapshot['status'];
   selectedAssetId: string | null;
   selectedObsResourceId: string | null;
-  onImport: (files: File[], folderId: string | null) => void;
+  onImport: (files: File[], folderId: string | null, pictureOnly?: boolean) => void;
   onAddFolder: (name: string, parentId: string | null) => void;
   onRenameFolder: (folderId: string, name: string) => void;
   onMoveFolder: (folderId: string, parentId: string | null) => void;
   onRemoveFolder: (folderId: string) => void;
   onSelectAsset: (assetId: string) => void;
-  onAddAssetToTimeline: (assetId: string) => void;
+  onAddAssetToTimeline: (assetId: string, pictureOnly?: boolean) => void;
   onRenameAsset: (assetId: string, name: string) => void;
   onMoveAsset: (assetId: string, folderId: string | null) => void;
   onRemoveAsset: (assetId: string) => void;
@@ -53,14 +61,23 @@ type Props = {
 
 type ContextState = { x: number; y: number; target: MediaContextTarget } | null;
 
+function pickMedia(input: HTMLInputElement | null, kind: LinkMediaKind | 'all' | 'vj'): void {
+  if (!input) return;
+  input.accept = acceptForKind(kind === 'vj' ? 'video' : kind);
+  input.multiple = kind !== 'vj';
+  input.click();
+}
+
 export function ResourceLibrary(props: Props): JSX.Element {
+  const [madrixOpen, setMadrixOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const importVj = useRef(false);
   const importFolderId = useRef<string | null>(null);
   const [sourceKind, setSourceKind] = useState<ObsSourceKind | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState('');
   const [query, setQuery] = useState('');
-  const [section, setSection] = useState<'local' | 'obs'>('local');
+  const [section, setSection] = useState<'local' | 'obs' | 'pixel'>('local');
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [sort, setSort] = useState<MediaSort>('name');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
@@ -74,10 +91,10 @@ export function ResourceLibrary(props: Props): JSX.Element {
     ? obsVisuals.filter((resource) => resource.name.toLocaleLowerCase('zh-CN').includes(query.trim().toLocaleLowerCase('zh-CN')))
     : [];
 
-  const requestImport = (kind: LinkMediaKind | 'all', folderId: string | null): void => {
+  const requestImport = (kind: LinkMediaKind | 'all' | 'vj', folderId: string | null): void => {
     importFolderId.current = folderId;
-    if (inputRef.current) inputRef.current.accept = acceptForKind(kind);
-    inputRef.current?.click();
+    importVj.current = kind === 'vj';
+    pickMedia(inputRef.current, kind);
     setContext(null);
   };
   const runAndClose = (action: () => void): void => {
@@ -98,20 +115,23 @@ export function ResourceLibrary(props: Props): JSX.Element {
   return <aside
     className={`resource-library panel ${fileDropActive ? 'is-file-drop-active' : ''}`}
     onDragEnter={(event) => {
-      if (event.dataTransfer.types.includes('Files')) setFileDropActive(true);
+      if (section !== 'pixel' && event.dataTransfer.types.includes('Files')) setFileDropActive(true);
     }}
     onDragOver={(event) => {
       if (!event.dataTransfer.types.includes('Files')) return;
+      if (section === 'pixel' && event.target instanceof HTMLInputElement && event.target.type === 'file') return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
+      event.dataTransfer.dropEffect = section === 'pixel' ? 'none' : 'copy';
     }}
     onDragLeave={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFileDropActive(false);
     }}
     onDrop={(event) => {
       if (!event.dataTransfer.types.includes('Files')) return;
+      if (section === 'pixel' && event.target instanceof HTMLInputElement && event.target.type === 'file') return;
       event.preventDefault();
       setFileDropActive(false);
+      if (section === 'pixel') return;
       const files = Array.from(event.dataTransfer.files);
       if (files.length > 0) props.onImport(files, selectedFolderId);
     }}
@@ -119,7 +139,10 @@ export function ResourceLibrary(props: Props): JSX.Element {
     <div className="resource-sections" role="group" aria-label="素材来源">
       <button aria-pressed={section === 'local'} onClick={() => setSection('local')}>本地素材 <small>{props.assets.length}</small></button>
       <button aria-pressed={section === 'obs'} onClick={() => setSection('obs')}>OBS 场景 <small>{props.obsStatus === 'connected' ? obsVisuals.length : '离线'}</small></button>
+      <Button size="sm" aria-pressed={section === 'pixel'} onClick={() => setSection('pixel')}>灯箱</Button>
     </div>
+    {madrixOpen ? <Suspense fallback={<p>正在打开灯效列表…</p>}><MadrixCueEditor rate={props.frameRate} position={props.mtcPosition} onClose={() => setMadrixOpen(false)} /></Suspense> : null}
+    {section === 'pixel' ? props.item ? <Suspense fallback={<p>正在打开灯箱…</p>}><PixelTrackEditor key={props.item.id} item={props.item} playhead={props.playhead} onFile={() => setMadrixOpen(true)} /></Suspense> : <p>选择节目后即可编排灯箱。</p> : <>
     <div className="resource-toolbar">
       <div className="resource-filterbar">
       {section === 'local' ? <select aria-label="素材类型" value={filter} onChange={(event) => setFilter(event.currentTarget.value as MediaFilter)}>
@@ -146,7 +169,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
       type="file"
       onChange={(event) => {
         const files = Array.from(event.currentTarget.files ?? []);
-        if (files.length > 0) props.onImport(files, importFolderId.current);
+        if (files.length > 0) props.onImport(files, importFolderId.current, importVj.current);
         event.currentTarget.value = '';
       }}
     />
@@ -178,6 +201,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
       onSelectObsResource={props.onSelectObsResource}
       onAddObsResource={props.onAddObsResource}
     />
+    </>}
     {publishError ? <p role="alert" className="device-error">{publishError}</p> : null}
     {context ? <ResourceContextMenu
       {...context}
@@ -187,6 +211,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
       onCreateObsSource={(kind) => runAndClose(() => { if (kind === 'media' || kind === 'image') requestImport(kind === 'image' ? 'image' : 'all', selectedFolderId); else setSourceKind(kind); })}
       onImport={requestImport}
       onCreateFolder={(parentId) => runAndClose(() => setNewFolderParentId(parentId))}
+      onAddVj={(assetId) => runAndClose(() => props.onAddAssetToTimeline(assetId, true))}
       onPreviewAsset={(assetId) => runAndClose(() => props.onSelectAsset(assetId))}
       onPublishAsset={() => runAndClose(() => { void publish(); })}
       onRename={(target) => runAndClose(() => setRenameTarget({ kind: target.kind, id: target.kind === 'asset' ? target.asset.id : target.folder.id }))}

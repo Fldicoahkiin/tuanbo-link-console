@@ -1,0 +1,36 @@
+import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
+import { describe, expect, it, vi } from 'vitest';
+import type { PixelTrack } from '@tb/schema';
+import { PixelSacnSession } from './pixel-sacn';
+
+const track: PixelTrack = { width: 171, height: 1, cues: [{ id: 'x', name: '灯箱', startMs: 10, durationMs: 3000, effect: 'solid',
+  color: '#061721', secondColor: '#000000', periodMs: 1000 }] };
+const device = { address: '127.0.0.1', universe: 42, universes: 2, cid: '22b166d5-7c1d-4071-b474-721e29e42056' };
+describe('独立灯箱 sACN 单播输出', () => {
+  it('实际 UDP 接收端收到跨域颜色、低频保活和停播释放', async () => {
+    const receiver = createSocket('udp4'), frames: Buffer[] = [], errors = vi.fn();
+    receiver.on('message', data => frames.push(data));
+    const ready = once(receiver, 'listening'); receiver.bind(0, '127.0.0.1'); await ready;
+    const session = new PixelSacnSession(device, track, errors, receiver.address().port);
+    try {
+      await session.draw(20, 0); await session.draw(300, 100); await session.draw(900, 801);
+      await session.close();
+      await vi.waitFor(() => expect(frames).toHaveLength(12));
+      const first = frames.find(frame => frame.readUInt16BE(113) === 42)!;
+      expect(first.toString('ascii', 4, 16)).toBe('ASC-E1.17\0\0\0');
+      expect(first.readUInt32BE(18)).toBe(4); expect(first.readUInt32BE(40)).toBe(2);
+      expect(first.readUInt16BE(123)).toBe(511);
+      expect([...first.subarray(126,129)]).toEqual([6,23,33]);
+      const second = frames.filter(frame => frame.readUInt16BE(113) === 43);
+      expect(second.map(frame => frame[111])).toEqual([1,2,3,4,5,6]);
+      expect(second[0]!.readUInt16BE(123)).toBe(4);
+      expect(second.map(frame => frame[112])).toEqual([0,0,0,64,64,64]);
+      expect([...second.at(-1)!.subarray(126)]).toEqual([0,0,0]);
+      expect(errors).not.toHaveBeenCalled();
+    } finally { await session.close(); receiver.close(); }
+  });
+  it('超出指定域数会在创建网络套接字前报错', () => {
+    expect(() => new PixelSacnSession({ ...device, universes: 1 }, track, vi.fn())).toThrow('超过本机指定的输出范围');
+  });
+});

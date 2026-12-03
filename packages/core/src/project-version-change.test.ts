@@ -12,6 +12,24 @@ function song(id: string, title = id): RundownItem {
     referenceAudio: { assetId: `audio-${id}`, relativePath: `assets/reference-audio/${id}.wav`, sha256: SHA, durationMs: 60000 },
     cues: [{ id: `cue-${id}`, name: '开场', timecode: tc(1) }] }] }).rundown[0]!;
 }
+it('大节目的单点编辑只传修改范围，播放器复用未动的点', () => {
+  const item = song('dense');
+  item.cues = Array.from({ length: 1500 }, (_, i) => ({ ...item.cues[0]!, id: 'cue' + i }));
+  const before = parseLinkProject({ ...createEmptyLinkProject('x'), rundown: [item] });
+  const cues = [...before.rundown[0]!.cues];
+  cues[823] = { ...cues[823]!, name: '切机位' };
+  const after = { ...before, rundown: [{ ...before.rundown[0]!, cues }] };
+  const change = projectItemsChange(before, after)!;
+  expect(change.items).toEqual([]);
+  expect(change.patches?.[0]?.ranges[0]).toMatchObject({ field: 'cues', start: 823, remove: 1 });
+  expect(JSON.stringify(change).length).toBeLessThan(1000);
+  const result = applyProjectItemsChange(before, change);
+  expect(result).toEqual(after);
+  expect(result.rundown[0]!.cues[822]).toBe(before.rundown[0]!.cues[822]);
+  const patch = change.patches![0]!;
+  expect(() => applyProjectItemsChange(before, { ...change, patches: [{ ...patch, ranges: [{ ...patch.ranges[0]!, start: 1501 }] }] })).toThrow();
+});
+
 function show(count: number): LinkProject {
   return parseLinkProject({ ...createEmptyLinkProject('现场'), playbackSource: 'internal', mediaAssets: [video],
     rundown: Array.from({ length: count }, (_, index) => song(`s${index}`)) });

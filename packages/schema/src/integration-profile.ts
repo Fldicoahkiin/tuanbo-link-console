@@ -13,10 +13,22 @@ const executableProfileSchema = z.object({
   shutdownTimeoutMs: z.number().int().min(1_000).max(120_000)
 });
 
+export const pixelDestinationSchema = z.object({
+  address: z.ipv4().refine(value => {
+    const octets = value.split('.').map(Number);
+    return octets[0]! > 0 && octets[0]! < 224;
+  }, '请输入灯箱接收器的单播 IPv4 地址'),
+  universe: z.number().int().min(1).max(63999),
+  universes: z.number().int().min(1).max(63999),
+  cid: z.uuid()
+}).strict().refine(value => value.universe + value.universes - 1 <= 63999, '灯箱输出范围超过 63999');
+export type PixelDestination = z.infer<typeof pixelDestinationSchema>;
+
 export const integrationProfileSchema = z.object({
   schemaVersion: z.literal(1),
   profileId: z.string().min(1),
   name: z.string().min(1),
+  pixelDestination: pixelDestinationSchema.optional(),
   loopMidi: z.object({ autoStart: z.boolean() }).optional(),
   ma2: executableProfileSchema.extend({ connectOnDemand: z.boolean() }).optional(),
   ma3d: executableProfileSchema.extend({ connectOnDemand: z.boolean() }).optional(),

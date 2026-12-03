@@ -1,22 +1,24 @@
 import { constants as bufferLimits } from 'node:buffer';
+import { parseChunked, stringifyChunked } from '@discoveryjs/json-ext';
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { access, copyFile, mkdir, open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
+import { indexProjectFile, readPagedProject } from './project-file-pages';
 import { verifyProjectSequences } from './ma2-sequence-snapshot';
 import {
   legacyReadableSchemaVersion,
   linkMediaAssetSchema,
   parseLinkProject,
-  serializeLinkProject,
   type LinkMediaAsset,
   type LinkMediaKind,
   type LinkProject,
   type LinkProjectAssetRelinkResult
 } from '@tb/schema';
 import { isProjectAssetPath, MEDIA_EXTENSIONS, REFERENCE_AUDIO_EXTENSIONS, type LinkProjectAssetInspection } from '@tb/core/link';
-import { writeFileAtomically } from './atomic-file';
+import { writeChunksAtomically, writeFileAtomically } from './atomic-file';
 import { recoverMa2Read } from './ma2-read-recovery';
 import { recoverMa2Material } from './ma2-material-recovery';
 import { VerifiedMediaFiles } from './verified-media-files';
@@ -69,7 +71,7 @@ export class LinkProjectService {
 
   constructor(
     private readonly extractAudioTrack: ReferenceAudioExtractor = extractReferenceAudioTrack,
-    private readonly writeProject: typeof writeFileAtomically = writeFileAtomically,
+    private readonly writeProject: (path: string, content: Iterable<string>) => Promise<void> = writeChunksAtomically,
     private readonly copyBackup: (source: string, destination: string, mode: number) => Promise<void> = copyFile
   ) {}
 
@@ -96,17 +98,26 @@ export class LinkProjectService {
   }
 
   private async readProject(projectPath: string): Promise<{ project: LinkProject; upgraded: boolean }> {
-    const content = await readProjectText(projectPath);
-    let value: unknown;
+    const file = await open(projectPath, 'r');
+    let opened: { project: LinkProject; upgraded: boolean };
     try {
-      value = JSON.parse(content);
+      const size = (await file.stat()).size;
+      await checkWindowDocumentSize(file, size);
+      if (size >= PAGE_PROJECT_BYTES) {
+        opened = await readPagedProject(file);
+      } else {
+        const value: unknown = await parseChunked(file.createReadStream({ start: 0, autoClose: false }));
+        const project = parseLinkProject(value);
+        opened = { project, upgraded: !isDeepStrictEqual(value, project) };
+      }
     } catch (error) {
-      throw new Error(`工程文件格式不对，可能已损坏：${projectPath}`, { cause: error });
-    }
-    const parsed = parseLinkProject(value);
+      if (error instanceof SyntaxError) throw new Error(`工程文件格式不对，可能已损坏：${projectPath}`, { cause: error });
+      throw error;
+    } finally { await file.close(); }
+    const parsed = opened.project;
     if (parsed.schemaVersion >= 4) await verifyProjectSequences(parsed);
     const project = await recoverMa2Material(projectPath, await recoverMa2Read(projectPath, parsed));
-    return { project, upgraded: project !== parsed || JSON.stringify(value) !== JSON.stringify(parsed) };
+    return { project, upgraded: project !== parsed || opened.upgraded };
   }
 
   /** `backupOriginal`: the first save after an in-memory upgrade keeps the file as it was.
@@ -135,16 +146,16 @@ export class LinkProjectService {
     assertProjectExtension(copyPath);
     return this.withProjectFile(copyPath, async () => {
       if (project.schemaVersion >= 4) await verifyProjectSequences(project);
-      await this.writeProject(copyPath, serializeLinkProject(project));
+      await this.writeProject(copyPath, savedProjectChunks(parseLinkProject(project)));
     });
   }
 
   private async writeSavedProject(absolutePath: string, project: LinkProject, options: ProjectSaveOptions): Promise<string | null> {
-    const content = serializeLinkProject(project);
+    const content = savedProjectChunks(parseLinkProject(project));
     // Checked here, in the write queue, against the file as it is now: a save never makes a 0.5.8 file unopenable unasked.
     const largeFormat = project.schemaVersion >= 4;
     if (largeFormat) await verifyProjectSequences(project);
-    const olderFormat = project.schemaVersion > legacyReadableSchemaVersion && await diskIsOlderFormat(absolutePath, largeFormat ? 3 : legacyReadableSchemaVersion);
+    const olderFormat = project.schemaVersion > legacyReadableSchemaVersion && await diskIsOlderFormat(absolutePath, largeFormat ? project.schemaVersion - 1 : legacyReadableSchemaVersion);
     if (olderFormat && !largeFormat && !options.replaceOlderFormat) throw new Error('这次没有保存：保存后 0.5.8 和更早的版本打不开这个工程，要先确认。请再保存一次，在提示里点“保存”');
     let kept = olderFormat ? await this.keepOlderFormat(absolutePath) : null;
     // The older-format backup is the file as it was; a second copy of it as .bak would add nothing.
@@ -154,29 +165,27 @@ export class LinkProjectService {
       // A file removed since it was opened has no original left to keep.
       catch (error) { if (!isErrorWithCode(error, 'ENOENT')) throw error; }
     }
-      if (project.ma2MaterialLibrary?.version === 2 || project.rundown.some(item => item.lighting?.version === 2)) {
-        try {
-          const old = parseLinkProject(JSON.parse(await readProjectText(absolutePath)));
-          if (project.ma2MaterialLibrary?.userLibrary?.version === 3 && old.ma2MaterialLibrary?.userLibrary?.version !== 3 && !kept) {
-            kept = await this.keepOlderFormat(absolutePath);
-          }
-          if (old.ma2MaterialLibrary?.version !== 2 && !old.rundown.some(item => item.lighting?.version === 2)) {
-            try { await copyFile(absolutePath, `${absolutePath}.before-lighting-library.bak`, constants.COPYFILE_EXCL); }
-            catch (error) { if (!isErrorWithCode(error, 'EEXIST')) throw error; }
-          }
-        } catch (error) { if (!isErrorWithCode(error, 'ENOENT')) throw error; }
+    const checkLibrary = project.ma2MaterialLibrary?.version === 2 || project.rundown.some(item => item.lighting?.version === 2);
+    const checkWorkflow = project.ma2ReadState?.formatVersion === 2 || !!project.ma2MaterialLibrary;
+    if (checkLibrary || checkWorkflow) {
+      const old = await readProjectValue(absolutePath).then(value => parseLinkProject(value), error => {
+        if (isErrorWithCode(error, 'ENOENT')) return null;
+        throw error;
+      });
+      if (old && checkLibrary) {
+        if (project.ma2MaterialLibrary?.userLibrary?.version === 3 && old.ma2MaterialLibrary?.userLibrary?.version !== 3 && !kept) {
+          kept = await this.keepOlderFormat(absolutePath);
+        }
+        if (old.ma2MaterialLibrary?.version !== 2 && !old.rundown.some(item => item.lighting?.version === 2)) {
+          await keepMigrationCopy(absolutePath, '.before-lighting-library.bak');
+        }
       }
-      if (project.ma2ReadState?.formatVersion === 2 || project.ma2MaterialLibrary) {
-        try {
-          const old = parseLinkProject(JSON.parse(await readProjectText(absolutePath)));
-          if (old.ma2ReadState?.formatVersion !== 2 && !old.ma2MaterialLibrary) {
-            try { await copyFile(absolutePath, `${absolutePath}.before-ma2-workflow.bak`, constants.COPYFILE_EXCL); }
-            catch (error) { if (!isErrorWithCode(error, 'EEXIST')) throw error; }
-          }
-        } catch (error) { if (!isErrorWithCode(error, 'ENOENT')) throw error; }
+      if (old && checkWorkflow && old.ma2ReadState?.formatVersion !== 2 && !old.ma2MaterialLibrary) {
+        await keepMigrationCopy(absolutePath, '.before-ma2-workflow.bak');
       }
-      await this.writeProject(absolutePath, content);
-      return kept;
+    }
+    await this.writeProject(absolutePath, content);
+    return kept;
   }
 
   /** Copies the file as it is beside it, under a name that says older releases open it; an existing backup is never
@@ -554,20 +563,36 @@ async function realpathOfNearestExisting(path: string): Promise<string> {
   }
 }
 
-/** A UTF-8 file can be larger in bytes than the JavaScript string it decodes to.
- * Count code units before allocating for exceptionally large files only. */
-async function readProjectText(path: string): Promise<string> {
+async function keepMigrationCopy(path: string, suffix: string): Promise<void> {
+  try { await copyFile(path, path + suffix, constants.COPYFILE_EXCL); }
+  catch (error) { if (!isErrorWithCode(error, 'EEXIST')) throw error; }
+}
+
+function* savedProjectChunks(project: LinkProject): Generator<string> {
+  yield* stringifyChunked(project, { space: 2, highWaterMark: 128 * 1024 });
+  yield '\n';
+}
+
+const PAGE_PROJECT_BYTES = 4 * 1024 * 1024;
+
+async function checkWindowDocumentSize(file: import('node:fs/promises').FileHandle, size: number): Promise<void> {
+  if (size <= bufferLimits.MAX_STRING_LENGTH) return;
+  // ProjectDocumentService and initial playback still expect a contiguous string.
+  let characters = 0;
+  for await (const chunk of file.createReadStream({ start: 0, encoding: 'utf8', autoClose: false })) {
+    characters += String(chunk).length;
+    if (characters > bufferLimits.MAX_STRING_LENGTH) throw new Error('工程太大，当前版本无法完整打开。原工程文件已保留。');
+  }
+}
+
+async function readProjectValue(path: string, metadataOnly = false): Promise<unknown> {
   const file = await open(path, 'r');
   try {
-    if ((await file.stat()).size > bufferLimits.MAX_STRING_LENGTH) {
-      let characters = 0;
-      const chunks = file.createReadStream({ start: 0, encoding: 'utf8', autoClose: false });
-      for await (const chunk of chunks) {
-        characters += String(chunk).length;
-        if (characters > bufferLimits.MAX_STRING_LENGTH) throw new Error('工程太大，当前版本无法完整打开。原工程文件已保留。');
-      }
-    }
-    return await file.readFile('utf8');
+    if (metadataOnly && (await file.stat()).size >= PAGE_PROJECT_BYTES) return await indexProjectFile(file);
+    return await parseChunked(file.createReadStream({ start: 0, autoClose: false, highWaterMark: 256 * 1024 }));
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new SyntaxError(`工程文件格式不对，可能已损坏：${path}`, { cause: error });
+    throw error;
   } finally {
     await file.close();
   }
@@ -598,13 +623,15 @@ async function pathExists(filePath: string): Promise<boolean> {
 /** The file at `path` is one 0.5.8 and earlier open, or one that cannot be read as a project at all (kept rather than
  * overwritten unasked). False when nothing is there or the file is already newer. */
 async function diskIsOlderFormat(path: string, lastReadable: number): Promise<boolean> {
-  let content: string;
-  try { content = await readFile(path, 'utf8'); }
-  catch (error) { if (isErrorWithCode(error, 'ENOENT')) return false; throw error; }
-  let version: unknown;
-  try { version = (JSON.parse(content) as { schemaVersion?: unknown }).schemaVersion; }
-  catch (error) { if (error instanceof SyntaxError) return true; throw error; }
-  return !(typeof version === 'number' && version > lastReadable);
+  try {
+    const value = await readProjectValue(path, true);
+    return !(typeof value === 'object' && value !== null && 'schemaVersion' in value
+      && typeof value.schemaVersion === 'number' && value.schemaVersion > lastReadable);
+  } catch (error) {
+    if (isErrorWithCode(error, 'ENOENT')) return false;
+    if (error instanceof SyntaxError) return true;
+    throw error;
+  }
 }
 
 /** `演出（旧版本可打开的备份）.tblink`, then `演出（旧版本可打开的备份 2）.tblink` and on, beside the project. */

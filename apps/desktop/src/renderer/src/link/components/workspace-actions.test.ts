@@ -32,6 +32,17 @@ function fixture(locked = false, withCue = false, withClip = false) {
 }
 
 describe('拖入 OBS 场景', () => {
+  it('VJ 画面立即落在播放头，可撤销，不提取或混入视频原声', () => {
+    const { actions } = fixture();
+    const audio = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio').mockClear();
+    actions.addAssetClip('video', 4000, undefined, true);
+    const state = useDocumentStore.getState();
+    expect(state.project!.rundown[0]!.referenceMediaClips[0]).toMatchObject({ embeddedAudioEnabled: false, startTimecode: { seconds: 4 } });
+    expect(state.project!.rundown[0]!.referenceAudio).toBeUndefined();
+    expect(audio).not.toHaveBeenCalled();
+    state.undo();
+    expect(useDocumentStore.getState().project!.rundown[0]!.referenceMediaClips).toHaveLength(0);
+  });
   it('添加原声只调用正式提取，不再生成监听用低采样率预览；解码失败不丢弃音轨', async () => {
     const { actions, notify } = fixture();
     const preview = vi.spyOn(linkDesktopViewModel, 'ensureMediaAudioUrl').mockClear();

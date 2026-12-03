@@ -49,6 +49,24 @@ describe('workspace action helpers', () => {
     expect(imported).toHaveBeenCalledTimes(2);
     useIntegrationStore.getState().setObs({ status: 'disconnected', obsVersion: null, webSocketVersion: null, error: null });
   });
+  it('VJ 素材跳过原声提取，OBS 准备失败仍然放到播放头', async () => {
+    const state = useDocumentStore.getState();
+    state.setProject(createEmptyLinkProject('VJ'), 'C:/test/vj.tblink');
+    useIntegrationStore.getState().setObs({ status: 'connected', obsVersion: null, webSocketVersion: null, error: null });
+    vi.spyOn(linkDesktopViewModel, 'importMediaAsset').mockResolvedValueOnce({ id: 'vj', name: 'vj.mp4', kind: 'video', folderId: null, relativePath: 'vj.mp4', sha256: 'a'.repeat(64), byteLength: 10, durationMs: 1000, width: 640, height: 360 });
+    vi.spyOn(linkDesktopViewModel, 'prepareObsMediaScenes').mockRejectedValueOnce(new Error('OBS 连接中断'));
+    const extractAudio = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio');
+    const onImported = vi.fn(), notify = vi.fn();
+    try {
+      await importWorkspaceMedia({ projectPath: 'C:/test/vj.tblink', files: [new File([], 'vj.mp4')], pictureOnly: true, folderId: null,
+        documentId: useDocumentStore.getState().documentId, execute: state.execute, addAsset: addMediaAssetCommand, onImported, notify });
+      expect(extractAudio).not.toHaveBeenCalled();
+      expect(onImported.mock.calls).toEqual([['vj', 'vj.mp4']]);
+      expect(notify).toHaveBeenCalledWith('vj.mp4：OBS 连接中断', 'error');
+    } finally {
+      useIntegrationStore.getState().setObs({ status: 'disconnected', obsVersion: null, webSocketVersion: null, error: null });
+    }
+  });
   it('资源库里的 OBS 场景生成一个切换场景动作', () => {
     expect(actionsFromObsResource({ id: 'scene:机位一', kind: 'scene', name: '机位一' })).toMatchObject([{ kind: 'obs.setProgramScene', sceneName: '机位一' }]);
   });

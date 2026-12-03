@@ -144,9 +144,9 @@ describe('LinkProjectService', () => {
     let releaseFirst = (): void => { throw new Error('保存尚未开始'); };
     const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
     const contents: string[] = [];
-    const writer = vi.fn(async (_path: string, content: string | Uint8Array) => {
+    const writer = vi.fn(async (_path: string, content: Iterable<string>) => {
       if (contents.length === 0) await firstGate;
-      contents.push(String(content));
+      contents.push([...content].join(''));
     });
     const service = new LinkProjectService(undefined, writer);
     const project = createEmptyLinkProject('旧内容');
