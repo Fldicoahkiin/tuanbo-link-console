@@ -187,8 +187,6 @@ const SongLightWorkspace = includesAiLighting ? lazy(async () => ({ default: (aw
 export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProject, onShowProject, syncHost, player, playbackProject, sidebarHost, toolbarHost, coordinator, notify, documentActions }: Props): JSX.Element {
   const lightingWorkspace = workspace === 'lighting';
   const librarySplit = useLightingLibrarySplit();
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [resourceHost, setResourceHost] = useState<HTMLDivElement | null>(null);
   // Low power only unloads the video editor's preview; the lighting workbench keeps its full timeline layout.
   const lowPower = useDisplayPreferences((state) => state.lowPower) && !lightingWorkspace;
   const project = useDocumentStore((state) => state.project);
@@ -214,9 +212,6 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   const [lightingTool, setLightingTool] = useState<LightingTool | null>(null);
   const [lightingPreview, setLightingPreview] = useState(false);
   const [pointDetails, setPointDetails] = useState(false); const { open: analysisOpen, setOpen: setAnalysisOpen, host: analysisHost, setHost: setAnalysisHost, show: openMusic } = useMusicPanel(lightingWorkspace, Boolean(selectedCueId || selectedClipId), () => setLightingTool(null), () => { setLightingSelection(null); setSelectedCueId(null); setSelectedClipId(null); audioEditor.select(null); });
-  useEffect(() => {
-    if (selectedCueId || selectedClipId || audioEditor.selected || lightingSelection || analysisOpen) setLibraryOpen(false);
-  }, [selectedCueId, selectedClipId, audioEditor.selected, lightingSelection, analysisOpen]);
   const [cueSelectionVersion, setCueSelectionVersion] = useState(0);
   const showCommonProperties = (): void => { setSongSettingsPage('playback'); setAnalysisOpen(false); audioEditor.select(null); setLightingSelection(null); setSelectedCueId(null); setSelectedClipId(null); setLightingTool(null); setPointDetails(false); };
   const openLightingTool = (tool: LightingTool): void => { if (tool === 'tempo') { showCommonProperties(); setSongSettingsPage('timing'); } else { setAnalysisOpen(false); setPointDetails(false); if (lightingWorkspace) useMa2ReadStore.setState({ browserOpen: false }); setLightingTool(tool); } };
@@ -275,7 +270,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
     {toolbarHost ? createPortal(<CueRundownHeader lightingWorkspace={lightingWorkspace} item={item} onAddFirst={project.rundown.length ? undefined : () => addBlankProgram(project)} notify={notify} documentActions={documentActions} />, toolbarHost) : null}
     {lightingWorkspace && syncHost ? createPortal(<Ma2PendingChanges key={item?.id} lighting={lightingDocument} selectedEvent={lightingSelection?.eventId} notify={notify} {...sidebarPlayback} />, syncHost) : null}
     <div className={`cue-studio-grid${lightingSelection ? ' has-lighting-editor' : ''}`} style={workspaceLayout.style}>
-      {sidebarHost && !lightingWorkspace ? createPortal(<ResourceLibrary open={libraryOpen} onOpen={setLibraryOpen} host={resourceHost} item={item} playhead={playhead} frameRate={project.timebase.frameRate} mtcPosition={() => {
+      {sidebarHost && !lightingWorkspace ? createPortal(<ResourceLibrary item={item} playhead={playhead} frameRate={project.timebase.frameRate} mtcPosition={() => {
         if (!item) throw new Error('请先选择节目，再用播放头设置灯箱时间码');
         return programTimeOrigin(item) + playhead.read();
       }}
@@ -304,7 +299,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
       />, sidebarHost) : null}
       <main className="timeline-workbench" data-editor-picture={pictureLayout} style={lightingWorkspace && !pictureLayout ? librarySplit.style : undefined}>
         {lightingWorkspace && !pictureLayout ? librarySplit.separator : null}
-        {!lightingWorkspace ? <div className="editor-preview-row">{!lowPower && stage}{!lowPower && inspectorSplitter}{libraryOpen && sidebarHost ? <div className="editor-resource-host" ref={setResourceHost} /> : inspector}</div> : null}
+        {!lightingWorkspace ? <div className="editor-preview-row">{!lowPower && stage}{!lowPower && inspectorSplitter}{inspector}</div> : null}
         {pictureLayout ? <TimelineHeightSplitter layout={workspaceLayout} /> : null}
         {item && timelineState && editRules ? <ReferenceTimeline analysisPanel={{ host: analysisHost, open: analysisOpen, onOpen: openMusic, onClose: () => setAnalysisOpen(false) }} outputControl={lightingWorkspace ? <>{project ? <LightingOutputControl project={project} item={item} midiTrigger={sidebarPlayback.midiTrigger} /> : null}{externalTransport && (player.state.notice || player.state.error || player.state.fault) ? <PlayerStatusDetails error={player.state.error} errorTitle={player.state.errorTitle} notice={player.state.notice} fault={player.state.fault ?? null} engine={player.engine} /> : null}</> : undefined} transportStatus={lightingWorkspace ? undefined : <PendingPictureNotice notice={sceneOutput.marks.notice} />} onPresetDrop={lightingWorkspace ? (draft, ms) => void effectStamp.stampPreset(draft, ms) : undefined} onEffectDrop={lightingWorkspace ? effectStamp.stamp : undefined} onConsoleCueDrop={lightingWorkspace ? effectStamp.stampConsoleCue : undefined} lightingWorkspace={lightingWorkspace}
           audioEditor={audioEditor} onSelectAudio={selectAudio} externalTransport={externalTransport} transportClock={clock} onStop={()=>{stop();setAudioStatus('stopped');void stopMa2Audition(lightingWorkspace ? 'stop-console' : 'stop').catch((error:unknown)=>notify(error instanceof Error?error.message:String(error),'error'));}} onDeselect={() => { audioEditor.select(null); setLightingSelection(null); setSelectedCueId(null); setSelectedClipId(null); setPointDetails(false); }} onHint={(message, tone = 'info') => notify(message, tone)}

@@ -6,12 +6,11 @@ import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
 import type { EditorPlayhead } from './editor-playhead';
 import { Button } from '../ui';
-import { createPortal } from 'react-dom';
 import { ObsSourceDialog } from './ObsSourceDialog';
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import type { LinkObsInventory, LinkObsSnapshot } from '@tb/core/link';
 import {
-  FolderPlus, FolderOpen, Grid2X2, MonitorPlay, ArrowLeft,
+  FolderPlus, FolderOpen, Grid2X2, MonitorPlay,
   Import,
   RefreshCw,
   Search
@@ -33,9 +32,6 @@ const PixelTrackEditor = lazy(async () => ({ default: (await import('./PixelTrac
 const MadrixCueEditor = lazy(async () => ({ default: (await import('./MadrixCueEditor')).MadrixCueEditor }));
 
 type Props = {
-  host: HTMLDivElement | null;
-  open: boolean;
-  onOpen: (open: boolean) => void;
   item: RundownItem | null;
   playhead: EditorPlayhead;
   frameRate: MtcFrameRate;
@@ -116,13 +112,12 @@ export function ResourceLibrary(props: Props): JSX.Element {
     setPublishing(false);
   };
 
-  const navRef = useRef<HTMLDivElement>(null);
-  const show = (next: typeof section) => { setSection(next); setContext(null); props.onOpen(true); };
-  return <><div ref={navRef} className="lighting-workbench-nav effect-library-actions"><nav className="lighting-material-navigation" aria-label="编辑器素材菜单">
-    <Button icon={FolderOpen} data-section="local" aria-pressed={props.open && section === 'local'} onClick={() => show('local')}>本地素材</Button>
-    <Button icon={MonitorPlay} data-section="obs" aria-pressed={props.open && section === 'obs'} onClick={() => show('obs')}>OBS 场景</Button>
-    <Button icon={Grid2X2} data-section="pixel" aria-pressed={props.open && section === 'pixel'} onClick={() => show('pixel')}>灯箱</Button>
-  </nav></div>{props.open && props.host && createPortal(<aside
+  const show = (next: typeof section) => { setSection(next); setContext(null); };
+  return <div className="editor-resource-sidebar"><div className="lighting-workbench-nav effect-library-actions"><nav className="lighting-material-navigation" aria-label="编辑器素材菜单">
+    <Button icon={FolderOpen} data-section="local" aria-pressed={section === 'local'} onClick={() => show('local')}>本地素材</Button>
+    <Button icon={MonitorPlay} data-section="obs" aria-pressed={section === 'obs'} onClick={() => show('obs')}>OBS 场景</Button>
+    <Button icon={Grid2X2} data-section="pixel" aria-pressed={section === 'pixel'} onClick={() => show('pixel')}>灯箱</Button>
+  </nav></div><aside
     aria-label={{ local: '本地素材库', obs: 'OBS 场景列表', pixel: '灯箱编排面板' }[section]}
     className={`resource-library panel ${fileDropActive ? 'is-file-drop-active' : ''}`}
     onDragEnter={(event) => {
@@ -147,7 +142,6 @@ export function ResourceLibrary(props: Props): JSX.Element {
       if (files.length > 0) props.onImport(files, selectedFolderId);
     }}
   >
-    <div className="editor-resource-tools"><Button size="sm" variant="ghost" icon={ArrowLeft} onClick={() => { navRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus(); props.onOpen(false); }}>返回属性</Button></div>
     {madrixOpen ? <Suspense fallback={<p>正在打开灯效列表…</p>}><MadrixCueEditor rate={props.frameRate} position={props.mtcPosition} onClose={() => setMadrixOpen(false)} /></Suspense> : null}
     {section === 'pixel' ? props.item ? <Suspense fallback={<p>正在打开灯箱…</p>}><PixelTrackEditor key={props.item.id} item={props.item} playhead={props.playhead} onFile={() => setMadrixOpen(true)} /></Suspense> : <p>选择节目后即可编排灯箱。</p> : <>
     <div className="resource-toolbar">
@@ -184,6 +178,8 @@ export function ResourceLibrary(props: Props): JSX.Element {
     <MediaResourceTable
       folders={section === 'local' ? props.folders : []}
       assets={section === 'local' ? props.assets : []}
+      key={section}
+      rowHeight={section === 'obs' ? 32 : 78}
       view="list"
       emptyMessage={query ? '没有找到匹配的素材，试试其他名称' : section === 'obs' ? props.obsStatus === 'connected' ? 'OBS 中暂无场景' : '连接 OBS 后，可在这里选择场景' : '导入视频、音频或图片，也可以拖放文件到这里'}
       availability={props.assetAvailability}
@@ -232,7 +228,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
       onClose={() => setContext(null)}
     /> : null}
     {sourceKind ? <ObsSourceDialog kind={sourceKind} scenes={props.inventory?.scenes ?? []} onClose={() => setSourceKind(null)} /> : null}
-  </aside>, props.host)}</>;
+  </aside></div>;
 }
 
 function NewFolderEditor(props: { parentName: string; onCommit: (name: string) => void; onCancel: () => void }): JSX.Element {
