@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -20,7 +20,10 @@ function Test-Path { param($LiteralPath,$PathType) return [IO.File]::Exists($Lit
 `;
   const detector = new WindowsIntegrationDetector((script, timeout) => executePowerShell(fixture + script, timeout));
   const found = await localObsInstallation(profile, path => detector.detectObs(path));
-  expect(found.profile.obs).toMatchObject({ executablePath: file, workingDirectory: dirname(file), arguments: ['--portable'] });
+  // Windows can return a long name for the very same file created through an 8.3 path.
+  expect(await realpath(found.profile.obs.executablePath)).toBe(await realpath(file));
+  expect(await realpath(found.profile.obs.workingDirectory)).toBe(await realpath(dirname(file)));
+  expect(found.profile.obs.arguments).toEqual(['--portable']);
   expect(found.version).toBe('33.0.1');
 });
 
@@ -46,5 +49,6 @@ function Get-ItemProperty { @() }
   profile.obs.executablePath = join(root, 'removed', 'obs64.exe');
   await expect(localObsInstallation(profile, detect)).rejects.toThrow('多套 OBS');
   profile.obs.executablePath = paths[1]!;
-  await expect(localObsInstallation(profile, detect)).resolves.toMatchObject({ profile: { obs: { executablePath: paths[1]! } } });
+  const selected = await localObsInstallation(profile, detect);
+  expect(await realpath(selected.profile.obs.executablePath)).toBe(await realpath(paths[1]!));
 });
