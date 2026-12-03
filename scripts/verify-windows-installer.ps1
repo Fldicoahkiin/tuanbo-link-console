@@ -57,6 +57,26 @@ function Test-DuplicateInstaller {
   [void][guid]::Parse($UninstallKey)
   Add-Type -AssemblyName UIAutomationClient
   Add-Type -AssemblyName UIAutomationTypes
+  # The native NSIS message box exposes a button HWND even when UI Automation has no InvokePattern.
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DuplicateInstallerNotice {
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint owner);
+  [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
+  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr handle);
+  [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr handle, uint message, IntPtr wParam, IntPtr lParam);
+
+  public static bool Confirm(uint processId, IntPtr dialog, IntPtr button) {
+    uint dialogOwner, buttonOwner;
+    GetWindowThreadProcessId(dialog, out dialogOwner);
+    GetWindowThreadProcessId(button, out buttonOwner);
+    return dialogOwner == processId && buttonOwner == processId && IsChild(dialog, button) &&
+      IsWindowVisible(dialog) && IsWindowVisible(button) &&
+      PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK on the verified, sole button.
+  }
+}
+'@
   $productName = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Installer).ProductName
   $expectedNotice = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::NameProperty, "另一个${productName}安装程序正在运行。如果看不到安装窗口，请稍后再试。")
@@ -76,8 +96,8 @@ function Test-DuplicateInstaller {
       foreach ($window in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $owner)) {
         if (-not $window.FindFirst($descendants, $expectedNotice)) { continue }
         $buttons = $window.FindAll($descendants, $nativeButton)
-        if ($buttons.Count -eq 1) {
-          $buttons[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if ($buttons.Count -eq 1 -and [DuplicateInstallerNotice]::Confirm($process.Id,
+            [IntPtr]$window.Current.NativeWindowHandle, [IntPtr]$buttons[0].Current.NativeWindowHandle)) {
           $acknowledged = $true
           break
         }
