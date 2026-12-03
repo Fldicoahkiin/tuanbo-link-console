@@ -8,7 +8,7 @@ const empty = { referenceAudio: {}, media: {} };
 
 it('新后台直接报告可保存的格式，开发页面只在升级超出能力时拦下', async () => {
   const format = new DevelopmentProjectFormat();
-  const inspect = vi.fn(async () => empty);
+  const inspect = vi.fn(() => Promise.resolve(empty));
   const host = { ...old, maxProjectSchemaVersion: latestSchemaVersion - 1 };
   await format.inspect(host, path, inspect);
   expect(inspect).not.toHaveBeenCalled();
@@ -18,7 +18,7 @@ it('新后台直接报告可保存的格式，开发页面只在升级超出能�
 
 it('未报告能力的后台只检查一次空工程，同版本号的开发后台按实际结果放行', async () => {
   const format = new DevelopmentProjectFormat();
-  const inspect = vi.fn(async () => empty);
+  const inspect = vi.fn(() => Promise.resolve(empty));
   expect(format.wait(3, old)).toBeNull();
   await format.inspect({}, null, inspect);
   expect(inspect).not.toHaveBeenCalled();
