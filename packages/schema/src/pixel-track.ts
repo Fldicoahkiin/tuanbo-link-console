@@ -28,6 +28,8 @@ export const pixelCueSchema = pixelPaintSchema.extend({
   startMs: z.number().int().min(0).max(86_399_999),
   durationMs: z.number().int().positive().max(86_400_000),
   image: pixelImageSchema.optional(),
+  sourceOffsetMs: z.number().int().nonnegative().optional(),
+  sourceDurationMs: z.number().int().positive().optional(),
   layers: z.array(pixelLayerSchema).optional(),
   fadeInMs: z.number().int().nonnegative().max(86_400_000).optional(),
   fadeOutMs: z.number().int().nonnegative().max(86_400_000).optional()

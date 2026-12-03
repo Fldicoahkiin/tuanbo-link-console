@@ -75,18 +75,19 @@ export type TimelineTarget = { kind: 'clip' | 'cue'; id: string };
  * What the content clipboard holds: what was copied, by id, pasted as it is when pasted; a cut clip (Ctrl+X, K10) also
  * as it was cut, since it is no longer in the song: pasting puts a copy of that back.
  */
-export type TimelineClipboard = TimelineTarget & { cut?: ReferenceMediaClip };
+export type TimelineClipboard = (TimelineTarget & { cut?: ReferenceMediaClip }) | { kind: 'pixel'; id: string; cue: import('@tb/schema').PixelCue };
 
 /** The clip or trigger point a paste copies, or undefined when it is gone (and was not cut). */
 export function clipboardSource(clipboard: TimelineClipboard | null, clips: readonly ReferenceMediaClip[], cues: readonly LinkCue[]): ReferenceMediaClip | LinkCue | undefined {
-  if (!clipboard) return undefined;
+  if (!clipboard || clipboard.kind === 'pixel') return undefined;
   if (clipboard.kind === 'cue') return cues.find(cue => cue.id === clipboard.id);
   return clips.find(clip => clip.id === clipboard.id) ?? clipboard.cut;
 }
 
 /** What paste does with the clipboard at `at`: copies what was copied, or puts a copy of the cut clip back. The keys and the right-click menu both paste through it. */
-export function pasteClipboard(actions: Pick<TimelineKeyProps, 'clips' | 'onDuplicateClip' | 'onDuplicateCue' | 'onPasteClip'>, clipboard: TimelineClipboard, at: number): void {
-  if (clipboard.kind === 'cue') actions.onDuplicateCue(clipboard.id, at);
+export function pasteClipboard(actions: Pick<TimelineKeyProps, 'clips' | 'onDuplicateClip' | 'onDuplicateCue' | 'onPasteClip' | 'onPastePixel'>, clipboard: TimelineClipboard, at: number): void {
+  if (clipboard.kind === 'pixel') actions.onPastePixel?.(clipboard.cue, Math.round(at));
+  else if (clipboard.kind === 'cue') actions.onDuplicateCue(clipboard.id, at);
   else if (clipboard.cut && !actions.clips.some(clip => clip.id === clipboard.id)) actions.onPasteClip(clipboard.cut, at);
   else actions.onDuplicateClip(clipboard.id, at);
 }
@@ -140,6 +141,9 @@ export function removeLightingPoints(document: LightingDocument, clipId: string 
 
 /** What the timeline's keys are told of the timeline (ReferenceTimeline's props): `playheadMs` is read when a key acts. */
 export type TimelineKeyProps = {
+  onPastePixel?: (cue: import('@tb/schema').PixelCue, at: number) => void;
+  selectedPixelId?: string | null; pixelLocked?: boolean; musicItem?: import('@tb/schema').RundownItem | undefined;
+  onPixelEdit?: (cue: import('@tb/schema').PixelCue, change: import('@tb/core/link').PixelTimelineChange) => void;
   lightingWorkspace?: boolean | undefined;
   readonly playheadMs: number;
   frameRate: MtcFrameRate;
@@ -245,7 +249,33 @@ export function timelineEditKeys(props: TimelineKeyProps, clipboard: TimelineCli
     ...(split ? { 'edit.split': () => { if (split === 'audio') void props.audioEditor?.split(props.playheadMs); else if (props.selectedClipId) props.onSplitClip(props.selectedClipId, props.playheadMs); } } : {}),
     ...(toggled ? { 'edit.toggleEnabled': () => { if (toggled !== 'locked') props.lighting?.onChange(toggled.document, toggled.label); } } : {}),
     ...(tap ? { 'beat.add': () => tap(props.playheadMs) } : {}),
-    'edit.delete': () => deleteTimelineSelection(props)
+    'edit.delete': () => deleteTimelineSelection(props),
+    ...pixelSelectionKeys(props, setClipboard)
+  };
+}
+
+/** The selected lamp clip uses the same shortcut routing as the other editor tracks. */
+function pixelSelectionKeys(props: TimelineKeyProps, setClipboard?: (target: TimelineClipboard) => void): KeyHandlers {
+  if (!props.selectedPixelId || !props.onPixelEdit) return {};
+  const cue = props.musicItem?.pixelTrack?.cues.find(value => value.id === props.selectedPixelId);
+  if (!cue) return {};
+  const edit = (change: import('@tb/core/link').PixelTimelineChange): void => {
+    if (!props.pixelLocked) props.onPixelEdit?.(cue, change);
+  };
+  const endMs = cue.startMs + cue.durationMs;
+  const trim = (side: TrimSide): void => {
+    const at = Math.round(props.playheadMs);
+    if (cue.startMs < at && at < endMs) edit({ kind: 'trim', ...trimToPlayhead({ startMs: cue.startMs, endMs }, at, side) });
+  };
+  return {
+    ...(setClipboard ? {
+      'edit.copy': () => setClipboard({ kind: 'pixel', id: cue.id, cue }),
+      'edit.cut': () => { if (!props.pixelLocked) { setClipboard({ kind: 'pixel', id: cue.id, cue }); edit({ kind: 'remove' }); } }
+    } : {}),
+    'edit.delete': () => edit({ kind: 'remove' }),
+    'edit.duplicate': () => edit({ kind: 'copy', atMs: endMs, copyId: crypto.randomUUID() }),
+    'edit.split': () => edit({ kind: 'split', atMs: Math.round(props.playheadMs), rightId: crypto.randomUUID() }),
+    'edit.trimLeft': () => trim('start'), 'edit.trimRight': () => trim('end')
   };
 }
 
@@ -289,6 +319,7 @@ export function editorEditKeys(props: TimelineKeyProps): KeyHandlers {
   return {
     'edit.trimLeft': () => trim('start'),
     'edit.trimRight': () => trim('end'),
+    ...pixelSelectionKeys(props),
     'edit.splitAll': () => {
       // One press, one step back: every clip's split goes into the same undo step (the audio's is its own, it is
       // saved through the audio editor).

@@ -18,6 +18,10 @@
 
 编辑器选中灯箱后，预览与素材库、素材参数、最右侧的灯箱属性分别服务于选素材、做素材和编节目。切换到本地素材或 OBS 场景时恢复原属性。素材草稿可以带回设备设置往返；收藏保存在这台电脑上。放入节目时复制效果参数，后续修改收藏不追改已经编排的节目。
 
+「本节目」按时间列出当前工程本首歌的灯箱片段。「读取播放头素材」取出片段保存的图层、图片、颜色和时长。播放头在空白处时会显示空白。素材可以直接拖到灯箱轨；移动、两端修剪、分割、复制、删除和撤销沿用编辑器操作，分割保留原效果相位。灯箱轨占用同一组像素，同一时段的多个效果在素材内叠层。
+
+现场同一有线局域网内，直播电脑把 sACN 单播送往灯箱电脑的接收服务，或送往具备 sACN 输入的灯箱节点。灯箱电脑只接 MA2 触发、没有像素输入转发时，仅填写其 IP 不会出灯。保留 MA2 控制的原有灯箱时，应先核对 MA2 触发地址、灯箱占用的域和最终输出者。MA2 的 Cue 引用可以读回；第三方电脑上的原始灯效文件另行导入。项目内灯箱轨读取的是工程保存的素材。
+
 正式输出使用已保存的地址和域，一键连接只让操作系统选路，不传测试灯色。UDP 选路成功只能说明本机发送路径可用。素材预览在单独的后台线程计算，一次最多处理一帧。低功耗模式只在操作员开启灯箱预览后启动预览线程，暂停即释放。节目运行时音频、正式灯箱输出和界面预览各自运行，停播释放已经使用的域。
 
 参照 MADRIX 官方手册的[素材存储](https://help.madrix.com/m5/html/madrix/hidd_handling_selection_storage_array.html)、[图层](https://help.madrix.com/m5/html/madrix/hidd_user_interface_layer_array_.html)、[效果类别](https://help.madrix.com/m5/html/madrix/hidd_effects_link.html)、[配灯](https://help.madrix.com/m5/html/madrix/hidd_preferences_patch.html)和[硬件输出](https://help.madrix.com/m5/html/madrix/hidd_output.html)逐项验收。

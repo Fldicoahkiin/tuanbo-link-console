@@ -1,4 +1,4 @@
-import { createLightingDocument, lightingTrackSchema, linkCueSchema, referenceMediaClipSchema, type LightingDocument } from '@tb/schema';
+import { createEmptyLinkProject, parseLinkProject, createLightingDocument, lightingTrackSchema, linkCueSchema, referenceMediaClipSchema, type LightingDocument } from '@tb/schema';
 import { describe, expect, it } from 'vitest';
 import {
   clipboardSource, copyTarget, cuePointsToDelete, cutTarget, deleteTimelineSelection, pointAfter, pointBefore, toggleLightingClip, type TimelineClipboard, duplicateTarget, editorEditKeys, editorTransportKeys, keysBackToTimeline, timelineTransportKeys, nextEditPoint, previousEditPoint, removeLightingPoints,
@@ -341,4 +341,18 @@ describe('K10 的键：剪切、停用灯光片段、手动踩点、上一个 / 
     expect(log).toEqual(['暂停', '到 1500', '暂停', '到 980']);
     expect([pointAfter([500], 500, '25'), pointBefore([500], 510, '25'), pointBefore([500], 530, '25')]).toEqual([undefined, undefined, 500]);
   });
+});
+
+it('灯箱剪切后仍可按播放头粘贴原素材，锁定时不剪切', () => {
+  const cue = { id: 'p', name: '呼吸灯', startMs: 0, durationMs: 2000, color: '#0088ff', secondColor: '#000000', effect: 'pulse' as const, periodMs: 500 };
+  const musicItem = parseLinkProject({ ...createEmptyLinkProject('灯箱'), schemaVersion: 5, rundown: [{ id: 's', title: '歌', pixelTrack: { width: 2, height: 2, cues: [cue] } }] }).rundown[0]!;
+  const calls: string[] = [], copies: TimelineClipboard[] = [];
+  const actions = props(calls, { musicItem, selectedPixelId: 'p', onPixelEdit: (value, change) => calls.push(value.id + change.kind),
+    onPastePixel: (value, at) => calls.push(value.name + at) });
+  const press = { target: null, global: () => undefined };
+  timelineEditKeys({ ...actions, pixelLocked: true }, null, value => copies.push(value))['edit.cut']?.(press);
+  expect(copies).toHaveLength(0);
+  timelineEditKeys(actions, null, value => copies.push(value))['edit.cut']?.(press);
+  timelineEditKeys(actions, copies[0]!, value => copies.push(value))['edit.paste']?.(press);
+  expect(calls).toEqual(['premove', '呼吸灯1000']);
 });

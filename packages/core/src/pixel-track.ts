@@ -37,6 +37,47 @@ export function setPixelTrackCommand(itemId: string, track: PixelTrack): LinkCom
   };
 }
 
+export const emptyPixelTrack: PixelTrack = { width: 32, height: 8, cues: [] };
+
+export function placePixelCue(track: PixelTrack, cue: PixelCue, replaceId?: string): PixelTrack {
+  const other = replaceId ? track.cues.filter(value => value.id !== replaceId) : track.cues;
+  if (other.some(value => value.startMs < cue.startMs + cue.durationMs && cue.startMs < value.startMs + value.durationMs)) {
+    throw new Error('这段时间已有灯箱片段，请选择轨道上的空位');
+  }
+  return { ...track, cues: [...other, cue].sort((a, b) => a.startMs - b.startMs) };
+}
+
+export type PixelTimelineChange =
+  | { kind: 'move' | 'trim'; startMs: number; durationMs: number }
+  | { kind: 'split'; atMs: number; rightId: string }
+  | { kind: 'remove' }
+  | { kind: 'copy'; atMs: number; copyId: string };
+
+/** The two sides of a split sample the same effect phase and fade envelope as the original. */
+export function editPixelCue(track: PixelTrack, cue: PixelCue, change: PixelTimelineChange): PixelTrack {
+  if (!track.cues.includes(cue)) throw new Error('灯箱片段已变化，请重新选择');
+  const other = track.cues.filter(value => value !== cue);
+  const end = cue.startMs + cue.durationMs;
+  function trimmed(startMs: number, durationMs: number): PixelCue {
+    const offset = (cue.sourceOffsetMs ?? 0) + startMs - cue.startMs;
+    const envelope = cue.sourceDurationMs ?? cue.durationMs;
+    return { ...cue, startMs, durationMs, sourceOffsetMs: Math.max(0, offset), sourceDurationMs: Math.max(envelope - Math.min(0, offset), Math.max(0, offset) + durationMs) };
+  }
+  switch (change.kind) {
+    case 'remove': break;
+    case 'copy': return placePixelCue(track, { ...cue, id: change.copyId, startMs: change.atMs });
+    case 'move': return placePixelCue(track, { ...cue, startMs: change.startMs }, cue.id);
+    case 'trim': return placePixelCue(track, trimmed(change.startMs, change.durationMs), cue.id);
+    case 'split': {
+      if (change.atMs <= cue.startMs || change.atMs >= end) throw new Error('请把播放头放在灯箱片段内部分割');
+      other.push(trimmed(cue.startMs, change.atMs - cue.startMs), { ...trimmed(change.atMs, end - change.atMs), id: change.rightId });
+      break;
+    }
+  }
+  other.sort((a, b) => a.startMs - b.startMs);
+  return { ...track, cues: other };
+}
+
 export function pixelCueAt(track: PixelTrack, ms: number): PixelCue | null {
   let low = 0, high = track.cues.length;
   while (low < high) {
@@ -50,9 +91,9 @@ export function pixelCueAt(track: PixelTrack, ms: number): PixelCue | null {
 /** Static frames can be held without recalculating the matrix. Both the editor and output use this key. */
 export function pixelFrameNumber(cue: PixelCue | null, ms: number): number {
   if (!cue) return -1;
-  const elapsed = ms - cue.startMs;
+  const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
   const animates = (paint: PixelPaint) => paint.effect !== 'solid' && paint.effect !== 'gradient';
-  if (elapsed < (cue.fadeInMs ?? 0) || cue.durationMs - elapsed <= (cue.fadeOutMs ?? 0)
+  if (elapsed < (cue.fadeInMs ?? 0) || (cue.sourceDurationMs ?? cue.durationMs) - elapsed <= (cue.fadeOutMs ?? 0)
     || animates(cue) || cue.layers?.some(layer => layer.opacity > 0 && animates(layer))) return Math.floor(ms * 30 / 1000);
   return -1;
 }
@@ -145,11 +186,11 @@ export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: nu
     for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
     return;
   }
-  const elapsed = ms - cue.startMs;
+  const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
   drawPaint(track, cue, elapsed, pixels);
   if (cue.image) drawImage(track, cue.image, pixels);
   for (const layer of cue.layers ?? []) drawPaint(track, layer, elapsed, pixels, layer);
-  const gain = Math.max(0, Math.min(1, cue.fadeInMs ? elapsed / cue.fadeInMs : 1, cue.fadeOutMs ? (cue.durationMs - elapsed) / cue.fadeOutMs : 1));
+  const gain = Math.max(0, Math.min(1, cue.fadeInMs ? elapsed / cue.fadeInMs : 1, cue.fadeOutMs ? ((cue.sourceDurationMs ?? cue.durationMs) - elapsed) / cue.fadeOutMs : 1));
   if (gain < 1) for (let i = 0; i < pixels.length; i += 4) {
     pixels[i] = pixels[i]! * gain; pixels[i + 1] = pixels[i + 1]! * gain; pixels[i + 2] = pixels[i + 2]! * gain;
   }

@@ -4,6 +4,17 @@
     min-height: 0; overflow: auto; overscroll-behavior: contain; padding-inline-end: var(--space-half);
     color: var(--color-text); font-size: var(--type-control);
   }
+  .pixel-at-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+  .pixel-at-head strong { flex: 1; overflow-wrap: anywhere; }
+  .pixel-timeline-lane > button { touch-action: none; cursor: grab; }
+  .pixel-timeline-lane > button[aria-pressed=true] { outline: 1px solid var(--color-accent); outline-offset: -1px; }
+  .pixel-timeline-lane [data-edge] { position: absolute; inset-block: 0; width: min(20%, var(--space-1)); cursor: ew-resize; }
+  .pixel-timeline-lane [data-edge=start] { inset-inline-start: 0; }
+  .pixel-timeline-lane [data-edge=end] { inset-inline-end: 0; }
+  .pixel-materials [draggable=true] { -webkit-user-drag: element; user-select: none; cursor: grab; }
+  .pixel-library button[draggable=true] > *, .pixel-monitor[draggable=true] > canvas { pointer-events: none; }
+  .pixel-drop-hint { position: sticky; left: 0; display: inline-flex; padding: var(--space-1); color: var(--color-text-secondary); }
+  .pixel-favorite-list time { font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
   .pixel-monitor { margin: 0; }
   .pixel-track-preview {
     display: block; width: 100%; height: var(--space-6); object-fit: contain;

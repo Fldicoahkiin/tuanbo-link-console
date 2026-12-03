@@ -314,7 +314,7 @@ export function removeContentCommand(itemId: string, refs: readonly ContentRef[]
  * same lengths, so their order and overlaps stay as they are. Of a song's timed fields only these two are the content
  * timeline's: clip `startTimecode` and cue `timecode`. Clip `sourceOffsetMs`/`durationMs`, cue `durationMs` and action
  * durations are lengths; tracks have no time. A part that would start before the song's start refuses the move. */
-export function shiftContent(item: RundownItem, deltaFrames: number, frameRate: MtcFrameRate): Pick<RundownItem, 'referenceMediaClips' | 'cues'> {
+export function shiftContent(item: RundownItem, deltaFrames: number, frameRate: MtcFrameRate): Pick<RundownItem, 'referenceMediaClips' | 'cues' | 'pixelTrack'> {
   if (!Number.isSafeInteger(deltaFrames)) throw new Error('挪动的帧数无效');
   const moved = (timecode: LinkCue['timecode']): LinkCue['timecode'] => {
     const frame = timecodeToFrameNumber(timecode, frameRate) + deltaFrames;
@@ -322,6 +322,11 @@ export function shiftContent(item: RundownItem, deltaFrames: number, frameRate: 
     return frameNumberToTimecode(frame, frameRate);
   };
   return {
+    ...(item.pixelTrack ? { pixelTrack: { ...item.pixelTrack, cues: item.pixelTrack.cues.map(cue => {
+      const startMs = cue.startMs + Math.round(deltaFrames * 1000 / playbackFramesPerSecond(frameRate));
+      if (startMs < 0 || startMs + cue.durationMs > 86_400_000) throw new Error('挪动后灯箱片段超出时间线');
+      return { ...cue, startMs };
+    }) } } : {}),
     referenceMediaClips: item.referenceMediaClips.map(clip => ({ ...clip, startTimecode: moved(clip.startTimecode) })),
     cues: item.cues.map(cue => ({ ...cue, timecode: moved(cue.timecode) }))
   };
@@ -330,7 +335,8 @@ export function shiftContent(item: RundownItem, deltaFrames: number, frameRate: 
 /** Where the song's earliest part starts and its latest part ends, in ms; null without parts. Instant cues count
  * where they are; a camera cue saved without a length counts where it starts. */
 export function contentTimeRange(item: RundownItem, frameRate: MtcFrameRate): { startMs: number; endMs: number } | null {
-  if (!item.referenceMediaClips.length && !item.cues.length) return null;
+  const pixels = item.pixelTrack?.cues;
+  if (!item.referenceMediaClips.length && !item.cues.length && !pixels?.length) return null;
   let first = Infinity, last = -Infinity;
   for (const clip of item.referenceMediaClips) {
     const span = clipSpan(clip, frameRate);
@@ -344,7 +350,9 @@ export function contentTimeRange(item: RundownItem, frameRate: MtcFrameRate): { 
     last = Math.max(last, span?.end ?? start);
   }
   const toMs = (frame: number): number => frame / playbackFramesPerSecond(frameRate) * 1_000;
-  return { startMs: toMs(first), endMs: toMs(last) };
+  const lastPixel = pixels?.at(-1);
+  return { startMs: Math.min(toMs(first), pixels?.[0]?.startMs ?? Infinity),
+    endMs: Math.max(toMs(last), lastPixel ? lastPixel.startMs + lastPixel.durationMs : -Infinity) };
 }
 
 /** Whether each song object is under the rules, per frame rate. Songs are never changed in place (every change is a

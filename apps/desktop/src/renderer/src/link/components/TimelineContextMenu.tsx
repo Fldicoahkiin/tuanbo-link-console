@@ -9,6 +9,7 @@ import { clipboardSource, cutClip, cutTarget, pasteClipboard, trimToPlayhead, ty
 export type { TimelineClipboard, TimelineTarget };
 export type TimelineContext = { target: TimelineTarget | null; x: number; y: number };
 type Actions = {
+  onPastePixel?: (cue: import('@tb/schema').PixelCue, at: number) => void;
   onDeleteClip: (id: string) => void;
   onDeleteCue: (id: string) => void;
   onDuplicateClip: (id: string, at: number) => void;
@@ -34,7 +35,7 @@ export function TimelineContextMenu({ context, clipboard, clips, cues, layers, f
   const startMs = span?.startMs ?? (cue ? timecodeToMilliseconds(cue.timecode, frameRate) : null);
   const locked = layers.some((layer) => layer.id === source?.layerId && layer.locked);
   const copied = clipboardSource(clipboard, clips, cues);
-  const canPaste = Boolean(copied) && !layers.some((layer) => layer.id === copied?.layerId && layer.locked);
+  const canPaste = clipboard?.kind === 'pixel' ? Boolean(actions.onPastePixel) : Boolean(copied) && !layers.some((layer) => layer.id === copied?.layerId && layer.locked);
   const inside = span !== null && playheadMs > span.startMs && playheadMs < span.endMs;
   const run = (action: () => void): void => { onClose(); action(); };
   const duplicate = (item: TimelineTarget, at: number): void => { if (item.kind === 'clip') actions.onDuplicateClip(item.id, at); else actions.onDuplicateCue(item.id, at); };

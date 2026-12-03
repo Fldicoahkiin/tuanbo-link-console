@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, pixelTrackSchema, serializeLinkProject, type PixelTrack } from '@tb/schema';
-import { pixelCueAt, pixelFrameNumber, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
+import { contentTimeRange, shiftContent } from './content-timeline';
+import { editPixelCue, pixelCueAt, pixelFrameNumber, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
 
 const track: PixelTrack = { width: 4, height: 2, cues: [{ id: 'one', name: '追光', startMs: 100, durationMs: 1200,
   color: '#ff0000', secondColor: '#0011ff', periodMs: 400, effect: 'chase' }] };
@@ -54,4 +55,30 @@ it('图片保留透明度、随矩阵缩放并随节目和图层保存', () => {
   expect(pixels.slice(16)).toEqual(pixels.slice(0, 16));
   expect(pixelFrameNumber(cue, 200)).toBe(-1);
   expect(pixelTrackSchema.safeParse({ ...track, cues: [{ ...cue, image: { ...image, width: 3 } }] }).success).toBe(false);
+});
+
+it('在两段内部定位时，分割和左修剪保留原来的图层动画相位与淡入淡出', () => {
+  const cue = { ...track.cues[0]!, fadeInMs: 230, fadeOutMs: 180 };
+  const source = { ...track, cues: [cue] };
+  const split = editPixelCue(source, cue, { kind: 'split', atMs: 650, rightId: 'right' });
+  const trimmed = editPixelCue(source, cue, { kind: 'trim', startMs: 650, durationMs: 600 });
+  const draw = (value: PixelTrack, ms: number) => {
+    const data = new Uint8ClampedArray(value.width * value.height * 4);
+    renderPixelFrame(value, pixelCueAt(value, ms), ms, data);
+    return data;
+  };
+  for (const ms of [100, 120, 649, 650, 720, 1200, 1299]) expect(draw(split, ms)).toEqual(draw(source, ms));
+  for (const ms of [650, 720, 1200, 1249]) expect(draw(trimmed, ms)).toEqual(draw(source, ms));
+  expect(() => editPixelCue(split, split.cues[1]!, { kind: 'move', startMs: 649, durationMs: 650 })).toThrow('空位');
+  const moved = editPixelCue(split, split.cues[1]!, { kind: 'move', startMs: 1500, durationMs: 650 });
+  expect(draw(moved, 1600)).toEqual(draw(source, 750));
+  expect(() => editPixelCue(moved, split.cues[1]!, { kind: 'remove' })).toThrow('已变化');
+});
+
+it('只含灯箱的节目也能识别片段边界，加前置空白时灯箱和音乐一起移动', () => {
+  const song = parseLinkProject({ ...createEmptyLinkProject('灯箱'), schemaVersion: 5, rundown: [{ id: 's', title: '歌', pixelTrack: track }] }).rundown[0]!;
+  expect(contentTimeRange(song, '25')).toEqual({ startMs: 100, endMs: 1300 });
+  const shifted = shiftContent(song, 25, '25');
+  expect(shifted.pixelTrack?.cues[0]?.startMs).toBe(1100);
+  expect(() => shiftContent(song, -25, '25')).toThrow();
 });

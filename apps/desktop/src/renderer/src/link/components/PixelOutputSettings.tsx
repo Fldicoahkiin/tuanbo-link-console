@@ -91,6 +91,10 @@ export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; o
         <Button type="button" variant="secondary" disabled={locked || !destination} onClick={() => void save(false)}>停用输出</Button>
       </div>
     </form>
+    <details className="pixel-wiring"><summary>通过灯箱电脑输出</summary>
+      <p>直播电脑通过有线局域网向上方 IP 单播。填写已开启 E1.31 输入并能转发至灯具的灯箱电脑地址，或直接填写支持 E1.31 的灯箱接收器地址。</p>
+      <p>将这里的域分配给灯箱像素。MA2 触发灯效的地址单独保留，每组灯具指定一台最终输出设备。</p>
+    </details>
     <p role="status">{status.value} · {status.detail}</p>
     {error && <p role="alert">{error}</p>}
   </Card>;
