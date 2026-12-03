@@ -265,13 +265,17 @@ function drawCaption(track: PixelTrack, caption: PixelCaption, elapsed: number, 
 // The native audio engine already measures stereo peaks and a 2048-point FFT.
 export class PixelSoundInput {
   private held: { session: string; item: string; band: string; ms: number; value: number } | null = null;
-  read(status: NativePlayerStatus | null, item: string, band: NonNullable<PixelCue['sound']>['band']): number {
-    if (!status || status.itemId !== item) { this.held = null; return 0; }
+  private pausedMs: number | null = null;
+  read(status: Pick<NativePlayerStatus, 'status' | 'itemId' | 'sessionId' | 'analysis' | 'sampleRate' | 'positionMs'> | null, item: string, band: NonNullable<PixelCue['sound']>['band']): number {
+    if (!status || status.itemId !== item) { this.held = null; this.pausedMs = null; return 0; }
     if (status.status === 'paused') {
       const held = this.held;
-      if (held?.session === status.sessionId && held.item === item && held.band === band && Math.abs(held.ms - status.positionMs) < 60) return held.value;
+      const samePosition = this.pausedMs === null ? held && Math.abs(held.ms - status.positionMs) < 60 : status.positionMs === this.pausedMs;
+      this.pausedMs = status.positionMs;
+      if (samePosition && held?.session === status.sessionId && held.item === item && held.band === band) return held.value;
       this.held = null; return 0;
     }
+    this.pausedMs = null;
     const analysis = status.analysis;
     if (status.status !== 'playing' || !analysis) { this.held = null; return 0; }
     let value = Math.max(...analysis.peaks);
