@@ -25,7 +25,8 @@ export class DevelopmentProjectFormat {
       probe.result = 'accepted';
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      probe.result = message.includes('（字段 schemaVersion）') ? 'rejected' : 'failed';
+      // Legacy hosts can return the schema field in a localized message or in a raw validation error.
+      probe.result = /\bschemaVersion\b/.test(message) ? 'rejected' : 'failed';
       probe.error = message;
     }
   }
