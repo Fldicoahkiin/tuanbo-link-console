@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { resolve } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import {
@@ -9,6 +10,20 @@ import {
 } from './external-process-manager';
 
 describe('ExternalProcessManager', () => {
+  it('空闲 OBS 快照的旧路径不会盖掉后来确认的实际安装位置', async () => {
+    const tools = fakeTools([]), manager = new ExternalProcessManager(tools, idleObs());
+    const stale = { ...configuration(), executablePath: resolve('removed', 'obs64.exe') };
+    const current = { ...configuration(), executablePath: resolve('OBS', 'bin', '64bit', 'obs64.exe') };
+    const paths: Array<string | null> = [];
+    tools.findByExecutable = async path => {
+      paths.push(path);
+      return path === current.executablePath ? [{ ...processInfo(406), executablePath: path, access: 'limited' }] : [];
+    };
+    await manager.refresh('obs', stale);
+    await expect(manager.refresh('obs', current)).resolves.toMatchObject({ pid: 406, owned: false, executablePath: current.executablePath });
+    expect(paths).toEqual([stale.executablePath, current.executablePath]);
+    expect(tools.launchCount).toBe(0);
+  });
   it('组件准备好了但联动台正在退出，不再创建新的 OBS 进程', async () => {
     const tools = fakeTools([]);
     const manager = new ExternalProcessManager(tools, idleObs(), () => { throw new Error('正在退出'); });

@@ -39,11 +39,15 @@ async function readLimitedObsCommandLine(identity: LocalObsIdentity, identityHel
   return found.commandLine;
 }
 
+export function portableObsCommand(commandLine: string): boolean {
+  return /(?:^|\s)"?(?:--portable|-p)"?(?:\s|$)/i.test(commandLine);
+}
+
 export async function localObsConfigDirectory(options: {
   obs: IntegrationProfile['obs']; roamingDirectory: string; running: boolean; commandLine: string;
 }): Promise<string> {
   const root = resolve(dirname(options.obs.executablePath), '../..');
-  const portable = /(?:^|\s)(?:--portable|-p)(?:\s|$)/.test(options.commandLine)
+  const portable = portableObsCommand(options.commandLine)
     || (!options.running && options.obs.arguments.some(argument => argument === '--portable' || argument === '-p'))
     || await exists(join(root, 'portable_mode')) || await exists(join(root, 'obs_portable_mode'));
   return portable ? join(root, 'config/obs-studio') : join(options.roamingDirectory, 'obs-studio');

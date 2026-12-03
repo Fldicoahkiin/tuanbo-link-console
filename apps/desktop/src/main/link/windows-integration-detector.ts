@@ -163,11 +163,48 @@ function App([string]$id, [string]$path, $process, $entry) {
   }
 }
 
-$obsEntry = Find-Entry '^OBS Studio'
-$obsProcess = Find-Process 'obs64.exe'
-$obsPath = if ($obsProcess) { $obsProcess.path }
-  elseif ($savedObs -and [IO.Path]::GetFileName($savedObs) -ieq 'obs64.exe' -and (Test-Path -LiteralPath $savedObs -PathType Leaf)) { $savedObs }
-  else { Icon-Path $obsEntry }
+function Confirm-ObsFile([string]$path) {
+  if ($path -and [IO.Path]::IsPathRooted($path) -and [IO.Path]::GetFileName($path) -ieq 'obs64.exe' -and (Test-Path -LiteralPath $path -PathType Leaf)) { [IO.Path]::GetFullPath($path) }
+}
+$obsEntries = @($entries | Where-Object { $_.DisplayName -match '^OBS Studio' })
+$obsEntry = @($obsEntries | Select-Object -First 1)[0]
+$obsProcesses = @(Get-CimInstance Win32_Process -Filter "Name='obs64.exe'")
+$hiddenObs = @($obsProcesses | Where-Object { -not $_.ExecutablePath })
+$limitedObs = @{}
+if ($hiddenObs.Count -and $obsIdentityHelper -and (Test-Path -LiteralPath $obsIdentityHelper -PathType Leaf)) {
+  $ids = @($hiddenObs | ForEach-Object { [string][int]$_.ProcessId })
+  $raw = & $obsIdentityHelper @ids | Out-String
+  if ($LASTEXITCODE -ne 0) { throw 'Windows 未能核对正在运行的 OBS。请检查 OBS 的运行账户并重新检测' }
+  foreach ($identity in (ConvertFrom-Json -InputObject $raw)) {
+    if ($identity.path) { $limitedObs[[int]$identity.pid] = $identity.path }
+  }
+}
+$savedFile = Confirm-ObsFile $savedObs
+$runningObs = @(foreach ($item in $obsProcesses) {
+  $id = [int]$item.ProcessId
+  $file = if ($item.ExecutablePath) { Confirm-ObsFile $item.ExecutablePath } else { Confirm-ObsFile $limitedObs[$id] }
+  $window = Get-Process -Id $id -ErrorAction SilentlyContinue
+  [PSCustomObject]@{ path=$file; name='obs64.exe'; title=$window.MainWindowTitle }
+})
+$obsProcess = @($runningObs | Where-Object { $_.path -and $_.path -ieq $savedFile } | Select-Object -First 1)[0]
+if (-not $obsProcess -and $runningObs.Count) {
+  $paths = @($runningObs | Where-Object path | Select-Object -ExpandProperty path -Unique)
+  $obsProcess = $runningObs[0]
+  if ($paths.Count -ne 1 -or @($runningObs | Where-Object { -not $_.path }).Count) {
+    $obsProcess = [PSCustomObject]@{ path=$null; name='obs64.exe'; title=$null }
+  }
+}
+$obsPath = if ($obsProcess) { $obsProcess.path } elseif ($savedFile) { $savedFile } else {
+  $installed = @(foreach ($entry in $obsEntries) {
+    if ($entry.DisplayIcon) { Confirm-ObsFile (([string]$entry.DisplayIcon -replace ',\s*-?\d+\s*$','').Trim().Trim('"')) }
+    if ($entry.InstallLocation) { Confirm-ObsFile (Join-Path $entry.InstallLocation 'bin\64bit\obs64.exe') }
+  })
+  $appPaths = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\obs64.exe','HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths\obs64.exe')
+  foreach ($key in $appPaths) { if (Test-Path -LiteralPath $key) { $installed += @(Confirm-ObsFile ((Get-Item -LiteralPath $key).GetValue(''))) } }
+  $unique = @($installed | Sort-Object -Unique)
+  if ($unique.Count -eq 1) { $unique[0] }
+  elseif ($unique.Count -eq 0 -and $env:ProgramFiles) { Confirm-ObsFile (Join-Path $env:ProgramFiles 'obs-studio\bin\64bit\obs64.exe') }
+}
 
 $obsApplication = App 'obs' $obsPath $obsProcess $obsEntry
 if ($obsOnly) {

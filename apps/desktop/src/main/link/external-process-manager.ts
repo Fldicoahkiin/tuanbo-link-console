@@ -165,7 +165,9 @@ export class ExternalProcessManager {
     const current = this.getEntry(id);
     const ma = id === 'ma2' || id === 'ma3d';
     const configuredPath = configuration ? resolve(configuration.executablePath) : null;
-    const executablePath = ma ? configuredPath : current.snapshot.executablePath ?? configuredPath;
+    // An idle OBS snapshot can name a stale default path. A running owned child keeps its exact identity.
+    const useConfiguration = ma || id === 'obs' && configuredPath !== null && !hasLiveOwnedChild(current);
+    const executablePath = useConfiguration ? configuredPath : current.snapshot.executablePath ?? configuredPath;
     if (!ma && !executablePath) return this.getSnapshot(id);
     const match = await this.findCurrent(id, executablePath, '监测目标');
     if (!match) {
