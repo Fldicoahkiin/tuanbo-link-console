@@ -25,6 +25,7 @@ function setup(prepareNextFiles = vi.fn<(request: NativeObsPrepare, assertCurren
   let now = 0;
   const execute = vi.fn<(action: LinkAction) => Promise<void>>(() => Promise.resolve()), releaseOutputs = vi.fn(() => Promise.resolve()), holdOutputs = vi.fn(() => Promise.resolve()), failures: string[] = [], states: NativeObsStatus[] = [];
   const restoreScenes = vi.fn<(assertCurrent: () => void) => Promise<void>>(() => Promise.resolve());
+  const recordLog = vi.fn<LinkDesktopApi['recordLog']>(entry => Promise.resolve({ ...entry, id: 'log', sessionId: 'test', timestamp: '2026-10-06T00:00:00Z', monotonicMs: now }));
   const prepareOutputs = vi.fn<(assertCurrent: () => void) => Promise<void>>(() => Promise.resolve()), recoveries: PictureRecoveryLog[] = [];
   const request: NativeObsPrepare = { version: 1, sessionId: audio.sessionId, generation: 1, preciseSeeking: false, projectPath: 'C:/shows/test.tblink', snapshot: createObsProgramSnapshot(project, 'song', 4) };
   const host = new NativeObsHost({ audio: () => audio, changed: state => states.push(state), error: message => failures.push(message),
@@ -33,9 +34,9 @@ function setup(prepareNextFiles = vi.fn<(request: NativeObsPrepare, assertCurren
       guardOutput: <T>(_canSend: () => boolean, operation: () => Promise<T>) => operation(),
       prepareOutputs, holdOutputs, releaseOutputs, restoreScenes,
       now: () => now, seekMedia: () => Promise.resolve(), executeManagedMediaEvent: () => Promise.resolve(),
-      recordLog: (entry: Parameters<LinkDesktopApi['recordLog']>[0]) => Promise.resolve({ ...entry, id: 'log', sessionId: 'test', timestamp: '2026-10-06T00:00:00Z', monotonicMs: now }), ...extra }) });
+      recordLog, ...extra }) });
   const observe = (patch: Partial<NativePlayerStatus>, time: number, ageMs = 0) => { now = time; audio = { ...audio, ...patch }; host.observe(clockFromNativeStatus(audio, ((process.hrtime.bigint() - BigInt(ageMs) * 1000000n) / 100n).toString())); };
-  return { host, request, execute, releaseOutputs, holdOutputs, restoreScenes, prepareOutputs, recoveries, failures, states, observe, prepareNextFiles, cancelNextFiles, time: (value: number) => { now = value; }, audio: () => audio, change: (patch: Partial<NativePlayerStatus>) => { audio = { ...audio, ...patch }; },
+  return { host, request, execute, recordLog, releaseOutputs, holdOutputs, restoreScenes, prepareOutputs, recoveries, failures, states, observe, prepareNextFiles, cancelNextFiles, time: (value: number) => { now = value; }, audio: () => audio, change: (patch: Partial<NativePlayerStatus>) => { audio = { ...audio, ...patch }; },
     song: (itemId: string, generation: number): NativeObsPrepare => ({ ...request, generation, snapshot: createObsProgramSnapshot(project, itemId, 4) }) };
 }
 
@@ -211,7 +212,7 @@ it('曲尾只处理一次最终位置，后续冻结的设备时间戳不造成�
   expect(test.execute).toHaveBeenCalledTimes(2);
 });
 
-it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道在主进程阻塞后保留采样年龄，按当前位置重建机位并标红，音频继续', async () => {
+it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道在主进程阻塞后保留采样年龄，补切机位并记录晚到，音频继续', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'tblink-clock-backlog-')), path = join(directory, 'silence.pcm');
   await writeFile(path, Buffer.alloc(48000 * 4 * 4));
   const test = setup(), audioFailures: string[] = [], ages: number[] = [];
@@ -228,18 +229,25 @@ it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道�
     await client.command({ protocol: 4, requestId: 1, generation: 1, kind: 'prepare', pcmPath: path,
       sampleRate: 48000, frameRate: 30, midiDevice: null, startMs: 0, endMs: 4000, offsetMs: 480000, volume: 1 });
     await client.command({ protocol: 4, requestId: 2, generation: 2, kind: 'play' });
-    await expect.poll(() => client.clock?.positionMs).toBeGreaterThan(600);
+    // Block across the 1 s cut, with enough margin for its lateness to be logged.
+    await expect.poll(() => client.clock?.positionMs).toBeGreaterThan(750);
     expect(test.execute).toHaveBeenCalledTimes(1); expect(test.failures).toEqual([]);
+    test.recordLog.mockClear();
     const boundary = performance.now() + 500;
     while (performance.now() < boundary) { /* deliberate main-thread stall */ }
-    await expect.poll(() => test.host.status?.fault).toContain('画面已按当前位置恢复');
     await expect.poll(() => client.clock?.positionMs).toBeGreaterThan(1500);
-    expect(test.execute).toHaveBeenCalledTimes(2);
-    expect(test.host.status?.state).toBe('running'); expect(Math.max(...ages)).toBeGreaterThan(100);
+    expect(test.execute.mock.calls.map(([action]) => action.id)).toEqual(['scene-0', 'scene-1']);
+    const late = test.recordLog.mock.calls.map(([entry]) => entry).filter(entry => entry.device === 'obs' && entry.category === 'action' && entry.level === 'warning');
+    expect(late).toHaveLength(1);
+    expect(late[0]?.details?.lateMs).toBeGreaterThan(100);
+    expect(test.host.status).toMatchObject({ state: 'running', currentCueId: 'cue-1' });
+    expect(Math.max(...ages)).toBeGreaterThan(100);
     expect(client.clock).toMatchObject({ state: 'playing', underruns: 0, audioError: 0 }); expect(audioFailures).toEqual([]);
   } finally {
-    await writeFile(join(directory, 'evidence.json'), JSON.stringify({ ages, audioFailures, obsFailures: test.failures, sent: test.execute.mock.calls.length }, null, 2));
-    console.info('主进程阻塞证据', directory);
+    const late = test.recordLog.mock.calls.map(([entry]) => entry).filter(entry => entry.details?.lateMs !== undefined);
+    const evidence = { ages, audioFailures, obsFailures: test.failures, scenes: test.execute.mock.calls.map(([action]) => action.id), late };
+    await writeFile(join(directory, 'evidence.json'), JSON.stringify(evidence, null, 2));
+    console.info('主进程阻塞证据', directory, { maxAgeMs: Math.round(Math.max(...ages)), lateMs: late.map(entry => entry.details?.lateMs) });
     await client.close(); await test.host.stop();
   }
 }, 10000);
