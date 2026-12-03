@@ -2,6 +2,7 @@ import { useSettingsAutosave } from '../useSettingsExit';
 import { Monitor } from 'lucide-react';
 import { Button, Card, Field, Notice, PasswordInput, Switch, TextInput } from '../ui';
 import { ObsPreviewSetup } from './ObsPreviewSetup';
+import { originalVideoNotice } from '../view-models/status-center';
 import { useEffect, useRef, useState } from 'react';
 import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -104,6 +105,7 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
   };
   const sourceErrors = Object.entries(sourceSizeErrors ?? {});
   const connected = obs.status === 'connected';
+  const videoNotice = originalVideoNotice(obs);
   const feedback = <>
     {saved && <Notice tone="success">连接配置已保存到本机。</Notice>}
     {error && <Notice tone="error">{error}</Notice>}
@@ -119,6 +121,7 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
         {preferenceFeedback && <span className="settings-saved" role="status">{preferenceFeedback}</span>}
       </Card>
       <Card title="预览画面检查">
+        {videoNotice && <Notice tone="warning">{videoNotice}</Notice>}
         {sourceErrors.length ? <Notice tone="warning" title={`${sourceErrors.length} 个来源要检查，其他场景可以正常用`}><ul className="settings-list">{sourceErrors.map(([name, reason]) => <li key={name}><strong>{name}</strong>：{reason}</li>)}</ul></Notice> : null}
         <ObsPreviewSetup disabled={disabled || busy} notify={notify} beforeRepair={() => dirty
           ? Promise.reject(new Error('请先保存或撤销手动连接的修改，再修复预览组件'))

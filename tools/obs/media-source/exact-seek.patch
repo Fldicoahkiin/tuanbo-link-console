@@ -1,0 +1,214 @@
+--- a/shared/media-playback/media-playback/media.c
++++ b/shared/media-playback/media-playback/media.c
+@@ -263,17 +263,11 @@
+ 
+ bool mp_media_prepare_frames(mp_media_t *m)
+ {
+-	bool actively_seeking = m->seek_next_ts && m->pause;
+-
+ 	while (!mp_media_ready_to_start(m)) {
+ 		if (!m->eof) {
+ 			int ret = mp_media_next_packet(m);
+ 			if (ret == AVERROR_EOF || ret == AVERROR_EXIT) {
+-				if (!actively_seeking) {
+-					m->eof = true;
+-				} else {
+-					break;
+-				}
++				m->eof = true;
+ 			} else if (ret < 0) {
+ 				return false;
+ 			}
+@@ -484,8 +478,9 @@
+ 		d->got_first_keyframe = true;
+ 	}
+ 
++	bool seek_frame = preload && m->seek_next_ts && m->v_seek_cb;
+ 	if (preload) {
+-		if (m->seek_next_ts && m->v_seek_cb) {
++		if (seek_frame) {
+ 			m->v_seek_cb(m->opaque, frame);
+ 		} else if (!m->request_preload) {
+ 			m->v_preload_cb(m->opaque, frame);
+@@ -493,6 +488,17 @@
+ 	} else {
+ 		m->v_cb(m->opaque, frame);
+ 	}
++	/* Publish only after the selected video frame has been handed to OBS.
++	 * A newer request invalidates the old receipt even while the graphics
++	 * thread is uploading a texture. Audio read-ahead never supplies this PTS. */
++	pthread_mutex_lock(&m->mutex);
++	if ((!m->seek_pending || seek_frame) && m->decoded_generation == m->seek_generation) {
++		int64_t origin = m->fmt->start_time == AV_NOPTS_VALUE ? 0 : m->fmt->start_time;
++		m->presented_ms = av_rescale(d->frame_pts, m->speed, 100000000) - origin / 1000;
++		if (seek_frame)
++			m->seek_pending = false;
++	}
++	pthread_mutex_unlock(&m->mutex);
+ }
+ 
+ static void mp_media_calc_next_ns(mp_media_t *m)
+@@ -517,10 +523,18 @@
+ 	m->next_pts_ns = min_next_ns;
+ }
+ 
++static int64_t file_origin_us(mp_media_t *m)
++{
++	return m->fmt->start_time == AV_NOPTS_VALUE ? 0 : m->fmt->start_time;
++}
++
+ static void seek_to(mp_media_t *m, int64_t pos)
+ {
+-	AVStream *stream = m->fmt->streams[0];
++	m->eof = false;
++	AVStream *stream = m->has_video ? m->v.stream : m->fmt->streams[0];
+ 	int64_t seek_pos = pos;
++	if (m->seek_next_ts)
++		seek_pos += file_origin_us(m);
+ 	int seek_flags;
+ 
+ 	if (m->fmt->duration == AV_NOPTS_VALUE)
+@@ -533,19 +547,53 @@
+ 				      : seek_pos;
+ 
+ 	if (m->is_local_file) {
+-		int ret = av_seek_frame(m->fmt, 0, seek_target, seek_flags);
++		int ret = av_seek_frame(m->fmt, stream->index, seek_target, seek_flags);
+ 		if (ret < 0) {
+ 			blog(LOG_WARNING, "MP: Failed to seek: %s", av_err2str(ret));
+-		}
+-	}
+-
+-	if (m->has_video && m->is_local_file) {
++			if (m->seek_next_ts)
++				return;
++		}
++	}
++
++	if (m->has_video && m->is_local_file)
+ 		mp_decode_flush(&m->v);
+-		if (m->seek_next_ts && m->pause && m->v_preload_cb && mp_media_prepare_frames(m))
+-			mp_media_next_video(m, true);
+-	}
+ 	if (m->has_audio && m->is_local_file)
+ 		mp_decode_flush(&m->a);
++	if (m->is_local_file && m->seek_next_ts) {
++		int64_t target = av_rescale(seek_pos, 100000, m->speed);
++		int64_t end = INT64_MAX;
++		if (stream->duration != AV_NOPTS_VALUE) {
++			int64_t start = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
++			int64_t end_us = av_rescale_q(start + stream->duration, stream->time_base, AV_TIME_BASE_Q);
++			end = av_rescale(end_us, 100000, m->speed);
++		} else if (m->fmt->duration != AV_NOPTS_VALUE) {
++			end = av_rescale(file_origin_us(m) + m->fmt->duration, 100000, m->speed);
++		}
++		for (;;) {
++			pthread_mutex_lock(&m->mutex);
++			bool cancelled = m->kill || m->reset || m->seek;
++			pthread_mutex_unlock(&m->mutex);
++			if (cancelled || !mp_media_prepare_frames(m))
++				break;
++			bool advance = false;
++			/* Millisecond requests round a rational frame position. Select
++			 * the nearest decoded video frame, not a preceding GOP keyframe. */
++			if (m->has_video && m->v.frame_ready && m->v.next_pts + 1000 < end &&
++			    m->v.next_pts - m->v.last_duration / 2 <= target) {
++				m->v.frame_ready = false;
++				advance = true;
++			}
++			if (m->has_audio && m->a.frame_ready && m->a.next_pts <= target) {
++				m->a.frame_ready = false;
++				advance = true;
++			}
++			if (!advance) {
++				if (m->has_video && m->v_seek_cb)
++					mp_media_next_video(m, true);
++				break;
++			}
++		}
++	}
+ }
+ 
+ bool mp_media_reset(mp_media_t *m)
+@@ -569,6 +617,8 @@
+ 	stopping = m->stopping;
+ 	active = m->active;
+ 	m->stopping = false;
++	if (!m->seek && m->decoded_generation == m->seek_generation)
++		m->seek_pending = false;
+ 	pthread_mutex_unlock(&m->mutex);
+ 
+ 	if (!mp_media_prepare_frames(m))
+@@ -778,6 +828,8 @@
+ 		pause = m->pause;
+ 		seek_pos = m->seek_pos;
+ 		seek = m->seek;
++		if (seek || reset)
++			m->decoded_generation = m->seek_generation;
+ 		reset_time = m->reset_ts;
+ 		m->preload_frame = false;
+ 		m->seek = false;
+@@ -875,6 +927,7 @@
+ bool mp_media_init(mp_media_t *media, const struct mp_media_info *info)
+ {
+ 	memset(media, 0, sizeof(*media));
++	media->presented_ms = -1;
+ 	pthread_mutex_init_value(&media->mutex);
+ 	media->opaque = info->opaque;
+ 	media->v_cb = info->v_cb;
+@@ -1000,7 +1053,10 @@
+ 
+ int64_t mp_media_get_current_time(mp_media_t *m)
+ {
+-	return mp_media_get_base_pts(m) * (int64_t)m->speed / 100000000LL;
++	pthread_mutex_lock(&m->mutex);
++	int64_t position = m->seek_pending ? -1 : m->presented_ms;
++	pthread_mutex_unlock(&m->mutex);
++	return position;
+ }
+ 
+ int64_t mp_media_get_frames(mp_media_t *m)
+@@ -1043,6 +1099,8 @@
+ {
+ 	pthread_mutex_lock(&m->mutex);
+ 	if (m->active) {
++		m->seek_generation++;
++		m->seek_pending = true;
+ 		m->seek = true;
+ 		m->seek_pos = pos * 1000;
+ 	}
+--- a/shared/media-playback/media-playback/media.h
++++ b/shared/media-playback/media-playback/media.h
+@@ -103,6 +103,12 @@
+ 	bool seek;
+ 	bool seek_next_ts;
+ 	int64_t seek_pos;
++	/* seek_generation and the receipt are shared with the OBS media-control
++	 * thread under mutex. decoded_generation belongs to the decoder thread. */
++	uint64_t seek_generation;
++	uint64_t decoded_generation;
++	bool seek_pending;
++	int64_t presented_ms;
+ };
+ 
+ typedef struct mp_media mp_media_t;
+--- a/plugins/obs-ffmpeg/obs-ffmpeg-source.c
++++ b/plugins/obs-ffmpeg/obs-ffmpeg-source.c
+@@ -393,7 +393,7 @@
+ 	struct ffmpeg_source *s = data;
+ 
+ 	bool active = obs_source_active(s->source);
+-	bool is_local_file = obs_data_get_bool(settings, "is_local_file");
++	bool is_local_file = true;
+ 	bool is_stinger = obs_data_get_bool(settings, "is_stinger");
+ 	bool is_track_matte = obs_data_get_bool(settings, "is_track_matte");
+ 	bool should_restart_media = (is_local_file != s->is_local_file) || (is_stinger != s->is_stinger);
+@@ -596,6 +596,8 @@
+ {
+ 	struct ffmpeg_source *s = bzalloc(sizeof(struct ffmpeg_source));
+ 	s->source = source;
++	/* Release stale playback frames at the next render tick before a paused seek. */
++	obs_source_set_async_unbuffered(source, true);
+ 
+ 	// Manual type since the event can be signalled without an active thread
+ 	if (os_event_init(&s->reconnect_stop_event, OS_EVENT_TYPE_MANUAL)) {

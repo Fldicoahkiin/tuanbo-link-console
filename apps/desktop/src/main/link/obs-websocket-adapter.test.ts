@@ -11,6 +11,33 @@ import { NativeObsHost } from './native-obs-host';
 import type { ObsEditorPreview } from './obs-editor-preview';
 
 describe('ObsWebSocketAdapter', () => {
+  it('只有读到组件且停止输出才进入副本；来源核验失败时回到原集合', async () => {
+    const client = fakeObsClient();
+    const list = { currentSceneCollectionName: '原集合', sceneCollections: ['原集合', '副本'] };
+    const plan = { original: '原集合', copy: '副本', inputs: ['自有视频'] };
+    client.responses.set('GetSceneCollectionList', list);
+    client.responses.set('GetInputKindList', { inputKinds: ['tblink_media_source', 'wasapi_process_output_capture', ...Object.values(obsSourceKinds).map(kind => kind.inputKind)] });
+    const original = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementation((method, data) => {
+      if (method === 'SetCurrentSceneCollection' && typeof data === 'object' && data && 'sceneCollectionName' in data) {
+        list.currentSceneCollectionName = String(data.sceneCollectionName);
+        client.emit('CurrentSceneCollectionChanged', data);
+      }
+      return original(method, data);
+    });
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    client.responses.set('GetRecordStatus', { outputActive: true });
+    await expect(adapter.selectOriginalVideoCollection(plan, () => true)).rejects.toThrow('停止节目、推流和录像');
+    client.responses.set('GetRecordStatus', { outputActive: false });
+    await expect(adapter.selectOriginalVideoCollection(plan, () => false)).rejects.toThrow('停止节目、推流和录像');
+    expect(client.calls.filter(([kind]) => kind === 'SetCurrentSceneCollection')).toEqual([]);
+    await expect(adapter.selectOriginalVideoCollection(plan, () => true)).rejects.toThrow('未能确认');
+    expect(list.currentSceneCollectionName).toBe('原集合');
+    client.responses.set('GetInputList', { inputs: [{ inputName: '自有视频' }] });
+    await adapter.selectOriginalVideoCollection(plan, () => true);
+    expect(list.currentSceneCollectionName).toBe('副本');
+  });
   it('OBS 已监听但仍在启动：同一次认证只等 GetVersion 就绪，再公布已连接', async () => {
     const client = fakeObsClient();
     const connect = vi.spyOn(client, 'connect');

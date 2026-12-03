@@ -17,6 +17,15 @@ function input(patch: Partial<StatusCenterInput> = {}): StatusCenterInput {
     follow: { state: 'unknown', detail: '播放时核对控台在不在跟', misses: 0 }, ...patch };
 }
 const lighting = (value: StatusCenterInput) => statusCenter(value).overview.find(entry => entry.name === 'MIDI 触发')!.status!;
+it('有视频的工程在设备和顶栏显示旧集合的升级入口，升级后恢复连接状态', () => {
+  const state = input(); state.obs.videoPositioning = 'collection';
+  state.project!.mediaAssets.push({ id: 'v', kind: 'video', name: '视频', relativePath: 'assets/video.mp4', byteLength: 2, sha256: 'a'.repeat(64), folderId: null });
+  const center = statusCenter(state);
+  expect(center.rows.find(row => row.id === 'video-positioning')?.detail).toContain('检查并修复组件');
+  expect(center.overview.find(item => item.name === '视频')?.status?.value).toBe('定位可升级');
+  state.obs.videoPositioning = 'ready';
+  expect(statusCenter(state).rows.some(row => row.id === 'video-positioning')).toBe(false);
+});
 function configuredMidi(): StatusCenterInput {
   const profile = createDefaultIntegrationProfile();
   profile.internalPlayer = { mtcOutputPortProfileId: 'mtc', audioOutputDeviceId: 'default' };

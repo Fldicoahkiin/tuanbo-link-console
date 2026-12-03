@@ -64,6 +64,11 @@ if (requireDist) {
       return existsSync(packaged) && readFileSync(packaged).equals(readFileSync(join(root, 'tools/ibt/bin', file)));
     }), detail: 'IBT engine, corresponding source, license and build instructions match this build' },
     { name: 'bundled-obs-native-bridge', ok: bridgeMatches, detail: bridgeMatches ? 'packaged DLL matches this build; no runtime compiler required' : 'missing or mismatched OBS bridge DLL' },
+    { name: 'bundled-obs-media-source', ok: ['tblink-media-source.dll', 'tblink-media-ffmpeg62.tbdll', 'tblink-media-source-sources.zip'].every(file => {
+      const packaged = join(distDirectory, 'win-unpacked/resources/obs', file);
+      const built = join(root, 'tools/obs/media-source', file);
+      return existsSync(packaged) && existsSync(built) && readFileSync(packaged).equals(readFileSync(built));
+    }), detail: '原视频定位组件和对应源码与本次构建一致' },
     // NSIS installs per user into a folder named after the package name; Electron keeps userData under productName.
     { name: 'release-package-identity', ok: packagedIdentity?.name === desktopPackage.name && packagedIdentity?.productName === desktopPackage.productName,
       detail: `name=${packagedIdentity?.name}, productName=${packagedIdentity?.productName}` },

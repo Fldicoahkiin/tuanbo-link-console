@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { stat, statfs } from 'node:fs/promises';
-import { obsOutputSceneName, firstTimeWarning, millisecondsToFrameNumber, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, SceneOutputTimeline, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies } from '@tb/core/link';
+import { obsOutputSceneName, firstTimeWarning, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, SceneOutputTimeline, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies } from '@tb/core/link';
 import type { LinkProject, NativeObsPrepare } from '@tb/schema';
 import type { ObsWebSocketAdapter } from './obs-websocket-adapter';
 import { MediaOnAirError, MediaOutOfStepError, type ObsMediaScenes } from './obs-media-scenes';
@@ -12,7 +12,7 @@ import type { ObsNativeSeek } from './obs-native-seek';
 import type { NativePlayerService } from './native-player-service';
 import type { LinkRunLogger } from './run-logger';
 import { redactValue } from './run-logger';
-import { ObsMediaPreload, ObsPreparationNotNeeded, ObsPreparationOutdated, type HeldPictures } from './obs-media-preload';
+import { ObsMediaPreload, ObsPreparationNotNeeded, ObsPreparationOutdated, type HeldPictures, type ObsPreparationPhase } from './obs-media-preload';
 import { obsMediaDecodeTargets } from './obs-media-decode';
 import { obsMediaCachePaths } from './obs-media-paths';
 import { PreparationSteps, SLOW_PREPARATION_STEP_MS } from './preparation-log';
@@ -21,7 +21,7 @@ import { PreparationSteps, SLOW_PREPARATION_STEP_MS } from './preparation-log';
 export class ObsPreparationCancelled extends Error {}
 
 export type NativeObsOutputs = Omit<ObsProgramSessionDependencies, 'state' | 'cueReport' | 'mediaReport' | 'fault'> & {
-  preloadResources: (assertCurrent: () => void, phase?: 'idle' | 'playback' | 'background' | 'reconnect') => Promise<void>;
+  preloadResources: (assertCurrent: () => void, phase?: ObsPreparationPhase) => Promise<void>;
   /** OBS forgot this song's owned scenes after a reconnect: prepare them again, without warming any decoder. */
   restoreScenes: (assertCurrent: () => void) => Promise<void>;
   holdOutputs: NonNullable<ObsProgramSessionDependencies['holdOutputs']>;
@@ -393,9 +393,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       const profile = await profiles.loadProfile(); assertCurrent();
       if (!profile) throw new Error('本机连接设置还没保存');
       address = profile.obs.webSocketUrl;
-      const opening = new SceneOutputTimeline(project, request.snapshot.item.id).at(millisecondsToFrameNumber(positionMs, request.snapshot.frameRate));
-      const openingDecoders = new Map(preload.initialEntries(millisecondsToFrameNumber(positionMs, request.snapshot.frameRate))
-        .map(event => [event.sourceName, event]));
+      const opening = preload.initialEntries(positionMs, preparationPhase);
       // Selection can warm quietly in sequence. At an explicit cold playback
       // admission, two independent decoders overlap so four layers do not
       // consume the entire one-second window before the structure is ready.
@@ -431,8 +429,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
               obsMediaCachePaths(path, asset.sha256), target, hardwareDecode);
             preload.register(project.projectId, asset, absolute, target.sourceName);
             assertCurrent();
-            // After a reconnect the picture is rebuilt at the current position, not the opening one.
-            const openingEvent = preparationPhase === 'reconnect' ? undefined : openingDecoders.get(target.sourceName);
+            const openingEvent = opening.decoders.get(target.sourceName);
             if (openingEvent) {
               phase = '解码预热'; timings.push({ phase, atMs: performance.now() - assetStarted });
               const primeSlot = nextPrimeSlot++ % primeTails.length;
@@ -530,11 +527,10 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     holdOutputs: clips => { released = true; return hold.hold(clips); },
     retargetOutputs: (next, frame, settled) => retarget(next, frame, settled),
     clipReady: event => preload.clipState(event),
-    moveMedia: event => {
+    moveMedia: (event, sourcePosition) => {
       const decoder = preload.decoderOf(event.sourceName);
       if (decoder === null) return Promise.resolve();
-      const received = performance.now();
-      return obs.mediaScenes.moveClip({ ...event, sourceName: decoder }, () => event.sourceOffsetMs + performance.now() - received);
+      return obs.mediaScenes.moveClip({ ...event, sourceName: decoder }, sourcePosition);
     },
     relookMedia: event => {
       const decoder = preload.decoderOf(event.sourceName);

@@ -1,4 +1,4 @@
-import { MediaPreparationFailed, SceneOutputTimeline, compileManagedMediaTimeline, materialSceneNames, playbackFramesPerSecond, type ManagedMediaEvent } from '@tb/core/link';
+import { MediaPreparationFailed, SceneOutputTimeline, compileManagedMediaTimeline, materialSceneNames, millisecondsToFrameNumber, playbackFramesPerSecond, type ManagedMediaEvent } from '@tb/core/link';
 import type { LinkProject } from '@tb/schema';
 import { MediaOutOfStepError, failureReason, type ObsMediaScenes } from './obs-media-scenes';
 
@@ -21,10 +21,11 @@ type Slot = { event: ManagedMediaEvent; sourceName: string; ready: boolean;
    * material's next clip reach it), but nothing of the clip is on air, so pauses,
    * resumes and the drift check have nothing to reach. */
   offAir?: true };
-type Media = { path: string; current: Slot | null; pending: Slot | null; following: Slot | null; touched: Set<string>; retained: Set<string>;
+type Media = { path: string; current: Slot | null; pending: Slot | null; following: Slot | null; touched: Set<string>;
   /** Starts, stops and seeks of this material that OBS has not answered yet. */
   busy: number };
 type Scenes = Pick<ObsMediaScenes, 'prepareStandby' | 'copyPresentation' | 'prime' | 'execute' | 'seek' | 'isActive' | 'continueClip'>;
+export type ObsPreparationPhase = 'idle' | 'playback' | 'background' | 'reconnect';
 
 /** The red text of a clip playing on from the decoder of the clip it continues,
  * when its on-air step went wrong. The decoder plays on and stands for the clip
@@ -58,6 +59,7 @@ export class ObsMediaPreload {
   /** Materials a newer plan brought whose preparation failed (0.5.9 R9), with why: their clips are not waited for. */
   private readonly unavailable = new Map<string, string>();
   private readonly frameMs: number;
+  private readonly frameRate: LinkProject['timebase']['frameRate'];
   /** Clips prepared after their boundary (recovery rule B): once, and once more each time the
    * picture session allows it (`prepareAgain`). */
   private readonly late = new Set<string>();
@@ -80,15 +82,17 @@ export class ObsMediaPreload {
   /** Decoders this song asked for: a stopped song's last frame on one of them was handed over first (`held`). */
   private readonly claimed = new Set<string>();
   constructor(project: LinkProject, itemId: string, private readonly scenes: Scenes,
-    private readonly native: { prime: (name: string, restartRetained: boolean, kind: 'audio' | 'video') => Promise<void>; seek: (name: string, positionMs: number) => Promise<void> },
+    private readonly native: { prime: (name: string, restartExisting: boolean, kind: 'audio' | 'video') => Promise<void>; seek: (name: string, positionMs: number) => Promise<void> },
     private readonly held?: HeldPictures) {
     ({ timeline: this.timeline, starts: this.starts, clips: this.clips } = ObsMediaPreload.plan(project, itemId));
-    this.frameMs = 1000 / playbackFramesPerSecond(project.timebase.frameRate);
-    this.lookaheadFrames = Math.ceil(10 * playbackFramesPerSecond(project.timebase.frameRate));
+    this.frameRate = project.timebase.frameRate;
+    const fps = playbackFramesPerSecond(this.frameRate);
+    this.frameMs = 1000 / fps;
+    this.lookaheadFrames = Math.ceil(10 * fps);
     // Eight live layers can still prepare inside the ten-second horizon.
     // Leave rendering time between decoder flush/upload bursts, rather than
     // starting another full-resolution preheat on the next clock sample.
-    this.preparationSpacingFrames = Math.ceil(0.5 * playbackFramesPerSecond(project.timebase.frameRate));
+    this.preparationSpacingFrames = Math.ceil(0.5 * fps);
   }
   private static plan(project: LinkProject, itemId: string): { timeline: SceneOutputTimeline; starts: ManagedMediaEvent[]; clips: ReadonlyMap<string, Clip> } {
     const events = compileManagedMediaTimeline(project, itemId).events;
@@ -97,16 +101,27 @@ export class ObsMediaPreload {
     return { timeline, starts: timeline.preloadEntries(), clips: new Map(events.filter(event => event.phase === 'start').map(event => [event.clipId,
       { start: event.frameNumber, end: ends.get(event.clipId) ?? Infinity, sourceOffsetMs: event.sourceOffsetMs }])) };
   }
-  /** Warm the first visible clip of each material inside the normal lookahead,
-   * including a clip revealed just after an opening camera. Nothing goes on air. */
-  initialEntries(frame: number): ManagedMediaEvent[] {
-    const first = new Map(this.timeline.at(frame).media.filter(event => event.assetKind !== 'image').map(event => [event.sourceName, event]));
+  /** Plan the first visible clip of each material using this session's timeline index.
+   * A session starting mid-song locates the visible decoders itself. Reserve those
+   * inputs for that seek; a different input due after a camera can still warm up. */
+  initialEntries(positionMs: number, phase: ObsPreparationPhase) {
+    const frame = millisecondsToFrameNumber(positionMs, this.frameRate);
+    const { cues, media } = this.timeline.at(frame);
+    const decoders = new Map<string, ManagedMediaEvent>();
+    if (phase === 'reconnect') return { cues, decoders };
+    const locating = phase === 'playback' && positionMs > 0;
+    const reserved = new Set<string>();
+    for (const event of media) {
+      if (event.assetKind === 'image') continue;
+      reserved.add(event.sourceName);
+      if (!locating) decoders.set(event.sourceName, event);
+    }
     for (const event of this.starts) {
       if (event.frameNumber <= frame) continue;
       if (event.frameNumber > frame + this.lookaheadFrames) break;
-      if (!first.has(event.sourceName)) first.set(event.sourceName, event);
+      if (!reserved.has(event.sourceName) && !decoders.has(event.sourceName)) decoders.set(event.sourceName, event);
     }
-    return [...first.values()];
+    return { cues, decoders };
   }
   /** A newer plan of the song on air (0.5.9 R9). A prepared decoder whose clip keeps its material, start and place in its
    * file is kept: an edit elsewhere does not prepare it again. One prepared for a clip the plan no longer has there gives
@@ -123,10 +138,10 @@ export class ObsMediaPreload {
         && this.starts.some(event => event.clipId === clipId && event.sourceName === sourceName);
     };
     for (const [sourceName, media] of this.media) {
-      if (media.following && !same(media.following.event.clipId, sourceName)) { media.retained.add(media.following.sourceName); media.following = null; }
+      if (media.following && !same(media.following.event.clipId, sourceName)) media.following = null;
       if (media.pending && !same(media.pending.event.clipId, sourceName)) {
         if (!media.pending.ready) { this.outdated.add(media.pending); continue; }
-        media.retained.add(media.pending.sourceName); media.pending = media.following; media.following = null;
+        media.pending = media.following; media.following = null;
       }
     }
     // What was refused, late or expired is about the clip as it was.
@@ -147,7 +162,7 @@ export class ObsMediaPreload {
     // Registering again after OBS reconnects starts the decoder slots over; inputs
     // this session already used are still cleaned up when it stops.
     const previous = this.media.get(sourceName);
-    this.media.set(sourceName, { path, current: null, pending: null, following: null, touched: previous?.touched ?? new Set(), retained: previous?.retained ?? new Set(), busy: 0 });
+    this.media.set(sourceName, { path, current: null, pending: null, following: null, touched: previous?.touched ?? new Set(), busy: 0 });
     // The operator reconnected OBS: the picture goes on from the next action, so
     // a clip that failed to prepare while OBS was gone is prepared once more.
     if (previous) for (const event of this.starts) if (event.sourceName === sourceName) this.failed.delete(event.clipId);
@@ -201,13 +216,9 @@ export class ObsMediaPreload {
       if (sourceName !== primary) await this.scenes.prepareStandby(primary);
       else if (media.current) await this.scenes.copyPresentation(media.current.sourceName, primary);
       assertCurrent();
-      await this.scenes.prime({ ...event, sourceName }, media.path, async () => {
+      await this.scenes.prime({ ...event, sourceName }, media.path, async restartExisting => {
         assertCurrent();
-        // Only our previously decoded and paused input can take this path. An
-        // initial decoder's PAUSED flag may precede its asynchronous reset. A
-        // retained input near EOF needs an explicit restart and advancing-frame
-        // confirmation; seeking an inactive EOF decoder is otherwise ignored.
-        await this.native.prime(sourceName, media.retained.has(sourceName), kind); assertCurrent();
+        await this.native.prime(sourceName, restartExisting, kind); assertCurrent();
         if (event.sourceOffsetMs !== 0) await this.native.seek(sourceName, Math.round(event.sourceOffsetMs));
         assertCurrent();
       });
@@ -218,7 +229,7 @@ export class ObsMediaPreload {
       // allows it (`prepareAgain`).
       if (media.pending === slot) media.pending = null;
       // For a clip a newer plan no longer has there (R9): what the plan has now is prepared as usual.
-      if (this.outdated.has(slot) && !this.closed) { media.retained.add(sourceName); throw new ObsPreparationOutdated(event, sourceName, failureReason(error)); }
+      if (this.outdated.has(slot) && !this.closed) throw new ObsPreparationOutdated(event, sourceName, failureReason(error));
       this.failed.add(event.clipId);
       // Failed after the clip went on air on the decoder of the clip it continues
       // (see the late-ready case below): the picture plays on as it should.
@@ -231,18 +242,17 @@ export class ObsMediaPreload {
     if (this.outdated.has(slot)) {
       // Prepared for a clip a newer plan no longer has there (R9): the slot goes to what the plan has now, as for a
       // ready one (`retarget`); the decoder stays owned and paused, and its next preparation restarts it.
-      media.pending = media.following; media.following = null; media.retained.add(sourceName);
+      media.pending = media.following; media.following = null;
       return;
     }
     if (media.current?.event.clipId === event.clipId) {
       // Ready too late: the clip already plays on, on the decoder of the clip it
       // continues. This decoder stays off air, decoded and paused, and the slot
       // goes to the material's next clip, which restarts it.
-      media.pending = null; media.retained.add(sourceName);
+      media.pending = null;
       return;
     }
     slot.ready = true;
-    media.retained.delete(sourceName);
   }
 
   /** Prepares at most one clip and returns it once it is ready. A clip on air now
@@ -310,7 +320,6 @@ export class ObsMediaPreload {
     for (const media of this.media.values()) {
       for (let slot = media.pending; slot?.ready && frame >= (this.clips.get(slot.event.clipId)?.end ?? Infinity); slot = media.pending) {
         this.expired.add(slot.event.clipId);
-        media.retained.add(slot.sourceName);
         media.pending = media.following; media.following = null;
       }
     }
@@ -337,8 +346,8 @@ export class ObsMediaPreload {
     media.touched.add(sourceName);
     if (sourceName !== primary) await this.scenes.prepareStandby(primary);
     assertCurrent();
-    await this.scenes.prime({ ...next, sourceName }, media.path, async () => {
-      assertCurrent(); await this.native.prime(sourceName, false, kind); assertCurrent();
+    await this.scenes.prime({ ...next, sourceName }, media.path, async restartExisting => {
+      assertCurrent(); await this.native.prime(sourceName, restartExisting, kind); assertCurrent();
       if (next.sourceOffsetMs !== 0) await this.native.seek(sourceName, Math.round(next.sourceOffsetMs));
       assertCurrent();
     });
@@ -433,8 +442,7 @@ export class ObsMediaPreload {
       if (this.scenes.isActive(current.sourceName) && media.current === null && this.media.get(stop.sourceName) === media) media.current = current;
       throw error;
     }
-    if (retain) media.retained.add(current.sourceName);
-    else media.touched.delete(current.sourceName);
+    if (!retain) media.touched.delete(current.sourceName);
   }
 
   /** Whether `next` continues `previous` in the file without a cut: it starts on
@@ -464,13 +472,11 @@ export class ObsMediaPreload {
       if (this.media.get(next.event.sourceName) !== media || media.current !== next) return;
       if (this.continues(previous.event, next.event)) this.scenes.continueClip(previous.sourceName, previous.event.clipId, next.event);
       media.current = { event: next.event, sourceName: previous.sourceName, ready: true };
-      media.retained.add(next.sourceName);
       return;
     }
-    if (retain) media.retained.add(previous.sourceName);
     // After a failure the stop may not have reached OBS (the connection can be
     // gone), so the old decoder stays owned and the end of the song stops it.
-    else if (!failed) media.touched.delete(previous.sourceName);
+    if (!retain && !failed) media.touched.delete(previous.sourceName);
   }
 
   /** Resolves with the red text of a look that could not be set (the clip is shown and located), or null (E16). */
@@ -486,7 +492,6 @@ export class ObsMediaPreload {
     }
     if (sourceName !== event.sourceName && !media.touched.has(sourceName)) await this.scenes.prepareStandby(event.sourceName);
     media.touched.add(sourceName); media.pending = null; media.following = null;
-    media.retained.delete(sourceName);
     const slot: Slot = { event, sourceName, ready: true };
     media.current = slot;
     try { return await this.answered(media, () => this.scenes.seek({ ...event, sourceName }, path, this.native.seek, this.held?.decoders())); }
@@ -539,7 +544,7 @@ export class ObsMediaPreload {
   /** Another song took `sourceName` over: this one no longer stops or hides it. */
   forget(sourceName: string): void {
     for (const media of this.media.values()) {
-      media.touched.delete(sourceName); media.retained.delete(sourceName);
+      media.touched.delete(sourceName);
       if (media.current?.sourceName === sourceName) media.current = null;
       if (media.pending?.sourceName === sourceName) media.pending = null;
       if (media.following?.sourceName === sourceName) media.following = null;
@@ -572,7 +577,6 @@ export class ObsMediaPreload {
         try {
           await this.scenes.execute({ ...event, sourceName, phase: 'stop' }, media.path);
           media.touched.delete(sourceName);
-          media.retained.delete(sourceName);
         }
         catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
       }

@@ -106,7 +106,7 @@ export function ReferenceStage(props: Props): JSX.Element {
   };
 
   if (props.obsStatus === 'connected') return <section className="reference-stage panel">
-    <div className="stage-canvas"><ObsLiveCanvas material={materialEdits} /></div>
+    <div className="stage-canvas"><ObsLiveCanvas playing={props.playing} material={materialEdits} /></div>
   </section>;
   return <section className="reference-stage panel">
     <div

@@ -1,0 +1,105 @@
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { obsCompiler, run } from '../native-preview/compiler.mjs';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const work = join(root, 'build');
+const archives = join(work, 'archives');
+const bundle = join(work, 'sources');
+const upstream = join(bundle, 'upstream');
+const lock = JSON.parse(await readFile(join(root, 'source-lock.json'), 'utf8'));
+const libraries = ['avcodec', 'avformat', 'avutil', 'avdevice', 'swscale'];
+const decoder = 'shared/media-playback/media-playback';
+await mkdir(archives, { recursive: true });
+const compiler = await obsCompiler();
+
+async function extract(name, release) {
+  const path = join(archives, name + '.zip');
+  const extracted = join(work, release.sha256);
+  if (existsSync(join(extracted, '.complete'))) return extracted;
+  if (!existsSync(path)) run('curl.exe', ['--fail', '--location', '--silent', '--show-error', '--output', path, release.url]);
+  const digest = createHash('sha256').update(await readFile(path)).digest('hex');
+  if (digest !== release.sha256) throw new Error(name + ' SHA-256 不匹配：' + digest);
+  await mkdir(extracted, { recursive: true });
+  const paths = name === 'obs' ? ['libobs', 'shared/media-playback', 'plugins/obs-ffmpeg', 'deps/w32-pthreads', 'COPYING', 'AUTHORS'].map(entry => 'obs-studio-' + release.revision + '/' + entry) : ['include', 'lib', 'licenses/FFmpeg'];
+  run('tar.exe', ['-xf', path, '-C', extracted, ...paths]);
+  await writeFile(join(extracted, '.complete'), digest);
+  return extracted;
+}
+
+async function copyIncludes(from, to) {
+  await cp(from, to, {
+    recursive: true,
+    filter: async p => (await stat(p)).isDirectory() || extname(p) === '.h',
+  });
+}
+
+async function collectUpstream() {
+  const bundled = resolve(root, '../../../upstream');
+  if (existsSync(join(bundled, 'obs/COPYING'))) {
+    await cp(bundled, upstream, { recursive: true });
+    return;
+  }
+  const obsArchive = await extract('obs', lock.obs);
+  const obs = join(obsArchive, 'obs-studio-' + lock.obs.revision);
+  const deps = await extract('deps', lock.deps);
+  const src = join(upstream, 'obs');
+  for (const dir of ['libobs', 'deps/w32-pthreads', 'plugins/obs-ffmpeg', decoder]) {
+    await copyIncludes(join(obs, dir), join(src, dir));
+  }
+  for (const file of [decoder + '/decode.c', decoder + '/media.c', decoder + '/cache.c', decoder + '/media-playback.c',
+    'plugins/obs-ffmpeg/obs-ffmpeg-source.c', 'COPYING', 'AUTHORS']) {
+    await cp(join(obs, file), join(src, file));
+  }
+  const sdk = join(upstream, 'deps');
+  await mkdir(join(sdk, 'lib'), { recursive: true });
+  for (const name of libraries) {
+    await cp(join(deps, 'include', 'lib' + name), join(sdk, 'include', 'lib' + name), { recursive: true });
+    await cp(join(deps, 'lib', name + '.lib'), join(sdk, 'lib', name + '.lib'));
+  }
+  await cp(join(deps, 'licenses/FFmpeg'), join(sdk, 'licenses/FFmpeg'), { recursive: true });
+}
+await collectUpstream();
+
+// Keep the corresponding source tree pristine. Every compilation patches a
+// separate copy, so media.c, decode.c and cache.c share the same struct layout.
+const source = join(work, 'patched');
+await cp(join(upstream, 'obs'), source, { recursive: true });
+for (const file of [decoder + '/media.c', decoder + '/media.h', 'plugins/obs-ffmpeg/obs-ffmpeg-source.c']) {
+  const target = join(source, file);
+  await writeFile(target, (await readFile(target, 'utf8')).replaceAll('\r\n', '\n'));
+}
+run('git', ['-C', source, 'init', '--quiet']);
+run('git', ['-C', source, '-c', 'core.autocrlf=false', 'apply', '--whitespace=nowarn', join(root, 'exact-seek.patch')]);
+const imports = ['obs', 'w32-pthreads'].map(name => {
+  const lib = join(work, name + '.lib');
+  run(compiler, ['dlltool', '-m', 'i386:x86-64', '-d', join(root, name + '.def'), '-l', lib]);
+  return lib;
+});
+const deps = join(upstream, 'deps');
+const flags = ['cc', '-target', 'x86_64-windows-gnu', '-shared', '-O2', '-s', '-ffile-prefix-map=' + work + '=.'];
+run(compiler, [...flags, join(root, 'loader.c'), '-o', join(root, 'tblink-media-source.dll')]);
+const include = [root, join(source, 'libobs'), join(source, 'deps/w32-pthreads'), join(source, 'shared/media-playback'), join(source, decoder), join(deps, 'include')];
+run(compiler, [...flags, '-DPTW32_STATIC_LIB', '-include', join(root, 'compiler-atomics.h'), ...include.flatMap(dir => ['-I', dir]),
+  join(root, 'module.c'), ...['media.c', 'decode.c', 'cache.c', 'media-playback.c'].map(file => join(source, decoder, file)),
+  join(source, 'plugins/obs-ffmpeg/obs-ffmpeg-source.c'), ...imports, ...libraries.map(name => join(deps, 'lib', name + '.lib')),
+  '-o', join(root, 'tblink-media-ffmpeg62.tbdll')]);
+
+const recipes = join(bundle, 'tools/obs/media-source');
+await mkdir(recipes, { recursive: true });
+const recipeFiles = ['build.mjs', 'source-lock.json', 'loader.c', 'module.c', 'obsconfig.h', 'compiler-atomics.h',
+  'obs.def', 'w32-pthreads.def', 'exact-seek.patch', 'README.md', 'COPYING'];
+for (const file of recipeFiles) {
+  await cp(join(root, file), join(recipes, file));
+}
+const toolchain = join(bundle, 'tools/obs/native-preview');
+await mkdir(toolchain, { recursive: true });
+for (const file of ['compiler.mjs', 'compiler-release.json']) await cp(resolve(root, '../native-preview', file), join(toolchain, file));
+const archive = join(root, 'tblink-media-source-sources.zip');
+run('tar.exe', ['-acf', archive, '-C', bundle, 'upstream',
+  ...recipeFiles.map(file => 'tools/obs/media-source/' + file),
+  'tools/obs/native-preview/compiler.mjs', 'tools/obs/native-preview/compiler-release.json']);
+console.log(basename(archive));

@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 /** Reuse a digest only while the file identity and nanosecond metadata match. */
 export class VerifiedMediaFiles {
   private readonly verified = new Map<string, { signature: string; digest: string; bytes: number }>();
+  private readonly reading = new Map<string, { signature: string; digest: Promise<string> }>();
   private bytes = 0;
 
   constructor(private readonly hashFile: (path: string) => Promise<string>,
@@ -20,6 +21,15 @@ export class VerifiedMediaFiles {
       return cached.digest;
     }
     if (cached) { this.bytes -= cached.bytes; this.verified.delete(path); }
+    const pending = this.reading.get(path);
+    if (pending?.signature === before) return pending.digest;
+    const digest = this.read(path, before);
+    this.reading.set(path, { signature: before, digest });
+    try { return await digest; }
+    finally { if (this.reading.get(path)?.digest === digest) this.reading.delete(path); }
+  }
+
+  private async read(path: string, before: string): Promise<string> {
     const digest = await this.hashFile(path);
     if (before !== await signature(path)) throw new Error('素材在完整性校验期间发生变化，请停止修改后重新导入');
     const bytes = (path.length + before.length + digest.length) * 2 + 64;

@@ -43,13 +43,13 @@ await writeFile(join(config, 'user.ini'), `${global}\n[BasicWindow]\nPreviewEnab
 await writeFile(join(config, 'basic/profiles/Bridge/basic.ini'), '[General]\nName=Bridge\n[Video]\nBaseCX=640\nBaseCY=360\nOutputCX=640\nOutputCY=360\nFPSType=0\nFPSCommon=30\n[Output]\nMode=Simple\n');
 await writeFile(join(config, 'basic/scenes/Bridge.json'), JSON.stringify({ name: 'Bridge', current_scene: 'Bridge', current_program_scene: 'Bridge', sources: [{ name: 'Bridge', id: 'scene', settings: { items: [] } }], scene_order: [{ name: 'Bridge' }], version: 2 }));
 await writeFile(join(config, 'plugin_config/obs-websocket/config.json'), JSON.stringify({ alerts_enabled: false, auth_required: false, first_load: false, server_enabled: true, server_password: '', server_port: port }));
-await build({ stdin: { contents: `export { installObsLiveBridge } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';
+await build({ stdin: { contents: `export { installObsPlugins } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';
 export { ObsWebSocketAdapter } from './apps/desktop/src/main/link/obs-websocket-adapter'; export { waitForObsEndpoint } from './apps/desktop/src/main/link/obs-startup';
 export { findLocalObsPid } from './apps/desktop/src/main/link/obs-editor-preview';`, resolveDir: root }, tsconfig: join(root, 'tsconfig.base.json'), bundle: true, platform: 'node', format: 'cjs', loader: { '.lua': 'text' }, outfile: join(directory, 'deployment.cjs') });
-const { installObsLiveBridge, ObsLivePreview, ObsWebSocketAdapter, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
+const { installObsPlugins, ObsLivePreview, ObsWebSocketAdapter, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
 const originalProgramData = process.env.ProgramData;
 process.env.ProgramData = join(directory, 'program-data');
-await installObsLiveBridge(resolve(sourceDll));
+await installObsPlugins([{ source: resolve(sourceDll), name: 'tblink-realtime-preview.dll' }]);
 if (originalProgramData === undefined) delete process.env.ProgramData;
 else process.env.ProgramData = originalProgramData;
 const pluginRoot = useInstalledPlugin ? join(originalProgramData, 'obs-studio/plugins') : join(directory, 'program-data/obs-studio/plugins');

@@ -63,7 +63,7 @@ export type ImportedReferenceAudio = {
 export class LinkProjectService {
   private readonly fileAccess = new Map<string, Promise<void>>();
   private readonly pendingSaves = new ProjectWriteQueue((path, project, options) => this.withProjectFile(path, () => this.writeSavedProject(path, project, options)));
-  private readonly verifiedMedia = new VerifiedMediaFiles(hashFile);
+  readonly verifiedMedia = new VerifiedMediaFiles(hashFile);
   private readonly referenceAudioCache = new ReferenceAudioCache(hashFile);
 
   constructor(

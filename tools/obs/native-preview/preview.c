@@ -25,7 +25,9 @@ static void on_frame(void *unused, struct video_data *frame) {
     (void)unused;
     if (!TryEnterCriticalSection(&lock)) return;
     if (latest && frame->data[0] && frame->linesize[0] >= width * 4) {
-        for (uint32_t y = 0; y < height; y++) memcpy(latest + y * width * 4, frame->data[0] + y * frame->linesize[0], width * 4);
+        uint8_t *pixels = latest + 32;
+        if (frame->linesize[0] == width * 4) memcpy(pixels, frame->data[0], (size_t)height * width * 4);
+        else for (uint32_t y = 0; y < height; y++) memcpy(pixels + y * width * 4, frame->data[0] + y * frame->linesize[0], width * 4);
         sequence++; timestamp = frame->timestamp; SetEvent(ready);
     }
     LeaveCriticalSection(&lock);
@@ -98,16 +100,21 @@ static DWORD WINAPI serve(void *unused) {
         width = ((uint32_t)(info.output_width * ratio) + 1) & ~1u;
         height = ((uint32_t)(info.output_height * ratio) + 1) & ~1u;
         uint32_t length = width * height * 4;
-        latest = malloc(length); uint8_t *packet = malloc(length + 32);
+        latest = malloc(length + 32); uint8_t *packet = malloc(length + 32);
         if (!latest || !packet) { free(latest); latest = NULL; free(packet); CloseHandle(pipe); continue; }
         sequence = 0; ResetEvent(ready);
         struct video_scale_info conversion = {6, width, height, 0, 0}; // VIDEO_FORMAT_RGBA
         add_video(&conversion, on_frame, NULL);
+        uint32_t delivered = 0;
         while (!stopping) {
             if (WaitForSingleObject(ready, 2000) != WAIT_OBJECT_0) break;
             EnterCriticalSection(&lock);
+            if (sequence == delivered) { LeaveCriticalSection(&lock); continue; }
+            delivered = sequence;
             uint32_t header[6] = {0x31504254, width, height, width * 4, length, sequence};
-            memcpy(packet, header, 24); memcpy(packet + 24, &timestamp, 8); memcpy(packet + 32, latest, length);
+            /* OBS can write the next frame while the pipe sends this one. */
+            uint8_t *spare = packet; packet = latest; latest = spare;
+            memcpy(packet, header, 24); memcpy(packet + 24, &timestamp, 8);
             LeaveCriticalSection(&lock);
             if (!transfer(pipe, packet, length + 32, true, transfer_timeout_ms)) break;
             /* The ACK requests the next frame. The canvas may stay idle between requests.

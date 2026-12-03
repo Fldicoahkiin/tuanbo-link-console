@@ -92,6 +92,19 @@ async function held<T>(operation: Promise<T>): Promise<T> {
 }
 
 describe('素材独立场景播放', () => {
+  it('OBS 读回已加载原片定位后，仅新视频和其预备来源使用新类型，音频仍用原有来源', async () => {
+    const { scenes, calls, responses } = fixture();
+    scenes.configureInputKinds(['image_source', 'ffmpeg_source', 'tblink_media_source']);
+    responses.set('GetSourceFilterList', { filters: [] });
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    responses.set('GetInputSettings', { inputKind: 'tblink_media_source',
+      inputSettings: { local_file: 'C:/dance.mp4', hw_decode: true } });
+    await scenes.prepareStandby(names.sourceName);
+    await scenes.prepare('project', { ...asset, id: 'audio', kind: 'audio' }, 'C:/sound.wav');
+    expect(calls.filter(call => call.requestType === 'CreateInput').map(call => call.requestData)).toMatchObject([
+      { inputKind: 'tblink_media_source' }, { inputKind: 'tblink_media_source' }, { inputKind: 'ffmpeg_source' }
+    ]);
+  });
   // The music clock is performance.now() and this fixture's cursor does not run. On the real clock a busy
   // runner fires the start's hold late and ages the music past the frame before the check (Windows CI,
   // 2026-11-01 and 2026-11-11: about 2608 against 2500). Every test here runs on a clock that moves in
@@ -569,16 +582,103 @@ describe('素材独立场景播放', () => {
   it('长视频停在前一个关键帧时静音向前解码，并核对最终暂停的位置', async () => {
     vi.useFakeTimers();
     try {
-      const { scenes, calls, responses, setMediaState } = fixture(false, false, 500);
+      const { scenes, calls, responses, setMediaState, client } = fixture();
       responses.set('GetInputMute', { inputMuted: false });
       await scenes.prepare('project', asset, 'C:/dance.mp4');
+      const original = client.call;
+      client.call = (type, data) => {
+        const result = original(type, data);
+        if (type === 'TriggerMediaInputAction' && data && typeof data === 'object' && 'mediaAction' in data
+          && data.mediaAction === 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY') {
+          for (let ms = 25; ms <= 500; ms += 25) setTimeout(() => setMediaState('OBS_MEDIA_STATE_PLAYING', 1800 + ms), ms);
+        }
+        return result;
+      };
       const seek = vi.fn(() => { setMediaState('OBS_MEDIA_STATE_PAUSED', 1800); return Promise.resolve(); });
       const operation = scenes.seek(event, 'C:/dance.mp4', seek);
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(850);
       await operation;
       expect(seek).toHaveBeenCalledOnce();
       expect(calls).toContainEqual({ requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: false } });
     } finally { vi.useRealTimers(); }
+  });
+
+  it('原视频刚继续就跳到音频预读的位置时不把它当成画面到位，指出视频定位设置', async () => {
+    vi.useFakeTimers();
+    try {
+      const { scenes, setMediaState, calls } = fixture(false, false, 500);
+      await scenes.prepare('project', asset, 'C:/dance.mp4');
+      setMediaState('OBS_MEDIA_STATE_PAUSED', 500);
+      const native = vi.fn(() => { setMediaState('OBS_MEDIA_STATE_PAUSED', 1800); return Promise.resolve(); });
+      const failure = expect(scenes.seek(event, 'C:/dance.mp4', native)).rejects.toThrow('「设置 → 画面」打开「视频定位缓存」');
+      await vi.advanceTimersByTimeAsync(400);
+      await failure;
+      expect(native).toHaveBeenCalledOnce();
+      expect(calls.filter(call => call.requestType === 'GetSceneItemTransform').length).toBeLessThan(5);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('同一个来源的编辑定位等预热完成读回，彼此不会同时改动解码器', async () => {
+    const { scenes, setMediaState } = fixture();
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    const steps: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const prime = scenes.prime(event, 'C:/dance.mp4', async () => {
+      steps.push('prime'); await gate; setMediaState('OBS_MEDIA_STATE_PAUSED', event.sourceOffsetMs);
+    });
+    await vi.waitFor(() => expect(steps).toEqual(['prime']));
+    const seek = scenes.seek({ ...event, sourceOffsetMs: 4200 }, 'C:/dance.mp4', (_name, position) => {
+      steps.push('seek'); setMediaState('OBS_MEDIA_STATE_PAUSED', position); return Promise.resolve();
+    });
+    await vi.advanceTimersByTimeAsync(40);
+    expect(steps).toEqual(['prime']);
+    release();
+    await Promise.all([prime, seek]);
+    expect(steps).toEqual(['prime', 'seek']);
+  });
+
+  it('原片精确来源解码中保持暂停，回到零也要等第一帧实际提交', async () => {
+    const { scenes, setMediaState, calls } = fixture();
+    scenes.configureInputKinds(['tblink_media_source']);
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    setMediaState('OBS_MEDIA_STATE_PAUSED', 4000);
+    let completed = false;
+    const seek = scenes.seek({ ...event, sourceOffsetMs: 0 }, 'C:/dance.mp4', () => {
+      setMediaState('OBS_MEDIA_STATE_PAUSED', -1);
+      return Promise.resolve();
+    }).then(() => { completed = true; });
+    await vi.advanceTimersByTimeAsync(240);
+    expect(completed).toBe(false);
+    expect(calls.some(call => call.requestType === 'Sleep')).toBe(true);
+    expect(calls.some(call => JSON.stringify(call.requestData).includes('OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY'))).toBe(false);
+    setMediaState('OBS_MEDIA_STATE_PAUSED', 0);
+    await vi.advanceTimersByTimeAsync(40);
+    await seek;
+  });
+
+  it('重复准备素材时，等同一来源预热完再检查和暂停，避免打断首帧解码', async () => {
+    const { scenes, calls, responses, setMediaState } = fixture();
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    responses.set('GetInputSettings', { inputKind: 'ffmpeg_source', inputSettings: {
+      local_file: 'C:/dance.mp4', restart_on_activate: false, close_when_inactive: false, looping: false, hw_decode: true
+    } });
+    let release!: () => void;
+    const decoding = new Promise<void>(resolve => { release = resolve; });
+    const start = vi.fn(async () => {
+      setMediaState('OBS_MEDIA_STATE_PLAYING', 41);
+      await decoding;
+      setMediaState('OBS_MEDIA_STATE_PAUSED', event.sourceOffsetMs);
+    });
+    const prime = scenes.prime(event, 'C:/dance.mp4', start);
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    calls.length = 0;
+    const prepare = scenes.prepare('project', asset, 'C:/dance.mp4');
+    await vi.advanceTimersByTimeAsync(40);
+    const earlyActions = calls.filter(call => call.requestType === 'TriggerMediaInputAction');
+    release();
+    await Promise.all([prime, prepare]);
+    expect(earlyActions).toEqual([]);
   });
 
   it('原生指令已返回但尚无解码画面，不能宣称定位成功或自动重试', async () => {
@@ -922,6 +1022,20 @@ describe('0.5.9 R9：播放中改了在画面上的片段', () => {
     calls.length = 0;
     await scenes.moveClip({ ...event, clipId: 'other', sourceOffsetMs: 9000 }, () => 9000);
     expect(calls).toEqual([]);
+  });
+  it('拖动播放中的片段时，旧目标已经落后于声卡就明确报告，只定位一次', async () => {
+    vi.useFakeTimers();
+    const { scenes, calls, setMediaState } = fixture();
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    await scenes.seek(event, 'C:/dance.mp4', (_name, position) => { setMediaState('OBS_MEDIA_STATE_PAUSED', position); return Promise.resolve(); });
+    setMediaState('OBS_MEDIA_STATE_PLAYING', 2300); calls.length = 0;
+    let music = 4300;
+    const moving = expect(scenes.moveClip(event, () => music)).rejects.toThrow('音乐已往前播放了 500 ms');
+    await vi.advanceTimersByTimeAsync(60);
+    music = 5000;
+    await vi.advanceTimersByTimeAsync(180);
+    await moving;
+    expect(seekTargets(calls)).toEqual([4500]);
   });
   it('改了样子（E16 位置大小、E17 镜像裁剪不透明度）：在播的解码器上写一次场景项，不透明度单独一批改联动台的滤镜；一样的不再发；不要不透明度了就关掉滤镜、不删', async () => {
     const { scenes, calls, responses } = fixture();

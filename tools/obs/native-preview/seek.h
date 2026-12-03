@@ -24,7 +24,7 @@ static bool seek_supported_id(const char *id) {
 #ifdef TBLINK_SEEK_DIAGNOSTIC
     if (strcmp(id, "tblink_seek_diagnostic") == 0) return true;
 #endif
-    return strcmp(id, "ffmpeg_source") == 0;
+    return strcmp(id, "ffmpeg_source") == 0 || strcmp(id, "tblink_media_source") == 0;
 }
 static void (*seek_time)(void *, int64_t);
 static void (*seek_pause)(void *, bool);

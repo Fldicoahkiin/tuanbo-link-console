@@ -43,6 +43,13 @@ export type StatusCenter = { rows: StatusRow[]; overview: StatusOverview[]; midi
 export type StatusGroup = { id: 'audio' | 'obs' | 'ma2' | 'other'; name: string; rows: StatusRow[] };
 
 const checkLabel = { checking: '连接中', ready: '已就绪', error: '待处理', skipped: '未启用' };
+export function originalVideoNotice(obs: LinkObsSnapshot): string | null {
+  if (obs.status !== 'connected') return null;
+  if (obs.videoPositioning === 'unsupported') return '这个 OBS 使用原有的视频定位方式。需要精确拖动原片时，可安装 Windows 64 位 OBS 32.2.2 或 33.0.1，再检查并修复组件。';
+  if (obs.videoPositioning === 'component') return 'OBS 仍在使用原有的视频定位方式。要改善拖动原片时的响应，请在设备连接里点“检查并修复组件”。';
+  if (obs.videoPositioning === 'collection') return '当前场景集合里的视频可以升级原片定位。请在节目停止后点“检查并修复组件”，联动台会保留原集合并打开升级后的副本。';
+  return null;
+}
 /** A one-click connection result stands for the row until the live state says otherwise. */
 function checked(row: StatusRow, check: ConnectionCheck | undefined): StatusRow {
   if (check?.state === 'waiting' || check?.state === 'blocked') return { ...row, state: 'idle', value: check.state === 'waiting' ? '等待中' : '未执行', detail: check.detail };
@@ -120,6 +127,10 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
       inventoryPending: native && input.nativeDevices === null && input.nativeDeviceError === null, systemError: checks.midi?.state === 'error' ? checks.midi.detail : undefined })));
   }
   const picture = pictureStatus(input.player) ?? p1PictureStatus(input.p1Picture);
+  const notice = originalVideoNotice(obs);
+  const videoUpgrade: ConnectionStatus | undefined = notice && project?.mediaAssets.some(asset => asset.kind === 'video')
+    ? { state: 'warning', value: '定位可升级', detail: notice } : undefined;
+  if (videoUpgrade) rows.push(row('video-positioning', '原片定位', { category: 'obs', focus: 'obs-connection' }, videoUpgrade));
   if (picture) rows.push(row('picture', '这首歌的画面', { category: 'obs' }, picture));
   const find = (id: string): StatusRow | undefined => rows.find(entry => entry.id === id);
   const playing = input.player.status === 'playing';
@@ -142,7 +153,7 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
   const overview: StatusOverview[] = [
     { name: '音频', status: audio, destination: internal || !project ? { category: 'audio', focus: 'audio-output' } : { category: 'source' } },
     // A connected OBS whose song picture has parts in red shows those; a lost connection is the OBS row's own.
-    { name: '视频', status: picture && find('obs')?.state === 'ready' ? picture : find('obs'), destination: { category: 'obs', focus: 'obs-connection' } },
+    { name: '视频', status: picture && find('obs')?.state === 'ready' ? picture : videoUpgrade ?? find('obs'), destination: { category: 'obs', focus: 'obs-connection' } },
     { name: 'MIDI 触发', status: lighting, destination: lightingConnectionDestination },
     { name: '编辑灯光', status: ma2EditingConnectionStatus({ method, network, networkError, local, bridge: checks.bridge }), destination: { category: 'ma2', focus: 'ma2-connection' } }
   ];

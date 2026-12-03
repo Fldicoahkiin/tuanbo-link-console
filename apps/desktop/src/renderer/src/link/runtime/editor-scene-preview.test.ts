@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createEmptyLinkProject, linkManagedMediaExecutionPayloadSchema, parseLinkProject } from '@tb/schema';
-import type { LinkDesktopApi } from '@tb/core/link';
+import { createEmptyLinkProject, linkManagedMediaExecutionPayloadSchema, obsMediaScenePlanSchema, parseLinkProject } from '@tb/schema';
+import { materialSceneTargets, type LinkDesktopApi } from '@tb/core/link';
 import { previewEditorScene } from './editor-scene-preview';
 vi.mock('../view-models/link-desktop-view-model', () => ({ linkDesktopViewModel: {} }));
 
@@ -39,15 +39,28 @@ describe('停止状态时间线画面定位', () => {
     await preview(600000);
     expect(desktop.seekManagedMedia.mock.calls[0]?.[0].event.sourceOffsetMs).toBe(1000 + Math.round((17982 - 60) * 1001 / 30));
   });
-  it('未经播放就能往返定位，包含片段入点，预览保持静音，准备 DTO 通过工程关系校验', async () => {
-    const { desktop, preview } = fixture();
+  it('未经播放就能往返定位，准备只传可见素材的身份和图层，包含片段入点，预览保持静音', async () => {
+    const { project, desktop, preview } = fixture();
     for (const position of [5000, 9000, 3000]) await preview(position);
     expect(desktop.seekManagedMedia.mock.calls.map(([value]) => value.event.sourceOffsetMs)).toEqual([4000, 8000, 2000]);
     expect(desktop.seekManagedMedia.mock.calls.every(([value]) => !value.event.embeddedAudioEnabled)).toBe(true);
-    for (const [, project] of desktop.prepareObsMediaScenes.mock.calls) {
-      expect(() => parseLinkProject(project)).not.toThrow();
-      expect(project.mediaAssets.map(asset => asset.id)).toEqual(['video']);
+    for (const [, plan] of desktop.prepareObsMediaScenes.mock.calls) {
+      expect(obsMediaScenePlanSchema.parse(plan)).toEqual(plan);
+      expect(plan).toEqual({ projectId: project.projectId, mediaAssets: [project.mediaAssets[0]],
+        rundown: [{ id: 'song', referenceMediaClips: [{ assetId: 'video', layerId: 'video-layer' }] }] });
     }
+  });
+  it('同一视频剪成多段、跨图层时，每层只传一次，OBS 仍用原来那一层的来源', async () => {
+    const { project, desktop, preview } = fixture();
+    const item = project.rundown[0]!, clip = item.referenceMediaClips[0]!;
+    item.referenceMediaClips.push({ ...clip, id: 'top', layerId: 'camera-layer', startTimecode: { ...clip.startTimecode, seconds: 15 }, durationMs: 1000 },
+      { ...clip, id: 'later', startTimecode: { ...clip.startTimecode, seconds: 17 }, durationMs: 1000 });
+    await preview(15500);
+    const plan = desktop.prepareObsMediaScenes.mock.calls[0]![1];
+    expect(plan.rundown[0]?.referenceMediaClips).toEqual([{ assetId: 'video', layerId: 'video-layer' }, { assetId: 'video', layerId: 'camera-layer' }]);
+    const targets = materialSceneTargets(plan);
+    expect(targets).toEqual(materialSceneTargets(project).filter(target => target.asset.id === 'video'));
+    expect(desktop.seekManagedMedia.mock.calls[0]?.[0].event.sourceName).toBe(targets[1]?.sourceName);
   });
   it('机位区间只切对应场景，不补发灯光；离开机位恢复视频当前位置', async () => {
     const { desktop, preview } = fixture();

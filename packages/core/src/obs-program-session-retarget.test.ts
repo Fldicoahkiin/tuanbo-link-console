@@ -402,7 +402,11 @@ describe('R9 第二轮：没在走的时候改、改到一半被打断、改不�
     test = setup(video(), { moveMedia, retargetOutputs: () => { test!.at(3000); test!.session.clock(3000); return Promise.resolve(); } });
     await test.session.prepare(0); await test.advance(0, 2000);
     test.session.retarget(video({ startSeconds: 1 }), 2); await test.session.settled();
-    expect(moveMedia.mock.calls[0]![0]).toMatchObject({ clipId: 'clip', sourceOffsetMs: 2000 });
+    const [event, currentPosition] = moveMedia.mock.calls[0]!;
+    expect(event).toMatchObject({ clipId: 'clip', sourceOffsetMs: 2000 });
+    // A new observation can differ from elapsed wall time while OBS is busy.
+    test.at(3200); test.session.clock(3100);
+    expect(currentPosition()).toBe(2100);
   });
 
   it('队列里才发现建不起来的一版：画面停下并写明原因，原来的计划不再半新半旧地跑', async () => {

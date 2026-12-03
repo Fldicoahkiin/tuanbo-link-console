@@ -4,6 +4,7 @@ import { ObsRequestScheduler } from './obs-request-scheduler';
 import { encodeObsAudioWindow, selectObsAudioWindow } from './obs-audio-window';
 import { ObsSourceManager } from './obs-source-manager';
 import { ObsMediaScenes } from './obs-media-scenes';
+import { EXACT_OBS_VIDEO, type MediaCollectionCopy } from './obs-media-collection';
 import { MemoryMaterialOwnLooks, type MaterialOwnLooks } from './obs-material-own-looks';
 import type { ObsEditorPreview } from './obs-editor-preview';
 import { mkdir } from 'node:fs/promises';
@@ -30,6 +31,7 @@ export type ObsConnectionSnapshot = {
   /** Which connection this is: every time OBS becomes connected it gets a new number, so a check made on an earlier
    * connection is not shown for this one (status-center, check-basis.ts). */
   connection: number;
+  videoPositioning?: 'ready' | 'component' | 'collection' | 'unsupported';
 };
 
 export type ObsInventory = {
@@ -132,7 +134,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.sources = new ObsSourceManager(client, (operation, label) => this.request(operation, label), operation => this.requests.run('control', operation));
     // Material scenes put the song's picture on air: the `program` tier (OBS 请求谁先发).
     // Prepared inside `preparePlaybackMedia` they stay in `background`.
-    this.mediaScenes = new ObsMediaScenes(client, (operation, label) => this.request(operation, label), operation => this.requests.run('program', operation), ownLooks);
+    this.mediaScenes = new ObsMediaScenes(client, (operation, label) => this.request(operation, label), operation => this.requests.run('program', operation), ownLooks,
+      () => this.markVideoCollectionUpgrade());
     for (const event of ['SceneItemCreated', 'SceneItemRemoved', 'SceneItemEnableStateChanged', 'SceneItemListReindexed'] as const) {
       this.client.on(event, ({ sceneName }) => { if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.invalidateLayout(); });
     }
@@ -185,6 +188,58 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   getSnapshot(): ObsConnectionSnapshot {
     return { ...this.snapshot };
+  }
+
+  markVideoCollectionUpgrade(): void {
+    if (this.snapshot.videoPositioning === 'ready') this.updateSnapshot({ videoPositioning: 'collection' });
+  }
+
+  markVideoVersionUnsupported(): void {
+    if (this.snapshot.videoPositioning === 'component') this.updateSnapshot({ videoPositioning: 'unsupported' });
+  }
+
+  async currentCollectionName(): Promise<string> {
+    return (await this.request(() => this.client.call('GetSceneCollectionList'), '读取正在使用的场景集合')).currentSceneCollectionName;
+  }
+
+  async selectOriginalVideoCollection(plan: MediaCollectionCopy, canSwitch: () => boolean): Promise<void> {
+    if (this.snapshot.videoPositioning !== 'ready' && this.snapshot.videoPositioning !== 'collection') return;
+    const list = await this.request(() => this.client.call('GetSceneCollectionList'), '读取 OBS 场景集合');
+    if (list.currentSceneCollectionName !== plan.copy && list.currentSceneCollectionName !== plan.original)
+      throw new Error('OBS 已切到另一个场景集合，请重新检查组件');
+    const switching = list.currentSceneCollectionName === plan.original;
+    try {
+      if (switching) await this.switchStoppedCollection(plan.original, plan.copy, canSwitch);
+      const readback = await this.request(() => this.client.call('GetInputList', { inputKind: EXACT_OBS_VIDEO }), '核对升级的素材来源');
+      const upgraded = new Set(readback.inputs.map(input => input.inputName));
+      if (!plan.inputs.every(name => upgraded.has(name))) throw new Error('OBS 未能确认升级后的所有素材来源');
+    } catch (error) {
+      if (switching) {
+        const current = await this.request(() => this.client.call('GetSceneCollectionList'), '核对升级过程中使用的集合');
+        if (current.currentSceneCollectionName === plan.copy) await this.switchStoppedCollection(plan.copy, plan.original, canSwitch);
+      }
+      throw error;
+    }
+    this.updateSnapshot({ videoPositioning: 'ready' });
+  }
+
+  private async switchStoppedCollection(from: string, to: string, canSwitch: () => boolean): Promise<void> {
+    const list = await this.request(() => this.client.call('GetSceneCollectionList'), '检查待打开的场景集合');
+    if (list.currentSceneCollectionName !== from || list.sceneCollections.filter(name => name === to).length !== 1)
+      throw new Error('OBS 场景集合已变化或还没加载副本，请重新检查组件');
+    const status = await this.readOutputStatus();
+    if (!canSwitch() || status.streaming || status.recording) throw new Error('OBS 已在输出，停止节目、推流和录像后再升级素材定位');
+    let signal!: () => void;
+    const changed = new Promise<void>(resolve => { signal = resolve; });
+    const onChange = (event: { sceneCollectionName: string }): void => { if (event.sceneCollectionName === to) signal(); };
+    this.client.on('CurrentSceneCollectionChanged', onChange);
+    try {
+      await this.request(() => {
+        if (!canSwitch()) throw new Error('节目已经开始，请停止后再升级素材定位');
+        return this.client.call('SetCurrentSceneCollection', { sceneCollectionName: to });
+      }, '打开场景集合');
+      await withTimeout(changed, 10_000, '等待 OBS 打开场景集合');
+    } finally { this.client.off('CurrentSceneCollectionChanged', onChange); }
   }
 
   /** Read-only audit: monitor audio must never be captured by desktop or process inputs. */
@@ -252,11 +307,13 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       const kinds = await this.readWhenReady(connection, deadline, () => this.client.call('GetInputKindList'), 'OBS 来源类型检查');
       this.requireCurrentConnection(connection);
       checkObsSourceKinds(version.obsVersion, kinds.inputKinds);
+      this.mediaScenes.configureInputKinds(kinds.inputKinds);
       this.checkingReadiness = false;
       this.editorPreview?.configure(url);
       this.requests.connect();
       this.updateSnapshot({
         status: 'connected',
+        videoPositioning: kinds.inputKinds.includes(EXACT_OBS_VIDEO) ? 'ready' : Number.parseInt(version.obsVersion, 10) < 32 ? 'unsupported' : 'component',
         obsVersion: version.obsVersion,
         webSocketVersion: version.obsWebSocketVersion,
         error: null

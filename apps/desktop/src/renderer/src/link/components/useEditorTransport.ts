@@ -31,8 +31,9 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   useEffect(() => { useMa2SyncStore.setState({ previewPlaying: localPlaying }); return () => { useMa2SyncStore.setState({ previewPlaying: false }); }; }, [localPlaying]);
   const [seeking, setSeeking] = useState(false);
   const seekQueue = useRef<LatestPosition | null>(null);
+  const dragPosition = useRef<number | null>(null);
   const resumeAfterSeek = useRef(false);
-  useEffect(() => { setSeeking(false); return () => { seekQueue.current?.cancel(); seekQueue.current = null; }; }, [itemId, player.controller, previewCoordinator]);
+  useEffect(() => { setSeeking(false); return () => { seekQueue.current?.cancel(); seekQueue.current = null; dragPosition.current = null; }; }, [itemId, player.controller, previewCoordinator]);
   // The song 联动台播放 holds, as the picture marks see it (view-models/picture-on-air).
   const active = itemId !== null && songInPlayer(player.state, external) === itemId;
   // The player's clock shows while it holds this song and no seek is under way; the cursor otherwise.
@@ -55,15 +56,25 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   useEffect(() => { if (external) notify(player.state.status === 'preparing' ? '' : player.state.notice ?? '', 'info', 'player-notice'); }, [external, player.state.notice, player.state.status, notify]);
   const report = (error: unknown): void => notify(error instanceof Error ? error.message : String(error), 'error');
   const reset = useCallback(() => {
-    seekQueue.current?.cancel(); seekQueue.current = null; setSeeking(false); cursorRef.current = 0; setLocalTransport('stopped');
+    seekQueue.current?.cancel(); seekQueue.current = null; dragPosition.current = null; setSeeking(false); cursorRef.current = 0; setLocalTransport('stopped');
     if (!activeRef.current) playhead.set(0);
   }, [playhead]);
   /** A seek starts: the cursor shows at once, before the render that stops following the clock. */
   const showSeek = (position: number): void => { followRef.current = false; setSeeking(true); playhead.set(position); };
-  const setPlayheadMs = (position: number): void => {
+  const setPlayheadMs = (position: number, pointer?: 'moving' | 'released' | 'cancelled'): void => {
+    if (pointer === 'cancelled') {
+      if (dragPosition.current === null) return;
+      dragPosition.current = null; seekQueue.current?.cancel(); seekQueue.current = null; setSeeking(false);
+      return;
+    }
+    if (pointer === 'released' && dragPosition.current === null || !pointer && !external && localPlaying && dragPosition.current !== null) return;
+    const alreadyPlaced = !playing && pointer === 'released' && dragPosition.current === position && seekQueue.current === null;
+    dragPosition.current = pointer === 'moving' ? position : null;
     cursorRef.current = position;
+    if (playing && pointer === 'moving') { showSeek(position); return; }
+    if (localPlaying && pointer === 'released') { setSeeking(false); return; }
     if (!followRef.current) playhead.set(position);
-    if (!itemId || !external && localPlaying) return;
+    if (alreadyPlaced || !itemId || !pointer && !external && localPlaying) return;
     if (!active) {
       if (!previewCoordinator) return;
       const gate = currentShowGate('editor.preview');
@@ -78,7 +89,7 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
           // timecode and reports its picture separately; pause/stop still cancel the pending play.
           report);
       }
-      seekQueue.current.push(position);
+      seekQueue.current.push(position, pointer === 'moving');
       return;
     }
     if (!player.controller) return;
@@ -95,7 +106,7 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
         () => { seekQueue.current = null; setSeeking(false); if (resumeAfterSeek.current) void controller.resume().catch(report); },
         (error) => { resumeAfterSeek.current = false; report(error); });
     }
-    seekQueue.current.push(target);
+    seekQueue.current.push(target, pointer === 'moving');
   };
   const setPlaying = (next: boolean): void => {
     if (next && !external && !localAudioReady) { notify('音频还没准备好，请确认文件还在，并等它加载完成', 'error'); return; }

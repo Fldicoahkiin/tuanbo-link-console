@@ -43,7 +43,7 @@ export type ObsProgramSessionDependencies = ManagedOutputRuntimeDependencies & {
   clipReady?: (event: ManagedMediaEvent) => 'ready' | 'preparing' | 'failed';
   /** Puts the decoder of a playing clip in step with the place a newer plan gives it (0.5.9 R9: moved, or its start
    * trimmed), where it plays now: no restart. */
-  moveMedia?: (event: ManagedMediaEvent) => Promise<void>;
+  moveMedia?: (event: ManagedMediaEvent, sourcePosition: () => number) => Promise<void>;
   /** Writes the look a newer plan gives the clip on air on its decoder (0.5.9 R9, E16). Resolves with why it could not
    * be set, or null. */
   relookMedia?: (event: ManagedMediaEvent) => Promise<string | null>;
@@ -897,7 +897,12 @@ export class ObsProgramSession {
       const shifted = next.assetKind !== 'image' && Math.abs(alignmentMs(next, this.fps) - alignmentMs(old, this.fps)) >= frameMs - 0.5;
       const relook = JSON.stringify(next.transform ?? null) !== JSON.stringify(old.transform ?? null);
       if (shifted && state === 'running' && this.dependencies.moveMedia) {
-        try { await this.dependencies.guardOutput(current, () => this.dependencies.moveMedia!(event)); this.clearItem(moveItem(next.clipId)); this.settleMedia(frame); }
+        const sourcePosition = (): number => {
+          const clock = this.lastClock;
+          if (!clock) throw new Error('还没有收到节目播放位置');
+          return materialPositionMs(next.sourceOffsetMs, next.frameNumber * 1000 / this.fps, clock.positionMs + this.dependencies.now() - clock.observedAt);
+        };
+        try { await this.dependencies.guardOutput(current, () => this.dependencies.moveMedia!(event, sourcePosition)); this.clearItem(moveItem(next.clipId)); this.settleMedia(frame); }
         catch (error) {
           if (!current()) return false;
           this.moveFailed(next, error);

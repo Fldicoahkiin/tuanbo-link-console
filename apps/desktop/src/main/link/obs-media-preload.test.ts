@@ -9,9 +9,14 @@ import { MemoryMaterialOwnLooks, type MaterialOwnLooks, type OwnLook } from './o
 import { ObsLiveEditor } from './obs-live-editor';
 
 function mockScenes() {
+  const used = new Set<string>();
   return { prepareStandby: vi.fn<ObsMediaScenes['prepareStandby']>(name => Promise.resolve(`${name}·预备`)),
     copyPresentation: vi.fn<ObsMediaScenes['copyPresentation']>(() => Promise.resolve()),
-    prime: vi.fn<ObsMediaScenes['prime']>(async (_event, _path, run) => { await run(); }),
+    prime: vi.fn<ObsMediaScenes['prime']>(async (event, _path, run) => {
+      const restart = used.has(event.sourceName);
+      used.add(event.sourceName);
+      await run(restart);
+    }),
     execute: vi.fn<ObsMediaScenes['execute']>(() => Promise.resolve()), seek: vi.fn<ObsMediaScenes['seek']>(() => Promise.resolve(null)),
     isActive: vi.fn<ObsMediaScenes['isActive']>(() => false), continueClip: vi.fn<ObsMediaScenes['continueClip']>(() => false) };
 }
@@ -54,7 +59,7 @@ function mocked(project: LinkProject) {
 
 it('开头机位很快露出视频：开播前预热实际出现的位置，首个边界直接播放，不临时补播', async () => {
   const t = mocked(song([[0, 12000]], [0, 0.1]));
-  const initial = t.preload.initialEntries(0);
+  const initial = [...t.preload.initialEntries(0, 'playback').decoders.values()];
   expect(initial).toHaveLength(1);
   expect(initial[0]).toMatchObject({ clipId: 'clip-0', frameNumber: 3, sourceOffsetMs: 100 });
   await t.preload.prime(initial[0]!, current);
@@ -66,9 +71,29 @@ it('开头机位很快露出视频：开播前预热实际出现的位置，首�
 
 it('开播预热沿用十秒范围，每个素材只占一个位置；中途起播优先当前片段', () => {
   const t = mocked(song([[0, 12000], [12, 12000], [24, 12000]], [0, 11]));
-  expect(t.preload.initialEntries(0)).toEqual([]);
-  expect(t.preload.initialEntries(60)).toEqual([expect.objectContaining({ clipId: 'clip-0', frameNumber: 330, sourceOffsetMs: 11000 })]);
-  expect(t.preload.initialEntries(390)).toEqual([expect.objectContaining({ clipId: 'clip-1' })]);
+  const primed = (positionMs: number) => [...t.preload.initialEntries(positionMs, 'idle').decoders.values()];
+  expect(primed(0)).toEqual([]);
+  expect(primed(2000)).toEqual([expect.objectContaining({ clipId: 'clip-0', frameNumber: 330, sourceOffsetMs: 11000 })]);
+  expect(primed(13000)).toEqual([expect.objectContaining({ clipId: 'clip-1' })]);
+});
+
+it('从中间定位只读一次当前视频，仍为机位之后才显示的其他素材预热', () => {
+  const project = song([[0, 12000], [12, 12000], [24, 12000]], [4, 3]);
+  const later = project.rundown[0]!.referenceMediaClips[1]!;
+  const asset = { ...project.mediaAssets[0]!, id: 'other', name: '另一段视频', relativePath: 'assets/other.mp4' };
+  project.mediaAssets.push(asset);
+  later.assetId = asset.id;
+  const { preload } = mocked(project);
+  const decoders = (ms: number, phase: Parameters<typeof preload.initialEntries>[1]) =>
+    [...preload.initialEntries(ms, phase).decoders.values()].map(event => event.clipId);
+  // The first clip is directly located at 3 s, hidden at 5 s, and visible again at 8 s.
+  expect(decoders(3000, 'playback')).toEqual(['clip-1']);
+  expect(decoders(5000, 'playback')).toEqual(['clip-0', 'clip-1']);
+  expect(decoders(8000, 'playback')).toEqual(['clip-1']);
+  expect(decoders(0, 'playback')).toEqual(['clip-0']);
+  expect(decoders(3000, 'idle')).toEqual(['clip-0', 'clip-1']);
+  expect(decoders(3000, 'background')).toEqual(['clip-0', 'clip-1']);
+  expect(decoders(5000, 'reconnect')).toEqual([]);
 });
 
 type FakeInput = { scene: string; item: number; state: string; base: number; since: number; muted: boolean; enabled: boolean; look?: Record<string, unknown> };
@@ -484,6 +509,30 @@ it('正式播放前预热首段和接续段，播放中不重复创建或预热�
   await t.preload.prime(third, current);
   expect(t.native.prime).toHaveBeenLastCalledWith(first.sourceName, true, 'video');
   await t.preload.close();
+});
+
+it('再次准备同一节目时，已有主来源和预备来源都显式重启，刚创建的来源只接手首次解码', async () => {
+  const project = song([[0, 12000], [12, 12000]]);
+  const asset = project.mediaAssets[0]!, obs = fakeObs();
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  const first = new SceneOutputTimeline(project, 'song').preloadEntries()[0]!;
+  const prime = vi.spyOn(obs.native, 'prime');
+  for (let pass = 0; pass < 2; pass++) {
+    const preload = new ObsMediaPreload(project, 'song', scenes, obs.native);
+    await scenes.prepare(project.projectId, asset, path);
+    preload.register(project.projectId, asset, path);
+    await preload.prime(first, current);
+    await preload.primeFollowing(first, current);
+    await preload.close();
+    // OBS can report PAUSED even after stopping and hiding the decoder.
+    for (const name of [first.sourceName, `${first.sourceName}·预备`]) {
+      Object.assign(obs.decoder(name), { state: 'OBS_MEDIA_STATE_PAUSED', base: 41 });
+    }
+  }
+  expect(prime.mock.calls.map(([name, restart]) => [name, restart])).toEqual([
+    [first.sourceName, false], [`${first.sourceName}·预备`, false],
+    [first.sourceName, true], [`${first.sourceName}·预备`, true]
+  ]);
 });
 
 it('正式播放前取消时两份解码器都关闭，预备失败不进入时间线', async () => {
@@ -2325,7 +2374,7 @@ it('上一首停在最后一帧占着主解码器：这一首从预备解码器�
 it('两个解码器都停着上一首的画面：准备要用的那一个先让出，然后才写它；只有这时最后一帧会在开播前换掉（R14）', async () => {
   const project = song([[0, 4000]]), scenes = mockScenes(), native = mockNative(), events = new SceneOutputTimeline(project, 'song').preloadEntries();
   const primary = events[0]!.sourceName, hold = holding(primary, `${primary}·预备`);
-  scenes.prime.mockImplementation(async (event, _path, run) => { hold.order.push(`准备 ${event.sourceName}`); await run(); });
+  scenes.prime.mockImplementation(async (event, _path, run) => { hold.order.push(`准备 ${event.sourceName}`); await run(false); });
   const preload = new ObsMediaPreload(project, 'song', scenes, native, hold.pictures);
   preload.register(project.projectId, project.mediaAssets[0]!, path);
   await preload.prime(events[0]!, current);

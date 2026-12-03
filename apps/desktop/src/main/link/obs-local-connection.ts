@@ -39,15 +39,21 @@ async function readLimitedObsCommandLine(identity: LocalObsIdentity, identityHel
   return found.commandLine;
 }
 
-export async function prepareLocalObsConnection(options: {
-  obs: IntegrationProfile['obs']; roamingDirectory: string; running: boolean; commandLine: string; obsVersion?: string | null;
-}): Promise<{ address: string; password: string; configurationPath: string; changed: boolean }> {
+export async function localObsConfigDirectory(options: {
+  obs: IntegrationProfile['obs']; roamingDirectory: string; running: boolean; commandLine: string;
+}): Promise<string> {
   const root = resolve(dirname(options.obs.executablePath), '../..');
   const portable = /(?:^|\s)(?:--portable|-p)(?:\s|$)/.test(options.commandLine)
     || (!options.running && options.obs.arguments.some(argument => argument === '--portable' || argument === '-p'))
     || await exists(join(root, 'portable_mode')) || await exists(join(root, 'obs_portable_mode'));
+  return portable ? join(root, 'config/obs-studio') : join(options.roamingDirectory, 'obs-studio');
+}
+
+export async function prepareLocalObsConnection(options: {
+  obs: IntegrationProfile['obs']; roamingDirectory: string; running: boolean; commandLine: string; obsVersion?: string | null;
+}): Promise<{ address: string; password: string; configurationPath: string; changed: boolean }> {
   if (/--websocket[_-]/.test(options.commandLine)) throw new Error('这个 OBS 用命令行参数改了连接设置，请用下方的手动连接；联动台不会猜密码，也不会改动正在运行的 OBS');
-  const directory = portable ? join(root, 'config/obs-studio') : join(options.roamingDirectory, 'obs-studio');
+  const directory = await localObsConfigDirectory(options);
   let configurationPath = join(directory, 'plugin_config/obs-websocket/config.json');
   const version = /^(\d+)\.(\d+)/.exec(options.obsVersion ?? '');
   const major = Number(version?.[1]), minor = Number(version?.[2]);

@@ -17,6 +17,7 @@ import { cueEventEntries } from './cue-event-view';
 import { WaveformCuePoints } from './WaveformCuePoints';
 import { lightingMaterialDropHandlers, type ConsoleCueDrag } from './lighting-material-drag';
 import { useFrameValue } from './useFrameValue';
+import { timelineMotion } from './timeline-motion';
 import { AudioTimelineSegments } from './AudioTimelineSegments';
 import { AudioTrackLane } from './AudioTrackLane';
 import { DEFAULT_TIMELINE_BEAT_LEVEL, type AudioEditor } from './useAudioEditor';
@@ -128,7 +129,7 @@ type Props = {
   preparing?: boolean;
   selectedClipId: string | null;
   selectedCueId: string | null;
-  onPlayheadChange: (milliseconds: number) => void;
+  onPlayheadChange: (milliseconds: number, pointer?: 'moving' | 'released' | 'cancelled') => void;
   onPlayingChange: (playing: boolean) => void;
   onPlaybackError: (message: string) => void;
   onSelectClip: (clipId: string) => void;
@@ -215,8 +216,6 @@ export function ReferenceTimeline(input: Props): JSX.Element {
   const stopPlayback = (): void => { props.onStop?.(); void lightingPlayback.stop().catch((error: unknown) => props.onPlaybackError(error instanceof Error ? error.message : String(error))); };
   // Dragging the playhead (DragSession, the pointer it follows): Escape only stops it following the pointer, and does
   // not stop the show, until the pointer is let go (K5). Nothing is drawn for it, so the page does not draw again.
-  const [playheadDrag] = useState(() => new DragSession<number>(globalThis, () => undefined, keyRouter));
-  useEffect(() => () => playheadDrag.dispose(), [playheadDrag]);
   const [clipboard, setClipboard] = useState<TimelineClipboard | null>(null);
   const [snapEnabled, setSnapEnabled] = useTimelineSnap(props.lightingWorkspace === true);
   const [snapDistance, setSnapDistance] = useState(14);
@@ -250,15 +249,14 @@ export function ReferenceTimeline(input: Props): JSX.Element {
   useScrollPaint(scroll, useCallback(() => paintPlayhead(playhead.read()), [paintPlayhead, playhead]));
   const drawnPlayhead = playheadPlace(playhead.read(), pixelsPerSecond, scroll.read().left, viewportWidth, timeInset);
 
-  const seekPosition = (next: number, updateAudio: boolean): number => {
-    props.onPlayheadChange(next);
+  const seekPosition = (next: number, updateAudio: boolean, pointer?: 'moving' | 'released'): number => {
+    props.onPlayheadChange(next, pointer);
     if (!props.externalTransport && updateAudio && audioRef.current) seekTimelineAudio(audioRef.current, next);
     revealTimelineTime(next);
     return next;
   };
-  const seekTo = (milliseconds: number, updateAudio: boolean, snapToEdges = true): number =>
-    seekPosition(snap(props, milliseconds, snapEnabled, snapToEdges ? seekSnapPointsMs : [], snapToEdges ? snapThresholdMs : 0), updateAudio);
-  const seek = (clientX: number, updateAudio: boolean): number => seekTo(viewport.timeAtClientX(clientX), updateAudio);
+  const seekTo = (milliseconds: number, updateAudio: boolean, snapToEdges = true, pointer?: 'moving' | 'released'): number =>
+    seekPosition(snap(props, milliseconds, snapEnabled, snapToEdges ? seekSnapPointsMs : [], snapToEdges ? snapThresholdMs : 0), updateAudio, pointer);
   /** The play button: play from the playhead (from the start once it reached the end), or pause. Space presses it
    * anywhere on this page (0.5.9); while the show is being prepared it waits, so the preparation never starts over. */
   const playPause = (): void => {
@@ -282,28 +280,9 @@ export function ReferenceTimeline(input: Props): JSX.Element {
     ...(props.onHint && !splitHintShown() ? { 'edit.splitMoved': () => { if (markSplitHintShown()) props.onHint?.(`分割改成了 ${commandKeyLabel('edit.split', 'timeline')}，和剪映一样。S 不再分割。`); } } : {})
   }, press => keyInTimeline(press.target));
   useKeyCommands('editor', props.lightingWorkspace ? null : { ...editorTransportKeys(props, playPause, keySeek), ...editorEditKeys(props) });
-  const playheadFrame = useFrameValue((clientX: number) => { seek(clientX, true); });
-  const cancelPlayheadFrame = playheadFrame.cancel;
-  useEffect(() => { cancelPlayheadFrame(); playheadDrag.end(); setClipboard(null); setClipContext(null); }, [props.timelineState.itemId, cancelPlayheadFrame, playheadDrag]);
-  const beginPlayhead = (event: PointerEvent<HTMLElement>): void => {
-    if (event.button !== 0) return;
-    props.onPlayingChange(false);
-    timelineRef.current?.focus();
-    playheadDrag.begin(event.currentTarget, event.pointerId, event.pointerId);
-    playheadFrame.flush(event.clientX);
-  };
-  const movePlayhead = (event: PointerEvent<HTMLElement>): void => {
-    if (playheadDrag.current() === event.pointerId) playheadFrame.push(event.clientX);
-  };
-  const endPlayhead = (event: PointerEvent<HTMLElement>): void => {
-    if (playheadDrag.current() !== event.pointerId) return;
-    playheadFrame.flush(event.clientX);
-    playheadDrag.end();
-  };
-  const cancelPlayhead = (event: PointerEvent<HTMLElement>): void => {
-    if (playheadDrag.current() === event.pointerId) { playheadFrame.cancel(); playheadDrag.end(); }
-  };
-  const lanePointer = { onPointerDown: beginPlayhead, onPointerMove: movePlayhead, onPointerUp: endPlayhead, onPointerCancel: cancelPlayhead };
+  useEffect(() => { setClipboard(null); setClipContext(null); }, [props.timelineState.itemId]);
+  const lanePointer = useRulerDrag(props, () => timelineRef.current?.focus(), (x, phase) =>
+    seekTo(viewport.timeAtClientX(x), props.lightingWorkspace === true || phase === 'released', true, props.lightingWorkspace ? undefined : phase));
 
   const stamping = useTimelineStamp({ lighting: props.lightingWorkspace ? props.lighting : undefined, get playheadMs() { return props.playhead.read(); }, durationMs: props.referenceAudio?.durationMs ?? props.durationMs, playing: props.playing, frameRate: props.frameRate, clock, onPlayPause: playPause, onPlayingChange: props.onPlayingChange, seek: keySeek });
 
@@ -368,6 +347,37 @@ export function ReferenceTimeline(input: Props): JSX.Element {
     </div>
     {clipContext ? <TimelineContextMenu context={clipContext} clipboard={clipboard} clips={props.clips} cues={props.cues} layers={props.layers} frameRate={props.frameRate} playhead={props.playhead} actions={props} onCopy={setClipboard} onSeek={(ms) => seekTo(ms, true)} onClose={() => { setClipContext(null); timelineRef.current?.focus(); }} /> : null}
   </section>;
+}
+
+function useRulerDrag(props: Pick<Props, 'lightingWorkspace' | 'onPlayingChange' | 'onPlayheadChange' | 'timelineState'>,
+  focus: () => void, seek: (clientX: number, phase: 'moving' | 'released') => void) {
+  const latest = useRef(props);
+  latest.current = props;
+  const [drag] = useState(() => new DragSession<number>(globalThis, pointer => {
+    if (pointer === null && !latest.current.lightingWorkspace) latest.current.onPlayheadChange(0, 'cancelled');
+  }, keyRouter));
+  const frame = useFrameValue((x: number) => { if (drag.current() !== null) seek(x, 'moving'); });
+  const cancel = frame.cancel;
+  useEffect(() => { cancel(); drag.end(); }, [props.timelineState.itemId, cancel, drag]);
+  useEffect(() => () => { drag.dispose(); }, [drag]);
+  return {
+    onPointerDown(event: PointerEvent<HTMLElement>): void {
+      if (event.button !== 0) return;
+      if (props.lightingWorkspace) props.onPlayingChange(false);
+      focus(); drag.begin(event.currentTarget, event.pointerId, event.pointerId); frame.flush(event.clientX);
+    },
+    onPointerMove(event: PointerEvent<HTMLElement>): void {
+      if (drag.current() !== event.pointerId) return;
+      timelineMotion.moved(); frame.push(event.clientX);
+    },
+    onPointerUp(event: PointerEvent<HTMLElement>): void {
+      if (drag.current() !== event.pointerId) return;
+      cancel(); seek(event.clientX, 'released'); drag.end();
+    },
+    onPointerCancel(event: PointerEvent<HTMLElement>): void {
+      if (drag.current() === event.pointerId) { cancel(); drag.end(); }
+    }
+  };
 }
 
 function snap(

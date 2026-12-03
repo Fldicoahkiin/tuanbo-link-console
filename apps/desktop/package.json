@@ -6,16 +6,16 @@
   "type": "module",
   "main": "out/main/index.cjs",
   "scripts": {
-    "dev": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/playback-engine/build.mjs && node ./scripts/run-dev.mjs",
-    "build": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build",
+    "dev": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/obs/media-source/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/playback-engine/build.mjs && node ./scripts/run-dev.mjs",
+    "build": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/obs/media-source/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.e2e.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test:e2e": "playwright test",
     "probe:midi": "node ./scripts/probe-windows-midi.mjs",
     "probe:mtc": "node ./scripts/probe-windows-mtc.mjs",
     "probe:mtc:send": "node ./scripts/send-windows-mtc.mjs",
     "probe:mtc:runtime": "node ./scripts/probe-link-mtc-runtime.mjs",
-    "dist:dir": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build --mode release && electron-builder --dir",
-    "dist": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build --mode release && electron-builder --publish never"
+    "dist:dir": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/obs/media-source/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build --mode release && electron-builder --dir",
+    "dist": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/obs/media-source/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build --mode release && electron-builder --publish never"
   },
   "build": {
     "productName": "团播联动台",
@@ -91,6 +91,11 @@
       {
         "from": "../../tools/obs/native-preview/tblink-realtime-preview.dll",
         "to": "obs/tblink-realtime-preview.dll"
+      },
+      {
+        "from": "../../tools/obs/media-source",
+        "to": "obs",
+        "filter": ["tblink-media-source.dll", "tblink-media-ffmpeg62.tbdll", "tblink-media-source-sources.zip"]
       },
       {
         "from": "../../tools/ibt/bin",

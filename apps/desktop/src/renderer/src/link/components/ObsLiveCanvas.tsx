@@ -18,7 +18,7 @@ export type ObsLiveMaterialEdits = {
   released: (item: ObsLiveItem, transform: ObsLiveItem['sceneItemTransform'], scene: ObsLiveScene) => void;
 };
 
-export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAspectChange, material }: { editable?: boolean; onAspectChange?: (ratio: number) => void; material?: ObsLiveMaterialEdits }): JSX.Element {
+export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, playing = false, onAspectChange, material }: { editable?: boolean; playing?: boolean; onAspectChange?: (ratio: number) => void; material?: ObsLiveMaterialEdits }): JSX.Element {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [scene, setScene] = useState<ObsLiveScene | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +31,8 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
   const pending = useRef<ObsLiveEdit | null>(null);
   const sending = useRef(false);
   const editing = useRef(false);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   const editRevision = useRef(0);
   const [restart, setRestart] = useState(0);
   const [snapshot, setSnapshot] = useState<{ scene: string; url: string } | null>(null);
@@ -97,6 +99,8 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
         if (previewFailed.current) { previewFailed.current = false; setError(null); setSnapshot(null); }
       },
       editingCanvas: () => editing.current,
+      playing: () => playingRef.current,
+      freshFrameStream: true,
       failed
     });
     liveSession = liveSession.then(async () => { if (active) await frames.run(); }).catch(failed);

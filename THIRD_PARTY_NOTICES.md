@@ -19,6 +19,10 @@ Windows 发布归档仅允许普通文件和目录，拒绝归档符号链接及
 
 原始媒体不会被替换。生成的代理只用于团播联动台内的参考画布、时间线定位和试听。
 
+## OBS Studio 媒体来源
+
+用于直接读取原视频的 OBS 插件基于 OBS Studio 的 obs-ffmpeg 媒体来源和 media-playback。对应源码、许可证和构建说明随桌面软件提供，位于安装目录下的 `resources/obs/tblink-media-source-sources.zip`。插件在 OBS 内运行，使用 OBS 提供的 FFmpeg 动态库。上游项目为 [OBS Studio](https://github.com/obsproject/obs-studio)。
+
 ## IBT / Marsyas
 
 公开源码版本 92df3ceaa94aa73a8bf03edf751a790bc87b157f，GPL-2.0-or-later。

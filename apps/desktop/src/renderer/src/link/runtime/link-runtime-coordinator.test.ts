@@ -82,6 +82,36 @@ describe('LinkRuntimeCoordinator', () => {
       expect(mocks.recordLog.mock.calls.some(([entry]) => entry.level === 'error')).toBe(false);
     } finally { coordinator.dispose(); }
   });
+  it('松手后旧视频帧定位失败仍记日志，同一视频最后选中的位置照常送到 OBS', async () => {
+    const project = parseLinkProject({ ...createEmptyLinkProject('慢视频定位'),
+      mediaAssets: [{ id: 'video', name: '视频', kind: 'video', relativePath: 'video.mp4', sha256: 'a'.repeat(64),
+        byteLength: 200_000_000, durationMs: 44000, width: 2160, height: 3840 }],
+      rundown: [{ id: 'song', title: '节目', visualLayers: [{ id: 'layer', name: '素材' }],
+        referenceMediaClips: [{ id: 'clip', assetId: 'video', label: '视频', layerId: 'layer',
+          startTimecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 }, durationMs: 44000 }], cues: [] }] });
+    let rejectOld!: (error: Error) => void;
+    const oldSeek = new Promise<void>((_, reject) => { rejectOld = reject; });
+    mocks.seekManagedMedia.mockReturnValueOnce(oldSeek).mockResolvedValue();
+    mocks.recordLog.mockClear();
+    const coordinator = new LinkRuntimeCoordinator(project, 'C:/show/project.tblink');
+    const settled = vi.fn(), failed = vi.fn();
+    const queue = new LatestPosition((position, current) => coordinator.previewEditor('song', position, false, current), settled, failed);
+    try {
+      queue.push(1000);
+      await vi.waitFor(() => expect(mocks.seekManagedMedia).toHaveBeenCalledOnce());
+      queue.push(6000); queue.push(28100);
+      rejectOld(new Error('旧位置没有就绪'));
+      await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+      expect(mocks.seekManagedMedia.mock.calls.map(([request]) => request.event.sourceOffsetMs)).toEqual([1000, 28100]);
+      expect(failed).not.toHaveBeenCalled();
+      expect(mocks.recordLog.mock.calls.some(([entry]) => entry.message.includes('旧位置没有就绪'))).toBe(true);
+      mocks.seekManagedMedia.mockRejectedValueOnce(new Error('此处没有就绪'));
+      await expect(coordinator.previewEditor('song', 7000, false)).rejects.toThrow('此处没有就绪');
+      await coordinator.previewEditor('song', 7000, false);
+      await coordinator.previewEditor('song', 7500, false);
+      expect(mocks.seekManagedMedia.mock.calls.map(([request]) => request.event.sourceOffsetMs)).toEqual([1000, 28100, 7000, 7500]);
+    } finally { coordinator.dispose(); }
+  });
   it('内部停止与暂停记录具体原因，不记为操作员动作；操作员停止照旧记录', async () => {
     vi.stubGlobal('window', globalThis); mocks.recordLog.mockClear();
     const project = parseLinkProject({ ...createEmptyLinkProject('停止来源'), playbackSource: 'internal', obsOutputMode: 'scenes',

@@ -52,6 +52,7 @@ test.beforeAll(async () => {
       const [internal, setInternal] = useState(true);
       const transport = useEditorTransport({ state: { ...emptyInternalPlayerState, status, itemId: status === 'stopped' ? null : 'song' }, view, controller }, 'song', internal, report, coordinator);
       window.picturePosition = () => transport.playhead.read();
+      window.rulerPosition = transport.setPlayheadMs;
       return <><button onClick={() => setStatus('paused')}>暂停状态</button><button onClick={() => setStatus('playing')}>播放状态</button><button onClick={() => lock(true)}>锁定轨道</button>
         <button onClick={() => setInternal(false)}>P1 工程</button>
         <button onClick={() => useShowStateStore.setState({ show: { phase: 'running', source: 'p1', itemId: 'song', program: null } })}>P1 正在跟随</button>
@@ -107,6 +108,17 @@ for (const mode of ['暂停', '播放']) test(`${mode}时点击场景交给同�
   await expect.poll(() => page.evaluate('window.pictureCalls().map(call => call.kind)')).toEqual(mode === '播放' ? ['scrub', 'resume'] : ['scrub']);
   expect(await page.evaluate('window.pictureCalls()[0].position')).toBeCloseTo(5600, -1);
   await expect(page.getByRole('alert')).toBeEmpty();
+});
+
+test('播放中拖动标尺继续播放，松手只定位一次并续播，取消拖动保持原播放', async ({ page }) => {
+  await page.getByRole('button', { name: '播放状态' }).click();
+  await page.evaluate("window.rulerPosition(2300, 'moving'); window.rulerPosition(5600, 'moving')");
+  expect(await page.evaluate('window.picturePosition()')).toBe(5600);
+  expect(await page.evaluate('window.pictureCalls()')).toEqual([]);
+  await page.evaluate("window.rulerPosition(0, 'cancelled')");
+  await expect.poll(() => page.evaluate('window.picturePosition()')).toBe(0);
+  await page.evaluate("window.rulerPosition(3000, 'moving'); window.rulerPosition(6500, 'released'); window.rulerPosition(0, 'cancelled')");
+  await expect.poll(() => page.evaluate('window.pictureCalls()')).toEqual([{ kind: 'scrub', position: 6500 }, { kind: 'resume' }]);
 });
 
 test('移动和修剪只编辑，不误切画面；右键菜单也不触发定位', async ({ page }) => {

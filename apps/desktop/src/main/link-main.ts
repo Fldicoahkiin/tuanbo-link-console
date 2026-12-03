@@ -27,11 +27,13 @@ import { licenseLogDetails, licenseStateLabel } from './link/license-log';
 import { FeedbackService, feedbackContext, feedbackRange, type FeedbackIdentity } from './link/feedback-service';
 import { feedbackEnvironment, recentCrashDumps } from './link/diagnostic-environment';
 import { feedbackCategoryLabels, linkFeedbackDraftSchema, type LinkFeedbackResult } from '@tb/schema';
-import { installObsLiveBridge } from './link/obs-live-install';
+import { installObsPlugins } from './link/obs-live-install';
+import { obsPluginFiles } from './link/obs-plugin-files';
 import { existsSync } from 'node:fs';
 import { elevateObsPluginInstall } from './link/obs-plugin-elevation';
 import { ObsBridgeSetup } from './link/obs-bridge-setup';
-import { prepareLocalObsConnection, readObsCommandLine } from './link/obs-local-connection';
+import { localObsConfigDirectory, prepareLocalObsConnection, readObsCommandLine } from './link/obs-local-connection';
+import { prepareOriginalVideoCollection, supportsOriginalVideo, type MediaCollectionCopy } from './link/obs-media-collection';
 import { localObsConnectionResultSchema } from '@tb/schema';
 import { waitForObsEndpoint } from './link/obs-startup';
 import { obsLiveEditSchema, obsMediaPreparationSchema } from '@tb/schema';
@@ -119,6 +121,7 @@ import {
   linkProjectAssetFilesPayloadSchema,
   linkProjectAssetRelinkPayloadSchema,
   linkManagedMediaExecutionPayloadSchema,
+  obsMediaScenePlanSchema,
   linkObsSourcePreviewPayloadSchema,
   linkOptionalFilePathSchema,
   linkP1ProjectExportPayloadSchema,
@@ -2311,16 +2314,16 @@ function registerIpc(
     return inventory;
   });
   handle('link:obs-media-scenes-prepare', async (_event, pathValue: unknown, projectValue: unknown, preciseSeekingValue: unknown) => {
-    const path = linkFilePathSchema.parse(pathValue); const project = parseLinkProject(projectValue);
+    const path = linkFilePathSchema.parse(pathValue); const plan = obsMediaScenePlanSchema.parse(projectValue);
     const preciseSeeking = z.boolean().parse(preciseSeekingValue);
     if (obs.getSnapshot().status !== 'connected') throw new Error('请先连接 OBS，再同步素材场景');
-    await projectAccess.assetFiles(path, projectFileReferences(project).map(file => file.relativePath));
-    await projectService.inspectAssets(path, project);
-    const targets = materialSceneTargets(project);
+    await projectAccess.assetFiles(path, plan.mediaAssets.map(asset => asset.relativePath));
+    const inspected = await projectService.inspectMediaAssets(path, plan.mediaAssets);
+    const targets = materialSceneTargets(plan);
     for (const [index, target] of targets.entries()) {
       const { asset } = target;
       const absolutePath = projectService.resolveMediaAsset(path, asset.relativePath);
-      if (!(await stat(absolutePath)).isFile()) throw new Error(`素材文件读不了：${asset.name}`);
+      if (!inspected[asset.id]?.fileAvailable) throw new Error(`素材文件读不了：${asset.name}`);
       const generation = { startedAt: 0 };
       const playbackPath = preciseSeeking && asset.kind === 'video'
         ? await mediaPreviewService.ensureObsSeekVideo(path, asset.relativePath, asset.sha256, 'hardware', () => {
@@ -2331,7 +2334,7 @@ function registerIpc(
         }) : absolutePath;
       if (generation.startedAt) await logger.record({ level: 'info', category: 'device', device: 'obs', message: `OBS 画面已准备好：${asset.name}`,
         result: 'succeeded', details: { elapsedMs: Math.round(performance.now() - generation.startedAt) } });
-      await obs.mediaScenes.prepare(project.projectId, asset, absolutePath, playbackPath, obsMediaCachePaths(path, asset.sha256), target);
+      await obs.mediaScenes.prepare(plan.projectId, asset, absolutePath, playbackPath, obsMediaCachePaths(path, asset.sha256), target);
     }
   });
   handle('link:obs-source-create', (_event, value: unknown) => obs.sources.create(obsSourceCreateSchema.parse(value)));
@@ -2372,6 +2375,18 @@ function registerIpc(
     catch (error) { await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) }); throw error; }
   });
   handle('link:obs-connect', () => connectObs());
+  const collectionPlan = async (profile: IntegrationProfile, running: boolean, commandLine?: string) => {
+    if (running && commandLine === undefined) {
+      const observed = await processManager.refresh('obs', processConfiguration(profile, 'obs'));
+      const access = processManager.inspectionAccess('obs');
+      if (observed.pid && observed.executablePath && observed.startTime && access) commandLine = await readObsCommandLine({
+        pid: observed.pid, executablePath: observed.executablePath, startTime: observed.startTime, access }, identityHelper);
+    }
+    const directory = await localObsConfigDirectory({ obs: profile.obs, roamingDirectory: app.getPath('appData'), running, commandLine: commandLine ?? '' });
+    const args = running ? ['--collection', await obs.currentCollectionName()] : profile.obs.arguments;
+    return prepareOriginalVideoCollection(directory, args, running);
+  };
+  const canSwitchCollection = () => !showRunning() && !nativePlaybackActive();
   const connectLocalObs = async () => {
     if (showRunning()) throw new Error('请先停止节目再连接 OBS');
     try {
@@ -2403,8 +2418,9 @@ function registerIpc(
       await profileStore.saveCredential(profile.obs.credentialId, local.password);
       await profileStore.saveProfile(profile);
       await logger.record({ level: 'info', category: 'device', device: 'obs', message: '已自动读取本机 OBS 连接配置', details: { address: local.address, source: local.configurationPath, changed: local.changed } });
+      let copy: MediaCollectionCopy | null = null;
       if (!running) {
-        try { await bridgeSetup.prepare(); }
+        try { await bridgeSetup.prepare(); copy = await collectionPlan(profile, false); }
         catch (error) { await logger.record({ level: 'warning', category: 'device', device: 'obs', message: `OBS 预览组件需要单独修复：${String(error)}` }); }
         const started = await processManager.start('obs', processConfiguration(profile, 'obs'));
         if (started.pid === null) throw new Error('OBS 还没启动');
@@ -2413,8 +2429,17 @@ function registerIpc(
       if (targetPid === null) throw new Error('还没确认 OBS 程序身份，请重新点“一键连接”');
       await waitForObsEndpoint(local.address, targetPid, profile.obs.startupTimeoutMs, locateLocalObs);
       // Already the operator's connect: not counted as a second one.
-      const snapshot = await connectWith(true, profile);
-      return localObsConnectionResultSchema.parse({ version: 1, address: local.address, password: local.password, snapshot });
+      await connectWith(true, profile);
+      if (obs.getSnapshot().videoPositioning === 'component' && await supportsOriginalVideo(profile.obs.executablePath, obs.getSnapshot().obsVersion) === false)
+        obs.markVideoVersionUnsupported();
+      if (obs.getSnapshot().videoPositioning === 'ready') try {
+        if (copy) await obs.selectOriginalVideoCollection(copy, canSwitchCollection);
+        else if (running && await collectionPlan(profile, true, commandLine)) obs.markVideoCollectionUpgrade();
+      } catch (error) {
+        obs.markVideoCollectionUpgrade();
+        await logger.record({ level: 'warning', category: 'device', device: 'obs', result: 'failed', message: `OBS 已连接，原片定位升级未完成：${String(error)}` });
+      }
+      return localObsConnectionResultSchema.parse({ version: 1, address: local.address, password: local.password, snapshot: obsWithReconnect(obs.getSnapshot()) });
     } catch (error) {
       await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: `本机 OBS 自动连接失败：${error instanceof Error ? error.message : String(error)}` });
       throw error;
@@ -2426,32 +2451,16 @@ function registerIpc(
     localConnection ??= reconnector.manual(connectLocalObs).finally(() => { localConnection = undefined; });
     return localConnection;
   });
-  let liveBridgeInstalled = false;
-  let liveBridgeInstallation: Promise<'installed' | 'unchanged'> | null = null;
-  const ensureLiveBridge = async (): Promise<void> => {
-    if (liveBridgeInstalled) return;
-    liveBridgeInstallation ??= installObsLiveBridge(app.isPackaged
-      ? join(process.resourcesPath, 'obs/tblink-realtime-preview.dll')
-      : join(__dirname, '../../../../tools/obs/native-preview/tblink-realtime-preview.dll'));
-    try {
-      await liveBridgeInstallation;
-      liveBridgeInstalled = true;
-    } finally {
-      liveBridgeInstallation = null;
-    }
-  };
   let liveAddress: string | null = null;
   let bridgeMaintenance = false;
   let bridgeMaintenanceTask: Promise<void> | null = null;
+  let repairCopy: MediaCollectionCopy | null = null;
   const bridgeSetup = new ObsBridgeSetup({
     install: async (allowElevation) => {
       checkObsStartupAllowed();
-      const result = await installObsLiveBridge(app.isPackaged
-        ? join(process.resourcesPath, 'obs/tblink-realtime-preview.dll')
-        : join(__dirname, '../../../../tools/obs/native-preview/tblink-realtime-preview.dll'),
+      return installObsPlugins(obsPluginFiles.map(({ name, directory }) => ({ name, source: app.isPackaged
+        ? join(process.resourcesPath, 'obs', name) : join(__dirname, '../../../../tools/obs', directory, name) })),
       allowElevation ? elevateObsPluginInstall : undefined);
-      liveBridgeInstalled = true;
-      return result === 'installed';
     },
     process: async () => {
       const profile = await requireProfile(profileStore);
@@ -2479,6 +2488,10 @@ function registerIpc(
     },
     start: async () => {
       const profile = await requireProfile(profileStore);
+      const process = await processManager.refresh('obs', processConfiguration(profile, 'obs'));
+      if (process.pid !== null) throw new Error('OBS 又启动了，请在节目停止后重新检查组件');
+      await processManager.assertNoUnverifiableInstance('obs', profile.obs.executablePath);
+      repairCopy = await collectionPlan(profile, false);
       const started = await processManager.start('obs', processConfiguration(profile, 'obs'));
       if (started.pid === null) throw new Error('OBS 启动后没有找到它的进程');
       await waitForObsEndpoint(profile.obs.webSocketUrl, started.pid, profile.obs.startupTimeoutMs, locateLocalObs);
@@ -2494,13 +2507,27 @@ function registerIpc(
       const probe = new ObsLivePreview(locateLocalObs);
       try { await probe.next(profile.obs.webSocketUrl); }
       finally { probe.close(); }
+      const state = obs.getSnapshot();
+      if (state.videoPositioning === 'component') {
+        const supported = await supportsOriginalVideo(profile.obs.executablePath, state.obsVersion);
+        if (supported) throw new Error('OBS 已连接，但原片定位组件没有加载。请退出 OBS 安全模式、启用联动台插件，再检查并修复组件。');
+        if (supported === false) obs.markVideoVersionUnsupported();
+      }
+      if (state.videoPositioning === 'ready' || state.videoPositioning === 'collection') {
+        if (repairCopy) await obs.selectOriginalVideoCollection(repairCopy, canSwitchCollection);
+        else if (await collectionPlan(profile, true)) {
+          obs.markVideoCollectionUpgrade();
+          throw new Error('当前场景集合里的原片需要升级。请保存并正常退出 OBS，联动台将为自有素材创建场景集合副本。');
+        }
+      }
     }
   });
   handle('link:obs-bridge-repair', async (): Promise<void> => {
-    if (showRunning()) throw new Error('请先停止播放，再修复 OBS 组件');
+    if (!canSwitchCollection()) throw new Error('请先停止播放，再修复 OBS 组件');
     if (bridgeMaintenance) throw new Error('正在修复 OBS 组件，请稍等');
     bridgeMaintenance = true;
-    livePreview.close(); liveAddress = null; liveBridgeInstalled = false;
+    repairCopy = null;
+    livePreview.close(); liveAddress = null;
     try {
       await logger.record({ level: 'info', category: 'device', device: 'obs', result: 'running', message: '开始检查 OBS 预览组件：安装、连接和画面验证' });
       bridgeMaintenanceTask = bridgeSetup.repair();
@@ -2509,14 +2536,14 @@ function registerIpc(
     } catch (error) {
       await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
       throw error;
-    } finally { bridgeMaintenance = false; bridgeMaintenanceTask = null; }
+    } finally { bridgeMaintenance = false; bridgeMaintenanceTask = null; repairCopy = null; }
   });
   app.on('before-quit', () => livePreview.close());
   handle('link:obs-live-frame', async () => {
     if (bridgeMaintenanceTask) await bridgeMaintenanceTask;
     if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 未连接');
     try {
-      await ensureLiveBridge();
+      // The running OBS process can serve frames even when updating its DLL requires elevation.
       liveAddress ??= (await requireProfile(profileStore)).obs.webSocketUrl;
       return await livePreview.next(liveAddress);
     }

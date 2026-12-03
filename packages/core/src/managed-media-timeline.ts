@@ -2,6 +2,7 @@ import type {
   LinkMediaAsset,
   LinkProject,
   MtcFrameRate,
+  ObsMediaScenePlan,
   ReferenceCanvasTransform,
   RundownItem
 } from '@tb/schema';
@@ -119,7 +120,7 @@ export function materialSceneNames(projectId: string, asset: Pick<LinkMediaAsset
 
 /** Separate decoders for the same asset on different tracks; sequential clips
  * on one track retain the existing two-slot preloader and source presentation. */
-export function materialSceneTargets(project: LinkProject, itemId?: string): Array<{ asset: LinkMediaAsset; sceneName: string; sourceName: string; layerId?: string }> {
+export function materialSceneTargets(project: ObsMediaScenePlan, itemId?: string): Array<{ asset: LinkMediaAsset; sceneName: string; sourceName: string; layerId?: string }> {
   const result: ReturnType<typeof materialSceneTargets> = project.mediaAssets.map(asset => ({ asset, ...materialSceneNames(project.projectId, asset) }));
   const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
   for (const item of project.rundown) {

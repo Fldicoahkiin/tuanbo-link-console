@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <obs-module.h>
+
+extern struct obs_source_info ffmpeg_source;
+
+const char *obs_module_text(const char *key)
+{
+    obs_module_t *module = obs_get_module("obs-ffmpeg");
+    return module ? obs_module_get_locale_text(module, key) : key;
+}
+
+static const char *source_name(void *unused)
+{
+    (void)unused;
+    return "团播联动台视频";
+}
+
+__declspec(dllexport) void tblink_media_register(void)
+{
+    ffmpeg_source.id = "tblink_media_source";
+    ffmpeg_source.get_name = source_name;
+    obs_register_source(&ffmpeg_source);
+}

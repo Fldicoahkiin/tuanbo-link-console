@@ -175,7 +175,7 @@ function videos(clips: ReadonlyArray<readonly [string, number, string]>): LinkPr
 function mockScenes() {
   return { prepareStandby: vi.fn<ObsMediaScenes['prepareStandby']>(name => Promise.resolve(`${name}·预备`)),
     copyPresentation: vi.fn<ObsMediaScenes['copyPresentation']>(() => Promise.resolve()),
-    prime: vi.fn<ObsMediaScenes['prime']>(async (_event, _path, run) => { await run(); }),
+    prime: vi.fn<ObsMediaScenes['prime']>(async (_event, _path, run) => { await run(false); }),
     execute: vi.fn<ObsMediaScenes['execute']>(() => Promise.resolve()), seek: vi.fn<ObsMediaScenes['seek']>(() => Promise.resolve(null)),
     isActive: vi.fn<ObsMediaScenes['isActive']>(() => false), continueClip: vi.fn<ObsMediaScenes['continueClip']>(() => false) };
 }
@@ -213,7 +213,7 @@ async function priming(project: LinkProject, fail = false) {
     const held = hang;
     if (held) await new Promise<void>(resolve => { release = resolve; });
     if (held && fail) throw new Error('解码器没有回应');
-    await run();
+    await run(false);
   });
   const native = { prime: vi.fn(() => Promise.resolve()), seek: vi.fn(() => Promise.resolve()) };
   const preload = new ObsMediaPreload(project, 'song', scenes, native), current = (): void => undefined;

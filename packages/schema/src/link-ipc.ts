@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { integrationProfileSchema } from './integration-profile';
-import { linkMediaKindSchema, linkProjectSchema, referenceCanvasTransformSchema, referenceAudioSourceSchema, audioTracksSchema } from './link-project';
+import { linkMediaAssetSchema, linkMediaKindSchema, linkProjectSchema, referenceCanvasTransformSchema, referenceMediaClipSchema, referenceAudioSourceSchema, audioTracksSchema } from './link-project';
 import { audioSegmentSchema } from './audio-edit';
 
 export const audioAnalysisRequestSchema = z.object({ projectPath: z.string().min(1), source: referenceAudioSourceSchema }).strict();
@@ -86,6 +86,13 @@ export const linkManagedMediaExecutionPayloadSchema = z.object({
   projectPath: linkFilePathSchema,
   event: linkManagedMediaEventSchema
 });
+
+export const obsMediaScenePlanSchema = z.object({
+  projectId: z.string().min(1),
+  mediaAssets: z.array(linkMediaAssetSchema).refine(assets => new Set(assets.map(asset => asset.id)).size === assets.length, '素材编号重复'),
+  rundown: z.array(z.object({ id: z.string().min(1), referenceMediaClips: z.array(referenceMediaClipSchema.pick({ assetId: true, layerId: true })) }))
+});
+export type ObsMediaScenePlan = z.infer<typeof obsMediaScenePlanSchema>;
 
 export const linkReferenceAudioImportPayloadSchema = z.object({
   projectPath: linkFilePathSchema,

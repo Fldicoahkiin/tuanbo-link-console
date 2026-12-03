@@ -444,7 +444,7 @@ export type LinkDesktopApi = {
   applyObsSource(payload: { inputName: string; settings: ObsSourceSettings; projectAsset?: { projectPath: string; relativePath: string } }): Promise<void>;
   cancelObsSource(inputName: string): Promise<void>;
   readObsInventory(): Promise<LinkObsInventory>;
-  prepareObsMediaScenes(projectPath: string, project: LinkProject, preciseSeeking: boolean): Promise<void>;
+  prepareObsMediaScenes(projectPath: string, plan: import('@tb/schema').ObsMediaScenePlan, preciseSeeking: boolean): Promise<void>;
   readObsOutputStatus(): Promise<{ streaming: boolean; recording: boolean }>;
   readObsLiveScene(): Promise<ObsLiveScene>;
   editObsLiveScene(edit: ObsLiveEdit): Promise<void>;

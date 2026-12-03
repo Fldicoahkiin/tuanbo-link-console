@@ -5,6 +5,24 @@ import { describe, expect, it, vi } from 'vitest';
 import { VerifiedMediaFiles } from './verified-media-files';
 
 describe('素材校验缓存', () => {
+  it('并行准备同一素材只打开一次；读取失败可在下次明确请求时重新校验', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tblink-digest-read-'));
+    const path = join(directory, 'video.mp4');
+    try {
+      await writeFile(path, 'video');
+      let release!: (error: Error) => void;
+      const failed = new Promise<string>((_resolve, reject) => { release = reject; });
+      const hash = vi.fn<() => Promise<string>>().mockReturnValueOnce(failed).mockResolvedValue('digest');
+      const cache = new VerifiedMediaFiles(hash);
+      const group = Promise.allSettled([cache.digest(path), cache.verify(path, 'digest'), cache.verify(path, 'wrong')]);
+      await vi.waitFor(() => expect(hash).toHaveBeenCalledOnce());
+      release(new Error('文件读取中断'));
+      const outcomes = await group;
+      expect(outcomes.map(outcome => outcome.status)).toEqual(['rejected', 'rejected', 'rejected']);
+      expect(await cache.verify(path, 'digest')).toBe(true);
+      expect(hash).toHaveBeenCalledTimes(2);
+    } finally { await unlink(path); await rmdir(directory); }
+  });
   it('生成缓存时计算的摘要可直接复用，文件改变后仍重新核验', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'tblink-generated-digest-'));
     const path = join(directory, 'cache.mkv');
