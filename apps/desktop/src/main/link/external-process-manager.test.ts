@@ -10,6 +10,47 @@ import {
 } from './external-process-manager';
 
 describe('ExternalProcessManager', () => {
+  const obs = { ...configuration(), executablePath: resolve('OBS', 'bin', '64bit', 'obs64.exe') };
+  const launchedObs = { ...processInfo(321), processName: 'obs64.exe', executablePath: obs.executablePath };
+  it('本机自动连接和程序维护并发启动同一 OBS，只发出一个启动请求', async () => {
+    const tools = fakeTools([]);
+    tools.detectedAfterLaunch = [launchedObs];
+    const manager = new ExternalProcessManager(tools, idleObs());
+    const first = manager.start('obs', obs);
+    const second = manager.start('obs', { ...obs, executablePath: obs.executablePath.toUpperCase() });
+    const started = await Promise.all([first, second]);
+    expect(tools.launchCount).toBe(1);
+    expect(started[0]).toEqual(started[1]);
+    expect(started[0]).toMatchObject({ status: 'running', pid: 321, owned: true });
+  });
+
+  it('并发启动其他 OBS 路径时说明冲突，保留第一项启动的实际进程', async () => {
+    const tools = fakeTools([]);
+    tools.detectedAfterLaunch = [launchedObs];
+    const manager = new ExternalProcessManager(tools, idleObs());
+    const first = manager.start('obs', obs);
+    const other = manager.start('obs', { ...obs, executablePath: resolve('other', 'obs64.exe') });
+    await expect(other).rejects.toThrow('另一个位置');
+    expect(await first).toMatchObject({ pid: 321, owned: true });
+    expect(tools.launchCount).toBe(1);
+  });
+
+  it('同一次启动失败同时报告给等待者，下一次显式启动可重新检查', async () => {
+    const tools = fakeTools([]), manager = new ExternalProcessManager(tools, idleObs());
+    const launch = tools.launch.bind(tools);
+    let attempts = 0;
+    const failure = new Error('启动失败');
+    tools.launch = () => { attempts++; throw failure; };
+    const attempted = await Promise.allSettled([manager.start('obs', obs), manager.start('obs', obs)]);
+    const rejected = { status: 'rejected', reason: failure };
+    expect(attempted).toEqual([rejected, rejected]);
+    expect(attempts).toBe(1);
+    tools.launch = launch;
+    tools.detectedAfterLaunch = [launchedObs];
+    expect(await manager.start('obs', obs)).toMatchObject({ pid: 321, owned: true });
+    expect(tools.launchCount).toBe(1);
+  });
+
   it('空闲 OBS 快照的旧路径不会盖掉后来确认的实际安装位置', async () => {
     const tools = fakeTools([]), manager = new ExternalProcessManager(tools, idleObs());
     const stale = { ...configuration(), executablePath: resolve('removed', 'obs64.exe') };
@@ -17,7 +58,7 @@ describe('ExternalProcessManager', () => {
     const paths: Array<string | null> = [];
     tools.findByExecutable = path => {
       paths.push(path);
-      return Promise.resolve(path === current.executablePath ? [{ ...processInfo(406), executablePath: path, access: 'limited' }] : []);
+      return Promise.resolve<DetectedProcess[]>(path === current.executablePath ? [{ ...processInfo(406), executablePath: path, access: 'limited' }] : []);
     };
     await manager.refresh('obs', stale);
     await expect(manager.refresh('obs', current)).resolves.toMatchObject({ pid: 406, owned: false, executablePath: current.executablePath });

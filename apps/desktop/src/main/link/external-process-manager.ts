@@ -60,6 +60,7 @@ export class ExternalProcessManager {
     child: ChildProcess | null;
   }>();
   private readonly listeners = new Set<ProcessListener>();
+  private readonly starts = new Map<ExternalApplicationId, { path: string; result: Promise<ManagedProcessSnapshot> }>();
   private readonly access = new Map<ExternalApplicationId, { pid: number; startTime: string; access: ProcessAccess }>();
 
   constructor(
@@ -94,8 +95,21 @@ export class ExternalProcessManager {
   }
 
   async start(id: ExternalApplicationId, configuration: ExternalProcessConfiguration): Promise<ManagedProcessSnapshot> {
-    const current = this.getEntry(id);
     const executablePath = resolve(configuration.executablePath);
+    const path = executablePath.toLowerCase();
+    const pending = this.starts.get(id);
+    if (pending) {
+      if (pending.path !== path) throw new Error(`正在启动另一个位置的 ${applicationLabels[id]}，请等本次启动完成后再检查程序位置。`);
+      return pending.result;
+    }
+    // Own the whole lookup and launch before either caller starts inspecting Windows.
+    const result = Promise.resolve().then(() => this.findOrStart(id, configuration, executablePath)).finally(() => this.starts.delete(id));
+    this.starts.set(id, { path, result });
+    return result;
+  }
+
+  private async findOrStart(id: ExternalApplicationId, configuration: ExternalProcessConfiguration, executablePath: string): Promise<ManagedProcessSnapshot> {
+    const current = this.getEntry(id);
     const existingProcess = await this.findCurrent(id, executablePath, '连接目标');
     if (existingProcess) {
       const process = existingProcess;
