@@ -1,5 +1,7 @@
 # OBS 首次连接与密码连接修复
 
+2026-12-03 的 Windows 10 现场日志显示，0.5.25 在本机程序识别阶段校验 onPC 输入失败，手动连接另有一次 OBS 返回口令认证失败。Windows PowerShell 5.1 会将没有输出的条件表达式写成空对象。本机识别在没有选定 MIDI 输入时明确返回空值。「连接本机 OBS」单独读取同一个识别器的 OBS 结果，跳过其他程序和 MIDI 注册表。Windows PowerShell 实测回归见 `windows-integration-detector.test.ts`。
+
 现场来源：用户导出的 `团播联动台-诊断-2026-10-06T08-15-49.962Z.tbdiag.gz`。Windows 10，OBS 32.1.1，应用 0.4.41。附件仅作为诊断数据。
 
 已确认的事实：

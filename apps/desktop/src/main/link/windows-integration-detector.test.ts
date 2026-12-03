@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { WindowsIntegrationDetector } from './windows-integration-detector';
+import { executePowerShell, WindowsIntegrationDetector } from './windows-integration-detector';
 
 describe('WindowsIntegrationDetector', () => {
+  it.skipIf(process.platform !== 'win32')('Windows PowerShell 在没有 onPC 或 MIDI 端口时仍能完成程序识别；单独查找 OBS 不读取 MIDI 设置', async () => {
+    const fixture = String.raw`
+function Get-CimInstance { @() }
+function Get-ItemProperty { @() }
+function Test-Path {
+  param($LiteralPath)
+  if ($LiteralPath -like '*Lighting Technologies*' -and $obsOnly) { throw 'Unexpected MIDI registry read' }
+  return $false
+}
+`;
+    const detector = new WindowsIntegrationDetector((script, timeout) => executePowerShell(fixture + script, timeout));
+    const all = await detector.detect();
+    expect(all.midiWiring).toEqual({ onpcInput: null, loopPorts: [] });
+    const obs = await detector.detectObs('');
+    expect(obs).toEqual(all.applications.obs);
+  }, 15_000);
+
   it('识别 OBS、P1 与本机 MA 程序，拒绝自动挑选多个 MA 版本', async () => {
     let discoveryScript = '';
     const detector = new WindowsIntegrationDetector((script) => {

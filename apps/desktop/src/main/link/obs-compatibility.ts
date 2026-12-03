@@ -14,7 +14,7 @@ export const obsFeatureRequests = {
   '画面检查': ['GetVideoSettings', 'GetMonitorList', 'GetSourceScreenshot', 'SaveSourceScreenshot', 'GetStreamStatus', 'GetRecordStatus']
 } satisfies Record<string, (keyof OBSRequestTypes)[]>;
 
-const upgradeObs = '请使用 Windows 64 位 OBS Studio（已验证 32.2.2 和 33.0.1），或更新与当前 OBS 配套的 WebSocket 5.x 插件。';
+const upgradeObs = '请使用 Windows 64 位 OBS Studio（已验证 32.2.2、33.0.1 和 33.0.3），或更新与当前 OBS 配套的 WebSocket 5.x 插件。';
 
 export function checkObsRequests(version: string, available: readonly string[]): void {
   const provided = new Set(available);

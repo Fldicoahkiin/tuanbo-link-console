@@ -65,7 +65,7 @@ export async function prepareLocalObsConnection(options: {
     const iniText = await readOptionalConfig(iniPath);
     const parsed = obsWebSocketIni(iniText ?? '');
     if (major < 28 && !parsed.present && original === null) {
-      throw new Error('这个 OBS 还没有可用的 WebSocket 5.x 配置。请安装与该版本配套的 5.x 插件并打开一次 OBS，或安装 Windows 64 位 OBS Studio 32.2.2 或 33.0.1。');
+      throw new Error('这个 OBS 还没有可用的 WebSocket 5.x 配置。请安装与该版本配套的 5.x 插件并打开一次 OBS，或安装 Windows 64 位 OBS Studio 32.2.2、33.0.1 或 33.0.3。');
     }
     if (parsed.present || (usesGlobalIni && (major >= 28 || original === null))) {
       ini = parsed; configurationPath = iniPath; original = iniText;

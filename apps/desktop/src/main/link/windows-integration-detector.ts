@@ -9,18 +9,29 @@ type PowerShellRunner = (script: string, timeoutMs: number) => Promise<string>;
 const MANAGED_APPLICATION_IDS = ['obs', 'p1'] as const;
 
 export class WindowsIntegrationDetector {
-  constructor(private readonly runPowerShell: PowerShellRunner = executePowerShell) {}
+  constructor(private readonly runPowerShell: PowerShellRunner = executePowerShell, private readonly identityHelper = '') {}
 
   async detect(savedObsPath = ''): Promise<LinkLocalIntegrationDetection> {
+    return parseDetection(await this.discover(savedObsPath, false));
+  }
+
+  async detectObs(savedObsPath: string): Promise<LinkDetectedApplication> {
+    const application = await this.discover(savedObsPath, true);
+    if (!isDetectedApplication(application, 'obs')) throw new Error('Windows 本机集成检测缺少有效目标：obs');
+    return application;
+  }
+
+  private async discover(savedObsPath: string, obsOnly: boolean): Promise<unknown> {
     const pathArgument = Buffer.from(savedObsPath, 'utf8').toString('base64');
-    const output = await this.runPowerShell(`$savedObs = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${pathArgument}'))\n` + DISCOVERY_SCRIPT, 15_000);
-    let value: unknown;
+    const helperArgument = Buffer.from(this.identityHelper, 'utf8').toString('base64');
+    const variables = `$obsOnly = $${obsOnly}\n$savedObs = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${pathArgument}'))\n`
+      + `$obsIdentityHelper = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${helperArgument}'))\n`;
+    const output = await this.runPowerShell(variables + DISCOVERY_SCRIPT, 15_000);
     try {
-      value = parseJson(output);
+      return parseJson(output);
     } catch (error) {
       throw new Error('Windows 本机集成检测返回了无效 JSON', { cause: error });
     }
-    return parseDetection(value);
   }
 }
 
@@ -158,6 +169,12 @@ $obsPath = if ($obsProcess) { $obsProcess.path }
   elseif ($savedObs -and [IO.Path]::GetFileName($savedObs) -ieq 'obs64.exe' -and (Test-Path -LiteralPath $savedObs -PathType Leaf)) { $savedObs }
   else { Icon-Path $obsEntry }
 
+$obsApplication = App 'obs' $obsPath $obsProcess $obsEntry
+if ($obsOnly) {
+  $obsApplication | ConvertTo-Json -Depth 5 -Compress
+  return
+}
+
 $p1Entry = Find-Entry '^Hirender P1'
 $p1Process = Find-Process 'HirenderP1.exe'
 $p1Path = if ($p1Process) { $p1Process.path } elseif ($p1Entry -and $p1Entry.InstallLocation) { Join-Path $p1Entry.InstallLocation 'HirenderP1.exe' } else { $null }
@@ -185,14 +202,20 @@ function Find-MaApp([string]$id, [string]$displayPattern, [string]$exePattern) {
 
 $onpcMidiKey = 'HKCU:\Software\MA Lighting Technologies\grandMA2 onPC\Settings\Midi'
 $loopPortsKey = 'HKCU:\Software\Tobias Erichsen\loopMIDI\Ports'
-$onpcInput = if (Test-Path -LiteralPath $onpcMidiKey) { (Get-Item -LiteralPath $onpcMidiKey).GetValue('MidiInDeviceName') }
+# Windows PowerShell 5.1 serializes the empty output of an if expression as {}.
+# An absent key or unnamed input means there is no onPC MIDI port selection.
+$onpcInput = $null
+if (Test-Path -LiteralPath $onpcMidiKey) {
+  $portName = (Get-Item -LiteralPath $onpcMidiKey).GetValue('MidiInDeviceName')
+  if ($portName -is [string] -and -not [string]::IsNullOrWhiteSpace($portName)) { $onpcInput = $portName }
+}
 $loopPorts = @(if (Test-Path -LiteralPath $loopPortsKey) { (Get-Item -LiteralPath $loopPortsKey).GetValueNames() | Where-Object { $_ } })
 
 [PSCustomObject]@{
   midiWiring = @{ onpcInput = $onpcInput; loopPorts = $loopPorts }
   detectedAt = [DateTime]::UtcNow.ToString('o')
   applications = @(
-    (App 'obs' $obsPath $obsProcess $obsEntry)
+    $obsApplication
     (App 'p1' $p1Path $p1Process $p1Entry)
     (Find-MaApp 'ma2' 'grandMA2.*onPC' '^gma2onpc\.exe(?:\.exe)?$')
     (Find-MaApp 'ma3d' '(grandMA|MA)\s*3D' '^MA3D\.exe$')

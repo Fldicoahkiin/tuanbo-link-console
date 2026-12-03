@@ -383,7 +383,7 @@ async function bootstrap(): Promise<void> {
   const processManager = new ExternalProcessManager(new WindowsProcessTools(identityHelper), obs, id => {
     if (id === 'obs') checkObsStartupAllowed();
   });
-  const integrationDetector = new WindowsIntegrationDetector();
+  const integrationDetector = new WindowsIntegrationDetector(undefined, identityHelper);
   const logger = new LinkRunLogger(join(app.getPath('userData'), 'link-logs'), () => [...knownSecrets]);
   ipcLogger = logger;
   await logger.record({ level: 'info', category: 'system', message: `${buildIdentityLine()} 已启动`,
@@ -2396,8 +2396,7 @@ function registerIpc(
       let process = await processManager.refresh('obs', processConfiguration(profile, 'obs'));
       let obsVersion = process.fileVersion;
       if (process.pid === null) {
-        const detection = await integrationDetector.detect(profile.obs.executablePath);
-        const detected = detection.applications.obs;
+        const detected = await integrationDetector.detectObs(profile.obs.executablePath);
         if (detected.executablePath && detected.workingDirectory) {
           profile = { ...profile, obs: { ...profile.obs, executablePath: detected.executablePath, workingDirectory: detected.workingDirectory } };
           obsVersion = detected.version;
