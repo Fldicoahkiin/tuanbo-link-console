@@ -1,7 +1,7 @@
 {
   "name": "@tb/desktop",
   "private": true,
-  "version": "0.5.25",
+  "version": "0.5.26",
   "productName": "团播联动台",
   "type": "module",
   "main": "out/main/index.cjs",
