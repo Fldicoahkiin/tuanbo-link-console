@@ -183,3 +183,15 @@ input:disabled, textarea:disabled, select:disabled { opacity: .5; cursor: not-al
     }
   }
 }
+
+@layer pages {
+  .editor-resource-host { display: flex; min-width: 0; min-height: 0; overflow: hidden; background: var(--color-surface); }
+  .editor-resource-host > .resource-library {
+    flex: 1; min-width: 0; min-height: 0; border: 0; border-radius: 0; padding: var(--space-2); overflow: auto;
+  }
+  .editor-resource-tools { flex: none; display: flex; padding-block-end: var(--space-1); }
+  .editor-resource-host .media-resource-table { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+  .editor-resource-host .media-table-row { min-width: 0; grid-template-columns: var(--space-6) minmax(0, 1fr); }
+  .editor-resource-host .resource-filterbar { display: flex; gap: var(--space-1); }
+  .editor-resource-host .resource-search { flex: 1; min-width: 0; }
+}
