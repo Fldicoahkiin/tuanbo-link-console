@@ -110,21 +110,21 @@ describe('OBS 实时画布的帧数上限', () => {
     expect(fetches).toBe(2);
   });
 
-  it('原生帧抵达后可并行等待下一帧和屏幕刷新，慢屏幕只画最新一帧', async () => {
+  it.each([true, false])('播放状态 %s 下原生帧抵达后并行取下一帧，慢屏幕只画最新一帧', async playing => {
     const display = testDisplay(60), drawn: number[] = [];
     let deliver!: (id: number) => void;
     const fetch = vi.fn(() => new Promise<number>(resolve => { deliver = resolve; }));
-    const loop = new LiveFrameLoop({ fetch, freshFrameStream: true, playing: () => true, editingCanvas: () => false,
+    const loop = new LiveFrameLoop({ fetch, freshFrameStream: true, playing: () => playing, editingCanvas: () => false,
       draw: (id) => drawn.push(id), failed: vi.fn() }, display.clock);
     loop.start(); await display.run(17);
     deliver(1); await Promise.resolve();
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(2); expect(drawn).toEqual([1]);
     deliver(2); await Promise.resolve();
     expect(fetch).toHaveBeenCalledTimes(2);
     await display.run(17);
-    expect(drawn).toEqual([2]); expect(fetch).toHaveBeenCalledTimes(3);
+    expect(drawn).toEqual([1, 2]); expect(fetch).toHaveBeenCalledTimes(3);
     loop.stop(); deliver(3); await display.run(50);
-    expect(drawn).toEqual([2]);
+    expect(drawn).toEqual([1, 2]);
   });
 
   it('取帧耗时超过刷新间隔时，画完就取最新帧', async () => {

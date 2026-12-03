@@ -14,6 +14,10 @@ import { COMPOSITION_GROUP_STARTS, DECODER_GROUP_STARTS, decoderTarget, pictureO
   type ReconcilePlan } from './picture-reconcile';
 import { SceneOutputTimeline } from './scene-output-timeline';
 
+/** A single video rejoining music that is already playing. The decoder confirms
+ * when it has reached a current video frame and is running at that position. */
+export type RunningPictureSeek = { sourcePosition: () => number; playing: () => void };
+
 export type ObsProgramSessionDependencies = ManagedOutputRuntimeDependencies & {
   /** `canSend` is checked before every request; `dispatched` runs when one is sent. */
   guardOutput: <T>(canSend: () => boolean, operation: () => Promise<T>, dispatched?: () => void) => Promise<T>;
@@ -32,7 +36,7 @@ export type ObsProgramSessionDependencies = ManagedOutputRuntimeDependencies & {
   executor: LinkActionExecutor;
   /** Shows and locates a clip from the middle. Resolves with why its look could not be set (it is shown and located all
    * the same, 0.5.9 E16), or nothing. */
-  seekMedia: (event: ManagedMediaEvent) => Promise<string | null | void>;
+  seekMedia: (event: ManagedMediaEvent, running?: RunningPictureSeek) => Promise<string | null | void>;
   /** A newer plan of the song arrived while it plays (0.5.9 R9): the outputs take it before its pass (new materials are
    * prepared in the background; our music item goes into scenes the song did not use, the one due at `frame` before
    * this resolves). Failures are the outputs' own to report: the picture goes on. `settled` is called each time a new
@@ -312,6 +316,7 @@ export class ObsProgramSession {
   private losses = 0;
   private pausedAt = 0;
   private generation = 0;
+  private placing: number | null = null;
   private queued = 0;
   private frame = -1;
   private prepared = false;
@@ -362,19 +367,22 @@ export class ObsProgramSession {
   joinNextClock(): void { if (this.prepared && !this.closed && !this.failure && this.runtime.getState() === 'armed') this.joining = true; }
   abort(reason: string): void { this.fail(new Error(reason)); }
 
-  async prepare(positionMs: number): Promise<void> {
+  async prepare(positionMs: number, joinPlayingClock?: () => boolean): Promise<void> {
     if (this.prepared || this.preparing || this.closed) throw new Error('画面会话已准备或关闭');
     this.preparing = true;
-    const operation = this.prepareSession(positionMs);
+    // Running music supplies its current position after the resources are
+    // ready. A stationary seek here would decode the same GOP twice.
+    const operation = this.prepareSession(positionMs, joinPlayingClock);
     this.tail = operation.catch(error => { if (!this.closed) this.fail(error); });
     try { await operation; } finally { this.preparing = false; }
   }
-  private async prepareSession(positionMs: number): Promise<void> {
+  private async prepareSession(positionMs: number, joinPlayingClock?: () => boolean): Promise<void> {
     const generation = ++this.generation;
     this.requireUpdate(this.runtime.beginPreflight('live'));
     await this.dependencies.guardOutput(() => generation === this.generation && !this.closed && !this.failure,
       () => this.dependencies.prepareOutputs(() => this.requireCurrent(generation)));
     this.requireCurrent(generation);
+    if (joinPlayingClock?.()) positionMs = 0;
     const sample = this.sample(positionMs);
     this.requireUpdate(this.runtime.arm(positionMs > 0 ? sample : null));
     this.frame = positionMs > 0 ? sample.totalFrames : -1;
@@ -417,13 +425,14 @@ export class ObsProgramSession {
   /** Called only for playing/ended observations from the bound device. A late
    * observation still counts: what it crossed is sent now (2026-11-09: a switch
    * on the timeline must never be skipped because the computer or OBS was busy). */
-  clock(positionMs: number, observedAt = this.dependencies.now()): void {
+  clock(positionMs: number, observedAt = this.dependencies.now(), seek = false): void {
     if (!this.prepared || this.closed || this.failure) return;
     try {
       const age = this.dependencies.now() - observedAt;
       if (!Number.isFinite(age) || age < 0) throw new Error(`播放位置的时间无效（已过 ${age} ms），画面联动已停止`);
       const sample = this.sample(positionMs, observedAt);
       this.lastClock = { positionMs, observedAt };
+      if (seek && this.playing()) { this.placePlaying(sample); return; }
       if (this.joining) { this.joining = false; this.requireUpdate(this.runtime.moveStart(sample)); this.frame = sample.totalFrames; this.settleMedia(sample.totalFrames); }
       const previousFrame = this.frame;
       let update: RuntimeUpdate, resumed = false;
@@ -442,7 +451,7 @@ export class ObsProgramSession {
       }
       this.advancing = true; this.frame = sample.totalFrames;
       if (update.state !== 'running') return;
-      this.preload(sample.totalFrames); this.readBack(sample.totalFrames);
+      if (this.placing === null) { this.preload(sample.totalFrames); this.readBack(sample.totalFrames); }
       // A plan taken before the song's first clock goes out as the picture now with it (R9).
       if (this.unapplied !== null && !this.lost && this.online()) this.queueRetarget();
       if (this.crossedMedia(previousFrame, sample.totalFrames)) this.settleMedia(sample.totalFrames);
@@ -502,7 +511,7 @@ export class ObsProgramSession {
    * failed or not, is sent again. A picture lost to an OBS reconnect is rebuilt
    * first, once: by that reconnect's own rebuild while it is still queued. */
   private async drain(): Promise<void> {
-    if (!this.playing()) return;
+    if (!this.playing() || this.placing !== null) return;
     if (this.lost) {
       // A reconnect queued behind this drain rebuilds the picture, reports it
       // once and then sends what is still queued (see rebuild).
@@ -555,6 +564,29 @@ export class ObsProgramSession {
     if (!this.lost) this.partial = true;
   }
   private playing(): boolean { return !this.closed && !this.failure && this.runtime.getState() === 'running'; }
+
+  /** The audio device confirmed an operator's seek in this same playing song.
+   * Begin a new pass of point Cues and place the owned decoders at the new clock. */
+  private placePlaying(sample: MtcSample): void {
+    const generation = ++this.generation;
+    this.requireUpdate(this.runtime.seekPlayingMedia(sample));
+    this.frame = sample.totalFrames;
+    this.dropQueued();
+    this.nextRead = this.nextDriftCheck = this.frame + this.fps;
+    this.preloadFrame = -Infinity;
+    if (this.lost || this.restoring || !this.online()) return;
+    this.placing = generation;
+    const current = (): boolean => generation === this.generation && this.playing() && this.online() && !this.lost;
+    this.enqueue(async () => {
+      if (!current()) return;
+      const result = await this.rebuildPicture(current, false, '播放位置已改变');
+      if (current() && result?.failed.length) this.fault(obsRecoveryText({ ...result, failure: null }, false));
+    }, () => {
+      if (this.placing !== generation) return;
+      this.placing = null;
+      if (this.ticks.length) this.scheduleDrain();
+    });
+  }
 
   /** The planner's ops for the picture at `frame` against the ledger. `merged`: several
    * cuts in one pass (or none, or a rebuild), so shown sources go after the switch. */
@@ -897,11 +929,7 @@ export class ObsProgramSession {
       const shifted = next.assetKind !== 'image' && Math.abs(alignmentMs(next, this.fps) - alignmentMs(old, this.fps)) >= frameMs - 0.5;
       const relook = JSON.stringify(next.transform ?? null) !== JSON.stringify(old.transform ?? null);
       if (shifted && state === 'running' && this.dependencies.moveMedia) {
-        const sourcePosition = (): number => {
-          const clock = this.lastClock;
-          if (!clock) throw new Error('还没有收到节目播放位置');
-          return materialPositionMs(next.sourceOffsetMs, next.frameNumber * 1000 / this.fps, clock.positionMs + this.dependencies.now() - clock.observedAt);
-        };
+        const sourcePosition = (): number => this.sourcePosition(next);
         try { await this.dependencies.guardOutput(current, () => this.dependencies.moveMedia!(event, sourcePosition)); this.clearItem(moveItem(next.clipId)); this.settleMedia(frame); }
         catch (error) {
           if (!current()) return false;
@@ -1046,16 +1074,18 @@ export class ObsProgramSession {
    * song is paused, so the clips are located and kept paused (located is paused in OBS) and
    * the resume plays them. Null when a pause, resume or stop came first: the picture stays
    * lost, and unknown. */
-  private async rebuildPicture(current: () => boolean, paused: boolean): Promise<Omit<ObsRecovery, 'failure'> | null> {
+  private async rebuildPicture(current: () => boolean, paused: boolean, reason = 'OBS 重新连接'): Promise<Omit<ObsRecovery, 'failure'> | null> {
     if (!current()) return null;
     const losses = this.losses;
-    const cancelled = (): null => { this.ledger.invalidate('OBS 重新连接后恢复画面被打断'); return null; };
+    const cancelled = (): null => { this.ledger.invalidate(reason + '后恢复画面被打断'); return null; };
     this.refusedStarts.clear(); this.lateReady.clear(); this.preloadFrame = -Infinity; this.limitsShown.clear();
-    this.ledger.invalidate('OBS 重新连接');
+    this.ledger.invalidate(reason);
     const frame = this.frame, entries = this.layout(this.translate(this.plan(frame, 'running', true), frame, true), [], frame, true);
     const targets = entries.filter((entry): entry is MediaEntry => entry.kind === 'media' && entry.event.phase === 'start');
     const parts = entries.filter(entry => !targets.includes(entry as MediaEntry));
     this.locate(targets, parts, frame, paused);
+    const moving = paused ? [] : targets.filter(entry => entry.event.assetKind !== 'image');
+    let joined: MediaEntry | null = null;
     const tally: Tally = { succeeded: 0, failed: [] };
     if (!(await this.send(parts, current, null, false, tally)).complete) return cancelled();
     for (const entry of targets) {
@@ -1063,7 +1093,12 @@ export class ObsProgramSession {
       const [decoder, ...program] = entry.writes, located = paused && entry.event.assetKind !== 'image' ? pausedDecoder(decoder) : decoder;
       for (const write of [located, ...program]) if (write) this.ledger.sent(write, this.dependencies.now());
       try {
-        this.lookProblem(entry.event, await this.dependencies.guardOutput(current, () => this.dependencies.seekMedia(entry.event))); tally.succeeded++; this.settle(program, 'ok');
+        const start = this.starts.get(entry.event.clipId);
+        const running = start && moving.length === 1 && moving[0] === entry && entry.event.assetKind === 'video'
+          ? { sourcePosition: () => this.sourcePosition(start), playing: () => { joined = entry; } } : undefined;
+        this.lookProblem(entry.event, await this.dependencies.guardOutput(current, () => this.dependencies.seekMedia(entry.event, running)));
+        tally.succeeded++; this.settle(program, 'ok');
+        if (joined === entry && decoder?.element === 'decoder') this.settle([decoder], 'ok');
         // Paused, a located clip is what OBS holds now: paused there, which the resume plays.
         if (paused && located !== decoder && located?.element === 'decoder') this.ledger.observe({ element: 'decoder', key: located.key, value: located.value }, this.dependencies.now());
       }
@@ -1073,7 +1108,7 @@ export class ObsProgramSession {
         this.settle([located, ...program].filter((write): write is LedgerWrite => write !== undefined), { failed: errorText(error) });
       }
     }
-    const playing = paused ? [] : targets.filter(entry => entry.event.assetKind !== 'image');
+    const playing = moving.filter(entry => entry !== joined);
     for (const entry of targets) if (entry.event.assetKind === 'image') this.settle(entry.writes.slice(0, 1), 'ok');
     if (playing.length && current()) {
       let report: CueExecutionReport;
@@ -1405,6 +1440,11 @@ export class ObsProgramSession {
       const clipId = mayHold(known), start = clipId === null ? undefined : this.startOn(sourceName, clipId);
       return start ? [{ ...start, sourceName }] : [];
     });
+  }
+  private sourcePosition(start: ManagedMediaEvent): number {
+    const clock = this.lastClock;
+    if (!clock) throw new Error('还没有收到节目播放位置');
+    return materialPositionMs(start.sourceOffsetMs, start.frameNumber * 1000 / this.fps, clock.positionMs + this.dependencies.now() - clock.observedAt);
   }
   private align(event: ManagedMediaEvent, frame: number): ManagedMediaEvent {
     return alignManagedMediaEvent(event, this.starts.get(event.clipId) ?? event, frame, this.project.timebase.frameRate);

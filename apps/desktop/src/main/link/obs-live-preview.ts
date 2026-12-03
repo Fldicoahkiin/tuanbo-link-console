@@ -3,23 +3,57 @@ import { findLocalObsPid } from './obs-editor-preview';
 import { isPipeAccessDenied, obsPipeAccessDeniedMessage } from './obs-bridge-access';
 
 export type ObsLiveFrame = { width: number; height: number; sequence: number; timestampNs: string; rgba: Uint8Array };
+type ReadResult = { frame: ObsLiveFrame; arrived: number } | { error: unknown };
 
-/** One renderer request acknowledges the previous frame. Never queue stale frames. */
+/** The native stream is backpressured. A live viewer can overlap a single read with presentation. */
 export class ObsLivePreview {
   private socket: Socket | null = null;
-  private pending = false;
+  private consuming = false;
+  private demand = 0;
+  private reading: Promise<ReadResult> | null = null;
+  private ahead: { address: string; result: Promise<ReadResult> } | null = null;
   private generation = 0;
   private address: string | null = null;
   private failure: Error | null = null;
+  private sizedAcks = false;
   constructor(private readonly locatePid = findLocalObsPid) {}
 
-  close(): void { this.generation++; this.socket?.destroy(); this.socket = null; this.address = null; this.failure = null; }
+  close(): void { this.demand++; this.ahead = null; this.disconnect(); }
 
-  async next(address: string): Promise<ObsLiveFrame> {
-    if (this.pending) throw new Error('OBS 实时预览已有未完成的帧请求');
-    this.pending = true;
+  private disconnect(): void { this.generation++; this.socket?.destroy(); this.socket = null; this.address = null; this.failure = null; this.sizedAcks = false; }
+
+  async next(address: string, readAhead = false, maxEdge?: number): Promise<ObsLiveFrame> {
+    if (this.consuming) throw new Error('OBS 实时预览已有未完成的帧请求');
+    this.consuming = true;
+    const demand = this.demand;
     try {
-      if (this.address !== address) this.close();
+      const ahead = this.ahead;
+      this.ahead = null;
+      // A closed lease may still have a read waiting for the pipe's close event.
+      if (!ahead && this.reading) await this.reading;
+      let result = ahead ? await ahead.result : null;
+      if (this.demand !== demand) throw new Error('预览请求已取消');
+      if (ahead?.address !== address) result = null;
+      // If the canvas was idle, ask OBS for its current picture.
+      if (!result || 'frame' in result && performance.now() - result.arrived > 25) result = await this.capture(address, maxEdge);
+      if ('error' in result) throw result.error;
+      if (this.demand !== demand) throw new Error('预览请求已取消');
+      // Native capture and IPC transfer overlap. At most one extra frame can be in flight.
+      if (readAhead) this.ahead = { address, result: this.capture(address, maxEdge) };
+      return result.frame;
+    } finally { this.consuming = false; }
+  }
+
+  private capture(address: string, maxEdge?: number): Promise<ReadResult> {
+    const read = this.nextPacket(address, maxEdge).then(frame => ({ frame, arrived: performance.now() }), (error: unknown) => ({ error }));
+    this.reading = read;
+    void read.then(() => { if (this.reading === read) this.reading = null; });
+    return read;
+  }
+
+  private async nextPacket(address: string, maxEdge?: number): Promise<ObsLiveFrame> {
+    try {
+      if (this.address !== address) this.disconnect();
       const generation = this.generation;
       if (this.failure) throw this.failure;
       if (!this.socket) {
@@ -27,12 +61,15 @@ export class ObsLivePreview {
         if (generation !== this.generation) throw new Error('预览请求已取消');
         if (pid === null) throw new Error('实时预览需要连接本机的 OBS');
         this.socket = createConnection(`\\\\.\\pipe\\tblink-obs-preview-${pid}`);
-        this.socket.on('error', (error) => { this.failure = error; });
+        const socket = this.socket;
+        socket.on('error', (error) => { if (this.socket === socket) this.failure = error; });
         this.address = address;
-      } else this.socket.write(Buffer.from([1]));
+      } else {
+        const ack = this.sizedAcks && maxEdge !== undefined ? Math.max(6, Math.min(30, Math.ceil(maxEdge / 32))) : 1;
+        this.socket.write(Buffer.from([ack]));
+      }
       return await this.read(this.socket);
-    } catch (error) { this.close(); throw error; }
-    finally { this.pending = false; }
+    } catch (error) { this.disconnect(); throw error; }
   }
 
   private read(socket: Socket): Promise<ObsLiveFrame> {
@@ -60,7 +97,9 @@ export class ObsLivePreview {
           if (offset !== expected || expected === 32) return;
           const header = parseObsFrameHeader(buffer);
           cleanup();
-          resolve({ width: header.width, height: header.height, sequence: buffer.readUInt32LE(20), timestampNs: buffer.readBigUInt64LE(24).toString(), rgba: buffer.subarray(32) });
+          const serial = buffer.readUInt32LE(20);
+          this.sizedAcks = (serial >>> 31) === 1;
+          resolve({ width: header.width, height: header.height, sequence: serial & 0x7fffffff, timestampNs: buffer.readBigUInt64LE(24).toString(), rgba: buffer.subarray(32) });
         } catch (error) { failed(error instanceof Error ? error : new Error(String(error))); }
       };
       socket.on('data', data); socket.once('error', failed); socket.once('close', closed);

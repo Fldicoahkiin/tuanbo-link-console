@@ -73,6 +73,56 @@ const workbenchAiApi = (): WorkbenchAiApi => ({
   setMusicCueTempo: async input => { await invoke('link:ma2-stage-rig-tempo', musicTempoSchema.parse(input)); },
 });
 
+// This sandboxed preload runs in Chromium; main-process type checking deliberately excludes the DOM library.
+type PreviewPort = {
+  onmessage: ((event: { data: unknown }) => void | Promise<void>) | null;
+  addEventListener(event: 'close', listener: () => void): void;
+  postMessage(message: unknown, transfer?: ArrayBuffer[]): void;
+  close(): void;
+};
+declare const MessageChannel: { new(): { port1: PreviewPort; port2: PreviewPort } };
+declare const window: {
+  location: { protocol: string; origin: string };
+  postMessage(message: unknown, target: string, ports: PreviewPort[]): void;
+  addEventListener(event: 'pagehide', listener: () => void): void;
+};
+
+/** The port can only pull preview pixels. Every pull still uses the authorized main IPC. */
+function obsFramePortSource(read: LinkDesktopApi['getObsLiveFrame']) {
+  let active: PreviewPort | null = null;
+  const close = (): void => { active?.close(); active = null; };
+  const open = (requestId: string): void => {
+    close();
+    const { port1, port2 } = new MessageChannel();
+    active = port1;
+    let reading = false;
+    port1.onmessage = async event => {
+      if (reading || active !== port1) return;
+      reading = true;
+      try {
+        const edge: unknown = event.data;
+        if (edge !== undefined && typeof edge !== 'number') throw new Error('OBS 预览画面尺寸无效');
+        const frame = await read(edge);
+        if (active !== port1) return;
+        const buffer = frame.rgba.buffer;
+        if (!(buffer instanceof ArrayBuffer)) throw new Error('OBS 预览画面数据不完整');
+        port1.postMessage(frame, [buffer]);
+      } catch (error) {
+        if (active === port1) port1.postMessage({ error: error instanceof Error ? error.message : String(error) });
+      } finally { reading = false; }
+    };
+    port1.addEventListener('close', () => { if (active === port1) close(); });
+    // Packaged file pages require '*' for postMessage to the same window.
+    const target = window.location.protocol === 'file:' ? '*' : window.location.origin;
+    window.postMessage({ kind: 'obs-preview-port', requestId }, target, [port2]);
+  };
+  return { open, close };
+}
+
+const getObsLiveFrame: LinkDesktopApi['getObsLiveFrame'] = maxEdge => invoke('link:obs-live-frame', maxEdge);
+const previewFrames = obsFramePortSource(getObsLiveFrame);
+window.addEventListener('pagehide', previewFrames.close);
+
 const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   openNativeProgram: request => invoke('link:native-program-open', nativeProgramOpenSchema.parse(request)),
   controlNativeProgram: request => invoke('link:native-program-control', nativeProgramControlSchema.parse(request)),
@@ -347,7 +397,8 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   readObsLiveScene: () => invoke('link:obs-live-scene'),
   editObsLiveScene: (edit) => invoke('link:obs-live-edit', edit),
   onObsLiveChanged: (listener) => { const notify = (): void => listener(); ipcRenderer.on('link:obs-live-changed', notify); return () => { ipcRenderer.removeListener('link:obs-live-changed', notify); }; },
-  getObsLiveFrame: () => invoke('link:obs-live-frame'),
+  getObsLiveFrame,
+  openObsLiveFramePort: previewFrames.open,
   getWindowVisible: () => invoke('link:window-visible'),
   onWindowVisibilityChanged: (listener) => {
     const notify = (_event: Electron.IpcRendererEvent, visible: unknown): void => {
@@ -357,7 +408,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
     ipcRenderer.on('link:window-visible', notify);
     return () => { ipcRenderer.removeListener('link:window-visible', notify); };
   },
-  closeObsLivePreview: () => invoke('link:obs-live-close'),
+  closeObsLivePreview: () => { previewFrames.close(); return invoke('link:obs-live-close'); },
   repairObsBridge: () => invoke('link:obs-bridge-repair'),
   getObsSourceScreenshot: (payload) => invoke('link:obs-source-screenshot', payload),
   executeObsAction: (action) => invoke('link:obs-execute', action),

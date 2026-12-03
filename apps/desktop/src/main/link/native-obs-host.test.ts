@@ -3,6 +3,7 @@ import { clockFromNativeStatus, createObsProgramSnapshot, emptyInternalPlayerSta
 import { createEmptyLinkProject, parseLinkProject, type LinkAction, type NativePlayerControl, type NativePlayerStatus, type NativeObsPrepare, type NativeObsStatus, type NativeObsStop } from '@tb/schema';
 import { NativeObsHost, type PictureRecoveryLog } from './native-obs-host';
 import { NativeObsRequests } from './native-obs-requests';
+import { EditorPreviewPicture } from './editor-preview-picture';
 import { NativeObsPreloadPool } from './native-obs-preload';
 import { ObsPreparationCancelled, type NativeObsOutputs } from './native-obs-outputs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -37,6 +38,36 @@ function setup(prepareNextFiles = vi.fn<(request: NativeObsPrepare, assertCurren
   return { host, request, execute, releaseOutputs, holdOutputs, restoreScenes, prepareOutputs, recoveries, failures, states, observe, prepareNextFiles, cancelNextFiles, time: (value: number) => { now = value; }, audio: () => audio, change: (patch: Partial<NativePlayerStatus>) => { audio = { ...audio, ...patch }; },
     song: (itemId: string, generation: number): NativeObsPrepare => ({ ...request, generation, snapshot: createObsProgramSnapshot(project, itemId, 4) }) };
 }
+
+it('本地试听把机位从一秒移到三秒后，播放经过原边界和新边界只按新编排切换', async () => {
+  const t = setup(), picture = new EditorPreviewPicture(t.host, () => Promise.resolve(), () => undefined);
+  const { sessionId, snapshot, projectPath } = t.request;
+  const changed = { ...snapshot, revision: 5, item: { ...snapshot.item, cues: snapshot.item.cues.map((cue, i) =>
+    i === 1 ? { ...cue, timecode: { ...cue.timecode, seconds: 3 } } : cue) } };
+  const scene = (): string | undefined => {
+    const last = t.execute.mock.calls.at(-1)?.[0];
+    return last?.kind === 'obs.setProgramScene' ? last.sceneName : undefined;
+  };
+  const tick = async (from: number, to: number): Promise<void> => {
+    for (let positionMs = from; positionMs <= to; positionMs += 40) {
+      t.time(positionMs);
+      await picture.control({ kind: 'position', sessionId, positionMs });
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+  try {
+    await picture.control({ kind: 'start', version: 1, sessionId, positionMs: 0, snapshot, projectPath, preciseSeeking: false });
+    await vi.waitFor(() => expect(scene()).toBe('机位0'));
+    await tick(40, 160); t.time(200);
+    await picture.control({ kind: 'position', sessionId, positionMs: 200, snapshot: changed });
+    await vi.waitFor(() => expect(t.host.status?.appliedRevision).toBe(5));
+    await tick(240, 1400);
+    expect(scene()).toBe('机位0');
+    await tick(1440, 3120);
+    await vi.waitFor(() => expect(scene()).toBe('机位1'));
+    expect(t.prepareOutputs).toHaveBeenCalledOnce();
+  } finally { await picture.close(); }
+});
 
 it('下一节目文件仅在当前音频开始后准备一次，停止后在途结果失效', async () => {
   let assertCurrent: (() => void) | null = null;
@@ -311,6 +342,20 @@ it('准备已经迟到不能中途加入播放，旧请求仍明确失败', asyn
   const test = setup(); test.change({ status: 'playing', positionMs: 500 });
   await expect(test.host.prepare(test.request)).rejects.toThrow('不会中途加入');
   expect(test.execute).not.toHaveBeenCalled();
+});
+
+it('播放中定位后声卡已经续播时，画面只接已确认的这次定位，使用最新设备时钟', async () => {
+  const t = setup(), id = t.request.sessionId;
+  t.change({ status: 'playing', positionMs: 200 });
+  t.host.interrupt({ version: 1, sessionId: id, generation: 2, kind: 'seek', positionMs: 3200 });
+  t.change({ status: 'paused', generation: 2, positionMs: 3200 });
+  t.host.interrupt({ version: 1, sessionId: id, generation: 3, kind: 'play' });
+  t.observe({ status: 'playing', generation: 3, positionMs: 3400 }, 3400);
+  await expect(t.host.prepare(t.request)).rejects.toThrow('不是当前这首歌');
+  await t.host.prepare({ ...t.request, generation: 2 });
+  expect(t.host.status).toMatchObject({ state: 'running', positionMs: 3400, generation: 3 });
+  expect(t.prepareOutputs).toHaveBeenCalledOnce();
+  await t.host.close();
 });
 
 it('直播中 OBS 拒绝动作标红，按当时应有的画面补一次，通道继续后续画面，音频的状态和偏移不被改写（补一次：2026-11-10 第 2 题，R5）', async () => {

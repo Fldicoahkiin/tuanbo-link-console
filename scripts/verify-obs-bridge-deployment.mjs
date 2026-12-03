@@ -1,5 +1,6 @@
-import { cp, mkdir, mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
-import { resolve, join, basename } from 'node:path';
+import { cp, mkdir, mkdtemp, readFile, writeFile, readdir, realpath } from 'node:fs/promises';
+import { resolve, join, basename, dirname } from 'node:path';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -45,22 +46,28 @@ await writeFile(join(config, 'basic/scenes/Bridge.json'), JSON.stringify({ name:
 await writeFile(join(config, 'plugin_config/obs-websocket/config.json'), JSON.stringify({ alerts_enabled: false, auth_required: false, first_load: false, server_enabled: true, server_password: '', server_port: port }));
 await build({ stdin: { contents: `export { installObsPlugins } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';
 export { ObsWebSocketAdapter } from './apps/desktop/src/main/link/obs-websocket-adapter'; export { waitForObsEndpoint } from './apps/desktop/src/main/link/obs-startup';
-export { findLocalObsPid } from './apps/desktop/src/main/link/obs-editor-preview';`, resolveDir: root }, tsconfig: join(root, 'tsconfig.base.json'), bundle: true, platform: 'node', format: 'cjs', loader: { '.lua': 'text' }, outfile: join(directory, 'deployment.cjs') });
-const { installObsPlugins, ObsLivePreview, ObsWebSocketAdapter, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
+export { portablePluginEnvironment } from './apps/desktop/src/main/link/obs-portable-plugins'; export { obsPluginFiles } from './apps/desktop/src/main/link/obs-plugin-files'; export { findLocalObsPid } from './apps/desktop/src/main/link/obs-editor-preview';`, resolveDir: root }, tsconfig: join(root, 'tsconfig.base.json'), bundle: true, platform: 'node', format: 'cjs', loader: { '.lua': 'text' }, outfile: join(directory, 'deployment.cjs') });
+const { portablePluginEnvironment, obsPluginFiles, installObsPlugins, ObsLivePreview, ObsWebSocketAdapter, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
 const originalProgramData = process.env.ProgramData;
 process.env.ProgramData = join(directory, 'program-data');
-await installObsPlugins([{ source: resolve(sourceDll), name: 'tblink-realtime-preview.dll' }]);
+const packaged = dirname(resolve(sourceDll));
+const inputs = obsPluginFiles.map(({ name, directory: folder }) => ({ name, source: existsSync(join(packaged, name)) ? join(packaged, name) : resolve(packaged, '..', folder, name) }));
+await installObsPlugins(inputs);
 if (originalProgramData === undefined) delete process.env.ProgramData;
 else process.env.ProgramData = originalProgramData;
-const pluginRoot = useInstalledPlugin ? join(originalProgramData, 'obs-studio/plugins') : join(directory, 'program-data/obs-studio/plugins');
-const pluginBin = join(pluginRoot, 'tblink-realtime-preview/bin/64bit');
-if (useInstalledPlugin && !(await readFile(join(pluginBin, 'tblink-realtime-preview.dll'))).equals(await readFile(resolve(sourceDll)))) {
-  throw new Error('Installed DLL differs from the supplied build');
+const programData = useInstalledPlugin ? originalProgramData : join(directory, 'program-data');
+const pluginRoot = join(programData, 'obs-studio/plugins');
+for (const { module, name } of obsPluginFiles) {
+  const input = inputs.find(file => file.name === name);
+  if (!(await readFile(join(pluginRoot, module, 'bin/64bit', name))).equals(await readFile(input.source))) {
+    throw new Error('Installed component differs from the supplied build: ' + name);
+  }
 }
 const executable = join(obsDirectory, 'bin/64bit/obs64.exe');
 // OBS 33 calls the bin/64bit layout "legacy". Both paths must point to the same deployment.
 const pluginEnv = obsFolders.includes('core') ? 'OBS_LEGACY_PLUGINS' : 'OBS_PLUGINS';
-const launch = await ps(`$env:${pluginEnv}_PATH=${quote(pluginBin)}; $env:${pluginEnv}_DATA_PATH=${quote(pluginRoot)}; $p=Start-Process -FilePath ${quote(executable)} -WorkingDirectory ${quote(join(obsDirectory, 'bin/64bit'))} -ArgumentList @('--portable','--multi','--disable-updater','--disable-missing-files-check') -WindowStyle Hidden -PassThru; @{pid=$p.Id;started=$p.StartTime.ToUniversalTime().ToString('o')}|ConvertTo-Json -Compress`);
+const pluginPaths = portablePluginEnvironment(directory, programData, obsFolders.includes('core'));
+const launch = await ps(`$env:${pluginEnv}_PATH=${quote(pluginPaths[pluginEnv + '_PATH'])}; $env:${pluginEnv}_DATA_PATH=${quote(pluginPaths[pluginEnv + '_DATA_PATH'])}; $p=Start-Process -FilePath ${quote(executable)} -WorkingDirectory ${quote(join(obsDirectory, 'bin/64bit'))} -ArgumentList @('--portable','--multi','--disable-updater','--disable-missing-files-check') -WindowStyle Hidden -PassThru; @{pid=$p.Id;started=$p.StartTime.ToUniversalTime().ToString('o')}|ConvertTo-Json -Compress`);
 const identity = JSON.parse(launch.stdout.replace(/^\uFEFF/, ''));
 const client = new ObsLivePreview(() => Promise.resolve(identity.pid));
 const socket = new OBSWebSocket();
@@ -72,6 +79,9 @@ try {
   const status = await adapter.connect(address, '', 30000);
   connected = true;
   if (!(await adapter.readInventory()).scenes.includes('Bridge')) throw new Error('Isolated scene inventory missing');
+  const exact = (await socket.call('GetInputKindList')).inputKinds.includes('tblink_media_source');
+  const expected = Number(status.obsVersion.split('.')[0]) >= 32 && existsSync(join(obsDirectory, 'bin/64bit/avcodec-62.dll'));
+  if (exact !== expected) throw new Error('Unexpected exact-video source availability: ' + exact);
   const frames = [];
   for (let i = 0; i < 3; i++) {
     // An idle canvas can skip several seconds before it asks for its next frame.
@@ -81,10 +91,15 @@ try {
     if (i === 1 && frame.sequence <= frames[0].sequence + 1) throw new Error('Preview did not resume with a fresh frame on the same connection');
     frames.push({ width: frame.width, height: frame.height, sequence: frame.sequence, bytes: frame.rgba.byteLength });
   }
-  const modules = await ps(`(Get-Process -Id ${identity.pid} -ErrorAction Stop).Modules | Where-Object {$_.ModuleName -eq 'tblink-realtime-preview.dll'} | ForEach-Object {$_.FileName}`);
-  const loaded = modules.stdout.trim();
-  if (resolve(loaded).toLowerCase() !== join(pluginBin, 'tblink-realtime-preview.dll').toLowerCase()) throw new Error(`Wrong plugin loaded: ${loaded}`);
-  const report = { passed: true, obsVersion: status.obsVersion, webSocketVersion: status.webSocketVersion, executable, plugin: loaded, packagedSha256: createHash('sha256').update(await readFile(resolve(sourceDll))).digest('hex'), frames, scope: useInstalledPlugin ? 'Fresh portable OBS/config with verified system-installed DLL.' : 'Fresh portable OBS/config with isolated packaged DLL.' };
+  const modules = await ps(`(Get-Process -Id ${identity.pid} -ErrorAction Stop).Modules | Where-Object {$_.ModuleName -like 'tblink-*'} | ForEach-Object {$_.FileName}`);
+  const loadedFiles = await Promise.all(modules.stdout.trim().split(/\r?\n/).map(path => realpath(path)));
+  for (const { module, name } of obsPluginFiles) {
+    const installed = join(pluginRoot, module, 'bin/64bit', name);
+    const present = loadedFiles.some(path => path.toLowerCase() === installed.toLowerCase());
+    if (present !== (!name.endsWith('.tbdll') || exact)) throw new Error('Unexpected loaded component: ' + installed);
+  }
+  const loaded = loadedFiles.find(path => basename(path) === 'tblink-realtime-preview.dll');
+  const report = { passed: true, obsVersion: status.obsVersion, exactVideo: exact, webSocketVersion: status.webSocketVersion, executable, plugin: loaded, packagedSha256: createHash('sha256').update(await readFile(resolve(sourceDll))).digest('hex'), frames, scope: useInstalledPlugin ? 'Fresh portable OBS/config with verified system-installed DLL.' : 'Fresh portable OBS/config with isolated packaged DLL.' };
   await writeFile(join(directory, 'result.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
 } catch (error) {

@@ -96,7 +96,7 @@ const operation = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('play'), itemId: z.string(), positionMs: time.optional(), paused: z.boolean().optional() }).strict(),
   z.object({ kind: z.enum(['pause', 'resume', 'stop', 'reset', 'toggle', 'toggleMtc', 'close']) }).strict(),
   z.object({ kind: z.literal('seek'), positionMs: time }).strict(),
-  z.object({ kind: z.literal('scrub'), itemId: z.string(), positionMs: time }).strict(),
+  z.object({ kind: z.literal('scrub'), itemId: z.string(), positionMs: time, continuePlaying: z.literal(true).optional() }).strict(),
   z.object({ kind: z.literal('skip'), direction: z.union([z.literal(-1), z.literal(1)]) }).strict(),
   // The player-bar slider of `itemId` while it is dragged: heard at once, saved nowhere (song volume, 2026-11-09). The
   // saved volume reaches the program only in the project's versions (S10).

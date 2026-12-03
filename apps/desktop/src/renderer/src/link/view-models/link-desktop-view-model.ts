@@ -2,6 +2,9 @@ import type { LinkDesktopApi, LinkFileBridge } from '@tb/core/link';
 import { projectDocumentEnvelopeSchema } from '@tb/schema';
 import { projectCodec } from '../stores/project-codec';
 import { allowProjectReopen } from '../stores/project-recovery';
+import { ObsFramePortReader, openObsFramePort } from '../../registry/obs-frame-port';
+
+const previewFrames = new ObsFramePortReader(() => openObsFramePort(id => window.tbLink.openObsLiveFramePort(id)));
 
 /**
  * Renderer 视图模型的桌面能力边界。
@@ -10,6 +13,8 @@ import { allowProjectReopen } from '../stores/project-recovery';
  */
 export const linkDesktopViewModel: LinkDesktopApi = {
   ...window.tbLink,
+  getObsLiveFrame: maxEdge => previewFrames.read(maxEdge),
+  closeObsLivePreview: () => { previewFrames.close(); return window.tbLink.closeObsLivePreview(); },
   pickOpenProject: async () => {
     const result = await window.tbLink.pickProjectDocument();
     if (result === null) return null;

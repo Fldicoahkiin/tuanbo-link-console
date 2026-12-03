@@ -11,7 +11,7 @@ export class ObsPreviewSession {
 
   constructor(private readonly api: PreviewApi) {}
 
-  open(): { next: () => Promise<Frame>; close: () => Promise<void> } {
+  open(maxEdge?: () => number | undefined): { next: () => Promise<Frame>; close: () => Promise<void> } {
     this.consumers++;
     let released = false;
     return {
@@ -19,7 +19,7 @@ export class ObsPreviewSession {
         await this.closing;
         if (released) throw new Error('预览请求已取消');
         if (!this.pending) {
-          const request = this.api.getObsLiveFrame().finally(() => {
+          const request = this.api.getObsLiveFrame(maxEdge?.()).finally(() => {
             if (this.pending === request) this.pending = null;
           });
           this.pending = request;

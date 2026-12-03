@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { obsCompiler, run } from '../native-preview/compiler.mjs';
@@ -20,13 +20,20 @@ async function extract(name, release) {
   const path = join(archives, name + '.zip');
   const extracted = join(work, release.sha256);
   if (existsSync(join(extracted, '.complete'))) return extracted;
-  if (!existsSync(path)) run('curl.exe', ['--fail', '--location', '--silent', '--show-error', '--output', path, release.url]);
-  const digest = createHash('sha256').update(await readFile(path)).digest('hex');
-  if (digest !== release.sha256) throw new Error(name + ' SHA-256 不匹配：' + digest);
+  const sha256 = async file => createHash('sha256').update(await readFile(file)).digest('hex');
+  if (!existsSync(path) || await sha256(path) !== release.sha256) {
+    const partial = path + '.part';
+    run('curl.exe', ['--fail', '--location', '--silent', '--show-error', '--connect-timeout', '20',
+      '--speed-limit', '1024', '--speed-time', '30', '--max-time', '1200', '--retry', '3',
+      '--retry-all-errors', '--retry-max-time', '1800', '--output', partial, release.url]);
+    const actual = await sha256(partial);
+    if (actual !== release.sha256) throw new Error(name + ' SHA-256 不匹配：' + actual);
+    await rename(partial, path);
+  }
   await mkdir(extracted, { recursive: true });
   const paths = name === 'obs' ? ['libobs', 'shared/media-playback', 'plugins/obs-ffmpeg', 'deps/w32-pthreads', 'COPYING', 'AUTHORS'].map(entry => 'obs-studio-' + release.revision + '/' + entry) : ['include', 'lib', 'licenses/FFmpeg'];
   run('tar.exe', ['-xf', path, '-C', extracted, ...paths]);
-  await writeFile(join(extracted, '.complete'), digest);
+  await writeFile(join(extracted, '.complete'), release.sha256);
   return extracted;
 }
 
@@ -51,7 +58,8 @@ async function collectUpstream() {
     await copyIncludes(join(obs, dir), join(src, dir));
   }
   for (const file of [decoder + '/decode.c', decoder + '/media.c', decoder + '/cache.c', decoder + '/media-playback.c',
-    'plugins/obs-ffmpeg/obs-ffmpeg-source.c', 'COPYING', 'AUTHORS']) {
+    'plugins/obs-ffmpeg/obs-ffmpeg-source.c', 'COPYING', 'AUTHORS',
+    'deps/w32-pthreads/COPYING', 'deps/w32-pthreads/COPYING.LIB', 'deps/w32-pthreads/CONTRIBUTORS']) {
     await cp(join(obs, file), join(src, file));
   }
   const sdk = join(upstream, 'deps');
@@ -68,7 +76,8 @@ await collectUpstream();
 // separate copy, so media.c, decode.c and cache.c share the same struct layout.
 const source = join(work, 'patched');
 await cp(join(upstream, 'obs'), source, { recursive: true });
-for (const file of [decoder + '/media.c', decoder + '/media.h', 'plugins/obs-ffmpeg/obs-ffmpeg-source.c']) {
+for (const file of [decoder + '/media.c', decoder + '/media.h', decoder + '/decode.c', decoder + '/decode.h',
+  decoder + '/media-playback.c', decoder + '/media-playback.h', 'plugins/obs-ffmpeg/obs-ffmpeg-source.c']) {
   const target = join(source, file);
   await writeFile(target, (await readFile(target, 'utf8')).replaceAll('\r\n', '\n'));
 }

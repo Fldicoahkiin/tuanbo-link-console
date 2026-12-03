@@ -2,13 +2,27 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toUserErrorMessage } from '@tb/core/link';
 import { obsLiveSceneSchema, type ObsLiveEdit, type ObsLiveItem, type ObsLiveScene } from '@tb/schema';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
-import { obsPreviewRequestSize } from './obs-source-geometry';
+import { OBS_PREVIEW_MAX_DIMENSION, obsPreviewRequestSize } from './obs-source-geometry';
 import { useConnectionCheckStore } from '../stores/connection-check-store';
 import { ObsLiveSelection } from './ObsLiveSelection';
 import { obsPreviewSession } from '../view-models/obs-preview-session';
 import { LiveFramePainter, recoveringLivePreview, SCENE_SNAPSHOT_MS } from './obs-live-frames';
 
 let liveSession: Promise<void> = Promise.resolve();
+
+/** Resize notifications keep layout reads out of the per-frame loop. */
+function observeCanvasSize(canvas: HTMLCanvasElement | null) {
+  let edge = 0;
+  const observer = new ResizeObserver(entries => {
+    const rect = entries[0]?.contentRect;
+    if (rect) edge = Math.max(rect.width, rect.height);
+  });
+  if (canvas) observer.observe(canvas);
+  return {
+    maxEdge: (): number | undefined => edge > 0 ? Math.min(OBS_PREVIEW_MAX_DIMENSION, Math.ceil(edge * window.devicePixelRatio)) : undefined,
+    close: () => observer.disconnect()
+  };
+}
 
 /** The editor's say over sources that are the picture of one of the song's materials (E16): `refuse` is asked before
  * a move starts (a reason stops it before anything reaches OBS), and `released` keeps the move the pointer let go of
@@ -92,7 +106,8 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, play
       previewFailed.current = true;
       setError(toUserErrorMessage(reason));
     };
-    const frames = recoveringLivePreview(() => obsPreviewSession.open(), {
+    const size = observeCanvasSize(canvas.current);
+    const frames = recoveringLivePreview(() => obsPreviewSession.open(size.maxEdge), {
       draw: frame => {
         if (!active) return;
         painter.draw(frame);
@@ -104,7 +119,7 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, play
       failed
     });
     liveSession = liveSession.then(async () => { if (active) await frames.run(); }).catch(failed);
-    return () => { active = false; frames.stop(); };
+    return () => { active = false; size.close(); frames.stop(); };
   }, [restart, visible, painter]);
   // During a pipe outage show OBS's current scene using its normal low-priority screenshot request.
   const programName = scene?.sceneName, width = scene?.width, height = scene?.height;

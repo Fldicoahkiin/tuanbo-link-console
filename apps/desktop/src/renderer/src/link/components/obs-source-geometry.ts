@@ -13,7 +13,7 @@ export function hasVisibleObsPreviewPixels(pixels: Uint8ClampedArray): boolean {
   return false;
 }
 
-const OBS_PREVIEW_MAX_DIMENSION = 960;
+export const OBS_PREVIEW_MAX_DIMENSION = 960;
 
 export function obsPreviewRequestSize(source: ObsSourceSize): ObsSourceSize {
   if (!Number.isFinite(source.width) || source.width <= 0 || !Number.isFinite(source.height) || source.height <= 0) {

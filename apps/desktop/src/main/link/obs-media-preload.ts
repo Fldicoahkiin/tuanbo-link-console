@@ -1,4 +1,4 @@
-import { MediaPreparationFailed, SceneOutputTimeline, compileManagedMediaTimeline, materialSceneNames, millisecondsToFrameNumber, playbackFramesPerSecond, type ManagedMediaEvent } from '@tb/core/link';
+import { MediaPreparationFailed, SceneOutputTimeline, compileManagedMediaTimeline, materialSceneNames, millisecondsToFrameNumber, playbackFramesPerSecond, type ManagedMediaEvent, type RunningPictureSeek } from '@tb/core/link';
 import type { LinkProject } from '@tb/schema';
 import { MediaOutOfStepError, failureReason, type ObsMediaScenes } from './obs-media-scenes';
 
@@ -480,7 +480,7 @@ export class ObsMediaPreload {
   }
 
   /** Resolves with the red text of a look that could not be set (the clip is shown and located), or null (E16). */
-  async seek(event: ManagedMediaEvent, path: string): Promise<string | null> {
+  async seek(event: ManagedMediaEvent, path: string, running?: RunningPictureSeek): Promise<string | null> {
     if (event.assetKind === 'image') { const handing = this.claim(event.sourceName, true); if (handing) await handing; return this.scenes.seek(event, path, this.native.seek, this.held?.decoders()); }
     const media = this.require(event);
     if (media.path !== path || this.closed) throw new Error('素材的定位路径或状态已改变');
@@ -494,7 +494,7 @@ export class ObsMediaPreload {
     media.touched.add(sourceName); media.pending = null; media.following = null;
     const slot: Slot = { event, sourceName, ready: true };
     media.current = slot;
-    try { return await this.answered(media, () => this.scenes.seek({ ...event, sourceName }, path, this.native.seek, this.held?.decoders())); }
+    try { return await this.answered(media, () => this.scenes.seek({ ...event, sourceName }, path, this.native.seek, this.held?.decoders(), running)); }
     catch (error) {
       // OBS never showed this decoder: it stands for the clip, off air, as after a
       // start that failed before its show. The program's play after the rebuild

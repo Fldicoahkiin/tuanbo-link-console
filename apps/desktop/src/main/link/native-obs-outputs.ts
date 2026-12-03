@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { stat, statfs } from 'node:fs/promises';
-import { obsOutputSceneName, firstTimeWarning, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, SceneOutputTimeline, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies } from '@tb/core/link';
+import { obsOutputSceneName, firstTimeWarning, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, SceneOutputTimeline, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies, type RunningPictureSeek } from '@tb/core/link';
 import type { LinkProject, NativeObsPrepare } from '@tb/schema';
 import type { ObsWebSocketAdapter } from './obs-websocket-adapter';
 import { MediaOnAirError, MediaOutOfStepError, type ObsMediaScenes } from './obs-media-scenes';
@@ -103,9 +103,9 @@ export function pictureReadBack(obs: Pick<ObsWebSocketAdapter, 'readPicture'>, d
  * (0.5.9 E16) leaves the clip shown and located as OBS has it: it counts as located, nothing is sent again, and the
  * run log gets one line with the clip's red text; the text goes back to the picture session, which lists it as the
  * clip's own part (0.5.9 R9). */
-export function pictureSeekStep(decoders: Pick<ObsMediaPreload, 'seek'>, log: PictureLog): (event: ManagedMediaEvent, path: string) => Promise<string | null> {
-  return async (event, path) => {
-    const problem = await decoders.seek(event, path);
+export function pictureSeekStep(decoders: Pick<ObsMediaPreload, 'seek'>, log: PictureLog): (event: ManagedMediaEvent, path: string, running?: RunningPictureSeek) => Promise<string | null> {
+  return async (event, path, running) => {
+    const problem = await decoders.seek(event, path, running);
     if (problem === null) return null;
     void log.record({ level: 'error', category: 'device', device: '后台画面', projectId: log.projectId, itemId: log.itemId,
       message: problem, result: 'failed', details: { clipId: event.clipId } })
@@ -549,11 +549,11 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     // The picture session decides, by the counts in output-recovery.ts, whether a failed preparation goes again.
     prepareAgain: clipId => preload.prepareAgain(clipId),
     connected: () => obs.getSnapshot().status === 'connected',
-    seekMedia: async event => {
+    seekMedia: async (event, running) => {
       if (!address) throw new Error('画面连接还没准备好');
       const target = address;
       await seek.prepare(target);
-      return seekStep(event, projects.resolveMediaAsset(path, event.relativePath));
+      return seekStep(event, projects.resolveMediaAsset(path, event.relativePath), running);
     }
   };
   return outputs;

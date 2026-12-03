@@ -651,7 +651,8 @@ describe('素材独立场景播放', () => {
     await vi.advanceTimersByTimeAsync(240);
     expect(completed).toBe(false);
     expect(calls.some(call => call.requestType === 'Sleep')).toBe(true);
-    expect(calls.some(call => JSON.stringify(call.requestData).includes('OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY'))).toBe(false);
+    expect(calls.some(call => call.requestType === 'TriggerMediaInputAction'
+      && JSON.stringify(call.requestData).includes('OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY'))).toBe(false);
     setMediaState('OBS_MEDIA_STATE_PAUSED', 0);
     await vi.advanceTimersByTimeAsync(40);
     await seek;
@@ -1036,6 +1037,32 @@ describe('0.5.9 R9：播放中改了在画面上的片段', () => {
     await vi.advanceTimersByTimeAsync(180);
     await moving;
     expect(seekTargets(calls)).toEqual([4500]);
+  });
+  it('原片播放中改片段时只送一次当前目标，解码期间继续播放并等实际画面跟上声卡', async () => {
+    vi.useFakeTimers();
+    const { scenes, client, calls, setMediaState } = fixture();
+    scenes.configureInputKinds(['tblink_media_source']);
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    setMediaState('OBS_MEDIA_STATE_PAUSED', 2300);
+    await scenes.seek(event, 'C:/dance.mp4', (_name, position) => { setMediaState('OBS_MEDIA_STATE_PAUSED', position); return Promise.resolve(); });
+    setMediaState('OBS_MEDIA_STATE_PLAYING', 2300); calls.length = 0;
+    const call = client.call;
+    vi.spyOn(client, 'call').mockImplementation((type, data) => {
+      const result = call(type, data);
+      if (type === 'SetMediaInputCursor') setMediaState('OBS_MEDIA_STATE_PLAYING', -1);
+      return result;
+    });
+    const since = performance.now();
+    const aligned = () => 4300 + performance.now() - since;
+    let completed = false;
+    const moving = scenes.moveClip(event, aligned).then(() => { completed = true; });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(completed).toBe(false);
+    setMediaState('OBS_MEDIA_STATE_PLAYING', Math.round(aligned()));
+    await vi.advanceTimersByTimeAsync(32);
+    await moving;
+    expect(seekTargets(calls)).toEqual([4300]);
+    expect(calls.some(call => call.requestType === 'TriggerMediaInputAction')).toBe(false);
   });
   it('改了样子（E16 位置大小、E17 镜像裁剪不透明度）：在播的解码器上写一次场景项，不透明度单独一批改联动台的滤镜；一样的不再发；不要不透明度了就关掉滤镜、不删', async () => {
     const { scenes, calls, responses } = fixture();

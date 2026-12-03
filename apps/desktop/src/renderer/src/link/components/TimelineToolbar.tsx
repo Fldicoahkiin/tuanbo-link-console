@@ -24,7 +24,7 @@ import { clampTimelineTime, formatTimelineTimecode, snapTimelineTime } from './t
 import type { ReferenceWaveformSource } from './ReferenceWaveform';
 import { usePreviewMediaLifecycle } from './usePreviewMediaLifecycle';
 import { keysBackToTimeline, nextEditPoint, previousEditPoint } from './timeline-commands';
-import { usePlayheadEffect, usePlayheadPaint, type EditorPlayhead } from './editor-playhead';
+import { usePlayheadPaint, type EditorPlayhead } from './editor-playhead';
 import { commandKeyLabel, useKeyNames } from '../stores/shortcut-store';
 import type { CommandId, KeyScope } from '../keys/keymap';
 
@@ -54,7 +54,7 @@ type Props = {
   wheelSeek?: { speed: number; setSpeed: (speed: number) => void } | undefined;
   frameRate: MtcFrameRate;
   durationMs: number;
-  /** The readout and the local audio follow it every frame; the toolbar does not draw again (0.5.9 E2). */
+  /** The readout follows it every frame. Explicit timeline seeks position the local audio. */
   playhead: EditorPlayhead;
   playing: boolean;
   playbackReady?: boolean;
@@ -66,6 +66,7 @@ type Props = {
   editPoints: readonly number[];
   audioRef: RefObject<HTMLAudioElement>;
   onPlayheadChange: (milliseconds: number) => void;
+  onSeek: (milliseconds: number) => void;
   /** The play button (ReferenceTimeline's, which Space presses too). */
   onPlayPause: () => void;
   onPlayingChange: (playing: boolean) => void;
@@ -91,34 +92,32 @@ export function TimelineToolbar(props: Props): JSX.Element {
     return () => window.clearInterval(timer);
   }, [audioRef, audioUrl, playing, onPlayheadChange, onPlayingChange, props.playbackReady, props.externalTransport]);
   const externalTransport = props.externalTransport, playbackReady = props.playbackReady;
-  usePlayheadEffect(playhead, useCallback((playheadMs: number) => {
+  useEffect(() => {
     const audio = audioRef.current;
     if (externalTransport || !audio || !audioUrl) return;
-    if (playbackReady === false) { audio.pause(); return; }
-    const desiredSeconds = playheadMs / 1_000;
+    if (playbackReady === false || !playing) { audio.pause(); return; }
+    // A moving pointer paints the playhead while the sound clock keeps advancing.
+    // Only the committed seek in ReferenceTimeline changes an already playing element.
+    if (!audio.paused) return;
+    const desiredSeconds = playhead.read() / 1_000;
     // A render can run between the native pause-at-end and ended events.
     // Calling play() there restarts the media before lighting can flush its tail.
-    if (audio.ended && playing && desiredSeconds > 0) {
+    if (audio.ended && desiredSeconds > 0) {
       onPlayheadChange(audio.currentTime * 1000);
       onPlayingChange(false);
       return;
     }
-    if (Math.abs(audio.currentTime - desiredSeconds) > (playing ? 0.75 : 0.04)) audio.currentTime = desiredSeconds;
+    if (Math.abs(audio.currentTime - desiredSeconds) > 0.04) audio.currentTime = desiredSeconds;
     if (Number.isFinite(audio.duration) && desiredSeconds >= audio.duration) {
       audio.pause();
-      if (playing) onPlayingChange(false);
+      onPlayingChange(false);
       return;
     }
-    if (!playing) {
-      audio.pause();
-      return;
-    }
-    if (!audio.paused) return;
     void audio.play().catch((error: unknown) => {
       onPlayingChange(false);
       onPlaybackError(error instanceof Error ? error.message : String(error));
     });
-  }, [audioRef, audioUrl, onPlaybackError, onPlayheadChange, onPlayingChange, playing, playbackReady, externalTransport]));
+  }, [audioRef, audioUrl, onPlaybackError, onPlayheadChange, onPlayingChange, playing, playbackReady, externalTransport, playhead]);
   const readout = useRef<HTMLElement>(null);
   const frameRate = props.frameRate;
   usePlayheadPaint(playhead, useCallback((playheadMs: number) => {
@@ -128,7 +127,7 @@ export function TimelineToolbar(props: Props): JSX.Element {
   const seekTo = (milliseconds: number): void => {
     props.onPlayingChange(false);
     const target = props.snapEnabled ? snapTimelineTime(milliseconds, props.frameRate) : milliseconds;
-    props.onPlayheadChange(clampTimelineTime(target, props.durationMs));
+    props.onSeek(clampTimelineTime(target, props.durationMs));
   };
   const framesPerSecond = playbackFramesPerSecond(props.frameRate);
   const frameDurationMs = 1_000 / framesPerSecond;

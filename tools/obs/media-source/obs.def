@@ -53,7 +53,8 @@ obs_source_media_stop
 obs_source_output_audio
 obs_source_output_video
 obs_source_preload_video
-obs_source_set_video_frame
+obs_enter_graphics
+obs_leave_graphics
 obs_source_set_async_unbuffered
 obs_source_show_preloaded_video
 obs_source_showing

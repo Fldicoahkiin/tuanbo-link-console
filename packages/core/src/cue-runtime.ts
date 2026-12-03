@@ -176,6 +176,18 @@ export class CueRuntime {
     return this.update();
   }
 
+  /** A local audio seek starts a new pass of the current song. Point actions
+   * before the new position are skipped, and later actions can be crossed again. */
+  seekPlayingMedia(sample: MtcSample): RuntimeUpdate {
+    if (this.state !== 'running' || this.executionOwner !== 'local' || sample.frameRate !== this.project.timebase.frameRate)
+      return this.fail('无法按新的音频位置继续播放');
+    this.pendingEdit = null; this.editSessionId = crypto.randomUUID();
+    this.executedCueIds.clear(); this.missedCueIds.clear();
+    this.previousFrame = sample.totalFrames; this.lastSample = sample;
+    this.markCuesThroughAsMissed(sample.totalFrames);
+    return this.update();
+  }
+
   ingest(sample: MtcSample): RuntimeUpdate {
     if (this.state === 'idle' || this.state === 'preflight' || this.state === 'error' || this.state === 'stopping') {
       return this.update();

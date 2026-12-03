@@ -110,7 +110,9 @@ export class RemoteNativeProgramPlayer {
   stop(): Promise<void> { return this.send({ kind: 'stop' }); }
   reset(): Promise<void> { return this.send({ kind: 'reset' }); }
   seek(positionMs: number): Promise<void> { return this.send({ kind: 'seek', positionMs }); }
-  scrub(itemId: string, positionMs: number): Promise<void> { return this.send({ kind: 'scrub', itemId, positionMs }); }
+  scrub(itemId: string, positionMs: number, continuePlaying = false): Promise<void> {
+    return this.send({ kind: 'scrub', itemId, positionMs, ...(continuePlaying ? { continuePlaying: true } : {}) });
+  }
   skip(direction: -1 | 1): Promise<void> { return this.send({ kind: 'skip', direction }); }
   externalStop(): void { void this.stop(); }
   freeze(message: string): void { void this.send({ kind: 'freeze', message }); }

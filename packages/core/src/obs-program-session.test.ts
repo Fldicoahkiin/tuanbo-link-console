@@ -261,6 +261,57 @@ it('素材预备晚于播放边界：补播成功清除该项报错，保留日�
   expect(calls).toHaveLength(2); expect(test.session.error).toBeNull();
 });
 
+it('音乐已在播放时，单个原片按推进的声卡位置接回，确认真实运行后不再发一次播放', async () => {
+  const project = videoFixture(); project.rundown[0]!.referenceMediaClips[0]!.startTimecode.seconds = 1;
+  const test = setup(project);
+  await test.session.prepare(0); await test.advance(0, 1500);
+  test.actions.length = 0;
+  test.dependencies.seekMedia.mockImplementation((_event, running) => {
+    expect(running?.sourcePosition()).toBe(500);
+    test.time(1850);
+    expect(running?.sourcePosition()).toBe(850);
+    running!.playing();
+    return Promise.resolve();
+  });
+  expect(await test.session.recover(() => Promise.resolve())).toEqual({ sent: 1, succeeded: 1, failed: [], failure: null });
+  expect(test.actions.some(action => action.kind === 'obs.mediaAction')).toBe(false);
+  expect(test.faults).toEqual([]);
+});
+
+it('播放中定位只解最后一次松手处，向后跳过的点动作不补，回到前面后照常触发', async () => {
+  const project = videoFixture();
+  project.rundown[0]!.cues = [{ ...fixture().rundown[0]!.cues[1]!, actions: [
+    { id: 'point', kind: 'obs.mediaAction', inputName: '点动作', label: '点动作', action: 'restart' }
+  ] }];
+  const test = setup(project);
+  await test.session.prepare(3200, () => true);
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+  await test.advance(0, 300);
+  const positions: number[] = [];
+  test.dependencies.seekMedia.mockImplementation((_event, running) => {
+    positions.push(running!.sourcePosition());
+    running!.playing();
+    return Promise.resolve();
+  });
+  test.session.clock(6000, 300, true);
+  test.session.clock(8000, 300, true);
+  await test.session.settled();
+  expect(positions).toEqual([8000]);
+  expect(test.actions.some(action => action.id === 'point')).toBe(false);
+  test.session.clock(600, 300, true);
+  await test.session.settled();
+  for (let position = 640; position <= 1080; position += 40) {
+    test.time(position - 300); test.session.clock(position);
+    await test.session.settled();
+  }
+  expect(positions).toEqual([8000, 600]);
+  expect(test.actions.filter(action => action.id === 'point')).toHaveLength(1);
+  expect(test.dependencies.prepareOutputs).toHaveBeenCalledOnce();
+  expect(test.dependencies.releaseOutputs).not.toHaveBeenCalled();
+  expect(test.faults).toEqual([]);
+  expect(test.session.error).toBeNull();
+});
+
 it('OBS 重新连接后先重新准备场景，再按当前位置重建：素材定位到对齐位置后统一播放，不走预热起播', async () => {
   const project = videoFixture(); project.rundown[0]!.referenceMediaClips[0]!.startTimecode.seconds = 1;
   const test = setup(project), calls = test.dependencies.executeManagedMediaEvent.mock.calls, order: string[] = [];

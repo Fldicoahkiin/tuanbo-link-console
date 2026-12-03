@@ -8,7 +8,9 @@ node tools/obs/media-source/build.mjs
 
 生成的 `tblink-media-source.dll` 与 `tblink-media-ffmpeg62.tbdll` 同目录部署，另生成 `tblink-media-source-sources.zip`。前置模块在带有对应 FFmpeg 62 运行库的 OBS 32 或更新版本注册 `tblink_media_source`。每个自有视频输入只打开自己的本地文件。加载与解码依靠 OBS 自带的 libobs 和 FFmpeg。
 
-暂停定位从视频关键帧向前解码，选到目标帧时交给 libobs。解码中媒体游标为 −1，交付后读回已提交视频帧的时间戳。音轨的预读位置不参与画面回执。
+暂停定位从视频关键帧向前解码，选到目标帧时交给 libobs。播放中的定位会追上本次请求发出后经过的播放时间。两种定位都只将最终选中的硬件解码帧从显存传回。解码中媒体游标为 −1，交付后读回已提交视频帧的时间戳。
+
+对于每秒至少 24 帧、由硬件解码的 H.264 视频，定位时允许解码器跳过距离目标至少半秒的非参考帧。进入目标附近即恢复完整解码，取消定位、到达片尾或恢复播放也会恢复原解码设置。
 
 本模块以 GNU GPL v2 或更新版本分发，完整文本见同目录的 COPYING。上游媒体来源和播放代码保留原作者的 ISC 许可和版权声明。具体上游版本、地址和校验值见 source-lock.json。源码包中的 upstream/obs/AUTHORS、源文件头和 upstream/deps/licenses/FFmpeg 保留上游署名与许可证。
 

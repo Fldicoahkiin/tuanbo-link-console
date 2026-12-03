@@ -35,6 +35,8 @@ export type LinkAppInfo = {
 /** Keep large project graphs out of Electron's synchronous contextBridge copy.
  * The renderer facade decodes/validates these documents in its worker. */
 export type LinkDesktopBridgeApi = Omit<LinkDesktopApi, 'pickOpenProject' | 'openProject' | 'resolveRecoveryCopy'> & {
+  /** Hand the page a dedicated MessagePort. Binary frames transfer without a contextBridge copy. */
+  openObsLiveFramePort(requestId: string): void;
   pickProjectDocument(): Promise<{ version: 1; path: string; content: string; upgraded: boolean } | null>;
   openProjectDocument(path: string): Promise<{ version: 1; path: string; content: string; upgraded: boolean }>;
   /** `defaultPath` suggests a location when the save dialog opens (path null); `backupOriginal` keeps the
@@ -451,7 +453,7 @@ export type LinkDesktopApi = {
   onObsLiveChanged(listener: () => void): () => void;
   getWindowVisible(): Promise<boolean>;
   onWindowVisibilityChanged(listener: (visible: boolean) => void): () => void;
-  getObsLiveFrame(): Promise<{ width: number; height: number; sequence: number; timestampNs: string; rgba: Uint8Array }>;
+  getObsLiveFrame(maxEdge?: number): Promise<{ width: number; height: number; sequence: number; timestampNs: string; rgba: Uint8Array }>;
   closeObsLivePreview(): Promise<void>;
   repairObsBridge(): Promise<void>;
   getObsSourceScreenshot(payload: { sourceName: string; width?: number; height?: number }): Promise<string>;

@@ -55,6 +55,47 @@ function fixture() {
   return { player, project, deps, api, lighting, emit, state: () => state };
 }
 
+it('播放中松开标尺，声卡确认新位置后就继续音乐和时间码，画面在后台接上', async () => {
+  const f = fixture();
+  await f.player.play('song-0');
+  const ready = f.api.prepareNativeObs.getMockImplementation()!;
+  let finish: () => void = () => { throw new Error('尚未请求画面'); };
+  f.api.prepareNativeObs.mockImplementationOnce(request => new Promise(resolve => {
+    finish = () => { resolve(ready(request)); };
+  }));
+  f.api.controlNativePlayback.mockClear();
+  await f.player.scrub('song-0', 6112, true);
+  expect(f.api.controlNativePlayback.mock.calls.map(([request]) => request.kind)).toEqual(['seek', 'play']);
+  expect(f.state()).toMatchObject({ status: 'playing', positionMs: 6112 });
+  expect(f.deps.scrub).toHaveBeenLastCalledWith(6112);
+  const seek = f.api.controlNativePlayback.mock.calls[0]![0];
+  expect(f.api.prepareNativeObs.mock.lastCall?.[0].generation).toBe(seek.generation);
+  await f.player.pause();
+  finish();
+  await f.player.scrub('song-0', 9000, true);
+  expect(f.state()).toMatchObject({ status: 'paused', positionMs: 6112 });
+  await f.player.stop();
+  await f.player.scrub('song-0', 9000, true);
+  expect(f.state().status).toBe('stopped');
+  await f.player.dispose();
+});
+
+it('播放中松开标尺，重建 MIDI 动作时按暂停，画面就绪后也继续停在落点', async () => {
+  const f = fixture();
+  await f.player.play('song-0');
+  let finish: () => void = () => { throw new Error('尚未接到 MIDI 定位'); };
+  f.deps.prepare.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  f.api.controlNativePlayback.mockClear();
+  const moving = f.player.scrub('song-0', 4800, true);
+  await vi.waitFor(() => expect(f.deps.prepare).toHaveBeenCalledTimes(2));
+  const paused = f.player.pause();
+  finish();
+  await Promise.all([moving, paused]);
+  expect(f.state()).toMatchObject({ status: 'paused', positionMs: 4800 });
+  expect(f.api.controlNativePlayback.mock.calls.map(([request]) => request.kind)).toEqual(['seek']);
+  await f.player.dispose();
+});
+
 it('停止后立即播下一首，上一首的关灯回执不挡住音频和时间码', async () => {
   const f = fixture();
   let finish!: (outcome: LightingOffOutcome) => void;

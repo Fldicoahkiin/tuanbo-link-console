@@ -2,7 +2,7 @@ import type { ObsOperationRunner } from './obs-request-scheduler';
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { EXACT_OBS_VIDEO } from './obs-media-collection';
 import type { LinkMediaAsset } from '@tb/schema';
-import { MANAGED_OBS_SCENE_NAME, materialSceneNames, obsOutputSceneName, OBS_PICTURE_FILTER_KIND, obsMaterialPresentation, PICTURE_DRIFT_TOLERANCE_MS, type ManagedMediaEvent } from '@tb/core/link';
+import { MANAGED_OBS_SCENE_NAME, materialSceneNames, obsOutputSceneName, OBS_PICTURE_FILTER_KIND, obsMaterialPresentation, PICTURE_DRIFT_TOLERANCE_MS, type ManagedMediaEvent, type RunningPictureSeek } from '@tb/core/link';
 import { z } from 'zod';
 import { includesObsMediaPath, sameObsMediaPath, verifyRelocatedObsMediaPath } from './obs-media-paths';
 import { MemoryMaterialOwnLooks, ownLookOf, type MaterialOwnLooks } from './obs-material-own-looks';
@@ -819,7 +819,7 @@ export class ObsMediaScenes {
   /** Shows the clip from the middle and locates it. Resolves with the red text of a look that could not be worked out
    * (the clip is shown and located as OBS has it), or null: the caller logs it, since a located clip's failure would
    * read as not located (E16). */
-  async seek(event: ManagedMediaEvent, path: string, native: (name: string, position: number) => Promise<void>, held?: ReadonlyMap<string, string>): Promise<string | null> {
+  async seek(event: ManagedMediaEvent, path: string, native: (name: string, position: number) => Promise<void>, held?: ReadonlyMap<string, string>, running?: RunningPictureSeek): Promise<string | null> {
     return this.positionDecoder(event.sourceName, async () => {
       const target = this.prepared.get(event.sourceName);
       if (event.phase !== 'start' || !target || target.path !== path || target.sceneName !== event.sceneName) throw new Error('要定位的素材还没准备好，或和工程对不上');
@@ -843,8 +843,14 @@ export class ObsMediaScenes {
       if (look.filterLater) filterProblem = await this.filterAfterShow(event.sourceName);
       if (event.assetKind !== 'image') {
         await this.prepareSeekDecoder(event, target.sceneItemId);
-        await native(event.sourceName, Math.round(event.sourceOffsetMs));
-        await this.confirmSeek(event, target.sceneItemId);
+        if (running && target.inputKind === EXACT_OBS_VIDEO) {
+          const state = await this.request(() => this.client.call('GetMediaInputStatus', { inputName: event.sourceName }), '读取素材播放位置');
+          await this.positionPlayingVideo(event.sourceName, running.sourcePosition, state);
+          running.playing();
+        } else {
+          await native(event.sourceName, Math.round(event.sourceOffsetMs));
+          await this.confirmSeek(event, target.sceneItemId);
+        }
         if (event.embeddedAudioEnabled) await this.request(() => this.client.call('SetInputMute', {
           inputName: event.sourceName, inputMuted: false
         }), '恢复片段原声');
@@ -880,7 +886,10 @@ export class ObsMediaScenes {
       const frame = await this.request(() => this.client.call('GetSceneItemTransform', { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId }), '检查素材解码画面');
       return Number(frame.sceneItemTransform.sourceWidth) > 0 && Number(frame.sceneItemTransform.sourceHeight) > 0;
     };
-    const ended = status.mediaDuration > 0 && status.mediaCursor >= status.mediaDuration - 1;
+    const exact = this.prepared.get(event.sourceName)?.inputKind === EXACT_OBS_VIDEO;
+    const finishing = exact && status.mediaState === 'OBS_MEDIA_STATE_PLAYING'
+      && status.mediaDuration > 0 && status.mediaDuration - status.mediaCursor <= MEDIA_START_LEAD_MS;
+    const ended = finishing || (status.mediaDuration > 0 && status.mediaCursor >= status.mediaDuration - 1);
     if (!ended && ['OBS_MEDIA_STATE_PLAYING', 'OBS_MEDIA_STATE_PAUSED'].includes(status.mediaState) && await hasFrame()) return;
     // An ended or frameless decoder must produce its first frame before pausing to seek.
     // Two render ticks alone do not prove that the asynchronous media decoder is ready.
@@ -888,10 +897,16 @@ export class ObsMediaScenes {
       inputName: event.sourceName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART'
     }), '启动素材定位解码');
     const restartedAt = performance.now(), deadline = restartedAt + 2000;
+    let firstCursor: number | undefined;
     do {
       const current = await this.request(() => this.client.call('GetMediaInputStatus', { inputName: event.sourceName }), '确认定位解码状态');
       if (current.mediaState === 'OBS_MEDIA_STATE_PLAYING' && typeof current.mediaCursor === 'number'
-        && current.mediaCursor >= 0 && current.mediaCursor <= performance.now() - restartedAt + 100 && await hasFrame()) return;
+        && current.mediaCursor >= 0 && current.mediaCursor <= performance.now() - restartedAt + 100 && await hasFrame()) {
+        // A just-ended source can still expose its old opening preload while
+        // RESTART is queued. Confirm that the restarted decoder is advancing.
+        if (!exact || firstCursor !== undefined && current.mediaCursor > firstCursor) return;
+        firstCursor ??= current.mediaCursor;
+      }
       if (current.mediaState === 'OBS_MEDIA_STATE_ERROR') break;
       await new Promise<void>(resolve => setTimeout(resolve, 20));
     } while (performance.now() < deadline);
@@ -932,7 +947,8 @@ export class ObsMediaScenes {
     let width: number | undefined, height: number | undefined;
     do {
       const status = await this.request(() => this.client.call('GetMediaInputStatus', { inputName: event.sourceName }), '确认素材定位位置');
-      if (event.assetKind !== 'audio' && (!(width && height) || Math.abs(status.mediaCursor - event.sourceOffsetMs) <= 100)) {
+      if (event.assetKind !== 'audio' && (!exact || status.mediaCursor >= 0)
+        && (!(width && height) || Math.abs(status.mediaCursor - event.sourceOffsetMs) <= 100)) {
         const frame = await this.request(() => this.client.call('GetSceneItemTransform', { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId }), '确认素材定位画面');
         width = Number(frame.sceneItemTransform.sourceWidth);
         height = Number(frame.sceneItemTransform.sourceHeight);
@@ -1224,11 +1240,11 @@ export class ObsMediaScenes {
     }
   }
 
-  private async waitForState(inputName: string, expected: string): Promise<MediaState> {
+  private async waitForState(inputName: string, expected: string, requirePresentedFrame = false): Promise<MediaState> {
     const deadline = performance.now() + 2000;
     do {
       const status = await this.request(() => this.client.call('GetMediaInputStatus', { inputName }), '确认素材实际状态');
-      if (status.mediaState === expected) return status;
+      if (status.mediaState === expected && (!requirePresentedFrame || status.mediaCursor >= 0)) return status;
       if (status.mediaState === 'OBS_MEDIA_STATE_ERROR' || performance.now() >= deadline) throw new Error(`素材“${inputName}”未进入 ${expected}：OBS 状态 ${status.mediaState}，位置 ${status.mediaCursor} ms`);
       // Poll acknowledgement only: never resend a failed playback action.
       await new Promise<void>((resolve) => setTimeout(resolve, 20));
@@ -1283,8 +1299,10 @@ export class ObsMediaScenes {
   async correctDrift(event: ManagedMediaEvent, aligned: () => number, mayCorrect: (driftMs: number) => boolean = () => true): Promise<number | null> {
     return this.run(async () => {
       if (!this.active.has(event.sourceName) || this.startedClips.get(event.sourceName)?.clipId !== event.clipId) return null;
-      const status = await this.request(() => this.client.call('GetMediaInputStatus', { inputName: event.sourceName }), '读取素材播放位置');
+      let status = await this.request(() => this.client.call('GetMediaInputStatus', { inputName: event.sourceName }), '读取素材播放位置');
       if (status.mediaState !== 'OBS_MEDIA_STATE_PLAYING' || typeof status.mediaCursor !== 'number') return null;
+      if (status.mediaCursor < 0 && this.prepared.get(event.sourceName)?.inputKind === EXACT_OBS_VIDEO)
+        status = await this.waitForState(event.sourceName, 'OBS_MEDIA_STATE_PLAYING', true);
       const drift = Math.round(status.mediaCursor - aligned());
       if (Math.abs(drift) <= MEDIA_DRIFT_TOLERANCE_MS || !mayCorrect(drift)) return null;
       await this.alignPlayingClip(event.sourceName, aligned, MEDIA_DRIFT_TOLERANCE_MS);
@@ -1295,6 +1313,29 @@ export class ObsMediaScenes {
   private async alignPlayingClip(inputName: string, aligned: () => number, tolerance: number): Promise<void> {
     const placed = await this.positionMedia(inputName, aligned, tolerance);
     if (placed && placed.lateMs > 100) throw new MediaOutOfStepError(`素材定位完成时音乐已往前播放了 ${Math.round(placed.lateMs)} ms${this.seekAdvice(inputName)}`);
+  }
+
+  /** The owned decoder chases the running music while it decodes the GOP. Its
+   * cursor is -1 until it has handed a real video frame to OBS. */
+  private async positionPlayingVideo(inputName: string, aligned: () => number, state: MediaState): Promise<{ lateMs: number }> {
+    if (state.mediaState !== 'OBS_MEDIA_STATE_PLAYING') {
+      await this.request(() => this.client.call('TriggerMediaInputAction', { inputName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY' }), '继续播放素材');
+      await this.waitForState(inputName, 'OBS_MEDIA_STATE_PLAYING');
+    }
+    const target = Math.max(0, Math.round(aligned()));
+    await this.request(() => this.client.call('SetMediaInputCursor', { inputName, mediaCursor: target }), '按音乐定位正在播放的素材');
+    await this.waitForSeekDispatch(inputName);
+    let actual: MediaState;
+    const deadline = performance.now() + 2000;
+    do {
+      actual = await this.request(() => this.client.call('GetMediaInputStatus', { inputName }), '确认正在播放的素材位置');
+      const drift = aligned() - actual.mediaCursor;
+      if (actual.mediaState === 'OBS_MEDIA_STATE_PLAYING' && actual.mediaCursor >= 0 && Math.abs(drift) <= 100)
+        return { lateMs: Math.max(0, drift) };
+      if (actual.mediaState !== 'OBS_MEDIA_STATE_PLAYING' || performance.now() >= deadline) break;
+      await new Promise<void>(resolve => setTimeout(resolve, 16));
+    } while (true);
+    throw new MediaOutOfStepError(`播放中的素材没能跟上音乐：${inputName}，音乐位置 ${Math.round(aligned())} ms，OBS 实际在 ${actual.mediaCursor} ms`);
   }
 
   /** Starts the decoder in step with the music. `aligned` is the source position
@@ -1309,10 +1350,11 @@ export class ObsMediaScenes {
     // session's active-clip check before reaching this method.
     // A decoder already running in step (a fresh restart from zero, the same
     // clip returning from under a camera) is left alone; pausing it would stutter.
-    if (status.mediaState === 'OBS_MEDIA_STATE_PLAYING' && typeof status.mediaCursor === 'number' && Math.abs(status.mediaCursor - aligned()) <= inStepMs) return null;
+    if (status.mediaState === 'OBS_MEDIA_STATE_PLAYING' && status.mediaCursor >= 0 && Math.abs(status.mediaCursor - aligned()) <= inStepMs) return null;
     let cursor = status.mediaState === 'OBS_MEDIA_STATE_PAUSED' && typeof status.mediaCursor === 'number'
       && status.mediaCursor >= aligned() - 1 && status.mediaCursor <= aligned() + MEDIA_START_LEAD_MS ? status.mediaCursor : null;
     if (cursor === null) {
+      if (this.prepared.get(inputName)?.inputKind === EXACT_OBS_VIDEO) return this.positionPlayingVideo(inputName, aligned, status);
       if (status.mediaState === 'OBS_MEDIA_STATE_PLAYING') {
         await this.request(() => this.client.call('TriggerMediaInputAction', { inputName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PAUSE' }), '暂停解码后精确定位');
         // OBS dispatches media controls on its task queue. The RPC reply does
@@ -1321,16 +1363,13 @@ export class ObsMediaScenes {
       }
       const target = Math.round(aligned() + MEDIA_START_LEAD_MS);
       await this.setPausedCursor(inputName, target);
-      const exact = await this.waitForSeekDispatch(inputName);
-      // The private decoder reports the nearest video PTS after upload. Stock
-      // OBS reports the next media timestamp and can stop on a preceding GOP.
       const deadline = performance.now() + 2000;
       let actual: number | null = null;
       do {
         const result = await this.request(() => this.client.call('GetMediaInputStatus', { inputName }), '确认素材定位');
         actual = result.mediaCursor;
         if (result.mediaState === 'OBS_MEDIA_STATE_PAUSED' && typeof actual === 'number' && actual >= 0
-          && actual >= target - (exact ? 100 : 0) && actual <= target + 100) { cursor = actual; break; }
+          && actual >= target && actual <= target + 100) { cursor = actual; break; }
         await new Promise<void>((resolve) => setTimeout(resolve, 20));
       } while (performance.now() < deadline);
       if (cursor === null) throw new Error(`素材没有定位到位：${inputName}，目标 ${target} ms，OBS 实际在 ${actual ?? '未知'} ms${this.seekAdvice(inputName)}`);

@@ -2,13 +2,9 @@ import { OBS_PREVIEW_REOPEN_MS } from '@tb/core/link';
 import { animationFrames, type FrameScheduler } from './drag-preview';
 import { timelineMotion } from './timeline-motion';
 
-/*
- * How often the OBS live canvas asks for a frame (0.5.9 E6, 05 设计 4.8). The loop runs on animation frames and asks
- * the main process for the next frame only when one is due, one request at a time, so the main process and the
- * native preview bridge do less work too: 30 frames a second; up to 60 while a timeline part is dragged or the
- * timeline scrolls or zooms (timeline-motion.ts), back to 30 once it rested 300 ms. While a source is moved on the
- * live canvas itself there is no cap beyond the display's frames, as before, so what is dragged there stays smooth.
- */
+/* Native reads wait for a new OBS frame. They run alongside presentation and
+ * keep only the latest pixels until the display is ready. Polling readers
+ * schedule their requests on display refreshes. */
 
 export const LIVE_FRAME_MS = 1_000 / 30;
 export const MOVING_FRAME_MS = 1_000 / 60;
@@ -45,7 +41,6 @@ export class LiveFrameLoop<F> {
   private frame: number | null = null;
   private paint: number | null = null;
   private latest: { value: F } | null = null;
-  private readAfterPaint = false;
   private last = Number.NEGATIVE_INFINITY;
   private over = false;
 
@@ -58,7 +53,7 @@ export class LiveFrameLoop<F> {
     this.over = true;
     if (this.frame !== null) this.clock.frames.cancel(this.frame);
     if (this.paint !== null) this.clock.frames.cancel(this.paint);
-    this.paint = null; this.latest = null; this.readAfterPaint = false;
+    this.paint = null; this.latest = null;
     this.frame = null;
   }
 
@@ -75,11 +70,9 @@ export class LiveFrameLoop<F> {
   private drawLatest(): void {
     this.paint = null;
     const frame = this.latest; this.latest = null;
-    if (!this.over && frame) this.work.draw(frame.value);
-    if (this.readAfterPaint && !this.over) {
-      this.readAfterPaint = false;
-      this.read(this.clock.now());
-    }
+    if (this.over || !frame) return;
+    this.work.draw(frame.value);
+    this.read(this.clock.now());
   }
 
   private fail(reason: unknown): void {
@@ -102,12 +95,11 @@ export class LiveFrameLoop<F> {
   private read(requestedAt: number): void {
     this.work.fetch().then((frame) => {
       if (this.over) return;
-      const nextInterval = this.interval();
-      if (this.work.freshFrameStream && nextInterval <= MOVING_FRAME_MS) {
-        // Keep one read outstanding while the display presents the previous frame.
-        // Slow displays get the latest pixels, never a queue of old pictures.
-        this.latest = { value: frame };
-        if (this.paint !== null) { this.readAfterPaint = true; return; }
+      if (this.work.freshFrameStream) {
+        // Submit a fresh picture immediately. If another arrives before the
+        // display refreshes, retain it and apply backpressure until that refresh.
+        if (this.paint !== null) { this.latest = { value: frame }; return; }
+        this.work.draw(frame);
         this.paint = this.clock.frames.request(() => {
           try { this.drawLatest(); } catch (reason) { this.fail(reason); }
         });
@@ -120,6 +112,7 @@ export class LiveFrameLoop<F> {
       this.work.draw(frame);
       // A slow IPC read can already span the next display refresh. Ask for the current
       // picture immediately if due. Fast reads and uncapped canvas drags still follow rAF.
+      const nextInterval = this.interval();
       if (nextInterval > 0 && this.clock.now() >= requestedAt + nextInterval) this.tick();
       else this.wait();
     }).catch(reason => { this.fail(reason); });

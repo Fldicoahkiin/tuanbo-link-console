@@ -25,9 +25,14 @@ test('预览超时时继续显示 OBS 场景，收到实时帧以后恢复画布
         if (sourceName !== '当前机位') throw new Error('没有请求正在显示的机位');
         return Promise.resolve(image);
       },
-      getObsLiveFrame: () => {
-        if (!document.body.dataset.allowFrames) return Promise.reject(new Error('等待 OBS 画面超时'));
-        return Promise.resolve({ width: 16, height: 16, rgba: new Uint8Array(16 * 16 * 4).fill(255) });
+      openObsLiveFramePort: (requestId: string) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          if (!document.body.dataset.allowFrames) { port1.postMessage({ error: '等待 OBS 画面超时' }); return; }
+          const rgba = new Uint8Array(16 * 16 * 4).fill(255);
+          port1.postMessage({ width: 16, height: 16, rgba, sequence: 1, timestampNs: '0' }, [rgba.buffer]);
+        };
+        window.postMessage({ kind: 'obs-preview-port', requestId }, location.origin, [port2]);
       },
       closeObsLivePreview: () => Promise.resolve()
     } });

@@ -31,9 +31,10 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   useEffect(() => { useMa2SyncStore.setState({ previewPlaying: localPlaying }); return () => { useMa2SyncStore.setState({ previewPlaying: false }); }; }, [localPlaying]);
   const [seeking, setSeeking] = useState(false);
   const seekQueue = useRef<LatestPosition | null>(null);
+  const runningSeek = useRef<Promise<void> | null>(null);
   const dragPosition = useRef<number | null>(null);
   const resumeAfterSeek = useRef(false);
-  useEffect(() => { setSeeking(false); return () => { seekQueue.current?.cancel(); seekQueue.current = null; dragPosition.current = null; }; }, [itemId, player.controller, previewCoordinator]);
+  useEffect(() => { setSeeking(false); return () => { seekQueue.current?.cancel(); seekQueue.current = null; runningSeek.current = null; dragPosition.current = null; }; }, [itemId, player.controller, previewCoordinator]);
   // The song 联动台播放 holds, as the picture marks see it (view-models/picture-on-air).
   const active = itemId !== null && songInPlayer(player.state, external) === itemId;
   // The player's clock shows while it holds this song and no seek is under way; the cursor otherwise.
@@ -56,7 +57,7 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   useEffect(() => { if (external) notify(player.state.status === 'preparing' ? '' : player.state.notice ?? '', 'info', 'player-notice'); }, [external, player.state.notice, player.state.status, notify]);
   const report = (error: unknown): void => notify(error instanceof Error ? error.message : String(error), 'error');
   const reset = useCallback(() => {
-    seekQueue.current?.cancel(); seekQueue.current = null; dragPosition.current = null; setSeeking(false); cursorRef.current = 0; setLocalTransport('stopped');
+    seekQueue.current?.cancel(); seekQueue.current = null; runningSeek.current = null; dragPosition.current = null; setSeeking(false); cursorRef.current = 0; setLocalTransport('stopped');
     if (!activeRef.current) playhead.set(0);
   }, [playhead]);
   /** A seek starts: the cursor shows at once, before the render that stops following the clock. */
@@ -72,7 +73,7 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
     dragPosition.current = pointer === 'moving' ? position : null;
     cursorRef.current = position;
     if (playing && pointer === 'moving') { showSeek(position); return; }
-    if (localPlaying && pointer === 'released') { setSeeking(false); return; }
+    if (localPlaying && pointer === 'released') { playhead.set(position); setSeeking(false); return; }
     if (!followRef.current) playhead.set(position);
     if (alreadyPlaced || !itemId || !pointer && !external && localPlaying) return;
     if (!active) {
@@ -99,6 +100,16 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
     if (!endMs) return;
     const target = Math.max(item?.playback?.startMs ?? 0, Math.min(position, endMs - 1));
     showSeek(position);
+    if (playing) {
+      const request = controller.scrub(itemId, target, true);
+      runningSeek.current = request;
+      void request.catch(report).finally(() => {
+        if (runningSeek.current !== request) return;
+        runningSeek.current = null;
+        if (dragPosition.current === null) setSeeking(false);
+      });
+      return;
+    }
     if (!seekQueue.current) {
       resumeAfterSeek.current = playing;
       seekQueue.current = new LatestPosition(

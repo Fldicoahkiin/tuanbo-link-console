@@ -1,9 +1,10 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { createObsProgramSnapshot, itemNeedsObs } from '@tb/core/link';
+import { itemNeedsObs } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
 import { reportCoordinatorError } from './runtime-action-log';
+import { EditorPreviewRevision } from './editor-preview-revision';
 
 /** Only local audition uses this clock. The native player already owns its picture. */
 export function useEditorPreviewPicture(enabled: boolean, itemId: string, audioRef: RefObject<HTMLAudioElement>,
@@ -13,57 +14,79 @@ export function useEditorPreviewPicture(enabled: boolean, itemId: string, audioR
   useEffect(() => {
     const audio = audioRef.current;
     if (!enabled || !audio) return;
-    let session: string | null = null;
+    let session: { id: string; documentId: number; path: string; picture: EditorPreviewRevision } | null = null;
     let sending: string | null = null;
     let failure: string | null = null;
+    let seeking = false;
+    let seekPending = false;
     const warn = (reason: unknown): void => {
       const message = `试听画面：${reason instanceof Error ? reason.message : String(reason)}`;
       latest.current(message);
       reportCoordinatorError(message, latest.current);
     };
     const stop = (): void => {
-      const id = session;
+      const id = session?.id;
       session = null;
+      seeking = false; seekPending = false;
       if (id) void desktop.editorPreviewPicture({ kind: 'stop', sessionId: id }).catch(warn);
     };
-    const failed = (id: string, reason: unknown): void => { if (session === id) { stop(); warn(reason); } };
+    const failed = (id: string, reason: unknown): void => { if (session?.id === id) { stop(); warn(reason); } };
     const status = (id: string, fault: string | null): void => {
-      if (session !== id || fault === failure) return;
+      if (session?.id !== id || fault === failure) return;
       failure = fault;
       if (fault) warn(fault);
     };
     const start = (): void => {
       if (session || audio.paused || audio.seeking || audio.ended || audio.readyState < audio.HAVE_FUTURE_DATA) return;
-      const { project, path, revision } = useDocumentStore.getState();
+      const { project, path, revision, documentId } = useDocumentStore.getState();
       if (!project || !itemNeedsObs(project, itemId)) return;
       if (!path) { warn('请先保存工程，再播放节目画面'); return; }
-      const snapshot = createObsProgramSnapshot(project, itemId, revision);
-      const visualAssets = new Set(snapshot.assets.filter(asset => asset.kind !== 'audio').map(asset => asset.id));
-      snapshot.item.referenceMediaClips = snapshot.item.referenceMediaClips.filter(clip => visualAssets.has(clip.assetId))
-        .map(clip => ({ ...clip, embeddedAudioEnabled: false }));
+      const picture = new EditorPreviewRevision({ project, revision }, itemId);
       const id = crypto.randomUUID();
-      session = id; failure = null;
-      void desktop.editorPreviewPicture({ kind: 'start', version: 1, sessionId: id, projectPath: path, snapshot,
+      session = { id, documentId, path, picture }; failure = null;
+      void desktop.editorPreviewPicture({ kind: 'start', version: 1, sessionId: id, projectPath: path, snapshot: picture.initial,
         preciseSeeking: useDisplayPreferences.getState().preciseSeeking, positionMs: audio.currentTime * 1000 })
         .then(fault => status(id, fault), error => failed(id, error));
     };
-    const unsubscribe = clock.subscribeFrame(() => {
-      const id = session;
-      if (!id || sending === id || audio.paused || audio.ended || audio.seeking) return;
+    const position = (): void => {
+      if (!session || sending === session.id || audio.paused || audio.ended || audio.seeking || seeking || audio.readyState < audio.HAVE_FUTURE_DATA) return;
+      const { project, path, revision, documentId } = useDocumentStore.getState();
+      if (!project || path !== session.path || documentId !== session.documentId) { stop(); return; }
+      const { id, picture } = session;
+      const snapshot = picture.changed(project, revision);
+      const seek = seekPending;
+      seekPending = false;
       sending = id;
-      void desktop.editorPreviewPicture({ kind: 'position', sessionId: id, positionMs: audio.currentTime * 1000 })
-        .then(fault => status(id, fault), error => failed(id, error)).finally(() => { if (sending === id) sending = null; });
-    });
-    const ends = ['pause', 'ended', 'seeking', 'waiting', 'error'] as const;
+      void desktop.editorPreviewPicture({ kind: 'position', sessionId: id, positionMs: audio.currentTime * 1000,
+        ...(seek ? { seek: true as const } : {}), ...(snapshot ? { snapshot } : {}) })
+        .then(fault => status(id, fault), error => {
+          if (snapshot && session?.id === id) warn(error);
+          else failed(id, error);
+        }).finally(() => { if (sending === id) { sending = null; if (seekPending) position(); } });
+    };
+    const onSeeking = (): void => { seeking = true; };
+    const onSeeked = (): void => {
+      seeking = false;
+      if (session) { seekPending = true; position(); }
+      else start();
+    };
+    const onWaiting = (): void => { if (!audio.seeking && !seeking && !seekPending) stop(); };
+    const onPlaying = (): void => { start(); position(); };
+    const unsubscribe = clock.subscribeFrame(position);
+    const ends = ['pause', 'ended', 'error'] as const;
     for (const event of ends) audio.addEventListener(event, stop);
-    audio.addEventListener('playing', start);
-    audio.addEventListener('seeked', start);
+    audio.addEventListener('playing', onPlaying);
+    audio.addEventListener('waiting', onWaiting);
+    audio.addEventListener('seeking', onSeeking);
+    audio.addEventListener('seeked', onSeeked);
     start();
     return () => {
       unsubscribe();
       for (const event of ends) audio.removeEventListener(event, stop);
-      audio.removeEventListener('playing', start);
-      audio.removeEventListener('seeked', start);
+      audio.removeEventListener('playing', onPlaying);
+      audio.removeEventListener('waiting', onWaiting);
+      audio.removeEventListener('seeking', onSeeking);
+      audio.removeEventListener('seeked', onSeeked);
       stop();
     };
   }, [enabled, audioRef, clock, itemId]);

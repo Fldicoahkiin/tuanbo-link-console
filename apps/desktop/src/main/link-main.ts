@@ -29,6 +29,7 @@ import { feedbackEnvironment, recentCrashDumps } from './link/diagnostic-environ
 import { feedbackCategoryLabels, linkFeedbackDraftSchema, type LinkFeedbackResult } from '@tb/schema';
 import { installObsPlugins } from './link/obs-live-install';
 import { obsPluginFiles } from './link/obs-plugin-files';
+import { portablePluginEnvironment } from './link/obs-portable-plugins';
 import { existsSync } from 'node:fs';
 import { elevateObsPluginInstall } from './link/obs-plugin-elevation';
 import { ObsBridgeSetup } from './link/obs-bridge-setup';
@@ -2539,13 +2540,15 @@ function registerIpc(
     } finally { bridgeMaintenance = false; bridgeMaintenanceTask = null; repairCopy = null; }
   });
   app.on('before-quit', () => livePreview.close());
-  handle('link:obs-live-frame', async () => {
+  const previewEdge = z.number().int().positive().max(960).optional();
+  handle('link:obs-live-frame', async (_event, value?: unknown) => {
+    const maxEdge = previewEdge.parse(value);
     if (bridgeMaintenanceTask) await bridgeMaintenanceTask;
     if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 未连接');
     try {
       // The running OBS process can serve frames even when updating its DLL requires elevation.
       liveAddress ??= (await requireProfile(profileStore)).obs.webSocketUrl;
-      return await livePreview.next(liveAddress);
+      return await livePreview.next(liveAddress, true, maxEdge);
     }
     catch (error) {
       await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
@@ -2921,12 +2924,8 @@ function processConfiguration(profile: IntegrationProfile, id: ExternalApplicati
       || existsSync(join(root, 'portable_mode')) || existsSync(join(root, 'obs_portable_mode'));
     if (!portable) return profile.obs;
     if (!process.env.ProgramData) throw new Error('找不到 OBS 组件所在的文件夹');
-    const plugins = join(process.env.ProgramData, 'obs-studio/plugins');
-    const prefix = existsSync(join(root, 'core', 'obs-websocket', 'obs-websocket.dll')) ? 'OBS_LEGACY_PLUGINS' : 'OBS_PLUGINS';
-    return { ...profile.obs, environment: {
-      [`${prefix}_PATH`]: join(plugins, 'tblink-realtime-preview/bin/64bit').replaceAll('\\', '/'),
-      [`${prefix}_DATA_PATH`]: plugins.replaceAll('\\', '/')
-    } };
+    const legacy = existsSync(join(root, 'core', 'obs-websocket', 'obs-websocket.dll'));
+    return { ...profile.obs, environment: portablePluginEnvironment(app.getPath('userData'), process.env.ProgramData, legacy) };
   }
   const configuration = profile[id];
   if (!configuration) throw new Error(`${id === 'ma2' ? 'MA2 onPC' : id === 'ma3d' ? 'MA 3D' : 'P1'} 的程序路径还没设置，请在设备设置里选择程序`);

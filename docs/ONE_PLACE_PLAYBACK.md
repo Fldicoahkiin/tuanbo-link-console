@@ -68,6 +68,10 @@
 
 ## 拿着歌时改工程
 
+编辑器播放中拖动标尺只改变屏幕上的播放头，松手后按一次落点。使用本地音乐试听时，音频确认新位置后，已有画面会话从这里开始新一遍，略过跳过的点动作。向回定位后，后续机位和点动作照常按时间线执行。联动台主控从声卡确认的采样位置恢复音乐和时间码，OBS 可以同时准备这个位置的画面。暂停定位仍停在所选位置。回归见 `obs-program-session.test.ts`、`native-obs-host.test.ts` 和 `timeline-playhead.spec.ts`。
+
+2026-12-03：编辑器使用本地音乐试听时，移动机位和修剪视频随下一次播放位置通知送入已有试听会话。只有工程版本变化才按 `liveRevisionEffect` 判断，主进程重新检查授权和素材文件后由 `NativeObsHost.retarget` 应用。素材原声和音效继续由本地试听处理。
+
 2026-11-16 用户要求去掉截图中的黄色常驻提示：编辑器不再显示「这首歌的画面现在没有联动，播放中改的画面这一遍用不上」提示条。实际画面状态仍在状态面板展示，待生效片段的标记和 `pictureTakesEdits` 判断保持不变，`picture-on-air-rules.test.ts` 守着。
 
 `packages/core/src/live-revision-effect.ts` 的 `liveRevisionEffect`（2026-11-12）：联动台播放拿着的歌（准备中、在播、暂停、播完停住）照开始那一版放，音频和时间码都按那一版，定位和循环回来也是。新的一版里当场生效的有五样：它的画面（见下一段）、它保存的音量、它自己的「播完后」、它的灯光会用到的执行器（只增不减，停止时关所有版本用过的，`lighting-off-ledger.ts` 的 `litAlso`、`widen`）、动作 MIDI 在播放头之后的那部分（2026-11-12，`MidiProgramSession.retarget`：过去的不补发、不撤回，已发的 Note On 一定有松开；暂停时改的等继续再用；排不了的一版当场拒绝并写明，照原来的发）。发过的动作只在同一遍里记着：暂停再继续不重发，定位、拖动、循环是新的一遍、照常再发（`NativeProgramPlayer.actionPass`，主进程 `native-midi-host.ts` 只在同一首歌同一遍里带着）。下一首按最新一版找、按最新一版放；提前准备按内容认、不按版本号（`packages/core/src/next-song-identity.ts`），改别的歌不会让下一首重新准备；下一首自己改了，或者换了哪首是下一首（删除、停用、改「播完后」、换播放列表），就在旁边重新准备（`NativeProgramPlayer.followNext`，经 `prepareNextNativePlayback`、`prepareNextNativeObs`，不经台上那首的播放控制，一次只有一个在路上、只要最新的）。台上那首歌的音频本身（`songAudioStructureKey`：音频文件和片段、总长、播放范围、MTC 起始码）、删除和停用要等它停下：界面的仓库在提交前问 `showGate`（`stores/document-store.ts` 的 `stageWait`，撤销和重做也问），只在联动台播放时拦，P1 跟随照旧；就算送到主进程也不碰音频和起始码，只写日志。要播的歌在最新一版里已经删掉或停用就不播，在播的照常（`NativeProgramPlayer.play`）。别处不再因为工程变了去停歌、重开，或者自己判断哪些改动能当场生效（`live-edit-rules.test.ts` 守着）

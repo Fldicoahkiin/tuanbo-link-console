@@ -518,10 +518,11 @@ export class NativeProgramPlayer {
     if (this.state.status !== 'paused') return;
     const positionMs = this.native!.positionMs;
     await this.prepareRuntime(this.state.itemId!, positionMs, true, token, this.actionPass);
-    if (!this.current(token)) return;
+    if (!this.current(token) || !this.intends('playing')) return;
     // A pause drops a volume change still queued, and a fade-out left the gain down: the song plays on at its volume.
     const target = this.outputVolume() / 100;
     if (this.native!.gain !== target) { await this.command({ kind: 'volume', volume: target, durationMs: 0 }); if (!this.current(token)) return; }
+    if (!this.intends('playing')) return;
     this.reflectGain = false; this.update({ volume: target * 100 });
     await this.command({ kind: 'play' }); if (!this.current(token)) return;
     this.startCompanionClock();
@@ -665,10 +666,12 @@ export class NativeProgramPlayer {
   /** Placed paused or playing as the operator last asked for, also when a seek arrives while the one before it is still
    * prepared (0.5.9 S5: holding ← after a pause no longer plays on). */
   seek(positionMs: number): Promise<void> { return this.state.itemId ? this.play(this.state.itemId, positionMs, this.transportIntent === 'paused') : Promise.resolve(); }
-  scrub(itemId: string, positionMs: number): Promise<void> {
+  scrub(itemId: string, positionMs: number, continuePlaying = false): Promise<void> {
     if (this.state.status === 'error') return Promise.resolve();
-    if (itemId !== this.state.itemId || !['playing', 'paused'].includes(this.state.status)) return this.play(itemId, positionMs, true);
-    const token = ++this.epoch, scrub: Scrub = { token, positionMs, pressed: false };
+    const placed = itemId === this.state.itemId && ['playing', 'paused'].includes(this.state.status);
+    if (continuePlaying && (!placed || !this.intends('playing'))) return Promise.resolve();
+    if (!placed) return this.play(itemId, positionMs, true);
+    const token = ++this.epoch, scrub: Scrub = { token, positionMs, pressed: continuePlaying };
     // A scrub places the song anew: its actions start a new pass there (0.5.9 S8b).
     ++this.actionPass;
     this.scrubbing = scrub; this.cancelScheduled(); this.boundary('seek');
@@ -678,16 +681,24 @@ export class NativeProgramPlayer {
     return this.enqueue(token, async () => {
       try {
         await this.command({ kind: 'seek', positionMs }); if (!this.current(token)) return;
-        await this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '定位时画面清理失败')); if (!this.current(token)) return;
-        await this.prepareObs(itemId, token); if (!this.current(token)) return;
-        this.update({ status: 'paused', positionMs: this.native!.positionMs });
-        if (this.runtimePrepared && this.dependencies.scrub) await this.optionalRuntime(() => this.dependencies.scrub!(positionMs), '联动定位失败');
+        const placedMs = this.native!.positionMs;
+        const cleanup = this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '定位时画面清理失败'));
+        if (!continuePlaying) await cleanup;
+        if (!this.current(token)) return;
+        // The host serializes decoder cleanup and preparation for the confirmed audio generation.
+        // A playing seek can resume audio and timecode while that picture catches up.
+        const picture = this.prepareObs(itemId, token);
+        if (!continuePlaying) await picture;
+        if (!this.current(token)) return;
+        this.update({ status: 'paused', positionMs: placedMs });
+        if (this.runtimePrepared && this.dependencies.scrub) await this.optionalRuntime(() => this.dependencies.scrub!(placedMs), '联动定位失败');
+        if (!this.current(token)) return;
+        if (!scrub.pressed) this.transportIntent = 'paused';
+        if (this.intends('playing')) {
+          await this.playOn(token);
+          if (this.current(token) && this.intends('paused') && this.native?.status === 'playing') await this.pauseNow(token);
+        }
       } finally { if (this.scrubbing === scrub) this.scrubbing = null; }
-      if (!this.current(token)) return;
-      // Without a press the scrub leaves the song paused there. Play was the last pressed while it placed the song: it
-      // plays on from there, with the picture it prepared.
-      if (!scrub.pressed) this.transportIntent = 'paused';
-      if (this.transportIntent === 'playing') await this.playOn(token);
     });
   }
   skip(direction: -1 | 1): Promise<void> {
