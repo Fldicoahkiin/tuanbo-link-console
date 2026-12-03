@@ -182,6 +182,7 @@ import desktopPackage from '../../package.json';
 import ffmpegPath from 'ffmpeg-static';
 import { NativeAudioCache } from './link/native-audio-cache';
 import { NativePlayerService } from './link/native-player-service';
+import { PixelRelay } from './link/pixel-relay';
 import { checkPixelRoute } from './link/pixel-sacn';
 import { NativeMidiCheckService } from './link/native-midi-check';
 import { MidiPortBroker } from './link/midi-port-broker';
@@ -877,12 +878,32 @@ function registerIpc(
   });
   const midiCheck = new NativeMidiCheckService(engineExecutable, () => showRunning() || nativePlaybackActive(), undefined,
     name => midiPortBroker.claimFormal(name, '接口检查'));
+  const pixelRelay = new PixelRelay(message => {
+    void logger.record({ level: 'error', category: 'device', device: '灯箱', message, result: 'failed' })
+      .catch((error: unknown) => console.error('灯箱转发日志写入失败', error));
+  });
+  app.once('will-quit', () => pixelRelay.stop());
+  handle('link:pixel-relay-start', async () => {
+    const config = (await requireProfile(profileStore)).pixelRelay;
+    if (!config) throw new Error('请先保存灯箱电脑的转发设置');
+    const gate = showGateNow('connections.check');
+    if (gate.kind === 'wait') throw new Error(gate.message);
+    const status = await pixelRelay.start(config);
+    await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `已开启灯箱转发 ${config.source} → ${config.receiver}，起始域 ${config.universe}，共 ${config.universes} 个域`, result: 'succeeded' });
+    return status;
+  });
+  handle('link:pixel-relay-status', () => pixelRelay.status());
+  handle('link:pixel-relay-stop', async () => {
+    const status = pixelRelay.stop();
+    await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `已停止灯箱转发，收到 ${status.received} 包，转发 ${status.forwarded} 包`, result: 'succeeded' });
+    return status;
+  });
   handle('link:pixel-output-check', async () => {
     const destination = (await requireProfile(profileStore)).pixelDestination;
     if (!destination) throw new Error('请先在灯箱输出设置中保存接收器地址');
     try {
       const route = await checkPixelRoute(destination);
-      await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `灯箱发送网卡 ${route.localAddress} → ${route.address}`, result: 'succeeded' });
+      await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `灯箱发送网卡 ${route.localAddress} → ${route.address}${route.relay ? `，灯箱电脑已回应，收到 ${route.relay.received} 包，转发 ${route.relay.forwarded} 包至 ${route.relay.receiver}` : ''}`, result: 'succeeded' });
       return route;
     } catch (error) {
       await logger.record({ level: 'error', category: 'device', device: '灯箱', message: String(error), result: 'failed' });

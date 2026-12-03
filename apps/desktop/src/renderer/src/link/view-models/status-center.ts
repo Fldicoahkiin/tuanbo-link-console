@@ -58,7 +58,7 @@ export function pixelOutputStatus(destination: IntegrationProfile['pixelDestinat
   };
   const status = checked(row('pixel', '灯箱输出', { category: 'pixel' }, { state: destination ? 'idle' : 'skipped',
     value: destination ? '待检查' : '已关闭', detail: destination ? `接收器 ${destination.address}，可用域 ${destination.universe}–${destination.universe + destination.universes - 1}` : '在设备设置中启用灯箱单播输出' }), destination ? check : undefined);
-  return status.state === 'ready' ? { ...status, value: '本机路由可用' } : status;
+  return status.state === 'ready' ? { ...status, value: destination?.viaRelay ? '灯箱电脑已回应' : '本机路由可用' } : status;
 }
 
 /** The lighting status while the song's timecode goes out: whether the console follows it, when that can be read. */

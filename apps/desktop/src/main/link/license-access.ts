@@ -4,7 +4,7 @@ import { nativePlayerControlSchema, p1FollowRequestSchema } from '@tb/schema';
 const publicCalls = new Set([
   'link:ma2-stage-stop', 'link:ma2-audition-control', 'link:ma2-play-cancel',
   'link:native-obs-status', 'link:native-obs-stop', 'link:native-obs-preload-cancel',
-  'link:native-player-status',
+  'link:native-player-status', 'link:pixel-relay-stop', 'link:pixel-relay-status',
   'link:log-record', 'link:log-query', 'link:log-export', 'link:log-open-folder', 'link:diagnostic-export', 'link:feedback-submit', 'link:feedback-save',
   'link:license-status', 'link:license-activate-code', 'link:license-refresh-online',
   'link:license-export-request', 'link:license-import', 'link:window-control', 'link:window-visible',

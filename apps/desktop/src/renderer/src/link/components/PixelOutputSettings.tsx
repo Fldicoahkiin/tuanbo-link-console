@@ -1,4 +1,5 @@
 import './pixel-track.css';
+import { PixelRelaySettings } from './PixelRelaySettings';
 import { pixelUniverseCount } from '@tb/core/link';
 import type { PixelTrack } from '@tb/schema';
 import { useLiveConnectionChecks } from '../useStatusCenter';
@@ -37,6 +38,8 @@ export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; o
   const status = usePixelStatus();
   const destination = useIntegrationStore(state => state.profile?.pixelDestination);
   const playing = useRuntimeStore(state => state.state !== 'idle');
+  const [viaRelay, setViaRelay] = useState(destination?.viaRelay === true);
+  const [relayOpen, setRelayOpen] = useState(false);
   const [layout, setLayout] = useState(destination?.layout ?? 'rows');
   const [origin, setOrigin] = useState(destination?.origin ?? 'topLeft');
   const [channels, setChannels] = useState(destination?.channels ?? 'RGB');
@@ -55,7 +58,7 @@ export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; o
       const previous = useIntegrationStore.getState().profile ?? createDefaultIntegrationProfile();
       const next = { ...previous, updatedAt: new Date().toISOString() };
       if (enabled) {
-        const result = pixelDestinationSchema.safeParse({ address: address.trim(), layout, origin, channels, universe: Number(first), universes: Number(count), cid: previous.pixelDestination?.cid ?? crypto.randomUUID() });
+        const result = pixelDestinationSchema.safeParse({ address: address.trim(), ...(viaRelay ? { viaRelay: true } : {}), layout, origin, channels, universe: Number(first), universes: Number(count), cid: previous.pixelDestination?.cid ?? crypto.randomUUID() });
         if (!result.success) throw new Error('请填写灯箱接收器的 IPv4 地址和有效的域范围（1 至 63999）');
         next.pixelDestination = result.data;
       } else delete next.pixelDestination;
@@ -72,7 +75,10 @@ export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; o
   }
   return <Card title="E1.31 单播接收器" description="联动台播放节目时，按声卡位置输出 RGB。每个域从地址 1 开始，最多容纳 170 个像素。">
     <form className="pixel-device-form" onSubmit={event => { event.preventDefault(); void save(true); }}>
-      <Field label="接收器 IP">{field => <TextInput {...field} required disabled={locked} value={address} onChange={e => setAddress(e.currentTarget.value)} />}</Field>
+      <Field label="发送到">{field => <Select {...field} disabled={locked} value={viaRelay ? 'relay' : 'direct'} onChange={e => setViaRelay(e.currentTarget.value === 'relay')}>
+        <option value="direct">E1.31 接收器</option><option value="relay">运行联动台的灯箱电脑</option>
+      </Select>}</Field>
+      <Field label={viaRelay ? '灯箱电脑 IP' : '接收器 IP'}>{field => <TextInput {...field} required disabled={locked} value={address} onChange={e => setAddress(e.currentTarget.value)} />}</Field>
       <Field label="起始域">{field => <TextInput {...field} type="number" required min="1" max="63999" disabled={locked} value={first} onChange={e => setFirst(e.currentTarget.value)} />}</Field>
       <Field label="可用域数">{field => <TextInput {...field} type="number" required min="1" max="63999" disabled={locked} value={count} onChange={e => setCount(e.currentTarget.value)} />}</Field>
       <details className="pixel-wiring"><summary>灯带接线 · {channels}</summary>
@@ -92,8 +98,11 @@ export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; o
       </div>
     </form>
     <details className="pixel-wiring"><summary>通过灯箱电脑输出</summary>
-      <p>直播电脑通过有线局域网向上方 IP 单播。填写已开启 E1.31 输入并能转发至灯具的灯箱电脑地址，或直接填写支持 E1.31 的灯箱接收器地址。</p>
+      <p>两台电脑都运行联动台时，在灯箱电脑展开“本机作为灯箱电脑”并开启转发，直播电脑选择“运行联动台的灯箱电脑”。已有其他 E1.31 接收软件时选择“E1.31 接收器”。</p>
       <p>将这里的域分配给灯箱像素。MA2 触发灯效的地址单独保留，每组灯具指定一台最终输出设备。</p>
+    </details>
+    <details className="pixel-wiring" onToggle={e => setRelayOpen(e.currentTarget.open)}><summary>本机作为灯箱电脑</summary>
+      {relayOpen && <PixelRelaySettings disabled={locked} onBusy={onBusy} />}
     </details>
     <p role="status">{status.value} · {status.detail}</p>
     {error && <p role="alert">{error}</p>}

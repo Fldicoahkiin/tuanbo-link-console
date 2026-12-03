@@ -13,11 +13,14 @@ const executableProfileSchema = z.object({
   shutdownTimeoutMs: z.number().int().min(1_000).max(120_000)
 });
 
+const pixelAddress = z.ipv4().refine(value => {
+  const octets = value.split('.').map(Number);
+  return octets[0]! > 0 && octets[0]! < 224;
+}, '请输入灯箱接收器的单播 IPv4 地址');
+
 export const pixelDestinationSchema = z.object({
-  address: z.ipv4().refine(value => {
-    const octets = value.split('.').map(Number);
-    return octets[0]! > 0 && octets[0]! < 224;
-  }, '请输入灯箱接收器的单播 IPv4 地址'),
+  address: pixelAddress,
+  viaRelay: z.literal(true).optional(),
   universe: z.number().int().min(1).max(63999),
   universes: z.number().int().min(1).max(63999),
   layout: z.enum(['rows', 'snakeRows', 'columns', 'snakeColumns']).optional(),
@@ -25,7 +28,23 @@ export const pixelDestinationSchema = z.object({
   channels: z.enum(['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR']).optional(),
   cid: z.uuid()
 }).strict().refine(value => value.universe + value.universes - 1 <= 63999, '灯箱输出范围超过 63999');
-export const pixelRouteSchema = z.object({ address: z.ipv4(), localAddress: z.ipv4() }).strict();
+export const pixelRelayConfigSchema = z.object({
+  source: pixelAddress, receiver: pixelAddress,
+  universe: z.number().int().min(1).max(63999), universes: z.number().int().min(1).max(63999)
+}).strict().refine(value => value.source !== value.receiver && value.universe + value.universes - 1 <= 63999, '请检查两台设备的地址和域范围');
+export type PixelRelayConfig = z.infer<typeof pixelRelayConfigSchema>;
+export const pixelRelayCountsSchema = z.object({
+  received: z.number().int().nonnegative(), forwarded: z.number().int().nonnegative(),
+  lastReceivedAt: z.number().nonnegative().nullable()
+}).strict();
+export const pixelRelayStatusSchema = pixelRelayCountsSchema.extend({
+  active: z.boolean(), config: pixelRelayConfigSchema.nullable(), error: z.string()
+}).strict();
+export type PixelRelayStatus = z.infer<typeof pixelRelayStatusSchema>;
+export const pixelRouteSchema = z.object({
+  address: z.ipv4(), localAddress: z.ipv4(),
+  relay: pixelRelayCountsSchema.extend({ receiver: pixelAddress }).strict().optional()
+}).strict();
 export type PixelRoute = z.infer<typeof pixelRouteSchema>;
 export type PixelDestination = z.infer<typeof pixelDestinationSchema>;
 
@@ -34,6 +53,7 @@ export const integrationProfileSchema = z.object({
   profileId: z.string().min(1),
   name: z.string().min(1),
   pixelDestination: pixelDestinationSchema.optional(),
+  pixelRelay: pixelRelayConfigSchema.optional(),
   loopMidi: z.object({ autoStart: z.boolean() }).optional(),
   ma2: executableProfileSchema.extend({ connectOnDemand: z.boolean() }).optional(),
   ma3d: executableProfileSchema.extend({ connectOnDemand: z.boolean() }).optional(),

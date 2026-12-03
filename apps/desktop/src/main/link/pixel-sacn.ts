@@ -1,18 +1,19 @@
 import { createSocket, type Socket } from 'node:dgram';
 import { pixelCueAt, renderPixelFrame, pixelFrameNumber, PIXELS_PER_UNIVERSE, pixelUniverseCount } from '@tb/core/link';
-import type { PixelCue, PixelDestination, PixelTrack } from '@tb/schema';
-
-const PORT = 5568;
+import type { PixelCue, PixelDestination, PixelRoute, PixelTrack } from '@tb/schema';
+import { checkPixelUnicast, checkRelayReply, pixelNodePort, pixelRelayPort } from './pixel-relay';
 
 // Ask the OS for the local route without putting a DMX frame on the wire.
-export async function checkPixelRoute(destination: PixelDestination): Promise<{ address: string; localAddress: string }> {
+export async function checkPixelRoute(destination: PixelDestination): Promise<PixelRoute> {
+  checkPixelUnicast(destination.address);
   const socket = createSocket('udp4');
   try {
     await new Promise<void>((resolve, reject) => {
       socket.once('error', reject);
-      socket.connect(PORT, destination.address, resolve);
+      socket.connect(destination.viaRelay ? pixelRelayPort : pixelNodePort, destination.address, resolve);
     });
-    return { address: destination.address, localAddress: socket.address().address };
+    return { address: destination.address, localAddress: socket.address().address,
+      ...(destination.viaRelay ? { relay: await checkRelayReply(socket, destination) } : {}) };
   } finally {
     socket.close();
   }
@@ -58,7 +59,8 @@ export class PixelSacnSession {
   private lastCue: PixelCue | null | undefined;
   private lastFrame = -1;
   private sentAt = -Infinity;
-  constructor(private readonly destination: PixelDestination, private readonly track: PixelTrack, private readonly fail: (reason: Error) => void, private readonly port = PORT) {
+  constructor(private readonly destination: PixelDestination, private readonly track: PixelTrack, private readonly fail: (reason: Error) => void, private readonly port = destination.viaRelay ? pixelRelayPort : pixelNodePort) {
+    checkPixelUnicast(destination.address);
     const count = track.width * track.height;
     const used = pixelUniverseCount(track);
     if (used > destination.universes) throw new Error('灯箱超过本机指定的输出范围，请核对矩阵尺寸和灯箱占用的域数');

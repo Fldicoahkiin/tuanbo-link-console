@@ -26,7 +26,7 @@ import { projectArchiveRequestSchema, projectArchiveResultSchema, projectArchive
 import { linkProjectAssetFilesPayloadSchema, linkProjectAssetRelinkPayloadSchema, linkProjectAssetRelinkResultSchema } from '@tb/schema';
 import { includesAiLighting, MA2_READ_CANCELLED, toUserErrorMessage } from '@tb/core/link';
 import { ma2PlaybackPrepareSchema, ma2ReadProgressSchema, linkP1ProjectImportProgressSchema } from '@tb/schema';
-import { pixelRouteSchema, nativePlaybackDevicesSchema, nativePlayerPrepareSchema, nativePlayerControlSchema, nativePlayerStatusSchema, nativeMidiCheckSchema } from '@tb/schema';
+import { pixelRelayStatusSchema, pixelRouteSchema, nativePlaybackDevicesSchema, nativePlayerPrepareSchema, nativePlayerControlSchema, nativePlayerStatusSchema, nativeMidiCheckSchema } from '@tb/schema';
 import { midiPortEventSchema, midiPortHandleSchema, midiPortListRequestSchema, midiPortListSchema, midiPortOpenSchema, midiPortSendSchema } from '@tb/schema';
 import { nativeObsPrepareSchema, nativeObsPreloadSchema, nativeObsStopSchema, nativeObsStatusSchema, obsMediaPreparationSchema } from '@tb/schema';
 import type { LinkDesktopApi, LinkDesktopBridgeApi, LinkFileBridge, LinkObsSnapshot, LinkProcessSnapshot, LinkUpdateStatus } from '@tb/core/link';
@@ -107,6 +107,9 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
     return () => ipcRenderer.removeListener('link:obs-media-preparation', receive);
   },
   getNativePlaybackDevices: async (scope = 'all', recheck = false) => nativePlaybackDevicesSchema.parse(await invoke('link:native-player-devices', { version: 1, scope, recheck })),
+  startPixelRelay: async () => pixelRelayStatusSchema.parse(await invoke('link:pixel-relay-start')),
+  stopPixelRelay: async () => pixelRelayStatusSchema.parse(await invoke('link:pixel-relay-stop')),
+  readPixelRelay: async () => pixelRelayStatusSchema.parse(await invoke('link:pixel-relay-status')),
   checkPixelOutput: async () => pixelRouteSchema.parse(await invoke('link:pixel-output-check')),
   checkNativeMidiOutput: request => invoke('link:native-midi-check', nativeMidiCheckSchema.parse(request)),
   prepareNativePlayback: async request => nativePlayerStatusSchema.parse(await invoke('link:native-player-prepare', nativePlayerPrepareSchema.parse(request))),
