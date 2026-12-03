@@ -1,5 +1,5 @@
 import { createSocket, type Socket } from 'node:dgram';
-import { pixelCueAt, renderPixelFrame, pixelFrameNumber, PIXELS_PER_UNIVERSE, pixelUniverseCount } from '@tb/core/link';
+import { pixelCueAt, renderPixelFrame, pixelFrameKey, PIXELS_PER_UNIVERSE, pixelUniverseCount } from '@tb/core/link';
 import type { PixelCue, PixelDestination, PixelRoute, PixelTrack } from '@tb/schema';
 import { checkPixelUnicast, checkRelayReply, pixelNodePort, pixelRelayPort } from './pixel-relay';
 
@@ -72,7 +72,7 @@ export class PixelSacnSession {
 
   /** Called serially by the output worker. Never extrapolate a missing sound-card timestamp. */
   async draw(ms: number, now = performance.now()): Promise<number> {
-    const cue = pixelCueAt(this.track, ms), frame = pixelFrameNumber(cue, ms);
+    const cue = pixelCueAt(this.track, ms), frame = pixelFrameKey(cue, ms);
     const changed = this.lastCue !== cue || this.lastFrame !== frame;
     const remaining = this.sentAt + (changed ? 1000 / 44 : 800) - now;
     if (remaining > 0) return remaining;

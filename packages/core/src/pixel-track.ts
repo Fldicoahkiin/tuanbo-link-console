@@ -1,4 +1,4 @@
-import { pixelTrackSchema, type PixelImage, type PixelCue, type PixelLayer, type PixelPaint, type PixelTrack, type LinkProject } from '@tb/schema';
+import { pixelTrackSchema, type PixelImage, type PixelCue, type PixelLayer, type PixelPaint, type PixelTrack, type LinkProject, type MtcFrameRate } from '@tb/schema';
 import type { LinkCommand } from './link-command';
 import { withSchemaVersion } from './project-schema-version';
 
@@ -88,20 +88,29 @@ export function pixelCueAt(track: PixelTrack, ms: number): PixelCue | null {
   return cue && ms < cue.startMs + cue.durationMs ? cue : null;
 }
 
-// A frame is sampled from the effect's source clock, including any trim or split.
-const PIXEL_FRAME_RATE = 30;
-function sourceFrame(cue: PixelCue, ms: number): number {
-  return Math.floor((ms - cue.startMs + (cue.sourceOffsetMs ?? 0)) * PIXEL_FRAME_RATE / 1000);
+/** Song-relative millisecond represented by the current outgoing MIDI timecode frame.
+ * As in the native timecode_frame_position, restore a frame selected in the editor
+ * only if it round-trips through the project's millisecond storage. */
+export function pixelTimelinePosition(ms: number, frameRate: MtcFrameRate, offsetMs: number): number {
+  const numerator = frameRate === '29.97df' ? 30000 : Number(frameRate);
+  const denominator = frameRate === '29.97df' ? 1001000 : 1000;
+  const offsetFrames = offsetMs * numerator / denominator;
+  const selected = Math.round(offsetFrames);
+  const origin = Math.round(selected * denominator / numerator) === offsetMs ? selected : offsetFrames;
+  const position = origin + ms * numerator / denominator;
+  const nearest = Math.round(position);
+  const tolerance = 4 * Number.EPSILON * Math.max(1, position);
+  const frame = Math.abs(position - nearest) <= tolerance ? nearest : Math.floor(position);
+  return Math.max(0, Math.round((frame - origin) * denominator / numerator));
 }
 
-/** Static frames can be held without recalculating the matrix. Both the editor and output use this key. */
-export function pixelFrameNumber(cue: PixelCue | null, ms: number): number {
+/** Both inputs are already on the same timeline frame. A static colour can be held. */
+export function pixelFrameKey(cue: PixelCue | null, ms: number): number {
   if (!cue) return -1;
-  const frame = sourceFrame(cue, ms);
-  const elapsed = frame * 1000 / PIXEL_FRAME_RATE;
+  const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
   const animates = (paint: PixelPaint) => paint.effect !== 'solid' && paint.effect !== 'gradient';
   if (elapsed < (cue.fadeInMs ?? 0) || (cue.sourceDurationMs ?? cue.durationMs) - elapsed <= (cue.fadeOutMs ?? 0)
-    || animates(cue) || cue.layers?.some(layer => layer.opacity > 0 && animates(layer))) return frame;
+    || animates(cue) || cue.layers?.some(layer => layer.opacity > 0 && animates(layer))) return elapsed;
   return -1;
 }
 
@@ -193,7 +202,7 @@ export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: nu
     for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
     return;
   }
-  const elapsed = sourceFrame(cue, ms) * 1000 / PIXEL_FRAME_RATE;
+  const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
   drawPaint(track, cue, elapsed, pixels);
   if (cue.image) drawImage(track, cue.image, pixels);
   for (const layer of cue.layers ?? []) drawPaint(track, layer, elapsed, pixels, layer);

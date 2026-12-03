@@ -2,7 +2,7 @@ import './pixel-track.css';
 import { createPortal } from 'react-dom';
 import { usePixelMaterialDraft } from '../stores/pixel-material-draft';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { emptyPixelTrack, pixelCueAt, placePixelCue, setPixelTrackCommand } from '@tb/core/link';
+import { emptyPixelTrack, pixelCueAt, pixelTimelinePosition, programTimecodeOrigin, placePixelCue, setPixelTrackCommand } from '@tb/core/link';
 import { pixelMaterialSchema, type PixelCue, type PixelMaterial, type RundownItem, type MtcFrameRate } from '@tb/schema';
 import { Bookmark, ChevronLeft, ChevronRight, Download, Plus, Trash2 } from 'lucide-react';
 import { useDocumentStore } from '../stores/document-store';
@@ -26,7 +26,8 @@ type Props = { inspectorHost: HTMLDivElement | null; selectedId: string | null; 
 export function PixelTrackEditor({ inspectorHost, selectedId, setSelectedId, seek, item, playhead, frameRate, mtcPosition, onOutput }: Props): JSX.Element {
   const track = item.pixelTrack ?? emptyPixelTrack;
   const execute = useDocumentStore(state => state.execute);
-  const atHead = usePlayheadValue(playhead, ms => pixelCueAt(track, ms));
+  const { offsetMs, notice: timecodeNotice } = useMemo(() => programTimecodeOrigin(item, item.playback?.endMs || item.referenceAudio?.durationMs || 0), [item]);
+  const atHead = usePlayheadValue(playhead, ms => pixelCueAt(track, pixelTimelinePosition(ms, frameRate, offsetMs)));
   const current = useMemo(() => track.cues.find(cue => cue.id === selectedId), [track, selectedId]) ?? atHead;
   const selected = current ? track.cues.indexOf(current) : -1;
   const { draft, source, choose, change: editDraft } = usePixelMaterialDraft();
@@ -93,7 +94,7 @@ export function PixelTrackEditor({ inspectorHost, selectedId, setSelectedId, see
       <Button size="sm" variant="ghost" aria-pressed={audition} onClick={() => setAudition(true)}>素材预览</Button>
       <Button size="sm" variant="ghost" aria-pressed={!audition} onClick={() => setAudition(false)}>跟随节目</Button>
     </div>
-    <figure className="pixel-monitor" draggable={audition && parsed.success} onDragStart={event => dragPixelMaterial(event, 'draft')}><PixelPreview track={track} playhead={playhead} material={parsed.success ? parsed.data : null} audition={audition} />
+    <figure className="pixel-monitor" draggable={audition && parsed.success} onDragStart={event => dragPixelMaterial(event, 'draft')}><PixelPreview frameRate={frameRate} offsetMs={offsetMs} track={track} playhead={playhead} material={parsed.success ? parsed.data : null} audition={audition} />
       <figcaption><span>{audition ? draft.name : atHead?.name ?? '播放头处没有灯效'}</span><span>{track.width} × {track.height}</span></figcaption></figure>
     <div className="pixel-primary-actions">
       <Button variant="primary" icon={Plus} disabled={busy || !parsed.success} onClick={() => place(Math.round(playhead.read()))}>在播放头添加片段</Button>
@@ -124,7 +125,7 @@ export function PixelTrackEditor({ inspectorHost, selectedId, setSelectedId, see
           } else selectMaterial(await importPixelMaterial(file), 'draft');
         });
       }} />
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {timecodeNotice && <p role="alert">{timecodeNotice}</p>}{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     <details><summary>MADRIX 文件</summary><StorageColors onColor={color => change({ color })} /><Button variant="secondary" onClick={() => setFilesOpen(true)}>编辑 Cue List CSV</Button></details>
     {filesOpen && <Suspense fallback={<p>正在打开灯效列表…</p>}><MadrixCueEditor rate={frameRate} position={mtcPosition} onClose={() => setFilesOpen(false)} /></Suspense>}
   </section><section className="pixel-track-editor pixel-properties" aria-label="素材参数">

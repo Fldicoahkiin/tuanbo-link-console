@@ -20,7 +20,7 @@ it('万段节目起播只传当前片段，连续定位只取最后位置，换�
   })) };
   const destination = { address: '127.0.0.1', universe: 1, universes: 2, cid: crypto.randomUUID() };
   const fault = vi.fn(), output = new PixelProgramOutput(fault);
-  const draw = (ms: number, item = '节目') => output.draw({ item, track, destination, ms });
+  const draw = (ms: number, item = '节目') => output.draw({ item, track, destination, ms }, '30', 0);
   const ready = () => transport.events!.emit('message', 'ready');
   const setup = { destination, width: 32, height: 8 };
   draw(0);
@@ -28,11 +28,11 @@ it('万段节目起播只传当前片段，连续定位只取最后位置，换�
   draw(10); ready();
   expect(transport.post).toHaveBeenCalledTimes(1);
   draw(40);
-  expect(transport.post).toHaveBeenLastCalledWith({ position: 40 });
+  expect(transport.post).toHaveBeenLastCalledWith({ position: 33 });
   draw(105); draw(999900); ready();
   expect(transport.post).toHaveBeenLastCalledWith({ position: 999900, cue: track.cues.at(-1) });
-  draw(999951); ready();
-  expect(transport.post).toHaveBeenLastCalledWith({ position: 999951, cue: null });
+  draw(999975); ready();
+  expect(transport.post).toHaveBeenLastCalledWith({ position: 999967, cue: null });
   ready();
   for (let i = 0; i < 1000; i++) draw(1000000 + i);
   expect(transport.post).toHaveBeenCalledTimes(4);
@@ -50,7 +50,7 @@ it('静态灯色期间不逐个转发声卡位置，进入淡出和回到静态�
   const track: PixelTrack = { width: 1, height: 1, cues: [{ id: 'a', name: '灯箱', startMs: 0, durationMs: 20000,
     color: '#ff0000', secondColor: '#000000', effect: 'solid', periodMs: 500, fadeOutMs: 1000 }] };
   const output = new PixelProgramOutput(vi.fn());
-  const draw = (ms: number) => output.draw({ item: '歌', track, destination, ms });
+  const draw = (ms: number) => output.draw({ item: '歌', track, destination, ms }, '30', 0);
   const ready = () => transport.events!.emit('message', 'ready');
   draw(0); ready();
   for (let ms = 1; ms < 19000; ms++) draw(ms);

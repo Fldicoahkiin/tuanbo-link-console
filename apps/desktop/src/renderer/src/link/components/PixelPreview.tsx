@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
-import { pixelCueAt, pixelFrameNumber } from '@tb/core/link';
-import type { PixelCue, PixelMaterial, PixelTrack } from '@tb/schema';
+import { pixelCueAt, pixelFrameKey, pixelTimelinePosition } from '@tb/core/link';
+import type { MtcFrameRate, PixelCue, PixelMaterial, PixelTrack } from '@tb/schema';
 import type { EditorPlayhead } from './editor-playhead';
 import type { PixelPreviewRequest } from './pixel-preview.worker';
 
@@ -37,7 +37,7 @@ function previewSurface(canvas: HTMLCanvasElement, fail: (error: string) => void
   };
 }
 
-type PreviewProps = { track: PixelTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean };
+type PreviewProps = { frameRate: MtcFrameRate; offsetMs: number; track: PixelTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean };
 
 export function PixelPreview(props: PreviewProps): JSX.Element {
   const lowPower = useDisplayPreferences(state => state.lowPower);
@@ -52,7 +52,7 @@ function LowPowerPreview(props: PreviewProps): JSX.Element {
     </Button></>;
 }
 
-function PreviewCanvas({ track, playhead, material, audition }: PreviewProps): JSX.Element {
+function PreviewCanvas({ frameRate, offsetMs, track, playhead, material, audition }: PreviewProps): JSX.Element {
   const canvas = useRef<HTMLCanvasElement>(null);
   const surface = useRef<ReturnType<typeof previewSurface> | null>(null);
   const [error, setError] = useState('');
@@ -67,23 +67,26 @@ function PreviewCanvas({ track, playhead, material, audition }: PreviewProps): J
   useEffect(() => {
     let last: PixelCue | null | undefined, frame = -2;
     function paint(cue: PixelCue | null, ms: number): void {
-      const next = pixelFrameNumber(cue, ms);
+      const next = pixelFrameKey(cue, ms);
       if (last === cue && frame === next) return;
       surface.current?.draw({ cue, ms, width: track.width, height: track.height });
       last = cue; frame = next;
     }
     if (!audition) {
-      const draw = (ms: number) => paint(pixelCueAt(track, ms), ms);
+      const draw = (ms: number) => {
+        const position = pixelTimelinePosition(ms, frameRate, offsetMs);
+        paint(pixelCueAt(track, position), position);
+      };
       draw(playhead.read()); return playhead.subscribeFrame(draw);
     }
     const draft = material && { ...material, id: 'preview', startMs: 0 };
-    const draw = () => paint(draft, draft ? (performance.now() - origin.current) % draft.durationMs : 0);
+    const draw = () => paint(draft, draft ? pixelTimelinePosition((performance.now() - origin.current) % draft.durationMs, frameRate, 0) : 0);
     draw();
-    if (!draft || (pixelFrameNumber(draft, 0) < 0 && !draft.fadeOutMs)) return;
+    if (!draft || (pixelFrameKey(draft, 0) < 0 && !draft.fadeOutMs)) return;
     let id: number;
     const loop = () => { draw(); id = requestAnimationFrame(loop); };
     id = requestAnimationFrame(loop); return () => cancelAnimationFrame(id);
-  }, [track, playhead, material, audition]);
+  }, [track, playhead, material, audition, frameRate, offsetMs]);
   return <><canvas className="pixel-track-preview" ref={canvas} width={track.width} height={track.height} aria-label="灯箱画面预览" role="img" />
     {error && <p role="alert">{error}</p>}</>;
 }

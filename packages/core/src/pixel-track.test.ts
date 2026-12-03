@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, pixelTrackSchema, serializeLinkProject, type PixelTrack } from '@tb/schema';
 import { contentTimeRange, shiftContent } from './content-timeline';
-import { editPixelCue, pixelCueAt, pixelFrameNumber, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
+import { editPixelCue, pixelCueAt, pixelFrameKey, pixelTimelinePosition, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
 
 const track: PixelTrack = { width: 4, height: 2, cues: [{ id: 'one', name: '追光', startMs: 100, durationMs: 1200,
   color: '#ff0000', secondColor: '#0011ff', periodMs: 400, effect: 'chase' }] };
@@ -40,9 +40,9 @@ it('叠加层按顺序混合，淡入淡出使用歌曲位置；预览与节目�
     renderPixelFrame(track, cue, ms, pixels);
     expect([...pixels.subarray(0, 4)]).toEqual(expected);
   }
-  expect(pixelFrameNumber(cue, 450)).toBe(-1);
-  expect(pixelFrameNumber(cue, 1200)).toBeGreaterThan(0);
-  expect(pixelFrameNumber({ ...cue, layers: [{ ...cue.layers[0]!, effect: 'rings' }] }, 450)).toBeGreaterThan(0);
+  expect(pixelFrameKey(cue, 450)).toBe(-1);
+  expect(pixelFrameKey(cue, 1200)).toBeGreaterThan(0);
+  expect(pixelFrameKey({ ...cue, layers: [{ ...cue.layers[0]!, effect: 'rings' }] }, 450)).toBeGreaterThan(0);
 });
 
 it('图片保留透明度、随矩阵缩放并随节目和图层保存', () => {
@@ -53,7 +53,7 @@ it('图片保留透明度、随矩阵缩放并随节目和图层保存', () => {
   renderPixelFrame(saved, saved.cues[0]!, 200, pixels);
   expect([...pixels.slice(0, 16)]).toEqual([0,255,0,255,0,255,0,255,255,0,0,255,255,0,0,255]);
   expect(pixels.slice(16)).toEqual(pixels.slice(0, 16));
-  expect(pixelFrameNumber(cue, 200)).toBe(-1);
+  expect(pixelFrameKey(cue, 200)).toBe(-1);
   expect(pixelTrackSchema.safeParse({ ...track, cues: [{ ...cue, image: { ...image, width: 3 } }] }).success).toBe(false);
 });
 
@@ -86,11 +86,29 @@ it('只含灯箱的节目也能识别片段边界，加前置空白时灯箱和�
 it('同一个灯效帧内，无论预览和输出先观察到哪一毫秒，颜色都相同', () => {
   const cue = { ...track.cues[0]!, startMs: 107, effect: 'pulse' as const, periodMs: 100 };
   const source = { ...track, cues: [cue] };
-  const paint = (ms: number) => {
+  const paint = (raw: number) => {
+    const ms = pixelTimelinePosition(raw, '25', 0);
     const data = new Uint8ClampedArray(32);
     renderPixelFrame(source, cue, ms, data); return data;
   };
-  expect(pixelFrameNumber(cue, 111)).toBe(pixelFrameNumber(cue, 133));
-  expect(paint(111)).toEqual(paint(133));
-  expect(paint(141)).not.toEqual(paint(133));
+  expect(paint(120)).toEqual(paint(159));
+  expect(paint(160)).not.toEqual(paint(159));
+});
+
+it('以联动台发送 MIDI 的帧率和歌曲起点取样，保留任意毫秒起点与丢帧速率', () => {
+  // At 25 fps a 79 ms song origin lies 1 ms before absolute frame 2.
+  expect([0, 0.9, 1, 40, 41].map(ms => pixelTimelinePosition(ms, '25', 79))).toEqual([0, 0, 1, 1, 41]);
+  // A stored 42 ms is the first 24 fps frame. The next boundary is exactly one frame later.
+  expect(pixelTimelinePosition(41.6, '24', 42)).toBe(0);
+  expect(pixelTimelinePosition(1000 / 24, '24', 42)).toBe(42);
+  expect(pixelTimelinePosition(1000, '30', 33)).toBe(1000);
+  expect(pixelTimelinePosition(60059, '29.97df', 60060)).toBe(60027);
+  expect(pixelTimelinePosition(60060, '29.97df', 60060)).toBe(60060);
+});
+
+it('取同一时间码帧上的片段和灯色，暂停后前后定位不积累误差', () => {
+  const cue = { ...track.cues[0]!, startMs: 41, durationMs: 80 };
+  const song = { ...track, cues: [cue] };
+  const pick = (ms: number) => pixelCueAt(song, pixelTimelinePosition(ms, '25', 79))?.id ?? null;
+  expect([40, 41, 119, 121, 80, 40].map(pick)).toEqual([null, cue.id, cue.id, null, cue.id, null]);
 });

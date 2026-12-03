@@ -120,8 +120,9 @@ export class NativeProgramHost {
       this.pixelItem = { project, id: clock.itemId, track: project.rundown.find(item => item.id === clock.itemId)?.pixelTrack };
     }
     const track = this.pixelItem.track;
-    if (track?.cues.length) this.pixels.draw({ item: clock.itemId, track, destination, ms: clock.positionMs });
-    else this.pixels.stop();
+    if (track?.cues.length) {
+      this.pixels.draw({ item: clock.itemId, track, destination, ms: clock.positionMs }, project.timebase.frameRate, status.offsetMs);
+    } else this.pixels.stop();
   }
 
   interrupt(request: NativePlayerControl): void { this.midi.interrupt(request); }

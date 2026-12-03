@@ -1,7 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
-import { pixelCueAt, pixelFrameNumber } from '@tb/core/link';
-import type { PixelCue, PixelDestination, PixelTrack } from '@tb/schema';
+import { pixelCueAt, pixelFrameKey, pixelTimelinePosition } from '@tb/core/link';
+import type { MtcFrameRate, PixelCue, PixelDestination, PixelTrack } from '@tb/schema';
 
 type Frame = { item: string; track: PixelTrack; destination: PixelDestination; ms: number };
 function same(a: Frame | null, b: Frame): boolean {
@@ -24,9 +24,9 @@ export class PixelProgramOutput {
   private closing: (() => void) | null = null;
   constructor(private readonly fault: (reason: string) => void) {}
 
-  draw(frame: Frame): void {
+  draw(frame: Frame, frameRate: MtcFrameRate, offsetMs: number): void {
     if (this.closing || same(this.failed, frame)) return;
-    this.next = frame; this.dispatch();
+    this.next = { ...frame, ms: pixelTimelinePosition(frame.ms, frameRate, offsetMs) }; this.dispatch();
   }
   stop(): void {
     this.next = null; this.failed = null;
@@ -74,7 +74,7 @@ export class PixelProgramOutput {
       const setup = !same(this.sent, next);
       const cue = pixelCueAt(next.track, next.ms);
       const cueChanged = setup || this.sentCue !== cue;
-      const number = pixelFrameNumber(cue, next.ms);
+      const number = pixelFrameKey(cue, next.ms);
       // The worker holds this exact colour and refreshes the receiver on its own clock.
       if (!cueChanged && number === this.sentFrameNumber) return;
       this.busy = true; this.sent = next; this.sentCue = cue; this.sentFrameNumber = number;

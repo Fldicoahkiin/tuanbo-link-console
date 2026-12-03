@@ -1,6 +1,6 @@
 import { programTimeOrigin } from './ma2-time-origin';
 import { savedSongVolume } from './link-command';
-import { playbackSnapshotSchema, type LinkProject, type PlaybackSnapshot } from '@tb/schema';
+import { playbackSnapshotSchema, type LinkProject, type PlaybackSnapshot, type RundownItem } from '@tb/schema';
 
 /**
  * What the engine plays for a song. The timecode always starts from the song's own MTC start
@@ -15,19 +15,23 @@ export function nativeProgramSnapshot(project: LinkProject, itemId: string, revi
   const audio = item.referenceAudio;
   const startMs = item.playback?.startMs ?? 0;
   const endMs = item.playback?.endMs || audio.durationMs;
-  const problems: string[] = [];
-  let offsetMs = 0;
-  try { offsetMs = programTimeOrigin(item); }
-  catch (error) { problems.push(`${error instanceof Error ? error.message : String(error)}；这次不发时间码，请检查歌曲起始码。`); }
-  if (!problems.length && offsetMs + endMs >= 86400000) problems.push('歌曲的时间码范围超过一天，这次不发时间码。');
-  const rate = project.timebase.frameRate;
-  // Audio-only preparation does not invent a replacement song timecode. The
-  // native offset is unused when MIDI is disabled; authored data stays intact.
-  const notice = problems.length ? problems.join('；') : null;
+  const { offsetMs, notice } = programTimecodeOrigin(item, endMs);
   const allowMtc = notice === null;
+  const rate = project.timebase.frameRate;
   const snapshot = playbackSnapshotSchema.parse({ version: 1, projectId: project.projectId, itemId, revision,
     audio: { relativePath: audio.relativePath, sha256: audio.sha256, durationMs: audio.durationMs },
-    startMs, endMs, positionMs: positionMs ?? startMs, offsetMs: allowMtc ? offsetMs : 0,
+    startMs, endMs, positionMs: positionMs ?? startMs, offsetMs,
     frameRate: rate === '24' ? 24 : rate === '25' ? 25 : rate === '29.97df' ? 29.97 : 30, sampleRate, volume: savedSongVolume(item) / 100 });
   return { snapshot, notice, allowMtc };
+}
+
+/** The native player and the editor use the same origin even for an audio-only song. */
+export function programTimecodeOrigin(item: RundownItem, endMs: number): { offsetMs: number; notice: string | null } {
+  try {
+    const offsetMs = programTimeOrigin(item);
+    if (offsetMs + endMs >= 86400000) return { offsetMs: 0, notice: '歌曲的时间码范围超过一天，这次不发时间码。' };
+    return { offsetMs, notice: null };
+  } catch (error) {
+    return { offsetMs: 0, notice: `${error instanceof Error ? error.message : String(error)}；这次不发时间码，请检查歌曲起始码。` };
+  }
 }
