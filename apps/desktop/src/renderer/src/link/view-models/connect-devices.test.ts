@@ -294,6 +294,21 @@ it('自动连接不使用误填的地址和旧密码，读取 OBS 当前配置�
   expect(useIntegrationStore.getState().profile?.obs.webSocketUrl).toBe('ws://127.0.0.1:4567');
 });
 
+it('本机 OBS 33.0.3 已连上后，刷新设置失败仍检查画面，并单独说明原因', async () => {
+  const config = options(); config.draft.obs.connectionMethod = 'automatic';
+  const detection = nothingDetected(); detection.applications.obs.running = true;
+  api.detectLocalIntegrations.mockResolvedValue(detection);
+  const snapshot = { status: 'connected' as const, obsVersion: '33.0.3', webSocketVersion: '5', error: null, connection: 7 };
+  api.connectLocalObs.mockResolvedValue({ version: 1, address: 'ws://127.0.0.1:4455', password: '', snapshot });
+  api.loadIntegrationProfile.mockRejectedValueOnce(new Error('磁盘读取失败'));
+  await connectDevices(config);
+  expect(useIntegrationStore.getState().obs).toEqual(snapshot);
+  expect(useConnectionCheckStore.getState().checks.obs?.state).toBe('ready');
+  expect(api.readObsInventory).toHaveBeenCalled();
+  expect(api.getObsLiveFrame).toHaveBeenCalled();
+  expect(config.onIssues).toHaveBeenCalledWith([expect.stringContaining('OBS 已连接，但刷新连接设置失败')]);
+});
+
 it('全部步骤通过时依次完成 OBS、真实预览、音频、MIDI 接口与控台，并完成所有进度项', async () => {
   const config = options();
   await connectDevices(config);

@@ -112,7 +112,9 @@ export function IntegrationWorkspace({ quickConnectHost, midiMonitor, category, 
       await persistPrograms();
       const snapshot = await linkDesktopViewModel.startExternalApplication(id);
       useIntegrationStore.getState().setProcess(snapshot);
-      notify(`${id} 已启动或已连接。`);
+      const name = id === 'obs' ? 'OBS' : 'P1';
+      if (snapshot.status !== 'running') throw new Error(snapshot.error ?? `还没确认 ${name} 是否已经启动，请检查程序窗口。`);
+      notify(`${name} 正在运行。`);
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error), 'error');
     } finally {

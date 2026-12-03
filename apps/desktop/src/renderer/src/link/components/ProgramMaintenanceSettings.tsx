@@ -8,6 +8,7 @@ import { useIntegrationStore } from '../stores/integration-store';
 import { Button, Card, Disclosure, Field, Select, StatusBadge, TextArea, TextInput } from '../ui';
 import type { ConnectionStatus } from '../view-models/connection-status';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
+import { refreshConnectedObsInventory, rememberObsConnection } from '../view-models/connected-obs';
 import { portName, updatePortProfile } from '../view-models/local-integration-midi';
 import { ObsPreviewSetup } from './ObsPreviewSetup';
 
@@ -36,8 +37,8 @@ export function ProgramSettingsCards({ draft, setDraft, busy, runtimeActive, sec
   const locked = busy || runtimeActive;
   const reconnectObs = (): void => void runAction(async () => {
     await persistDraft();
-    useIntegrationStore.getState().setObs(await linkDesktopViewModel.connectObs());
-    useIntegrationStore.getState().setInventory(await linkDesktopViewModel.readObsInventory());
+    rememberObsConnection(await linkDesktopViewModel.connectObs());
+    await refreshConnectedObsInventory(message => notify(message, 'error'));
   }, notify);
   return <>
     <ProgramProfileCard kind="obs" title="OBS Studio" process={processes.obs} busy={locked} settings={draft.obs} acceptedVersion={draft.acceptedVersions.obs}

@@ -45,7 +45,7 @@ export type StatusGroup = { id: 'audio' | 'obs' | 'ma2' | 'other'; name: string;
 const checkLabel = { checking: '连接中', ready: '已就绪', error: '待处理', skipped: '未启用' };
 export function originalVideoNotice(obs: LinkObsSnapshot): string | null {
   if (obs.status !== 'connected') return null;
-  if (obs.videoPositioning === 'unsupported') return '这个 OBS 使用原有的视频定位方式。需要精确拖动原片时，可安装 Windows 64 位 OBS 32.2.2 或 33.0.1，再检查并修复组件。';
+  if (obs.videoPositioning === 'unsupported') return '这个 OBS 使用原有的视频定位方式。需要精确拖动原片时，可安装 Windows 64 位 OBS 32.2.2、33.0.1 或 33.0.3，再检查并修复组件。';
   if (obs.videoPositioning === 'component') return 'OBS 仍在使用原有的视频定位方式。要改善拖动原片时的响应，请在设备连接里点“检查并修复组件”。';
   if (obs.videoPositioning === 'collection') return '当前场景集合里的视频可以升级原片定位。请在节目停止后点“检查并修复组件”，联动台会保留原集合并打开升级后的副本。';
   return null;

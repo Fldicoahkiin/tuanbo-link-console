@@ -3,6 +3,7 @@ import { Monitor } from 'lucide-react';
 import { Button, Card, Field, Notice, PasswordInput, Switch, TextInput } from '../ui';
 import { ObsPreviewSetup } from './ObsPreviewSetup';
 import { originalVideoNotice } from '../view-models/status-center';
+import { refreshConnectedObsInventory, refreshConnectedObsProfile, rememberObsConnection } from '../view-models/connected-obs';
 import { useEffect, useRef, useState } from 'react';
 import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -20,7 +21,7 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
   const savedAddress = useRef(profile?.obs.webSocketUrl);
   savedAddress.current = profile?.obs.webSocketUrl;
   const [connectedAddress, setConnectedAddress] = useState<string | undefined>(profile?.obs.webSocketUrl);
-  useEffect(() => { if (obs.status === 'connected') setConnectedAddress(savedAddress.current); }, [obs]);
+  useEffect(() => { if (obs.status === 'connected') setConnectedAddress(savedAddress.current); }, [obs.status, obs.connection]);
   const [operation, setOperation] = useState<'local' | 'connecting' | 'saving' | 'disconnecting' | 'preference' | null>(null);
   const busy = operation !== null;
   const [preferenceFeedback, setPreferenceFeedback] = useState('');
@@ -31,6 +32,7 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
   const addressInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (addressError && !busy && !disabled) addressInput.current?.focus(); }, [addressError, busy, disabled]);
   const dirty = url !== (profile?.obs.webSocketUrl ?? createDefaultIntegrationProfile().obs.webSocketUrl) || passwordEdited;
+  const reportReadError = (message: string): void => setError(previous => previous ? `${previous} ${message}` : message);
   const save = async (connect: boolean, silent = false): Promise<boolean> => {
     setFeedbackTarget('manual');
     if (disabled || busy) { setError('现在无法保存 OBS 设置，请稍后再试。'); return false; }
@@ -50,9 +52,8 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
       useIntegrationStore.getState().setProfile(next); onPassword(''); setSaved(!silent);
       if (connect) {
         const result = await linkDesktopViewModel.connectObs();
-        useIntegrationStore.getState().setObs(result);
-        if (result.status === 'connected') useIntegrationStore.getState().setInventory(await linkDesktopViewModel.readObsInventory());
-        else setError('没有连上 OBS，请检查地址、密码，以及 OBS 的 WebSocket 服务是否已打开。');
+        rememberObsConnection(result);
+        await refreshConnectedObsInventory(reportReadError);
       }
       return true;
     } catch (failure) {
@@ -81,12 +82,15 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
     try {
       if (!useIntegrationStore.getState().profile) await linkDesktopViewModel.saveIntegrationProfile({ profile: createDefaultIntegrationProfile() });
       const result = localObsConnectionResultSchema.parse(await linkDesktopViewModel.connectLocalObs());
-      const updated = await linkDesktopViewModel.loadIntegrationProfile();
-      if (updated) useIntegrationStore.getState().setProfile(updated);
+      rememberObsConnection(result.snapshot);
       onUrl(result.address); onPassword('');
-      useIntegrationStore.getState().setObs(result.snapshot);
-      useIntegrationStore.getState().setInventory(await linkDesktopViewModel.readObsInventory());
       setSaved(true);
+      await refreshConnectedObsProfile(reportReadError);
+      const current = useIntegrationStore.getState().obs;
+      if (current.status === 'connected' && current.connection === result.snapshot.connection) {
+        setConnectedAddress(result.address);
+        await refreshConnectedObsInventory(reportReadError);
+      }
     } catch (failure) { setError(toUserErrorMessage(failure)); }
     finally { setOperation(null); onBusy(false); }
   };

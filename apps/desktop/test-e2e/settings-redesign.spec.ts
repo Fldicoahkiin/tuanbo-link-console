@@ -51,6 +51,35 @@ async function audit(page: Page): Promise<unknown> {
   });
 }
 
+test('OBS 设备设置显示实际的连接结果，并保留独立的场景读取错误', async ({}, info) => {
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), process.env.TBLINK_MTC_SOAK_BUILD_DIR ?? 'out', 'main/index.cjs')] });
+  try {
+    const page = await app.firstWindow();
+    await installSettingsDevices(app);
+    await page.reload();
+    await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
+    await select(page, 'obs');
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('link:obs-connect');
+      ipcMain.handle('link:obs-connect', () => ({ status: 'error', error: 'OBS 拒绝了这次连接，请确认是否允许远程控制。', obsVersion: null, webSocketVersion: null }));
+      ipcMain.removeHandler('link:obs-connect-local');
+      ipcMain.handle('link:obs-connect-local', () => ({
+        version: 1, address: 'ws://127.0.0.1:4567', password: '',
+        snapshot: { status: 'connected', obsVersion: '33.0.3', webSocketVersion: '5', error: null, connection: 7, videoPositioning: 'component' }
+      }));
+      ipcMain.removeHandler('link:obs-inventory');
+      ipcMain.handle('link:obs-inventory', () => { throw new Error('读取场景时 OBS 没有回应'); });
+    });
+    await page.getByRole('button', { name: '保存并连接 OBS' }).click();
+    await expect(page.getByText('OBS 拒绝了这次连接，请确认是否允许远程控制。')).toBeVisible();
+    await page.getByRole('button', { name: '连接本机 OBS' }).click();
+    await expect(page.getByRole('button', { name: '断开 OBS' })).toBeVisible();
+    await expect(page.getByText('ws://127.0.0.1:4567', { exact: true })).toBeVisible();
+    await expect(page.getByText(/OBS 已连接，但读取场景列表失败.*OBS 没有回应/)).toBeVisible();
+    await expect(page.getByRole('button', { name: '检查并修复组件' })).toBeVisible();
+  } finally { await closeDiscarding(app); }
+});
+
 test('MA2 连接与工程读取结果随内容宽度分栏', async ({}, info) => {
   const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
   const page = await app.firstWindow();
