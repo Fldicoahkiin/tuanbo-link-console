@@ -25,8 +25,8 @@ await mkdir(join(root, 'artifacts'), { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), 'tblink-obs-release-'));
 const obsDirectory = join(directory, 'obs');
 console.log(`Isolated deployment: ${directory}`);
-const obsFolders = ['bin', 'data', 'obs-plugins'];
-if ((await readdir(resolve(sourceObs))).includes('core')) obsFolders.push('core');
+const sourceFolders = await readdir(resolve(sourceObs));
+const obsFolders = ['bin', 'data', ...['obs-plugins', 'core'].filter(name => sourceFolders.includes(name))];
 for (const name of obsFolders) {
   await cp(join(resolve(sourceObs), name), join(obsDirectory, name), {
     recursive: true,
