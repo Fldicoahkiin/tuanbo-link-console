@@ -35,14 +35,14 @@ describe('link project schema', () => {
     expect(requiredSchemaVersion(empty)).toBe(1);
     expect(requiredSchemaVersion(lit)).toBe(2);
     expect(requiredSchemaVersion(beat)).toBe(3);
-    expect(latestSchemaVersion).toBe(6);
+    expect(latestSchemaVersion).toBe(7);
     expect(legacyReadableSchemaVersion).toBe(2);
     expect(parseLinkProject({ ...empty, schemaVersion: 3 }).schemaVersion).toBe(3);
     expect(beat.rundown[0]?.music).toEqual(music);
     expect(() => parseLinkProject({ ...beat, schemaVersion: 2 })).toThrow('必须使用 schema 3');
-    expect(linkProjectSchema.safeParse({ ...empty, schemaVersion: 7 }).success).toBe(false);
+    expect(linkProjectSchema.safeParse({ ...empty, schemaVersion: 8 }).success).toBe(false);
     expect(linkProjectSchema.safeParse({ ...lit, schemaVersion: 1 }).success).toBe(false);
-    for (const schemaVersion of [1, 2, 3, 4, 5, 6] as const) {
+    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7] as const) {
       expect(parseLinkProject(JSON.parse(serializeLinkProject({ ...empty, schemaVersion }))).schemaVersion).toBe(schemaVersion);
     }
   });

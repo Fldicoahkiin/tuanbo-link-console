@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { PixelLayer, PixelMaterial, PixelPaint } from '@tb/schema';
 import { Button, Select, TextInput } from '../ui';
+import { PixelAutomationFields } from './PixelAutomationFields';
 import { PixelCaptionFields } from './PixelCaptionFields';
 import { pixelEffects } from '../view-models/pixel-materials';
 
@@ -44,6 +45,7 @@ export function PixelMaterialFields({ draft, matrixHeight, change }: { draft: Pi
   return <div className="pixel-fields">
     <label>素材名称<TextInput value={draft.name} onChange={e => change({ name: e.currentTarget.value })} /></label>
     <NumberField label="时长（毫秒）" min={1} max={86400000} value={draft.durationMs} change={durationMs => change({ durationMs })} />
+    <PixelAutomationFields draft={draft} change={change} />
     <NumberField label="总亮度（%）" min={0} max={100} value={Math.round((draft.brightness ?? 1) * 100)} change={n => change({ brightness: n / 100 })} />
     {(draft.image || draft.video) && <NumberField label="媒体不透明度（%）" min={0} max={100} value={Math.round((draft.mediaOpacity ?? 1) * 100)} change={n => change({ mediaOpacity: n / 100 })} />}
     {(draft.image || draft.video) && <details><summary>媒体画面</summary>

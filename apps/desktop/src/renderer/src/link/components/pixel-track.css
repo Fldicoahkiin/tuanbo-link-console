@@ -144,4 +144,11 @@
   .madrix-file-thumb canvas { max-width: 100%; height: auto; }
   .pixel-wiring[open] { display: grid; gap: var(--space-1); }
   .pixel-wiring summary { cursor: pointer; color: var(--color-text-secondary); }
+  .pixel-track-editor textarea {
+    width: 100%; min-width: 0; box-sizing: border-box; resize: vertical; padding: var(--space-1);
+    font: inherit; color: var(--color-text); background: var(--color-input); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  }
+  .pixel-track-editor label:has(textarea) { display: grid; grid-template-columns: 1fr; gap: var(--space-1); }
+  .pixel-monitor .pixel-volume-toggle { display: flex; align-items: center; gap: var(--space-1); }
+  .pixel-monitor canvas[data-volume=true] { aspect-ratio: 2 / 1; max-height: calc(23 * var(--space-1)); width: 100%; }
 }

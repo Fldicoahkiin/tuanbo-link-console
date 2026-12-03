@@ -6,11 +6,11 @@ import { PixelSacnSession } from './pixel-sacn';
 
 const port = parentPort;
 const media = z.object({ cache: z.string().optional(), document: z.string().optional() }).nullish().parse(workerData);
-const setupSchema = z.object({ width: pixelTrackSchema.shape.width, height: pixelTrackSchema.shape.height, destination: pixelDestinationSchema }).strict();
-const frame = z.object({ position: z.number().finite().nonnegative(), setup: setupSchema.optional(), cue: pixelCueSchema.nullable().optional() }).strict();
+const setupSchema = z.object({ width: pixelTrackSchema.shape.width, height: pixelTrackSchema.shape.height, depth: pixelTrackSchema.shape.depth, points: pixelTrackSchema.shape.points, sliceOrder: pixelTrackSchema.shape.sliceOrder, destination: pixelDestinationSchema }).strict();
+const frame = z.object({ position: z.number().finite().nonnegative(), level: z.number().min(0).max(1).optional(), setup: setupSchema.optional(), cue: pixelCueSchema.nullable().optional() }).strict();
 let session: PixelSacnSession | null = null;
 let track: PixelTrack | null = null;
-let positionMs = 0;
+let positionMs = 0, soundLevel = 0;
 let pending = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let wakeAt = 0;
@@ -25,7 +25,7 @@ function fail(error: unknown): void {
 async function draw(): Promise<void> {
   if (!session) return;
   const now = performance.now();
-  const deadline = now + await session.draw(positionMs, now);
+  const deadline = now + await session.draw(positionMs, now, soundLevel);
   if (timer && Math.abs(wakeAt - deadline) < 1) return;
   cancelWake(); wakeAt = deadline;
   const scheduled = setTimeout(() => {
@@ -42,11 +42,11 @@ async function receive(value: unknown): Promise<void> {
     cancelWake();
     const old = session; session = null; track = null; await old?.close();
   } else {
-    const { position, setup, cue } = frame.parse(value);
+    const { position, setup, cue, level } = frame.parse(value);
     if (setup) {
       cancelWake();
       const old = session; session = null; await old?.close();
-      track = { width: setup.width, height: setup.height, cues: [] };
+      track = { width: setup.width, height: setup.height, depth: setup.depth, sliceOrder: setup.sliceOrder, points: setup.points, cues: [] };
       session = new PixelSacnSession(setup.destination, track, fail, undefined, (video, index) => {
         if (!media?.cache) throw new Error('无法访问灯箱视频素材库');
         return readPixelVideo(media.cache, video, index, media.document);
@@ -54,7 +54,7 @@ async function receive(value: unknown): Promise<void> {
     }
     if (!session || !track) throw new Error('灯箱输出还没有准备好');
     if (cue !== undefined) track.cues = cue ? [cue] : [];
-    positionMs = position; await draw();
+    soundLevel = level ?? 0; positionMs = position; await draw();
   }
   port?.postMessage('ready');
 }

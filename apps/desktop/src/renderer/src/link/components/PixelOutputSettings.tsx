@@ -9,7 +9,7 @@ import { currentShowWait } from '../stores/show-state-store';
 import { checkPixelOutput } from '../view-models/pixel-output-check';
 import { pixelOutputStatus } from '../view-models/status-center';
 import { useState } from 'react';
-import { pixelDestinationSchema } from '@tb/schema';
+import { pixelDestinationSchema, pixelChannelOrders } from '@tb/schema';
 import { useIntegrationStore } from '../stores/integration-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -25,7 +25,7 @@ function usePixelStatus() {
 export function PixelOutputSummary({ track, onSettings }: { track: PixelTrack; onSettings: () => void }): JSX.Element {
   const destination = useIntegrationStore(state => state.profile?.pixelDestination);
   const status = usePixelStatus();
-  const used = pixelUniverseCount(track);
+  const used = pixelUniverseCount(track, destination?.channels?.length);
   return <section className="pixel-output-summary" aria-label="灯箱输出">
     <div><strong>节目输出</strong><span>{status.value}</span></div>
     <p>{destination ? `${destination.address} · 从域 ${destination.universe} 开始` : '本机预览'}</p>
@@ -43,6 +43,7 @@ export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; o
   const [layout, setLayout] = useState(destination?.layout ?? 'rows');
   const [origin, setOrigin] = useState(destination?.origin ?? 'topLeft');
   const [channels, setChannels] = useState(destination?.channels ?? 'RGB');
+  const [whiteMix, setWhiteMix] = useState(Math.round((destination?.whiteMix ?? 1) * 100));
   const [address, setAddress] = useState(destination?.address ?? '');
   const [first, setFirst] = useState(String(destination?.universe ?? 1));
   const [count, setCount] = useState(String(destination?.universes ?? 1));
@@ -58,7 +59,7 @@ export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; o
       const previous = useIntegrationStore.getState().profile ?? createDefaultIntegrationProfile();
       const next = { ...previous, updatedAt: new Date().toISOString() };
       if (enabled) {
-        const result = pixelDestinationSchema.safeParse({ address: address.trim(), ...(viaRelay ? { viaRelay: true } : {}), layout, origin, channels, universe: Number(first), universes: Number(count), cid: previous.pixelDestination?.cid ?? crypto.randomUUID() });
+        const result = pixelDestinationSchema.safeParse({ address: address.trim(), ...(viaRelay ? { viaRelay: true } : {}), layout, origin, channels, ...(channels.length === 4 ? { whiteMix: whiteMix / 100 } : {}), universe: Number(first), universes: Number(count), cid: previous.pixelDestination?.cid ?? crypto.randomUUID() });
         if (!result.success) throw new Error('请填写灯箱接收器的 IPv4 地址和有效的域范围（1 至 63999）');
         next.pixelDestination = result.data;
       } else delete next.pixelDestination;
@@ -73,7 +74,7 @@ export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; o
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); onBusy(false); }
   }
-  return <Card title="E1.31 单播接收器" description="联动台播放节目时，按声卡位置输出 RGB。每个域从地址 1 开始，最多容纳 170 个像素。">
+  return <Card title="E1.31 单播接收器" description="联动台播放节目时，跟随联动台时间码。每个域可接 170 个 RGB 像素或 128 个 RGBW 像素。">
     <form className="pixel-device-form" onSubmit={event => { event.preventDefault(); void save(true); }}>
       <Field label="发送到">{field => <Select {...field} disabled={locked} value={viaRelay ? 'relay' : 'direct'} onChange={e => setViaRelay(e.currentTarget.value === 'relay')}>
         <option value="direct">E1.31 接收器</option><option value="relay">运行联动台的灯箱电脑</option>
@@ -89,8 +90,10 @@ export function PixelOutputSettings({ disabled, onBusy }: { disabled: boolean; o
           <option value="topLeft">左上</option><option value="topRight">右上</option><option value="bottomLeft">左下</option><option value="bottomRight">右下</option>
         </Select>}</Field>
         <Field label="颜色顺序">{field => <Select {...field} disabled={locked} value={channels} onChange={e => setChannels(e.currentTarget.value as typeof channels)}>
-          {['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR'].map(value => <option key={value}>{value}</option>)}
+          {pixelChannelOrders.map(value => <option key={value}>{value}</option>)}
         </Select>}</Field>
+        {channels.length === 4 && <Field label="白光提取（%）">{field => <TextInput {...field} type="number" min={0} max={100} required disabled={locked}
+          value={Number.isFinite(whiteMix) ? whiteMix : ''} onChange={e => setWhiteMix(e.currentTarget.valueAsNumber)} />}</Field>}
       </details>
       <div className="pixel-device-actions">
         <Button type="submit" variant="primary" disabled={locked}>保存并检查输出</Button>

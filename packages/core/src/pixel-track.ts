@@ -1,25 +1,28 @@
-import { pixelTrackSchema, type PixelCaption, type PixelVideo, type PixelImage, type PixelCue, type PixelLayer, type PixelPaint, type PixelTrack, type LinkProject, type MtcFrameRate } from '@tb/schema';
+import { applyPixelScript } from './pixel-script';
+import { type NativePlayerStatus, pixelTrackSchema, type PixelCaption, type PixelVideo, type PixelImage, type PixelCue, type PixelLayer, type PixelPaint, type PixelTrack, type LinkProject, type MtcFrameRate } from '@tb/schema';
 import type { LinkCommand } from './link-command';
 import { withSchemaVersion } from './project-schema-version';
 
 export const PIXELS_PER_UNIVERSE = 170;
-export function pixelUniverseCount(track: Pick<PixelTrack, 'width' | 'height'>): number {
-  return Math.ceil(track.width * track.height / PIXELS_PER_UNIVERSE);
+export function pixelUniverseCount(track: Pick<PixelTrack, 'width' | 'height' | 'depth' | 'points'>, channels = 3): number {
+  return Math.ceil((track.points?.length ?? track.width * track.height * (track.depth ?? 1)) / Math.floor(512 / channels));
 }
 
-const demands = new WeakMap<LinkProject, { title: string; universes: number } | null>();
-export function projectPixelDemand(project: LinkProject | null): { title: string; universes: number } | null {
+const demands = new WeakMap<LinkProject, { title: string; pixels: number } | null>();
+export function projectPixelDemand(project: LinkProject | null, channels = 3): { title: string; universes: number } | null {
   if (!project || project.playbackSource !== 'internal') return null;
-  const cached = demands.get(project);
-  if (cached !== undefined) return cached;
-  let demand: { title: string; universes: number } | null = null;
-  for (const item of project.rundown) {
-    if (!item.enabled || !item.pixelTrack?.cues.length) continue;
-    const universes = pixelUniverseCount(item.pixelTrack);
-    if (!demand || demand.universes < universes) demand = { title: item.title, universes };
+  let largest = demands.get(project);
+  if (largest === undefined) {
+    largest = null;
+    for (const item of project.rundown) {
+      const track = item.pixelTrack;
+      if (!item.enabled || !track?.cues.length) continue;
+      const pixels = track.points?.length ?? track.width * track.height * (track.depth ?? 1);
+      if (!largest || largest.pixels < pixels) largest = { title: item.title, pixels };
+    }
+    demands.set(project, largest);
   }
-  demands.set(project, demand);
-  return demand;
+  return largest && { title: largest.title, universes: pixelUniverseCount({ width: largest.pixels, height: 1 }, channels) };
 }
 
 export function setPixelTrackCommand(itemId: string, track: PixelTrack): LinkCommand {
@@ -123,7 +126,7 @@ export function pixelFrameKey(cue: PixelCue | null, ms: number): number {
   if (!cue) return -1;
   const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
   const animates = (paint: PixelPaint) => paint.effect !== 'solid' && paint.effect !== 'gradient';
-  if (elapsed < (cue.fadeInMs ?? 0) || (cue.sourceDurationMs ?? cue.durationMs) - elapsed <= (cue.fadeOutMs ?? 0)
+  if (cue.macro || cue.sound || elapsed < (cue.fadeInMs ?? 0) || (cue.sourceDurationMs ?? cue.durationMs) - elapsed <= (cue.fadeOutMs ?? 0)
     || (cue.caption?.speed ?? 0) > 0 || animates(cue) || cue.layers?.some(layer => layer.opacity > 0 && animates(layer))) return elapsed;
   return cue.video ? pixelVideoFrame(cue, elapsed) : -1;
 }
@@ -153,7 +156,7 @@ function ringDistances(track: PixelTrack): Float32Array {
   return values;
 }
 
-function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels: Uint8ClampedArray, layer?: PixelLayer): void {
+function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels: Uint8ClampedArray, layer?: PixelLayer, slice = 0): void {
   if (layer?.opacity === 0) return;
   const a = parseInt(paint.color.slice(1), 16), b = parseInt(paint.secondColor.slice(1), 16);
   const r = a >>> 16, g = a >>> 8 & 255, blue = a & 255;
@@ -184,6 +187,7 @@ function drawPaint(track: PixelTrack, paint: PixelPaint, elapsed: number, pixels
       case 'wave': mix = (1 + Math.sin(2 * Math.PI * ((x / width + y / height) * repeat - phase))) / 2; break;
       case 'plasma': mix = (2 + Math.sin(2 * Math.PI * (x * repeat / width - phase)) + Math.cos(2 * Math.PI * (y * repeat / height + phase))) / 4; break;
       case 'wipe': mix = (x * repeat / width) % 1 <= phase ? 1 : 0; break;
+      case 'depthChase': mix = (repeat * slice / (track.depth ?? 1) + 1 - phase) % 1; break;
       case 'solid': break;
     }
     const red = r + dr * mix, green = g + dg * mix, bl = blue + db * mix;
@@ -258,8 +262,46 @@ function drawCaption(track: PixelTrack, caption: PixelCaption, elapsed: number, 
   }
 }
 
+// The native audio engine already measures stereo peaks and a 2048-point FFT.
+export class PixelSoundInput {
+  private held: { session: string; item: string; band: string; ms: number; value: number } | null = null;
+  read(status: NativePlayerStatus | null, item: string, band: NonNullable<PixelCue['sound']>['band']): number {
+    if (!status || status.itemId !== item) { this.held = null; return 0; }
+    if (status.status === 'paused') {
+      const held = this.held;
+      if (held?.session === status.sessionId && held.item === item && held.band === band && Math.abs(held.ms - status.positionMs) < 60) return held.value;
+      this.held = null; return 0;
+    }
+    const analysis = status.analysis;
+    if (status.status !== 'playing' || !analysis) { this.held = null; return 0; }
+    let value = Math.max(...analysis.peaks);
+    if (band !== 'level') {
+      const low = band === 'bass' ? 20 : band === 'mid' ? 250 : 4000;
+      const high = band === 'bass' ? 250 : band === 'mid' ? 4000 : 20000;
+      const binHz = status.sampleRate / analysis.fftSize;
+      let peak = 0;
+      for (let i = Math.ceil(low / binHz); i < Math.min(analysis.spectrum.length, Math.ceil(high / binHz)); i++) peak = Math.max(peak, analysis.spectrum[i]!);
+      value = peak / 255;
+    }
+    this.held = { session: status.sessionId, item, band, ms: status.positionMs, value };
+    return value;
+  }
+}
+
+function macroFilter(macro: NonNullable<PixelCue['macro']>, elapsed: number): number[] {
+  const steps = macro.steps;
+  const length = steps.reduce((total, step) => total + step.durationMs, 0);
+  let t = macro.loop ? elapsed % length : Math.min(elapsed, length);
+  let i = 0;
+  while (i < steps.length - 1 && t >= steps[i]!.durationMs) t -= steps[i++]!.durationMs;
+  const step = steps[i]!, next = steps[i + 1] ?? (macro.loop ? steps[0]! : step);
+  const a = parseInt(step.color.slice(1), 16), b = parseInt(next.color.slice(1), 16);
+  const mix = step.fade ? t / step.durationMs : 0;
+  return [16, 8, 0].map(shift => (((a >> shift & 255) * step.gain * (1 - mix)) + ((b >> shift & 255) * next.gain * mix)) / 255);
+}
+
 /** The clock is absolute, so a seek, pause or replay resolves the same layer mix and fades. */
-export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: number, pixels: Uint8ClampedArray, videoFrame?: Uint8Array): void {
+export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: number, pixels: Uint8ClampedArray, videoFrame?: Uint8Array, slice = 0, soundLevel = 0): void {
   if (pixels.length !== track.width * track.height * 4) throw new Error('灯箱尺寸与画面不一致');
   if (!cue) {
     pixels.fill(0);
@@ -267,16 +309,25 @@ export function renderPixelFrame(track: PixelTrack, cue: PixelCue | null, ms: nu
     return;
   }
   const elapsed = ms - cue.startMs + (cue.sourceOffsetMs ?? 0);
-  drawPaint(track, cue, elapsed, pixels);
+  drawPaint(track, cue, elapsed, pixels, undefined, slice);
   if (cue.image) drawMedia(track, cue.image, imageData(cue.image), 4, cue, pixels);
   if (cue.video) {
     if (videoFrame?.length !== cue.video.width * cue.video.height * 3) throw new Error('缺少当前灯箱视频帧');
     drawMedia(track, cue.video, videoFrame, 3, cue, pixels);
   }
-  for (const layer of cue.layers ?? []) drawPaint(track, layer, elapsed, pixels, layer);
+  for (const layer of cue.layers ?? []) drawPaint(track, layer, elapsed, pixels, layer, slice);
   if (cue.caption) drawCaption(track, cue.caption, elapsed, pixels);
+  if (cue.script) applyPixelScript(cue.script, track, slice, pixels);
   const gain = (cue.brightness ?? 1) * Math.max(0, Math.min(1, cue.fadeInMs ? elapsed / cue.fadeInMs : 1, cue.fadeOutMs ? ((cue.sourceDurationMs ?? cue.durationMs) - elapsed) / cue.fadeOutMs : 1));
-  if (gain < 1) for (let i = 0; i < pixels.length; i += 4) {
-    pixels[i] = pixels[i]! * gain; pixels[i + 1] = pixels[i + 1]! * gain; pixels[i + 2] = pixels[i + 2]! * gain;
+  const sound = cue.sound;
+  const level = sound ? Math.max(sound.floor, Math.min(1, soundLevel * sound.sensitivity)) : 1;
+  const color = cue.macro ? macroFilter(cue.macro, elapsed) : null;
+  const firstLitRow = sound?.mode === 'bar' ? track.height - Math.round(track.height * level) : 0;
+  const intensity = gain * (sound?.mode === 'brightness' ? level : 1);
+  if (intensity < 1 || color || firstLitRow) for (let i = 0; i < pixels.length; i += 4) {
+    const amount = i < firstLitRow * track.width * 4 ? 0 : intensity;
+    pixels[i] = pixels[i]! * amount * (color?.[0] ?? 1);
+    pixels[i + 1] = pixels[i + 1]! * amount * (color?.[1] ?? 1);
+    pixels[i + 2] = pixels[i + 2]! * amount * (color?.[2] ?? 1);
   }
 }

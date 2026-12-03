@@ -1,6 +1,6 @@
 import type { PixelVideo } from '@tb/schema';
 import { createSocket, type Socket } from 'node:dgram';
-import { pixelCueAt, renderPixelFrame, pixelFrameKey, pixelVideoFrame, PIXELS_PER_UNIVERSE, pixelUniverseCount } from '@tb/core/link';
+import { pixelCueAt, renderPixelFrame, pixelFrameKey, pixelVideoFrame, pixelUniverseCount } from '@tb/core/link';
 import type { PixelCue, PixelDestination, PixelRoute, PixelTrack } from '@tb/schema';
 import { checkPixelUnicast, checkRelayReply, pixelNodePort, pixelRelayPort } from './pixel-relay';
 
@@ -53,10 +53,12 @@ function wiringMap(width: number, height: number, { layout = 'rows', origin = 't
 export class PixelSacnSession {
   private readonly packets: Buffer[];
   private readonly wiring: Uint32Array | null;
+  private readonly pointsBySlice: Map<number, { at: number; universe: number; slot: number }[]> | null;
   private readonly channels: number[];
   private readonly pixels: Uint8ClampedArray;
   private socket: Socket | null = null;
   private sequence = 0;
+  private lastLevel = -1;
   private lastCue: PixelCue | null | undefined;
   private lastFrame = -1;
   private failedMedia: PixelTrack['cues'][number] | null = null;
@@ -65,20 +67,34 @@ export class PixelSacnSession {
     private readonly readVideo?: (video: PixelVideo, index: number) => Promise<Uint8Array>, private readonly mediaFault = fail) {
     checkPixelUnicast(destination.address);
     const count = track.width * track.height;
-    const used = pixelUniverseCount(track);
+    const order = destination.channels ?? 'RGB';
+    const used = pixelUniverseCount(track, order.length);
+    const perUniverse = Math.floor(512 / order.length);
     if (used > destination.universes) throw new Error('灯箱超过本机指定的输出范围，请核对矩阵尺寸和灯箱占用的域数');
     this.wiring = wiringMap(track.width, track.height, destination);
-    this.channels = [...(destination.channels ?? 'RGB')].map(channel => 'RGB'.indexOf(channel));
+    this.channels = [...order].map(channel => 'RGBW'.indexOf(channel));
     this.pixels = new Uint8ClampedArray(count * 4);
-    this.packets = Array.from({ length: used }, (_, i) => packet(destination, i, Math.min(PIXELS_PER_UNIVERSE, count - i * PIXELS_PER_UNIVERSE) * 3));
+    this.pointsBySlice = track.points ? new Map() : null;
+    track.points?.forEach(([x, y, z], i) => {
+      const entries = this.pointsBySlice!.get(z) ?? [];
+      entries.push({ at: 4 * (y * track.width + x), universe: Math.floor(i / perUniverse), slot: 126 + (i % perUniverse) * order.length });
+      this.pointsBySlice!.set(z, entries);
+    });
+    const fixtures = track.points?.length ?? count * (track.depth ?? 1);
+    this.packets = Array.from({ length: used }, (_, i) => packet(destination, i, Math.min(perUniverse, fixtures - i * perUniverse) * order.length));
+  }
+
+  private writePixel(bytes: Buffer, slot: number, at: number): void {
+    const white = this.channels.length === 4 ? Math.round(Math.min(this.pixels[at]!, this.pixels[at + 1]!, this.pixels[at + 2]!) * (this.destination.whiteMix ?? 1)) : 0;
+    for (const channel of this.channels) bytes[slot++] = channel === 3 ? white : this.pixels[at + channel]! - white;
   }
 
   /** Called serially by the output worker. Never extrapolate a missing sound-card timestamp. */
-  async draw(ms: number, now = performance.now()): Promise<number> {
+  async draw(ms: number, now = performance.now(), soundLevel = 0): Promise<number> {
     let cue = pixelCueAt(this.track, ms);
     if (this.failedMedia === cue) cue = null; else this.failedMedia = null;
     let frame = pixelFrameKey(cue, ms);
-    const changed = this.lastCue !== cue || this.lastFrame !== frame;
+    const changed = this.lastCue !== cue || this.lastFrame !== frame || (!!cue?.sound && soundLevel !== this.lastLevel);
     const remaining = this.sentAt + (changed ? 1000 / 44 : 800) - now;
     if (remaining > 0) return remaining;
     if (changed) {
@@ -92,18 +108,25 @@ export class PixelSacnSession {
           this.failedMedia = cue; cue = null; frame = -1;
         }
       }
-      renderPixelFrame(this.track, cue, ms, this.pixels, video);
-      let pixel = 0;
-      for (const bytes of this.packets) {
-        for (let i = 126; i < bytes.length; i += 3, pixel++) {
+      const plane = this.track.width * this.track.height;
+      const depth = this.track.depth ?? 1;
+      const varies = cue?.script?.some(op => op.op === 'pixel') || cue?.effect === 'depthChase' || cue?.layers?.some(layer => layer.effect === 'depthChase');
+      let universe = 0, slot = 126;
+      for (let z = 0; z < depth; z++) {
+        if (!z || varies) renderPixelFrame(this.track, cue, ms, this.pixels, video, (this.track.sliceOrder?.[z] ?? z + 1) - 1, soundLevel);
+        if (this.pointsBySlice) {
+          for (const point of this.pointsBySlice.get(z) ?? []) this.writePixel(this.packets[point.universe]!, point.slot, point.at);
+          continue;
+        }
+        for (let pixel = 0; pixel < plane; pixel++) {
+          const bytes = this.packets[universe]!;
           const at = this.wiring?.[pixel] ?? pixel * 4;
-          bytes[i] = this.pixels[at + this.channels[0]!]!;
-          bytes[i + 1] = this.pixels[at + this.channels[1]!]!;
-          bytes[i + 2] = this.pixels[at + this.channels[2]!]!;
+          this.writePixel(bytes, slot, at); slot += this.channels.length;
+          if (slot === bytes.length) { universe++; slot = 126; }
         }
       }
     }
-    this.lastCue = cue; this.lastFrame = frame;
+    this.lastLevel = soundLevel; this.lastCue = cue; this.lastFrame = frame;
     if (!this.socket) { this.socket = createSocket('udp4'); this.socket.on('error', this.fail); }
     await this.send(false); this.sentAt = now;
     return 800;

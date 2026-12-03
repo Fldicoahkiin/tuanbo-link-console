@@ -1,3 +1,4 @@
+import { pixelCueAt, pixelTimelinePosition, PixelSoundInput } from '@tb/core/link';
 import { NativeProgramPlayer, type InternalPlayerDependencies, type InternalPlayerState, type LinkDesktopApi, type ProgramClock, type ProgramLightingOutput,
   type ProgramNextApi } from '@tb/core/link';
 import type { LinkProject, NativeObsRetarget, NativePlayerControl, NativePlayerStatus } from '@tb/schema';
@@ -104,6 +105,7 @@ export class NativeProgramHost {
   }
 
   /** `status` feeds this host's own player; the outputs read only `clock`, made from it (`clockFromNativeStatus`). */
+  private readonly pixelSound = new PixelSoundInput();
   observe(status: NativePlayerStatus, clock: ProgramClock): void {
     if (this.disposed) return;
     this.midi.observe(clock);
@@ -122,7 +124,10 @@ export class NativeProgramHost {
     }
     const track = this.pixelItem.track;
     if (track?.cues.length) {
-      this.pixels.draw({ item: clock.itemId, track, destination, ms: clock.positionMs }, project.timebase.frameRate, status.offsetMs);
+      const position = pixelTimelinePosition(clock.positionMs, project.timebase.frameRate, status.offsetMs);
+      const band = pixelCueAt(track, position)?.sound?.band;
+      const soundLevel = band ? this.pixelSound.read(status, clock.itemId, band) : 0;
+      this.pixels.draw({ ...(band ? { soundLevel } : {}), item: clock.itemId, track, destination, ms: clock.positionMs }, project.timebase.frameRate, status.offsetMs);
     } else this.pixels.stop();
   }
 

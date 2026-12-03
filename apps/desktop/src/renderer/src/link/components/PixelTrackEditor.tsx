@@ -16,6 +16,7 @@ import { PixelPreview } from './PixelPreview';
 import { dragPixelMaterial } from './pixel-timeline-actions';
 import { PixelLibraryBrowser } from './PixelLibraryBrowser';
 import { linkDesktopViewModel, linkFileViewModel } from '../view-models/link-desktop-view-model';
+import { PixelPatchFields } from './PixelPatchFields';
 import { PixelMaterialFields } from './PixelMaterialFields';
 
 const MadrixCueEditor = lazy(async () => ({ default: (await import('./MadrixCueEditor')).MadrixCueEditor }));
@@ -78,9 +79,9 @@ export function PixelTrackEditor({ inspectorHost, selectedId, setSelectedId, see
   function selectMaterial(value: PixelMaterial, key: string): void {
     choose(value, key); setRemoveEntry(null); setAudition(true); setError(''); setNotice('');
   }
-  function commit(cues: PixelCue[], width: number, height: number, id?: string): boolean {
+  function commit(cues: PixelCue[], width: number, height: number, id?: string, patch?: Pick<PixelTrack, 'depth' | 'sliceOrder' | 'points'>): boolean {
     try {
-      execute(setPixelTrackCommand(item.id, { width, height, cues }));
+      execute(setPixelTrackCommand(item.id, { ...track, ...patch, width, height, cues }));
       if (id) setSelectedId(id); setError(''); return true;
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return false; }
   }
@@ -124,10 +125,7 @@ export function PixelTrackEditor({ inspectorHost, selectedId, setSelectedId, see
       <Button size="sm" variant="secondary" icon={FolderInput} disabled={busy} onClick={() => fileInput.current?.click()}>导入图片或视频</Button>
       <Button size="sm" variant="secondary" icon={Plus} disabled={busy} onClick={() => selectMaterial({ ...pixelPresets[0]!, name: '新灯效' }, 'draft')}>新建素材</Button>
     </div>
-    {importName && <div className="pixel-import-actions"><span role="status">正在导入 {importName}</span>
-      {/\.(mp4|mov|mkv|avi|webm|m4v|gif)$/i.test(importName) && <Button size="sm" variant="ghost" onClick={() => {
-        void linkDesktopViewModel.cancelPixelVideoImport().catch((reason: unknown) => setError(String(reason)));
-      }}>取消导入</Button>}</div>}
+    {importName && <PixelImportProgress name={importName} fail={setError} />}
     <div className="pixel-mode" role="group" aria-label="灯箱预览方式">
       <Button size="sm" variant="ghost" aria-pressed={audition} onClick={() => setAudition(true)}>素材预览</Button>
       <Button size="sm" variant="ghost" aria-pressed={!audition} onClick={() => setAudition(false)}>跟随节目</Button>
@@ -135,8 +133,8 @@ export function PixelTrackEditor({ inspectorHost, selectedId, setSelectedId, see
     <figure className="pixel-monitor" draggable={audition && parsed.success} onDragStart={event => {
         if ((event.target as HTMLElement).closest('.pixel-preview-transport')) event.preventDefault();
         else dragPixelMaterial(event, 'draft');
-      }}><PixelPreview sourceKey={source} frameRate={frameRate} offsetMs={offsetMs} track={track} playhead={playhead} material={parsed.success ? parsed.data : null} audition={audition} />
-      <figcaption><span>{audition ? draft.name : atHead?.name ?? '播放头处没有灯效'}</span><span>{track.width} × {track.height}</span></figcaption></figure>
+      }}><PixelPreview itemId={item.id} sourceKey={source} frameRate={frameRate} offsetMs={offsetMs} track={track} playhead={playhead} material={parsed.success ? parsed.data : null} audition={audition} />
+      <figcaption><span>{audition ? draft.name : atHead?.name ?? '播放头处没有灯效'}</span><span>{track.width} × {track.height}{track.depth ? ' × ' + track.depth : ''}</span></figcaption></figure>
     <div className="pixel-primary-actions">
       <Button variant="primary" icon={Plus} disabled={busy || !parsed.success} onClick={() => place(Math.round(playhead.read()))}>在播放头添加片段</Button>
       <Button size="sm" variant="secondary" icon={Bookmark} disabled={busy || !parsed.success} onClick={() => saveFavorite(false)}>{favorite ? '更新收藏' : '收藏当前效果'}</Button>
@@ -182,8 +180,16 @@ export function PixelTrackEditor({ inspectorHost, selectedId, setSelectedId, see
     </section>{inspectorHost && createPortal(<div className="pixel-track-editor pixel-inspector">
     <PixelClipInspector track={track} current={current} atHead={atHead} selected={selected} readCue={readCue}
       take={cue => selectMaterial(materialFromCue(cue), 'draft')} valid={parsed.success} place={place} commit={commit} />
+    <PixelPatchFields track={track} apply={(width, height, patch) => commit(track.cues, width, height, undefined, patch)} />
     <PixelOutputSummary track={track} onSettings={onOutput} />
   </div>, inspectorHost)}</>;
+}
+
+function PixelImportProgress({ name, fail }: { name: string; fail: (reason: string) => void }): JSX.Element {
+  return <div className="pixel-import-actions"><span role="status">正在导入 {name}</span>
+      {/\.(mp4|mov|mkv|avi|webm|m4v|gif)$/i.test(name) && <Button size="sm" variant="ghost" onClick={() => {
+        void linkDesktopViewModel.cancelPixelVideoImport().catch((reason: unknown) => fail(String(reason)));
+      }}>取消导入</Button>}</div>;
 }
 
 function PixelClipInspector({ track, current, atHead, selected, readCue, take, valid, place, commit }: {
@@ -213,15 +219,7 @@ function PixelClipInspector({ track, current, atHead, selected, readCue, take, v
         </div>
       </form>
     </details>}
-    <details><summary>灯箱尺寸 · {track.width} × {track.height}</summary>
-      <form key={track.width + 'x' + track.height} onSubmit={event => {
-        event.preventDefault(); const data = new FormData(event.currentTarget); commit(track.cues, Number(data.get('width')), Number(data.get('height')));
-      }}>
-        <label>宽（像素）<TextInput name="width" type="number" required min="1" max="512" defaultValue={track.width} /></label>
-        <label>高（像素）<TextInput name="height" type="number" required min="1" max="512" defaultValue={track.height} /></label>
-        <Button type="submit" variant="secondary" size="sm">应用尺寸</Button>
-      </form>
-    </details>
+
   </>;
 }
 

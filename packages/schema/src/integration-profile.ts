@@ -18,6 +18,7 @@ const pixelAddress = z.ipv4().refine(value => {
   return octets[0]! > 0 && octets[0]! < 224;
 }, '请输入灯箱接收器的单播 IPv4 地址');
 
+export const pixelChannelOrders = ['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR', 'RGBW', 'RGWB', 'RBGW', 'RBWG', 'RWGB', 'RWBG', 'GRBW', 'GRWB', 'GBRW', 'GBWR', 'GWRB', 'GWBR', 'BRGW', 'BRWG', 'BGRW', 'BGWR', 'BWRG', 'BWGR', 'WRGB', 'WRBG', 'WGRB', 'WGBR', 'WBRG', 'WBGR'] as const;
 export const pixelDestinationSchema = z.object({
   address: pixelAddress,
   viaRelay: z.literal(true).optional(),
@@ -25,7 +26,8 @@ export const pixelDestinationSchema = z.object({
   universes: z.number().int().min(1).max(63999),
   layout: z.enum(['rows', 'snakeRows', 'columns', 'snakeColumns']).optional(),
   origin: z.enum(['topLeft', 'topRight', 'bottomLeft', 'bottomRight']).optional(),
-  channels: z.enum(['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR']).optional(),
+  channels: z.enum(pixelChannelOrders).optional(),
+  whiteMix: z.number().min(0).max(1).optional(),
   cid: z.uuid()
 }).strict().refine(value => value.universe + value.universes - 1 <= 63999, '灯箱输出范围超过 63999');
 export const pixelRelayConfigSchema = z.object({

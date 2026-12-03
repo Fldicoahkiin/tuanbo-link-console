@@ -80,3 +80,19 @@ it('缺失的视频只报告一次并熄灭该片段，下一段照常输出', a
     expect(read).toHaveBeenCalledTimes(1); expect(mediaFault).toHaveBeenCalledTimes(1);
   } finally { await session.close(); receiver.close(); }
 });
+
+it('RGBW 四通道跨域按实际 Z 层接线顺序和白光比例发送，空白释放', async () => {
+  const receiver = createSocket('udp4'), packets: Buffer[] = [];
+  receiver.on('message', data => packets.push(data));
+  const bound = once(receiver, 'listening'); receiver.bind(0, '127.0.0.1'); await bound;
+  const points: [number, number, number][] = Array.from({ length: 129 }, (_, i) => [i % 65, 0, i < 65 ? 1 : 0]);
+  const cue = { ...track.cues[0]!, color: '#406080', script: [{ op: 'pixel' as const, x: 0, y: 0, z: 1, color: 0xffeecc }] };
+  const session = new PixelSacnSession({ ...device, channels: 'WRGB', whiteMix: 0.5 }, { width: 65, height: 1, depth: 2, points, cues: [cue] }, vi.fn(), receiver.address().port);
+  try {
+    await session.draw(20, 0);
+    await vi.waitFor(() => expect(packets).toHaveLength(2));
+    const first = packets.find(p => p.readUInt16BE(113) === 42)!;
+    expect(first.length).toBe(638); expect([...first.subarray(126,130)]).toEqual([102,153,136,102]);
+    expect([...packets.find(p => p.readUInt16BE(113) === 43)!.subarray(126)]).toEqual([32,32,64,96]);
+  } finally { await session.close(); receiver.close(); }
+});

@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import { pixelCueAt, pixelFrameKey, pixelTimelinePosition } from '@tb/core/link';
 import type { MtcFrameRate, PixelCue, PixelDestination, PixelTrack } from '@tb/schema';
 
-type Frame = { item: string; track: PixelTrack; destination: PixelDestination; ms: number };
+type Frame = { item: string; track: PixelTrack; destination: PixelDestination; ms: number; soundLevel?: number };
 function same(a: Frame | null, b: Frame): boolean {
   return a?.item === b.item && a.track === b.track && a.destination.address === b.destination.address
     && a.destination.viaRelay === b.destination.viaRelay && a.destination.layout === b.destination.layout && a.destination.origin === b.destination.origin && a.destination.channels === b.destination.channels
-    && a.destination.universe === b.destination.universe && a.destination.universes === b.destination.universes && a.destination.cid === b.destination.cid;
+    && a.destination.whiteMix === b.destination.whiteMix && a.destination.universe === b.destination.universe && a.destination.universes === b.destination.universes && a.destination.cid === b.destination.cid;
 }
 
 /** At most one frame is in flight. The next position replaces queued frames, and
@@ -17,6 +17,7 @@ export class PixelProgramOutput {
   private sent: Frame | null = null;
   private sentCue: PixelCue | null = null;
   private sentFrameNumber = -1;
+  private sentLevel = 0;
   private next: Frame | null = null;
   private failed: Frame | null = null;
   private busy = false;
@@ -79,10 +80,11 @@ export class PixelProgramOutput {
       const cueChanged = setup || this.sentCue !== cue;
       const number = pixelFrameKey(cue, next.ms);
       // The worker holds this exact colour and refreshes the receiver on its own clock.
-      if (!cueChanged && number === this.sentFrameNumber) return;
-      this.busy = true; this.sent = next; this.sentCue = cue; this.sentFrameNumber = number;
-      this.worker.postMessage({ position: next.ms,
-        ...(setup ? { setup: { destination: next.destination, width: next.track.width, height: next.track.height } } : {}),
+      const level = cue?.sound ? next.soundLevel ?? 0 : 0;
+      if (!cueChanged && number === this.sentFrameNumber && level === this.sentLevel) return;
+      this.busy = true; this.sent = next; this.sentCue = cue; this.sentFrameNumber = number; this.sentLevel = level;
+      this.worker.postMessage({ position: next.ms, ...(cue?.sound ? { level } : {}),
+        ...(setup ? { setup: { destination: next.destination, width: next.track.width, height: next.track.height, ...(next.track.depth ? { depth: next.track.depth } : {}), ...(next.track.points ? { points: next.track.points } : {}), ...(next.track.sliceOrder ? { sliceOrder: next.track.sliceOrder } : {}) } } : {}),
         ...(cueChanged ? { cue } : {}) });
     } catch (error) { this.failed = next; this.breakOutput(this.worker, String(error)); }
   }

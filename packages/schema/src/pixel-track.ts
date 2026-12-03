@@ -12,7 +12,7 @@ export const pixelVideoImportSchema = pixelVideoSchema.pick({ width: true, heigh
 export const pixelVideoReadSchema = z.object({ video: pixelVideoSchema, frame: z.number().int().nonnegative() }).strict();
 
 export const pixelPaintSchema = z.object({
-  effect: z.enum(['solid', 'gradient', 'chase', 'vertical', 'pulse', 'checker', 'rings', 'wave', 'plasma', 'wipe', 'diagonal']),
+  effect: z.enum(['solid', 'gradient', 'chase', 'vertical', 'pulse', 'checker', 'rings', 'wave', 'plasma', 'wipe', 'diagonal', 'depthChase']),
   color: z.string().regex(/^#[0-9a-f]{6}$/i), secondColor: z.string().regex(/^#[0-9a-f]{6}$/i),
   reverse: z.boolean().optional(), repeat: z.number().int().min(1).max(32).optional(),
   periodMs: z.number().int().min(100).max(600_000)
@@ -54,6 +54,24 @@ export const pixelCueSchema = pixelPaintSchema.extend({
   id: z.string().min(1), name: z.string().trim().min(1),
   startMs: z.number().int().min(0).max(86_399_999),
   durationMs: z.number().int().positive().max(86_400_000),
+  sound: z.object({
+    band: z.enum(['level', 'bass', 'mid', 'treble']), mode: z.enum(['brightness', 'bar']),
+    sensitivity: z.number().min(0.1).max(8), floor: z.number().min(0).max(1)
+  }).strict().optional(),
+  script: z.array(z.discriminatedUnion('op', [
+    z.object({ op: z.literal('clear'), color: z.number().int().min(0).max(0xffffff) }).strict(),
+    z.object({ op: z.literal('grayscale') }).strict(),
+    z.object({ op: z.literal('replace'), from: z.number().int().min(0).max(0xffffff), to: z.number().int().min(0).max(0xffffff) }).strict(),
+    z.object({ op: z.literal('pixel'), color: z.number().int().min(0).max(0xffffff), x: z.number().int().min(0).max(511),
+      y: z.number().int().min(0).max(511), z: z.number().int().min(0).max(63).optional() }).strict()
+  ])).min(1).max(256).refine(ops => ops.filter(step => step.op !== 'pixel').length <= 8, '每个素材最多使用八次整屏处理').optional(),
+  macro: z.object({
+    loop: z.boolean(),
+    steps: z.array(z.object({
+      durationMs: z.number().int().min(1).max(86400000), color: z.string().regex(/^#[0-9a-f]{6}$/i),
+      gain: z.number().min(0).max(1), fade: z.boolean()
+    }).strict()).min(1).max(128)
+  }).strict().optional(),
   image: pixelImageSchema.optional(),
   video: pixelVideoSchema.optional(), caption: pixelCaptionSchema.optional(),
   mediaMirrorX: z.boolean().optional(), mediaMirrorY: z.boolean().optional(),
@@ -73,8 +91,26 @@ export type PixelMaterial = z.infer<typeof pixelMaterialSchema>;
 export const pixelMaterialFileSchema = z.object({ version: z.literal(1), material: pixelMaterialSchema }).strict();
 
 export const pixelTrackSchema = z.object({
-  width: z.number().int().min(1).max(512), height: z.number().int().min(1).max(512), cues: z.array(pixelCueSchema)
+  width: z.number().int().min(1).max(512), height: z.number().int().min(1).max(512), depth: z.number().int().min(1).max(64).optional(),
+  points: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative(), z.number().int().nonnegative()])).min(1).max(262144).optional(),
+  sliceOrder: z.array(z.number().int().min(1).max(64)).max(64).optional(), cues: z.array(pixelCueSchema)
 }).strict().superRefine((track, ctx) => {
+  const depth = track.depth ?? 1;
+  if (track.width * track.height * depth > 262144) ctx.addIssue({ code: 'custom', message: '灯箱最多支持 262144 个像素' });
+  if (track.sliceOrder && (track.sliceOrder.length !== depth || new Set(track.sliceOrder).size !== depth || track.sliceOrder.some(z => z > depth))) {
+    ctx.addIssue({ code: 'custom', message: '接线顺序需要包含每一层，且每层只出现一次' });
+  }
+  if (track.points) {
+    const used = new Set<number>();
+    if (track.sliceOrder) ctx.addIssue({ code: 'custom', message: '逐点配灯已指定接线顺序，请清除分层接线顺序' });
+    for (const [x, y, z] of track.points) {
+      const id = (z * track.height + y) * track.width + x;
+      if (x >= track.width || y >= track.height || z >= depth || used.has(id)) {
+        ctx.addIssue({ code: 'custom', message: '像素坐标超出灯箱尺寸或重复' }); break;
+      }
+      used.add(id);
+    }
+  }
   let end = 0;
   const ids = new Set<string>();
   for (const [index, cue] of track.cues.entries()) {

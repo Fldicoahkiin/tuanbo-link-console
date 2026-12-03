@@ -51,7 +51,7 @@ function checked(row: StatusRow, check: ConnectionCheck | undefined): StatusRow 
 }
 
 export function pixelOutputStatus(destination: IntegrationProfile['pixelDestination'], check?: ConnectionCheck, project?: LinkProject | null): StatusRow {
-  const demand = projectPixelDemand(project ?? null);
+  const demand = projectPixelDemand(project ?? null, destination?.channels?.length);
   if (destination && demand && demand.universes > destination.universes) return {
     id: 'pixel', name: '灯箱输出', destination: { category: 'pixel' }, state: 'error', value: '输出域不足',
     detail: `「${demand.title}」需要 ${demand.universes} 个域，接收器只分配了 ${destination.universes} 个。`

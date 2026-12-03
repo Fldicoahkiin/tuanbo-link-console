@@ -123,3 +123,5 @@ export * from './song-light-show';
 export * from './song-light-placement';
 
 export { includesAiLighting } from './ai-lighting-build';
+
+export { compilePixelScript, formatPixelScript } from './pixel-script';
