@@ -1001,9 +1001,11 @@ test('顶部工程名与紧凑素材侧栏支持大量素材搜索和滚动', as
   await expect(missingAssets).toHaveCount(0);
   await expect(page.locator('.app-sidebar')).not.toContainText(project.name);
   await closeLightingTools(); await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '编辑器', exact: true }).click();
-  const library = page.locator('.sidebar-editor .resource-library');
+  const library = page.locator('.sidebar-editor .editor-resource-sidebar');
+  const menu = library.getByRole('navigation', { name: '编辑器素材菜单' });
   const table = library.locator('.media-resource-table');
-  await expect(library.getByRole('button', { name: /本地素材 600/ })).toBeVisible();
+  await expect(menu.getByRole('button')).toHaveText(['本地素材', 'OBS 场景']);
+  await expect(menu.getByRole('button', { name: '本地素材' })).toHaveAttribute('aria-pressed', 'true');
   await expect(library.locator('.asset-row').first()).toBeVisible();
   expect(await library.locator('.asset-row').count()).toBeLessThan(50);
   const viewport = await table.boundingBox();
@@ -1023,7 +1025,7 @@ test('顶部工程名与紧凑素材侧栏支持大量素材搜索和滚动', as
   await expect(library.getByText('没有找到匹配的素材，试试其他名称')).toBeVisible();
   await library.getByLabel('素材类型').selectOption('all');
   await library.getByLabel('搜索素材').fill('');
-  await expect(library.getByRole('button', { name: /本地素材 600/ })).toBeVisible();
+  await expect(menu).toBeInViewport();
   await table.evaluate((element) => { element.scrollTop = 0; });
   await page.screenshot({ path: testInfo.outputPath('editor-library.png') });
   await expect(table).toHaveClass(/media-view-list/);

@@ -4,13 +4,16 @@ import { useRuntimeStore } from '../stores/runtime-store';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
+import { Button } from '../ui';
 import { ObsSourceDialog } from './ObsSourceDialog';
 import { useMemo, useRef, useState } from 'react';
 import type { LinkMediaAsset, LinkMediaFolder, LinkMediaKind } from '@tb/schema';
 import type { LinkObsInventory, LinkObsSnapshot } from '@tb/core/link';
 import {
+  FolderOpen,
   FolderPlus,
   Import,
+  MonitorPlay,
   RefreshCw,
   Search
 } from 'lucide-react';
@@ -95,7 +98,15 @@ export function ResourceLibrary(props: Props): JSX.Element {
     setPublishing(false);
   };
 
-  return <aside
+  const show = (next: typeof section) => { setSection(next); setContext(null); };
+  return <div className="editor-resource-sidebar">
+    <div className="lighting-workbench-nav effect-library-actions">
+      <nav className="lighting-material-navigation" aria-label="编辑器素材菜单">
+        <Button icon={FolderOpen} aria-pressed={section === 'local'} onClick={() => show('local')}>本地素材</Button>
+        <Button icon={MonitorPlay} aria-pressed={section === 'obs'} onClick={() => show('obs')}>OBS 场景</Button>
+      </nav>
+    </div>
+    <aside aria-label={section === 'local' ? '本地素材库' : 'OBS 场景列表'}
     className={`resource-library panel ${fileDropActive ? 'is-file-drop-active' : ''}`}
     onDragEnter={(event) => {
       if (event.dataTransfer.types.includes('Files')) setFileDropActive(true);
@@ -116,10 +127,6 @@ export function ResourceLibrary(props: Props): JSX.Element {
       if (files.length > 0) props.onImport(files, selectedFolderId);
     }}
   >
-    <div className="resource-sections" role="group" aria-label="素材来源">
-      <button aria-pressed={section === 'local'} onClick={() => setSection('local')}>本地素材 <small>{props.assets.length}</small></button>
-      <button aria-pressed={section === 'obs'} onClick={() => setSection('obs')}>OBS 场景 <small>{props.obsStatus === 'connected' ? obsVisuals.length : '离线'}</small></button>
-    </div>
     <div className="resource-toolbar">
       <div className="resource-filterbar">
       {section === 'local' ? <select aria-label="素材类型" value={filter} onChange={(event) => setFilter(event.currentTarget.value as MediaFilter)}>
@@ -152,6 +159,8 @@ export function ResourceLibrary(props: Props): JSX.Element {
     />
     {fileDropActive ? <div className="resource-drop-overlay"><Import /><strong>释放以导入素材</strong><span>{selectedFolderId ? '导入当前文件夹' : '导入资源库根目录'}</span></div> : null}
     <MediaResourceTable
+      key={section}
+      rowHeight={section === 'obs' ? 32 : 78}
       folders={section === 'local' ? props.folders : []}
       assets={section === 'local' ? props.assets : []}
       view="list"
@@ -200,7 +209,8 @@ export function ResourceLibrary(props: Props): JSX.Element {
       onClose={() => setContext(null)}
     /> : null}
     {sourceKind ? <ObsSourceDialog kind={sourceKind} scenes={props.inventory?.scenes ?? []} onClose={() => setSourceKind(null)} /> : null}
-  </aside>;
+    </aside>
+  </div>;
 }
 
 function NewFolderEditor(props: { parentName: string; onCommit: (name: string) => void; onCancel: () => void }): JSX.Element {

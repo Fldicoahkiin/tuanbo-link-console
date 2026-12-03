@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ownKeys } from '../keys/key-owner';
 
-const ROW_HEIGHT = 78;
 const OVERSCAN = 3;
 
 /** Only mounted rows may acquire thumbnail/decoder resources. Focused editors stay mounted. */
-export function VirtualResourceList({ keys, renderRow, onContextMenu }: {
+export function VirtualResourceList({ keys, rowHeight, renderRow, onContextMenu }: {
   keys: string[];
+  rowHeight: number;
   renderRow: (index: number) => ReactNode;
   onContextMenu: (x: number, y: number) => void;
 }): JSX.Element {
@@ -26,8 +26,8 @@ export function VirtualResourceList({ keys, renderRow, onContextMenu }: {
     return () => observer.disconnect();
   }, []);
   // A search can shrink a list while it is scrolled near the end.
-  const start = Math.max(0, Math.min(keys.length - 1, Math.floor(range.top / ROW_HEIGHT) - OVERSCAN));
-  const end = Math.min(keys.length, start + Math.ceil(range.height / ROW_HEIGHT) + OVERSCAN * 2);
+  const start = Math.max(0, Math.min(keys.length - 1, Math.floor(range.top / rowHeight) - OVERSCAN));
+  const end = Math.min(keys.length, start + Math.ceil(range.height / rowHeight) + OVERSCAN * 2);
   const indices = new Set(Array.from({ length: Math.max(0, end - start) }, (_, index) => start + index));
   const focused = focusedKey === null ? -1 : keys.indexOf(focusedKey);
   if (focused >= 0) indices.add(focused);
@@ -35,7 +35,7 @@ export function VirtualResourceList({ keys, renderRow, onContextMenu }: {
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element) return;
-    const maximum = Math.max(0, keys.length * ROW_HEIGHT - range.height);
+    const maximum = Math.max(0, keys.length * rowHeight - range.height);
     if (range.top > maximum) {
       element.scrollTop = maximum;
       setRange(current => ({ ...current, top: maximum }));
@@ -44,7 +44,7 @@ export function VirtualResourceList({ keys, renderRow, onContextMenu }: {
       element.querySelector<HTMLElement>(`[data-resource-index="${requestedFocus}"] > [tabindex]`)?.focus({ preventScroll: true });
       setRequestedFocus(null);
     }
-  }, [keys.length, requestedFocus, range.height, range.top]);
+  }, [keys.length, rowHeight, requestedFocus, range.height, range.top]);
   return <div ref={viewport} className="media-resource-table media-view-list" onScroll={event => {
     const element = event.currentTarget;
     const top = element.scrollTop;
@@ -65,14 +65,14 @@ export function VirtualResourceList({ keys, renderRow, onContextMenu }: {
       event.preventDefault();
       const target = Math.max(0, Math.min(keys.length - 1, next));
       const element = event.currentTarget;
-      if (target * ROW_HEIGHT < element.scrollTop) element.scrollTop = target * ROW_HEIGHT;
-      else if ((target + 1) * ROW_HEIGHT > element.scrollTop + element.clientHeight) element.scrollTop = (target + 1) * ROW_HEIGHT - element.clientHeight;
+      if (target * rowHeight < element.scrollTop) element.scrollTop = target * rowHeight;
+      else if ((target + 1) * rowHeight > element.scrollTop + element.clientHeight) element.scrollTop = (target + 1) * rowHeight - element.clientHeight;
       setRange({ top: element.scrollTop, height: element.clientHeight });
       setRequestedFocus(target);
     }}>
-    <div className="media-table-body media-virtual-body" style={{ height: keys.length * ROW_HEIGHT }}>
+    <div className="media-table-body media-virtual-body" style={{ height: keys.length * rowHeight }}>
       {[...indices].sort((left, right) => left - right).map(index => <div key={keys[index]} data-resource-index={index}
-        className="media-virtual-row" style={{ top: index * ROW_HEIGHT, height: ROW_HEIGHT }}>{renderRow(index)}</div>)}
+        className="media-virtual-row" style={{ top: index * rowHeight, height: rowHeight }}>{renderRow(index)}</div>)}
     </div>
   </div>;
 }

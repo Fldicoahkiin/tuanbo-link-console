@@ -28,6 +28,7 @@ export type MediaContextTarget =
 
 type Props = {
   view: 'grid' | 'list';
+  rowHeight: number;
   emptyMessage: string;
   folders: LinkMediaFolder[];
   assets: LinkMediaAsset[];
@@ -75,6 +76,7 @@ export function MediaResourceTable(props: Props): JSX.Element {
   const rows = useMemo(() => buildRows({ assets, folders, filter, query: searchQuery, sort, availability: statusAvailability, expandedFolderIds }),
     [assets, folders, filter, searchQuery, sort, statusAvailability, expandedFolderIds]);
   if (props.view === 'list' && rows.length + props.obsVisuals.length > 0) return <VirtualResourceList
+    rowHeight={props.rowHeight}
     keys={[...rows.map(row => row.kind === 'folder' ? `folder:${row.folder.id}` : `asset:${row.asset.id}`), ...props.obsVisuals.map(resource => `obs:${resource.id}`)]}
     onContextMenu={(x, y) => props.onContextMenu({ kind: 'blank' }, x, y)}
     renderRow={index => {
@@ -115,12 +117,9 @@ function ObsVisualRow(props: { resource: ObsResource; selected: boolean; onSelec
       event.dataTransfer.setData(OBS_DRAG_TYPE, JSON.stringify(resource));
     }}
   >
-    <span className="media-thumbnail icon"><Monitor /></span>
-    <span className="media-row-copy">
-      <span className="media-name-cell"><Monitor className="media-kind-icon camera" /><strong title={resource.name}>{resource.name}</strong></span>
-      <small>OBS 场景</small>
-    </span>
-    <span className="media-status ready">在线</span>
+    <Monitor className="scene-row-icon" aria-hidden="true" />
+    <span className="scene-row-name" title={resource.name}>{resource.name}</span>
+    <span className="scene-row-online" role="img" aria-label="在线" title="在线" />
     <button className="media-quick-add" aria-label={`添加场景 ${resource.name} 到时间线`} onClick={(event) => { event.stopPropagation(); props.onAdd(resource); }} onDoubleClick={(event) => event.stopPropagation()}><Plus /></button>
   </div>;
 }
