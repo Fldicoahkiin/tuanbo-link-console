@@ -56,7 +56,7 @@ function previewSurface(canvas: HTMLCanvasElement, fail: (error: string) => void
   };
 }
 
-type PreviewProps = { itemId: string; sourceKey: string; frameRate: MtcFrameRate; offsetMs: number; track: PixelTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean; onCommit?: ((patch: Partial<PixelMaterial>) => void) | undefined; toolsHost?: HTMLElement | null | undefined };
+type PreviewProps = { itemId: string; sourceKey: string; frameRate: MtcFrameRate; offsetMs: number; track: PixelTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean; onCommit?: ((patch: Partial<PixelMaterial>) => void) | undefined; toolsHost?: HTMLElement | null | undefined; objectToolsHost?: HTMLElement | null | undefined };
 
 export function PixelPreview(props: PreviewProps): JSX.Element {
   const lowPower = useDisplayPreferences(state => state.lowPower);
@@ -71,7 +71,7 @@ function LowPowerPreview(props: PreviewProps): JSX.Element {
     </Button></>;
 }
 
-function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead, material, audition, onCommit, toolsHost }: PreviewProps): JSX.Element {
+function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead, material, audition, onCommit, toolsHost, objectToolsHost }: PreviewProps): JSX.Element {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const surface = useRef<ReturnType<typeof previewSurface> | null>(null);
   const [elapsed] = useState(() => new EditorPlayhead());
@@ -142,9 +142,9 @@ function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead
   const wallControls = <>{audition && material && <div className="pixel-canvas-tools">
     <Button size="sm" variant="secondary" aria-pressed={wall.active} disabled={wall.pending} onClick={wall.toggle}>{wall.active ? '停止试调' : '实灯试调'}</Button>
     {track.points && !volume && <Button size="sm" variant="ghost" aria-pressed={patchedOnly} onClick={() => setPatchedOnly(!patchedOnly)}>只看已配灯位</Button>}
-  </div>}{wall.message && <span role="status">{wall.message}</span>}</>;
+  </div>}{wall.message && <span role={wall.failed ? 'alert' : 'status'}>{wall.message}</span>}</>;
   return <>{toolsHost ? createPortal(wallControls, toolsHost) : wallControls}{material && audition && onCommit && !volume
-    ? <PixelCanvasEditor track={track} material={material} elapsed={elapsed} onPreview={preview} onCommit={onCommit}>{picture}</PixelCanvasEditor>
+    ? <PixelCanvasEditor track={track} material={material} elapsed={elapsed} onPreview={preview} onCommit={onCommit} objectToolsHost={objectToolsHost}>{picture}</PixelCanvasEditor>
     : <div className="pixel-canvas-well"><div className="pixel-canvas-stage" style={{ '--pixel-aspect': volume ? 2 : track.width / track.height } as CSSProperties}>{picture}</div></div>}
     {(track.depth ?? 1) > 1 && <div className="pixel-volume-toggle"><Button variant="ghost" size="sm" aria-pressed={volume} onClick={() => setView('volume')}>三维预览</Button>
       <Button variant="ghost" size="sm" aria-pressed={!volume} onClick={() => setView('slice')}>逐层查看</Button></div>}

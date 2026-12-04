@@ -191,13 +191,14 @@ const SongLightWorkspace = includesAiLighting ? lazy(async () => ({ default: (aw
 function usePixelWorkspace(item: LinkProject['rundown'][number] | null, menu: Props['resourceMenu'], locked: boolean,
   showProperties: () => void, notify: Props['notify']) {
   const [pixelId, setPixelId] = useState<string | null>(null);
+  const [pixelInspector, setPixelInspector] = useState<HTMLDivElement | null>(null);
   const [pixelLibraryHost, setPixelLibraryHost] = useState<HTMLDivElement | null>(null);
   const pixelActions = item && menu ? pixelTimelineActions(item, locked, id => {
     showProperties();
     setPixelId(id);
     menu.select('pixel');
   }, notify) : null;
-  return { pixelId, setPixelId, pixelLibraryHost, setPixelLibraryHost, pixelActions };
+  return { pixelId, setPixelId, pixelInspector, setPixelInspector, pixelLibraryHost, setPixelLibraryHost, pixelActions };
 }
 
 export function CueWorkspace({ resourceMenu, workspace = 'visual', onIndependent, onOpenProject, onShowProject, syncHost, player, playbackProject, sidebarHost, toolbarHost, coordinator, notify, documentActions }: Props): JSX.Element {
@@ -230,7 +231,7 @@ export function CueWorkspace({ resourceMenu, workspace = 'visual', onIndependent
   const [pointDetails, setPointDetails] = useState(false); const { open: analysisOpen, setOpen: setAnalysisOpen, host: analysisHost, setHost: setAnalysisHost, show: openMusic } = useMusicPanel(lightingWorkspace, Boolean(selectedCueId || selectedClipId), () => setLightingTool(null), () => { setLightingSelection(null); setSelectedCueId(null); setSelectedClipId(null); audioEditor.select(null); });
   const [cueSelectionVersion, setCueSelectionVersion] = useState(0);
   const showCommonProperties = (): void => { setSongSettingsPage('playback'); setAnalysisOpen(false); audioEditor.select(null); setLightingSelection(null); setSelectedCueId(null); setSelectedClipId(null); setLightingTool(null); setPointDetails(false); };
-  const { pixelId, setPixelId, pixelLibraryHost, setPixelLibraryHost, pixelActions } =
+  const { pixelId, setPixelId, pixelInspector, setPixelInspector, pixelLibraryHost, setPixelLibraryHost, pixelActions } =
     usePixelWorkspace(item, lightingWorkspace ? undefined : resourceMenu, playing || preparing || runtimeState !== 'idle', showCommonProperties, notify);
   const openLightingTool = (tool: LightingTool): void => { if (tool === 'tempo') { showCommonProperties(); setSongSettingsPage('timing'); } else { setAnalysisOpen(false); setPointDetails(false); if (lightingWorkspace) useMa2ReadStore.setState({ browserOpen: false }); setLightingTool(tool); } };
   const assetAvailability = useAssetAvailability(projectPath, project, notify);
@@ -316,8 +317,8 @@ export function CueWorkspace({ resourceMenu, workspace = 'visual', onIndependent
       />, sidebarHost) : null}
       <main className="timeline-workbench" data-editor-picture={pictureLayout} style={lightingWorkspace && !pictureLayout ? librarySplit.style : undefined}>
         {lightingWorkspace && !pictureLayout ? librarySplit.separator : null}
-        {!lightingWorkspace && <EditorPictureRow pixelOpen={pixelOpen} lowPower={lowPower} stage={stage} inspector={inspector} splitter={inspectorSplitter}
-          pixelEditor={pixelOpen && resourceMenu && (item && pixelActions ? <Suspense fallback={<p>正在打开灯箱…</p>}><PixelTrackEditor libraryHost={pixelLibraryHost} selectedId={selectedPixelId} actions={pixelActions} seek={playing || preparing ? undefined : setPlayheadMs} key={item.id} item={item} playhead={playhead} frameRate={project.timebase.frameRate} mtcPosition={() => programTimeOrigin(item) + playhead.read()} onOutput={resourceMenu.openOutput} /></Suspense> : <p>选择节目后即可编排灯箱。</p>)} />}
+        {!lightingWorkspace && <EditorPictureRow pixelOpen={pixelOpen} lowPower={lowPower} stage={stage} inspector={inspector} splitter={inspectorSplitter} inspectorRef={setPixelInspector}
+          pixelEditor={pixelOpen && resourceMenu && (item && pixelActions ? <Suspense fallback={<p>正在打开灯箱…</p>}><PixelTrackEditor libraryHost={pixelLibraryHost} inspectorHost={pixelInspector} selectedId={selectedPixelId} actions={pixelActions} seek={playing || preparing ? undefined : setPlayheadMs} key={item.id} item={item} playhead={playhead} frameRate={project.timebase.frameRate} mtcPosition={() => programTimeOrigin(item) + playhead.read()} onOutput={resourceMenu.openOutput} /></Suspense> : <p>选择节目后即可编排灯箱。</p>)} />}
         {pictureLayout ? <TimelineHeightSplitter layout={workspaceLayout} /> : null}
         {item && timelineState && editRules ? <ReferenceTimeline selectedPixelId={selectedPixelId} showPixelLane={pixelOpen}
           {...pixelActions} analysisPanel={{ host: analysisHost, open: analysisOpen, onOpen: openMusic, onClose: () => setAnalysisOpen(false) }} outputControl={lightingWorkspace ? <>{project ? <LightingOutputControl project={project} item={item} midiTrigger={sidebarPlayback.midiTrigger} /> : null}{externalTransport && (player.state.notice || player.state.error || player.state.fault) ? <PlayerStatusDetails error={player.state.error} errorTitle={player.state.errorTitle} notice={player.state.notice} fault={player.state.fault ?? null} engine={player.engine} /> : null}</> : undefined} transportStatus={lightingWorkspace ? undefined : <PendingPictureNotice notice={sceneOutput.marks.notice} />} onPresetDrop={lightingWorkspace ? (draft, ms) => void effectStamp.stampPreset(draft, ms) : undefined} onEffectDrop={lightingWorkspace ? effectStamp.stamp : undefined} onConsoleCueDrop={lightingWorkspace ? effectStamp.stampConsoleCue : undefined} lightingWorkspace={lightingWorkspace}
@@ -419,16 +420,15 @@ function useMusicPanel(lightingWorkspace: boolean, partSelected: boolean, closeT
   return { open, setOpen, host, setHost, show };
 }
 
-function EditorPictureRow({ pixelOpen, lowPower, stage, inspector, splitter, pixelEditor }: {
+function EditorPictureRow({ pixelOpen, lowPower, stage, inspector, splitter, inspectorRef, pixelEditor }: {
   pixelOpen: boolean; lowPower: boolean; stage: React.ReactNode; inspector: React.ReactNode; splitter: React.ReactNode;
-  pixelEditor: React.ReactNode;
+  inspectorRef: (node: HTMLDivElement | null) => void; pixelEditor: React.ReactNode;
 }): JSX.Element {
-  if (pixelOpen) return <div className="editor-preview-row" data-pixels="true">{pixelEditor}</div>;
-  return <div className="editor-preview-row" data-pixels="false">
+  return <div className="editor-preview-row" data-pixels={pixelOpen}>
     <div className="editor-picture-area" data-pixels={pixelOpen} data-picture={!lowPower}>
-      <div className="pixel-stage-grid">{!lowPower && stage}</div>
+      <div className="pixel-stage-grid">{!lowPower && stage}{pixelEditor}</div>
     </div>
     {!lowPower && splitter}
-    {inspector}
+    {pixelOpen ? <InspectorPanel title="灯箱属性" backLabel="" onBack={undefined}><div className="pixel-inspector-host" ref={inspectorRef} /></InspectorPanel> : inspector}
   </div>;
 }

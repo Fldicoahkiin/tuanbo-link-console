@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { pixelCaptionRect } from '@tb/core/link';
 import type { PixelCanvasRect, PixelMaterial, PixelPaint, PixelTrack } from '@tb/schema';
 import { RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
@@ -14,6 +15,7 @@ type Transform = { material: PixelMaterial; objectId: CanvasObjectId; rect: Pixe
 type Props = {
   track: PixelTrack; material: PixelMaterial; elapsed: EditorPlayhead; children: ReactNode;
   onPreview: (patch: Partial<PixelMaterial> | null) => void; onCommit: (patch: Partial<PixelMaterial>) => void;
+  objectToolsHost?: HTMLElement | null | undefined;
 };
 const pointer = (event: PointerEvent): Pointer => ({ x: event.clientX, y: event.clientY, shift: event.shiftKey });
 const rectStyle = (track: PixelTrack, rect: PixelCanvasRect) => ({
@@ -21,7 +23,7 @@ const rectStyle = (track: PixelTrack, rect: PixelCanvasRect) => ({
   width: 100 * rect.width / track.width + '%', height: 100 * rect.height / track.height + '%'
 });
 
-export function PixelCanvasEditor({ track, material, elapsed, children, onPreview, onCommit }: Props): JSX.Element {
+export function PixelCanvasEditor({ track, material, elapsed, children, onPreview, onCommit, objectToolsHost }: Props): JSX.Element {
   const stage = useRef<HTMLDivElement>(null), outline = useRef<HTMLDivElement>(null);
   const [wanted, select] = useState<CanvasObjectId | null>(null);
   const [ratio, setRatio] = useState(true);
@@ -74,8 +76,7 @@ export function PixelCanvasEditor({ track, material, elapsed, children, onPrevie
       drawn: next => [next.rect.x, next.rect.y, next.rect.width, next.rect.height].join('/')
     });
   }
-  return <div className="pixel-canvas-editor">
-    <div className="pixel-canvas-well">
+  const canvas = <div className="pixel-canvas-well">
       <div className="pixel-canvas-stage" ref={stage} aria-label="灯箱排版画布" role="group"
         style={{ '--pixel-aspect': track.width / track.height } as CSSProperties} onDragStart={event => event.preventDefault()}
         onPointerDown={begin} onPointerMove={event => session.move(pointer(event))}
@@ -89,8 +90,8 @@ export function PixelCanvasEditor({ track, material, elapsed, children, onPrevie
           <span data-pixel-handle="move" title="移动选中对象" />
         </div>
       </div>
-    </div>
-    <div className="pixel-canvas-tools">
+    </div>;
+  const tools = <div className="pixel-canvas-tools">
       <Select aria-label="画布对象" width="auto" value={String(object.id)} onChange={event => {
         const match = objects.find(value => String(value.id) === event.currentTarget.value);
         if (match) select(match.id);
@@ -102,8 +103,8 @@ export function PixelCanvasEditor({ track, material, elapsed, children, onPrevie
         onClick={() => onCommit(canvasRectPatch(material, object.id, fitCanvasObject(track, object, action)))}>
         {{ center: '居中', fit: '适合', fill: '铺满' }[action]}</Button>)}
       <CanvasObjectTools material={material} id={object.id} rect={rect} commit={onCommit} />
-    </div>
-  </div>;
+    </div>;
+  return <div className="pixel-canvas-editor">{canvas}{objectToolsHost ? createPortal(tools, objectToolsHost) : tools}</div>;
 }
 
 function CanvasObjectTools({ material, id, rect, commit }: {
