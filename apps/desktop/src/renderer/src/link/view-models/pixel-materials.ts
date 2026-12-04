@@ -1,4 +1,4 @@
-import { pixelMaterialSchema, pixelMaterialFileSchema, type PixelCue, type PixelMaterial, type PixelPaint, type PixelImage } from '@tb/schema';
+import { pixelMaterialSchema, maxPixelMaterialFileBytes, pixelMaterialFileSchema, type PixelCue, type PixelMaterial, type PixelPaint, type PixelImage } from '@tb/schema';
 
 export const pixelAuditionLevelPercent = 70;
 
@@ -63,7 +63,7 @@ export async function loadPixelImage(file: File): Promise<PixelImage> {
 }
 
 export async function importPixelMaterial(file: File): Promise<PixelMaterial> {
-  if (file.size > 8 * 1024 * 1024) throw new Error('灯箱素材文件超过 8 MB');
+  if (file.size > maxPixelMaterialFileBytes) throw new Error('灯箱素材文件超过 64 MB');
   const result = pixelMaterialFileSchema.safeParse(JSON.parse(await file.text()));
   if (!result.success) throw new Error('灯箱素材格式或参数无效，请选择联动台导出的 .tblamp 文件');
   return result.data.material;
@@ -72,6 +72,7 @@ export async function importPixelMaterial(file: File): Promise<PixelMaterial> {
 export function exportPixelMaterial(material: PixelMaterial): void {
   const file = pixelMaterialFileSchema.parse({ version: 1, material });
   const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+  if (blob.size > maxPixelMaterialFileBytes) throw new Error('灯箱素材超过 64 MB。请减少图片或文字图层后再导出');
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
   link.href = url; link.download = material.name + '.tblamp'; link.click();

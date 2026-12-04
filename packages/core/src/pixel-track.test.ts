@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, pixelMaterialFileSchema, pixelTrackSchema, serializeLinkProject, type PixelCue, type PixelTrack } from '@tb/schema';
 import { contentTimeRange, shiftContent } from './content-timeline';
-import { editPixelCue, pixelCaptionRect, pixelCueAt, pixelCueSeekPosition, pixelFrameKey, pixelMediaRect, pixelPaintRect, pixelTimelinePosition, pixelVideoFrame, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
+import { editPixelCue, pixelCaptionRect, pixelCueAt, pixelCueSeekPosition, pixelFrameKey, pixelMediaRect, pixelPaintRect, pixelTimelinePosition, pixelVideoFrame, readPixelMaterialFrames, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
 
 const track: PixelTrack = { width: 4, height: 2, cues: [{ id: 'one', name: '追光', startMs: 100, durationMs: 1200,
   color: '#ff0000', secondColor: '#0011ff', periodMs: 400, effect: 'chase' }] };
@@ -27,6 +27,33 @@ describe('节目灯箱', () => {
     expect(reds({ ...base, image })).toEqual([9,9,9,9,96,128,9,9]);
     expect(reds({ ...base, video })).toEqual(reds({ ...base, image }));
     expect(reds({ ...base, video, mediaMirrorX: true, mediaRect: { ...rect, x: 0.5, width: 2 } })).toEqual([9,9,9,9,128,96,9,9]);
+  });
+
+  it('在同一画面混合独立文字、图片与视频层，隐藏与顺序也随工程保存', async () => {
+    const paint = { effect: 'solid' as const, color: '#000000', secondColor: '#000000', periodMs: 400 };
+    const layer = { ...paint, blend: 'normal' as const, opacity: 1 };
+    const caption = { text: '白', color: '#ffffff', width: 1, height: 1, alpha: '/w==', speed: 0, backwards: false };
+    const video = { name: '绿色', width: 1, height: 1, frames: 2, sha256: '0'.repeat(64) };
+    const cue: PixelCue = { ...track.cues[0]!, ...paint, startMs: 0, layers: [
+      { ...layer, content: { kind: 'text', caption }, hidden: true },
+      { ...layer, content: { kind: 'video', video, videoReverse: true } },
+      { ...layer, content: { kind: 'image', image: { name: '红色', width: 1, height: 1, rgba: '/wAA/w==' } }, opacity: 0.5 },
+      { ...layer, content: { kind: 'text', caption: { ...caption, color: '#000080' } }, blend: 'add' }
+    ] };
+    const matrix: PixelTrack = { width: 1, height: 1, cues: [cue] };
+    const output = new Uint8ClampedArray(4);
+    const videoFrames = await readPixelMaterialFrames(cue, 0, (asset, index) => {
+      expect(asset).toBe(video);
+      expect(index).toBe(1);
+      return Promise.resolve(Uint8Array.of(0, 200, 0));
+    });
+    renderPixelFrame(matrix, cue, 0, output, videoFrames);
+    expect([...output]).toEqual([128, 100, 128, 255]);
+    const project = parseLinkProject({ ...createEmptyLinkProject('灯效'), rundown: [{ id: 'song', title: '节目' }] });
+    const changed = setPixelTrackCommand('song', matrix).execute(project);
+    expect(changed.schemaVersion).toBe(9);
+    const reopened = parseLinkProject(JSON.parse(serializeLinkProject(changed)));
+    expect(reopened.rundown[0]?.pixelTrack?.cues[0]?.layers).toEqual(cue.layers);
   });
 
   it('旧媒体旋转后仍在相同的灯珠边界取色', () => {

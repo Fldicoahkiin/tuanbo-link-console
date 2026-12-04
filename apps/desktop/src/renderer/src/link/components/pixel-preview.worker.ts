@@ -1,7 +1,7 @@
 import { renderPixelFrame, withPixelCueGeometry } from '@tb/core/link';
 import type { PixelCue, PixelCueGeometry, PixelTrack } from '@tb/schema';
 
-export type PixelPreviewRequest = { ms: number; slice: number; level: number; depth: number; pixels: ArrayBuffer; video?: Uint8Array; cue?: PixelCue | null; geometry?: PixelCueGeometry; setup?: { width: number; height: number; volume: boolean; points: PixelTrack['points']; cue: PixelCue | null } };
+export type PixelPreviewRequest = { ms: number; slice: number; level: number; depth: number; pixels: ArrayBuffer; video?: Parameters<typeof renderPixelFrame>[4]; cue?: PixelCue | null; geometry?: PixelCueGeometry; setup?: { width: number; height: number; volume: boolean; points: PixelTrack['points']; cue: PixelCue | null } };
 
 let track: PixelTrack | undefined, cue: PixelCue | null = null;
 type Dot = { src: number; x: number; y: number };

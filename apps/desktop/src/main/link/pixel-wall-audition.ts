@@ -2,7 +2,7 @@ import type { PixelDestination, PixelTrack, PixelWallControl, PixelWallEnded } f
 import { toUserErrorReason, withPixelCueGeometry } from '@tb/core/link';
 import type { PixelProgramOutput } from './pixel-program-output';
 
-type Output = Pick<PixelProgramOutput, 'drawAtPosition' | 'close'>;
+type Output = Pick<PixelProgramOutput, 'drawAtPosition' | 'close'> & Partial<Pick<PixelProgramOutput, 'readOutput'>>;
 type Session = { lease: string; output?: Output; destination?: PixelDestination; track?: PixelTrack };
 type Dependencies = {
   assertStopped(): void;
@@ -17,6 +17,12 @@ export class PixelWallAudition {
   private session: Session | null = null;
   private releasing: Promise<void> | null = null;
   constructor(private readonly deps: Dependencies) {}
+
+  async readOutput(slice: number) {
+    const session = this.session;
+    const frame = await session?.output?.readOutput?.(slice);
+    return this.session === session ? frame ?? null : null;
+  }
 
   async control(request: PixelWallControl): Promise<void> {
     if (request.action === 'start') {

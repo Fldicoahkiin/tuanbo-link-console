@@ -223,4 +223,4 @@ onPC 原生轨道的播放箭头读写 `Track.muted`，省略表示参与播放�
 
 ## 节目灯箱在某一刻的画面
 
-独立灯箱的时间和像素值只由 `packages/core/src/pixel-track.ts` 计算。编辑器按实际播放头位置取帧。停播点选灯箱片段时，`pixelCueSeekPosition` 按工程帧率、歌曲 MTC 起始码定位到能显示这段的第一帧。片段短到没有一帧落在其中时，界面提示延长片段。节目暂停、定位或重播时按位置直接取帧。视频帧号同时考虑素材修剪、播放速度、倒放与循环。预览和实际灯箱输出都使用这一个结果。画布的文字、媒体和几何图形以灯箱像素记录位置与尺寸。画布拖动预览、实灯试调和正式节目都使用同一个像素合成器；实灯试调在操作员明确开启后发送当前草稿，节目接管先释放试调。由 `packages/core/src/pixel-track.test.ts` 守着。
+独立灯箱的时间和像素值只由 `packages/core/src/pixel-track.ts` 计算。编辑器按实际播放头位置取帧。停播点选灯箱片段时，`pixelCueSeekPosition` 按工程帧率、歌曲 MTC 起始码定位到能显示这段的第一帧。片段短到没有一帧落在其中时，界面提示延长片段。节目暂停、定位或重播时按位置直接取帧。视频帧号同时考虑素材修剪、播放速度、倒放与循环。预览和实际灯箱输出都使用这一个结果。画布的文字、媒体和几何图形以灯箱像素记录位置与尺寸。画布拖动预览、实灯试调和正式节目都使用同一个像素合成器；实灯试调在操作员明确开启后发送当前草稿，节目接管先释放试调。「当前输出」在 `apps/desktop/src/main/link/pixel-sacn.ts` 读取成功发送的颜色和接线位置，由 `apps/desktop/src/main/link/pixel-sacn.test.ts` 和 `apps/desktop/test-e2e/pixel-clip-edit.spec.ts` 核对输出数据。图层和取帧由 `packages/core/src/pixel-track.test.ts` 守着。

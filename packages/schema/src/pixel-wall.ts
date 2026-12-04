@@ -20,3 +20,16 @@ export const pixelWallControlSchema = z.discriminatedUnion('action', [
 export type PixelWallControl = z.infer<typeof pixelWallControlSchema>;
 export const pixelWallEndedSchema = z.object({ lease, message: z.string(), failed: z.boolean() }).strict();
 export type PixelWallEnded = z.infer<typeof pixelWallEndedSchema>;
+
+export const pixelOutputSliceSchema = z.number().int().min(0).max(63);
+export const pixelSentFrameSchema = z.object({
+  width: z.number().int().positive().max(512), height: z.number().int().positive().max(512),
+  depth: z.number().int().positive().max(64), slice: pixelOutputSliceSchema,
+  position: z.number().nonnegative(), sequence: z.number().int().min(0).max(255),
+  name: z.string().nullable(), viaRelay: z.boolean(), rgba: z.instanceof(Uint8Array)
+}).strict().refine(frame => frame.rgba.length === frame.width * frame.height * 4);
+export type PixelSentFrame = z.infer<typeof pixelSentFrameSchema>;
+export const pixelCurrentOutputSchema = z.object({
+  source: z.enum(['program', 'audition']), frame: pixelSentFrameSchema
+}).strict().nullable();
+export type PixelCurrentOutput = z.infer<typeof pixelCurrentOutputSchema>;

@@ -26,7 +26,7 @@ import { projectArchiveRequestSchema, projectArchiveResultSchema, projectArchive
 import { linkProjectAssetFilesPayloadSchema, linkProjectAssetRelinkPayloadSchema, linkProjectAssetRelinkResultSchema } from '@tb/schema';
 import { includesAiLighting, MA2_READ_CANCELLED, toUserErrorMessage } from '@tb/core/link';
 import { ma2PlaybackPrepareSchema, ma2ReadProgressSchema, linkP1ProjectImportProgressSchema } from '@tb/schema';
-import { pixelWallEndedSchema, pixelMaterialSchema, pixelVideoSchema, pixelVideoReadSchema, pixelVideoImportSchema, pixelRelayStatusSchema, pixelRouteSchema, nativePlaybackDevicesSchema, nativePlayerPrepareSchema, nativePlayerControlSchema, nativePlayerStatusSchema, nativeMidiCheckSchema } from '@tb/schema';
+import { pixelCurrentOutputSchema, pixelWallEndedSchema, pixelMaterialSchema, pixelVideoSchema, pixelVideoReadSchema, pixelVideoImportSchema, pixelRelayStatusSchema, pixelRouteSchema, nativePlaybackDevicesSchema, nativePlayerPrepareSchema, nativePlayerControlSchema, nativePlayerStatusSchema, nativeMidiCheckSchema } from '@tb/schema';
 import { midiPortEventSchema, midiPortHandleSchema, midiPortListRequestSchema, midiPortListSchema, midiPortOpenSchema, midiPortSendSchema } from '@tb/schema';
 import { nativeObsPrepareSchema, nativeObsPreloadSchema, nativeObsStopSchema, nativeObsStatusSchema, obsMediaPreparationSchema } from '@tb/schema';
 import type { LinkDesktopApi, LinkDesktopBridgeApi, LinkFileBridge, LinkObsSnapshot, LinkProcessSnapshot, LinkUpdateStatus } from '@tb/core/link';
@@ -118,6 +118,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   collectPixelVideoMaterial: async path => pixelMaterialSchema.parse(await invoke('link:pixel-video-collect', path)),
   exportPixelVideoMaterial: async material => z.boolean().parse(await invoke('link:pixel-video-export', material)),
   checkPixelOutput: async () => pixelRouteSchema.parse(await invoke('link:pixel-output-check')),
+  readPixelOutput: async slice => pixelCurrentOutputSchema.parse(await invoke('link:pixel-current-output', slice)),
   controlPixelWall: request => invoke('link:pixel-wall-control', request),
   onPixelWallEnded: listener => {
     const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => listener(pixelWallEndedSchema.parse(value));

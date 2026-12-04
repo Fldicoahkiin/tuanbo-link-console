@@ -42,8 +42,8 @@ export function createPixelCaption(track: CanvasSize): PixelCaption {
     rect: { x: (track.width - width) / 2, y: (track.height - height) / 2, width, height } };
 }
 
-export function PixelCaptionFields({ caption, track, change }: {
-  caption: PixelCaption; track: CanvasSize; change: (value: PixelCaption | undefined) => void;
+export function PixelCaptionFields({ caption, track, change, showRemove = true }: {
+  caption: PixelCaption; track: CanvasSize; showRemove?: boolean; change: (value: PixelCaption | undefined) => void;
 }): JSX.Element {
   const [fonts, setFonts] = useState(commonFonts);
   const [text, setText] = useState(caption.text);
@@ -89,7 +89,7 @@ export function PixelCaptionFields({ caption, track, change }: {
       change({ ...caption, speed: direction === 'still' ? 0 : caption.speed || 8, backwards: direction === 'right' });
     }}><option value="still">静止文字</option><option value="left">向左滚动</option><option value="right">向右滚动</option></Select>
     {!!caption.speed && <input aria-label="文字滚动速度" title={caption.speed + ' 像素/秒'} type="range" min={1} max={Math.max(64, caption.speed)} value={caption.speed} onChange={e => change({ ...caption, speed: e.currentTarget.valueAsNumber })} />}
-    <IconButton label="移除文字" icon={Trash2} size="sm" onClick={() => change(undefined)} />
+    {showRemove && <IconButton label="移除文字" icon={Trash2} size="sm" onClick={() => change(undefined)} />}
     {error && <p role="alert">{error}</p>}
   </div>;
 }

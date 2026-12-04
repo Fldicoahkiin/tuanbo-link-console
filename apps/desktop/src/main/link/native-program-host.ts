@@ -124,6 +124,8 @@ export class NativeProgramHost {
     this.pixelRelease = old.close().finally(() => { this.pixelRelease = null; });
     return this.pixelRelease;
   }
+  readPixelOutput(slice: number) { return this.pixels.readOutput(slice); }
+
   observe(status: NativePlayerStatus, clock: ProgramClock): void {
     if (this.disposed) return;
     this.midi.observe(clock);

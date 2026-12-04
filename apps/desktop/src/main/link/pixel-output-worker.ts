@@ -2,7 +2,7 @@ import { readPixelVideo } from './pixel-video-files';
 import { parentPort, workerData } from 'node:worker_threads';
 import { z } from 'zod';
 import { withPixelCueGeometry } from '@tb/core/link';
-import { pixelCueGeometrySchema, pixelCueSchema, pixelDestinationSchema, pixelTrackSchema, type PixelTrack } from '@tb/schema';
+import { pixelOutputSliceSchema, pixelCueGeometrySchema, pixelCueSchema, pixelDestinationSchema, pixelTrackSchema, type PixelTrack } from '@tb/schema';
 import { PixelSacnSession } from './pixel-sacn';
 
 const port = parentPort;
@@ -51,7 +51,15 @@ async function draw(): Promise<void> {
   timer = scheduled;
   timer.unref();
 }
+const monitorRequest = z.object({ monitor: z.number().int().positive(), slice: pixelOutputSliceSchema }).strict();
+
 async function receive(value: unknown): Promise<void> {
+  if (typeof value === 'object' && value !== null && 'monitor' in value) {
+    const { monitor, slice } = monitorRequest.parse(value);
+    try { port?.postMessage({ monitor, frame: failed ? null : session?.sentFrame(slice) ?? null }); }
+    catch (error) { port?.postMessage({ monitor, error: error instanceof Error ? error.message : String(error) }); }
+    return;
+  }
   if (failed) return;
   if (value === 'stop') {
     cancelWake();

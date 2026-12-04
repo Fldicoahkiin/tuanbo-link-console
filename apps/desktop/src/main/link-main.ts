@@ -1,3 +1,4 @@
+import { pixelMaterialVideos } from '@tb/core/link';
 import { ma2TimelineEditRequestSchema, effectRequirementsSchema, ma2NetworkTargetSchema } from '@tb/schema';
 import { editMa2Timeline, readMa2MtcRanges } from './link/ma2-timeline-edit';
 import { ma2LayoutDirectoryRequestSchema, ma2LayoutUpdateRequestSchema } from '@tb/schema';
@@ -187,7 +188,7 @@ import { listPixelFonts } from './link/pixel-fonts';
 import { importPixelVideo } from './link/pixel-video-import';
 import { collectVideo, saveVideo, readPixelVideo } from './link/pixel-video-files';
 import { PixelRelay } from './link/pixel-relay';
-import { pixelWallControlSchema } from '@tb/schema';
+import { maxPixelMaterialFileBytes, pixelOutputSliceSchema, pixelWallControlSchema } from '@tb/schema';
 import { PixelWallAudition } from './link/pixel-wall-audition';
 import { PixelProgramOutput } from './link/pixel-program-output';
 import { checkPixelRoute } from './link/pixel-sacn';
@@ -946,6 +947,14 @@ function registerIpc(
       .catch((error: unknown) => console.error('实灯试调日志写入失败', error)); }
   });
   // Starting checks the license before acquiring the wall. Frames require that session; stopping is always available.
+  handle('link:pixel-current-output', async (_event, value: unknown) => {
+    const slice = pixelOutputSliceSchema.parse(value);
+    const audition = await pixelWall?.readOutput(slice);
+    if (audition) return { source: 'audition', frame: audition };
+    const host = nativeProgramHost;
+    const frame = await host?.readPixelOutput(slice);
+    return frame && host === nativeProgramHost ? { source: 'program', frame } : null;
+  }, 'listener');
   handle('link:pixel-wall-control', (_event, value: unknown) => pixelWall!.control(pixelWallControlSchema.parse(value)), 'listener');
   handle('link:pixel-video-keep', async (_event, value: unknown) => {
     const video = pixelVideoSchema.parse(value);
@@ -959,18 +968,21 @@ function registerIpc(
   handle('link:pixel-video-collect', async (_event, value: unknown) => {
     const path = linkFilePathSchema.parse(value);
     chosenFiles.require(path);
-    if (extname(path).toLowerCase() !== '.tblamp' || (await stat(path)).size > 8 * 1024 * 1024) throw new Error('请选择灯箱素材文件');
+    if (extname(path).toLowerCase() !== '.tblamp') throw new Error('请选择灯箱素材文件');
+    if ((await stat(path)).size > maxPixelMaterialFileBytes) throw new Error('灯箱素材文件超过 64 MB');
     const { material } = pixelMaterialFileSchema.parse(JSON.parse(await readFile(path, 'utf8')));
-    if (material.video) await collectVideo(pixelVideoCache, path, material.video);
+    for (const video of pixelMaterialVideos(material)) await collectVideo(pixelVideoCache, path, video);
     return material;
   });
   handle('link:pixel-video-export', async (_event, value: unknown) => {
     const material = pixelMaterialSchema.parse(value);
+    const encoded = JSON.stringify({ version: 1, material });
+    if (Buffer.byteLength(encoded) > maxPixelMaterialFileBytes) throw new Error('灯箱素材超过 64 MB。请减少图片或文字图层后再导出');
     const result = await dialog.showSaveDialog(mainWindow!, { title: '导出视频灯效与配套素材', defaultPath: safeFileName(material.name) + '.tblamp',
       filters: [{ name: '灯箱素材', extensions: ['tblamp'] }] });
     if (result.canceled || !result.filePath) return false;
-    if (material.video) await saveVideo(pixelVideoCache, result.filePath, material.video, shownVideoDocument() ?? undefined);
-    await writeFileAtomically(result.filePath, JSON.stringify({ version: 1, material }));
+    for (const video of pixelMaterialVideos(material)) await saveVideo(pixelVideoCache, result.filePath, video, shownVideoDocument() ?? undefined);
+    await writeFileAtomically(result.filePath, encoded);
     return true;
   });
   handle('link:pixel-output-check', async () => {

@@ -1,9 +1,14 @@
+import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { createEmptyLinkProject, parseLinkProject, type PixelCue } from '@tb/schema';
 import { setPixelTrackCommand } from '@tb/core/link';
+import { createDefaultIntegrationProfile } from '../src/renderer/src/link/view-models/local-integration-profile';
 import { closeDiscarding, saveProject } from './save-questions';
+
+const electronEntry = join(process.cwd(), process.env.TBLINK_PIXEL_E2E_OUT || 'out', 'main/index.cjs');
 
 async function openLampProject(app: ElectronApplication, file: string): Promise<Page> {
   const page = await app.firstWindow();
@@ -75,7 +80,7 @@ test('浏览其他灯效后移动片段，保存和撤销均保留已修剪的�
   const file = info.outputPath('show.tblink');
   await writeFile(file, JSON.stringify(setPixelTrackCommand('song', { width: 32, height: 8, cues: [original] }).execute(project)));
   const savedCue = async () => parseLinkProject(JSON.parse(await readFile(file, 'utf8'))).rundown[0]?.pixelTrack?.cues[0];
-  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, electronEntry] });
   try {
     const page = await openLampProject(app, file);
     const errors: string[] = [];
@@ -148,7 +153,7 @@ test('灯箱画布保留图片比例，鼠标移动缩放和字体编辑随节�
   const file = info.outputPath('show.tblink');
   await writeFile(file, JSON.stringify(setPixelTrackCommand('song', { ...matrix, cues: [] }).execute(project)));
   const firstCue = async () => parseLinkProject(JSON.parse(await readFile(file, 'utf8'))).rundown[0]!.pixelTrack!.cues[0]!;
-  const launch = (profile: string) => electron.launch({ args: [`--user-data-dir=${info.outputPath(profile)}`, join(process.cwd(), 'out/main/index.cjs')] });
+  const launch = (profile: string) => electron.launch({ args: [`--user-data-dir=${info.outputPath(profile)}`, electronEntry] });
   const app = await launch('profile');
   try {
     const page = await openLampProject(app, file);
@@ -168,6 +173,7 @@ test('灯箱画布保留图片比例，鼠标移动缩放和字体编辑随节�
     }, encoded);
     await page.getByLabel('导入灯箱素材文件').setInputFiles({ name: 'MAX参考.png', mimeType: 'image/png', buffer: Buffer.from(source.png, 'base64') });
     const shelf = page.getByRole('region', { name: '灯效素材库' });
+    await shelf.getByRole('button', { name: '已导入', exact: true }).click();
     const imported = shelf.getByRole('button', { name: 'MAX参考', exact: true });
     await expect(imported).toBeInViewport();
     await dragToLampLane(page, imported);
@@ -237,21 +243,24 @@ test('灯箱画布保留图片比例，鼠标移动缩放和字体编辑随节�
     await button('本机字体').click();
     await expect.poll(() => fonts.locator('option').evaluateAll((options, previous) => options.some(option => !previous.includes(option.getAttribute('value'))), builtIn)).toBe(true);
     await fonts.selectOption('Arial');
-    await page.getByLabel('画布对象').selectOption('caption');
+    await expect(page.getByLabel('画布对象')).toHaveValue('1');
     await saveProject(page);
-    const text = (await firstCue()).caption!;
+    const textLayer = (await firstCue()).layers![1]!;
+    expect(textLayer.content?.kind).toBe('text');
+    if (textLayer.content?.kind !== 'text') throw new Error('缺少文字图层');
+    const text = textLayer.content.caption;
     expect(text).toMatchObject({ text: 'MAX', fontFamily: 'Arial' });
     const textCanvas = (await page.getByLabel('灯箱排版画布').boundingBox())!;
     const textPxX = textCanvas.width / matrix.width, textPxY = textCanvas.height / matrix.height;
     await dragHandle(page, '缩放右下', -text.rect!.width * textPxX / 5, -text.rect!.height * textPxY / 5);
     await saveProject(page);
     const styled = await firstCue();
-    expect(styled.caption!.rect!.width).toBeLessThan(text.rect!.width);
-    expect(styled.mediaRect).toEqual(moved);
+    expect(styled.layers![1]!.paintRect!.width).toBeLessThan(text.rect!.width);
+    expect(styled.layers![0]!.paintRect).toEqual(moved);
     const captionX = matrix.width * 15 / 32;
-    await dragHandle(page, '移动选中对象', (captionX - styled.caption!.rect!.x) * textPxX, 0);
+    await dragHandle(page, '移动选中对象', (captionX - styled.layers![1]!.paintRect!.x) * textPxX, 0);
     await saveProject(page);
-    expect(Math.abs((await firstCue()).caption!.rect!.x - captionX)).toBeLessThanOrEqual(1 / textPxX + 0.01);
+    expect(Math.abs((await firstCue()).layers![1]!.paintRect!.x - captionX)).toBeLessThanOrEqual(1 / textPxX + 0.01);
     await expect(infoNotices).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('MAX文字与图片-1280.png') });
     await button('展开画布').click();
@@ -262,19 +271,66 @@ test('灯箱画布保留图片比例，鼠标移动缩放和字体编辑随节�
     await button('显示时间线').click();
     await expectLampLayout(page);
     await expect(page.getByLabel('文字内容')).toHaveValue('MAX');
+    await button('添加文字').click();
+    await page.getByLabel('文字内容').fill('第二行');
+    await button('隐藏图层').click();
+    await button('下移图层').click();
+    await saveProject(page);
+    const layers = (await firstCue()).layers!;
+    expect(layers[1]).toMatchObject({ hidden: true, content: { kind: 'text', caption: { text: '第二行' } } });
+    expect(layers[2]?.content).toMatchObject({ kind: 'text', caption: { text: 'MAX' } });
   } finally { await closeDiscarding(app); }
 
   const reopened = await launch('reopened-profile');
   try {
     const page = await openLampProject(reopened, file);
     await page.getByRole('button', { name: '编辑灯箱片段 MAX参考', exact: true }).click();
+    await page.getByRole('button', { name: '文字 · MAX', exact: true }).click();
     await expect(page.getByLabel('文字内容')).toHaveValue('MAX');
     await expect(page.getByLabel('字体', { exact: true })).toHaveValue('Arial');
-    await page.getByLabel('画布对象').selectOption('media');
-    const rect = (await firstCue()).mediaRect!;
+    await page.getByLabel('画布对象').selectOption('0');
+    const rect = (await firstCue()).layers![0]!.paintRect!;
     const stage = (await page.getByRole('group', { name: '灯箱排版画布' }).boundingBox())!;
     const outline = (await page.locator('.pixel-object-outline').boundingBox())!;
     expect((outline.x - stage.x) * matrix.width / stage.width).toBeCloseTo(rect.x, 1);
     expect(outline.width * matrix.width / stage.width).toBeCloseTo(rect.width, 1);
   } finally { await closeDiscarding(reopened); }
+});
+
+test('当前输出从真实 sACN 发送帧取色，停止后编辑画布继续显示', async ({}, info) => {
+  const receiver = createSocket('udp4');
+  const packets: Buffer[] = [];
+  receiver.on('message', packet => packets.push(packet));
+  const listening = once(receiver, 'listening');
+  receiver.bind(5568, '127.0.0.1');
+  await listening;
+  const file = info.outputPath('show.tblink');
+  const project = parseLinkProject({ ...createEmptyLinkProject('当前输出'), rundown: [{ id: 'song', title: '走台' }] });
+  await writeFile(file, JSON.stringify(setPixelTrackCommand('song', { width: 4, height: 2, cues: [] }).execute(project)));
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, electronEntry] });
+  try {
+    const appPage = await app.firstWindow();
+    const profile = { ...createDefaultIntegrationProfile(), pixelDestination: { address: '127.0.0.1', universe: 1, universes: 1, cid: crypto.randomUUID() } };
+    profile.obs.autoConnectOnLaunch = false;
+    await appPage.evaluate(value => window.tbLink.saveIntegrationProfile({ profile: value }), profile);
+    await appPage.reload();
+    const page = await openLampProject(app, file);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const output = page.getByRole('region', { name: '当前灯箱输出' });
+    const canvas = output.getByRole('img', { name: '已发送的灯箱画面' });
+    await expect(output).toContainText('未输出');
+    await button('纯色').click();
+    await button('实灯试调').click();
+    await expect(output.getByText('实灯试调 · 纯色')).toBeVisible();
+    await expect(canvas).toBeVisible();
+    const pixel = await canvas.evaluate(element => [...(element as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, 1, 1).data]);
+    expect(packets.some(packet => [...packet.subarray(126, 129)].every((value, channel) => value === pixel[channel]))).toBe(true);
+    await page.screenshot({ path: info.outputPath('编辑画布和当前输出.png') });
+    await button('停止试调').click();
+    await expect(output).toContainText('未输出');
+    await expect(canvas).toBeHidden();
+    await expect(page.getByRole('img', { name: '灯箱画面预览' })).toBeInViewport();
+  } finally {
+    try { await closeDiscarding(app); } finally { receiver.close(); }
+  }
 });

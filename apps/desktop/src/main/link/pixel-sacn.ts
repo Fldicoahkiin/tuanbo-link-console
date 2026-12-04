@@ -1,6 +1,7 @@
+import type { PixelSentFrame } from '@tb/schema';
 import type { PixelVideo } from '@tb/schema';
 import { createSocket, type Socket } from 'node:dgram';
-import { pixelCueAt, renderPixelFrame, pixelFrameKey, pixelVideoFrame, pixelUniverseCount } from '@tb/core/link';
+import { pixelCueAt, renderPixelFrame, pixelFrameKey, readPixelMaterialFrames, pixelUniverseCount } from '@tb/core/link';
 import type { PixelCue, PixelDestination, PixelRoute, PixelTrack } from '@tb/schema';
 import { checkPixelUnicast, checkRelayReply, pixelNodePort, pixelRelayPort } from './pixel-relay';
 
@@ -63,6 +64,7 @@ export class PixelSacnSession {
   private lastFrame = -1;
   private failedMedia: PixelTrack['cues'][number] | null = null;
   private sentAt = -Infinity;
+  private sentPosition = 0;
   constructor(private readonly destination: PixelDestination, private readonly track: PixelTrack, private readonly fail: (reason: Error) => void, private readonly port = destination.viaRelay ? pixelRelayPort : pixelNodePort,
     private readonly readVideo?: (video: PixelVideo, index: number) => Promise<Uint8Array>, private readonly mediaFault = fail) {
     checkPixelUnicast(destination.address);
@@ -98,15 +100,16 @@ export class PixelSacnSession {
     const remaining = this.sentAt + (changed ? 1000 / 44 : 800) - now;
     if (remaining > 0) return remaining;
     if (changed) {
-      let video: Uint8Array | undefined;
-      if (cue?.video) {
-        try {
+      let video;
+      try {
+        const frames = readPixelMaterialFrames(cue, ms, (asset, index) => {
           if (!this.readVideo) throw new Error('无法打开灯箱视频');
-          video = await this.readVideo(cue.video, pixelVideoFrame(cue, ms - cue.startMs + (cue.sourceOffsetMs ?? 0)));
-        } catch (error) {
-          this.mediaFault(error instanceof Error ? error : new Error(String(error)));
-          this.failedMedia = cue; cue = null; frame = -1;
-        }
+          return this.readVideo(asset, index);
+        });
+        if (frames) video = await frames;
+      } catch (error) {
+        this.mediaFault(error instanceof Error ? error : new Error(String(error)));
+        this.failedMedia = cue; cue = null; frame = -1;
       }
       const plane = this.track.width * this.track.height;
       const depth = this.track.depth ?? 1;
@@ -128,8 +131,37 @@ export class PixelSacnSession {
     }
     this.lastLevel = soundLevel; this.lastCue = cue; this.lastFrame = frame;
     if (!this.socket) { this.socket = createSocket('udp4'); this.socket.on('error', this.fail); }
-    await this.send(false); this.sentAt = now;
+    await this.send(false); this.sentAt = now; this.sentPosition = ms;
     return 800;
+  }
+  /** Read the successfully sent channels in physical matrix coordinates. */
+  sentFrame(requestedSlice: number): PixelSentFrame | null {
+    if (!this.socket || this.sentAt === -Infinity) return null;
+    const { width, height, depth = 1, sliceOrder } = this.track;
+    const slice = Math.min(depth - 1, requestedSlice);
+    const plane = width * height;
+    const rgba = new Uint8Array(plane * 4);
+    for (let at = 3; at < rgba.length; at += 4) rgba[at] = 255;
+    const stride = this.channels.length;
+    const perUniverse = Math.floor(512 / stride);
+    const whiteChannel = this.channels.indexOf(3);
+    const rgb = [0, 1, 2].map(channel => this.channels.indexOf(channel));
+    const read = (at: number, universe: number, slot: number): void => {
+      const bytes = this.packets[universe]!;
+      const white = whiteChannel < 0 ? 0 : bytes[slot + whiteChannel]!;
+      for (let c = 0; c < 3; c++) rgba[at + c] = bytes[slot + rgb[c]!]! + white;
+    };
+    if (this.pointsBySlice) {
+      for (const point of this.pointsBySlice.get(slice) ?? []) read(point.at, point.universe, point.slot);
+    } else {
+      const offset = plane * (sliceOrder ? sliceOrder.indexOf(slice + 1) : slice);
+      for (let pixel = 0; pixel < plane; pixel++) {
+        const index = offset + pixel;
+        read(this.wiring?.[pixel] ?? pixel * 4, Math.floor(index / perUniverse), 126 + (index % perUniverse) * stride);
+      }
+    }
+    return { width, height, depth, slice, position: this.sentPosition, sequence: this.sequence,
+      name: this.lastCue?.name ?? null, viaRelay: !!this.destination.viaRelay, rgba };
   }
   async close(): Promise<void> {
     if (!this.socket) return;

@@ -1,9 +1,11 @@
 import { pixelCaptionRect, pixelMediaRect, pixelPaintRect } from '@tb/core/link';
 import { pixelCanvasRectLimit, type PixelCanvasRect, type PixelMaterial, type PixelTrack } from '@tb/schema';
 
+import { pixelLayerName } from './pixel-layer-edit';
+
 export type CanvasObjectId = 'base' | 'media' | 'caption' | number;
 export type CanvasHandle = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
-export type CanvasObject = { id: CanvasObjectId; name: string; rect: PixelCanvasRect; aspect: number };
+export type CanvasObject = { id: CanvasObjectId; name: string; rect: PixelCanvasRect; aspect: number; hidden?: boolean };
 type Size = Pick<PixelCanvasRect, 'width' | 'height'>;
 
 export function pixelCanvasObjects(track: PixelTrack, material: PixelMaterial): CanvasObject[] {
@@ -16,11 +18,23 @@ export function pixelCanvasObjects(track: PixelTrack, material: PixelMaterial): 
     objects.push({ id: 'media', name: material.video ? '视频' : '图片', rect: pixelMediaRect(track, material), aspect });
   }
   material.layers?.forEach((layer, index) => {
-    const rect = pixelPaintRect(track, layer);
-    objects.push({ id: index, name: '图层 ' + (index + 1), rect, aspect: rect.width / rect.height });
+    const content = layer.content;
+    const media = content?.kind === 'image' ? content.image : content?.kind === 'video' ? content.video : undefined;
+    const caption = content?.kind === 'text' ? content.caption : undefined;
+    const rect = layer.paintRect ?? (caption ? pixelCaptionRect(track, caption) : pixelPaintRect(track, layer));
+    const turned = content && content.kind !== 'text' && (content.mediaRotation === 90 || content.mediaRotation === 270);
+    const size = media ?? caption ?? rect;
+    const aspect = turned ? size.height / size.width : size.width / size.height;
+    objects.push({ id: index, name: pixelLayerName(layer, index), rect, aspect, ...(layer.hidden ? { hidden: true } : {}) });
   });
   if (material.caption) objects.push({ id: 'caption', name: '文字', rect: pixelCaptionRect(track, material.caption), aspect: material.caption.width / material.caption.height });
   return objects;
+}
+
+export function objectCaption(material: PixelMaterial, id: CanvasObjectId) {
+  if (id === 'caption') return material.caption;
+  const layer = typeof id === 'number' ? material.layers?.[id] : undefined;
+  return layer?.content?.kind === 'text' ? { ...layer.content.caption, rect: layer.paintRect ?? layer.content.caption.rect } : undefined;
 }
 
 export function canvasRectPatch(material: PixelMaterial, id: CanvasObjectId, rect: PixelCanvasRect): Partial<PixelMaterial> {

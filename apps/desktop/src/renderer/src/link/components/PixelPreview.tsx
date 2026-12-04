@@ -5,9 +5,10 @@ import { pixelAuditionLevelPercent } from '../view-models/pixel-materials';
 import { Pause, Play } from 'lucide-react';
 import { Button, IconButton } from '../ui';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
-import { PixelSoundInput, pixelCueAt, pixelCueFrameUpdate, pixelFrameKey, pixelVideoFrame, pixelTimelinePosition } from '@tb/core/link';
+import { PixelSoundInput, pixelCueAt, pixelCueFrameUpdate, pixelFrameKey, readPixelMaterialFrames, pixelTimelinePosition } from '@tb/core/link';
 import type { NativePlayerStatus, MtcFrameRate, PixelCue, PixelMaterial, PixelTrack } from '@tb/schema';
 import { EditorPlayhead } from './editor-playhead';
+import type { CanvasObjectId } from './pixel-canvas-geometry';
 import { PixelCanvasEditor } from './PixelCanvasEditor';
 import { usePixelWallAudition } from './usePixelWallAudition';
 import type { PixelPreviewRequest } from './pixel-preview.worker';
@@ -32,13 +33,19 @@ function previewSurface(canvas: HTMLCanvasElement, fail: (error: string) => void
     const pixels = buffer?.byteLength === length ? buffer : new ArrayBuffer(length);
     const request: PixelPreviewRequest = { ms: frame.ms, depth: frame.depth, slice: frame.slice, level: frame.level, pixels, ...(setup ? { setup: { width: frame.width, height: frame.height, volume: frame.volume, points: frame.points, cue: frame.cue } } : update) };
     sent = frame; busy = true; buffer = undefined;
-    if (!frame.cue?.video) { worker.postMessage(request, [pixels]); return; }
     const cue = frame.cue;
-    void linkDesktopViewModel.readPixelVideo(frame.cue.video, pixelVideoFrame(cue, frame.ms - cue.startMs + (cue.sourceOffsetMs ?? 0))).then(video => {
-      if (!closed) worker.postMessage({ ...request, video }, [pixels, video.buffer]);
+    const frames = readPixelMaterialFrames(cue, frame.ms, (asset, index) => linkDesktopViewModel.readPixelVideo(asset, index));
+    if (!frames) { worker.postMessage(request, [pixels]); return; }
+    void frames.then(video => {
+      if (closed) return;
+      const transfers = new Set<ArrayBuffer>([pixels]);
+      for (const frame of [video.legacy, ...Object.values(video.layers)]) {
+        if (frame?.buffer instanceof ArrayBuffer) transfers.add(frame.buffer);
+      }
+      worker.postMessage({ ...request, video }, [...transfers]);
     }).catch((reason: unknown) => {
       if (closed) return;
-      busy = false; buffer = pixels; sent = null; failedCue = cue;
+      busy = false; buffer = pixels; sent = null; failedCue = cue ?? undefined;
       ctx?.clearRect(0, 0, canvas.width, canvas.height); fail(String(reason)); dispatch();
     });
   }
@@ -56,7 +63,7 @@ function previewSurface(canvas: HTMLCanvasElement, fail: (error: string) => void
   };
 }
 
-type PreviewProps = { itemId: string; sourceKey: string; frameRate: MtcFrameRate; offsetMs: number; track: PixelTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean; onCommit?: ((patch: Partial<PixelMaterial>) => void) | undefined; toolsHost?: HTMLElement | null | undefined; objectToolsHost?: HTMLElement | null | undefined };
+type PreviewProps = { itemId: string; sourceKey: string; frameRate: MtcFrameRate; offsetMs: number; track: PixelTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean; onCommit?: ((patch: Partial<PixelMaterial>) => void) | undefined; toolsHost?: HTMLElement | null | undefined; objectToolsHost?: HTMLElement | null | undefined; selected?: CanvasObjectId | null; onSelect?: (id: CanvasObjectId) => void };
 
 export function PixelPreview(props: PreviewProps): JSX.Element {
   const lowPower = useDisplayPreferences(state => state.lowPower);
@@ -71,7 +78,7 @@ function LowPowerPreview(props: PreviewProps): JSX.Element {
     </Button></>;
 }
 
-function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead, material, audition, onCommit, toolsHost, objectToolsHost }: PreviewProps): JSX.Element {
+function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead, material, audition, onCommit, toolsHost, objectToolsHost, selected, onSelect }: PreviewProps): JSX.Element {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const surface = useRef<ReturnType<typeof previewSurface> | null>(null);
   const [elapsed] = useState(() => new EditorPlayhead());
@@ -144,7 +151,7 @@ function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead
     {track.points && !volume && <Button size="sm" variant="ghost" aria-pressed={patchedOnly} onClick={() => setPatchedOnly(!patchedOnly)}>只看已配灯位</Button>}
   </div>}{wall.message && <span role={wall.failed ? 'alert' : 'status'}>{wall.message}</span>}</>;
   return <>{toolsHost ? createPortal(wallControls, toolsHost) : wallControls}{material && audition && onCommit && !volume
-    ? <PixelCanvasEditor track={track} material={material} elapsed={elapsed} onPreview={preview} onCommit={onCommit} objectToolsHost={objectToolsHost}>{picture}</PixelCanvasEditor>
+    ? <PixelCanvasEditor track={track} material={material} elapsed={elapsed} onPreview={preview} onCommit={onCommit} objectToolsHost={objectToolsHost} selected={selected} onSelect={onSelect}>{picture}</PixelCanvasEditor>
     : <div className="pixel-canvas-well"><div className="pixel-canvas-stage" style={{ '--pixel-aspect': volume ? 2 : track.width / track.height } as CSSProperties}>{picture}</div></div>}
     {(track.depth ?? 1) > 1 && <div className="pixel-volume-toggle"><Button variant="ghost" size="sm" aria-pressed={volume} onClick={() => setView('volume')}>三维预览</Button>
       <Button variant="ghost" size="sm" aria-pressed={!volume} onClick={() => setView('slice')}>逐层查看</Button></div>}

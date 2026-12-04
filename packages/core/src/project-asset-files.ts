@@ -1,4 +1,4 @@
-import { pixelVideoRelativePath } from './pixel-track';
+import { pixelMaterialVideos, pixelVideoRelativePath } from './pixel-track';
 import type { LinkMediaKind, LinkProject } from '@tb/schema';
 
 /** A file the project keeps inside its own folder, addressed by a path relative to the .tblink. */
@@ -52,7 +52,7 @@ export function projectAssetFiles(project: LinkProject): ProjectAssetFile[] {
   const files = projectFileReferences(project).filter(file => isProjectAssetPath(file.relativePath));
   const videos = new Map<string, ProjectAssetFile>();
   for (const item of project.rundown) for (const cue of item.pixelTrack?.cues ?? []) {
-    if (cue.video) videos.set(cue.video.sha256, { relativePath: pixelVideoRelativePath(cue.video), sha256: cue.video.sha256, label: cue.video.name });
+    for (const video of pixelMaterialVideos(cue)) videos.set(video.sha256, { relativePath: pixelVideoRelativePath(video), sha256: video.sha256, label: video.name });
   }
   return [...files, ...videos.values()];
 }

@@ -94,5 +94,11 @@ it('RGBW 四通道跨域按实际 Z 层接线顺序和白光比例发送，空�
     const first = packets.find(p => p.readUInt16BE(113) === 42)!;
     expect(first.length).toBe(638); expect([...first.subarray(126,130)]).toEqual([102,153,136,102]);
     expect([...packets.find(p => p.readUInt16BE(113) === 43)!.subarray(126)]).toEqual([32,32,64,96]);
+    const front = session.sentFrame(1);
+    expect(front).toMatchObject({ width: 65, height: 1, slice: 1, position: 20, sequence: first[111] });
+    expect([...front!.rgba.subarray(0, 4)]).toEqual([255, 238, 204, 255]);
+    const back = session.sentFrame(0);
+    expect([...back!.rgba.subarray(0, 4)]).toEqual([64, 96, 128, 255]);
+    expect([...back!.rgba.subarray(256, 260)]).toEqual([0, 0, 0, 255]);
   } finally { await session.close(); receiver.close(); }
 });

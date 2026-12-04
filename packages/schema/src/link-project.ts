@@ -1,4 +1,4 @@
-import { pixelTrackSchema, usesExtendedPixelMaterial, usesPixelCanvasLayout } from './pixel-track';
+import { pixelTrackSchema, usesExtendedPixelMaterial, usesPixelCanvasLayout, usesPixelLayerComposition } from './pixel-track';
 import { z } from 'zod';
 import { audioSegmentSchema, audioBeatMapSchema } from './audio-edit';
 import { lightingDocumentSchema, type LightingDocument } from './lighting';
@@ -395,7 +395,7 @@ export const rundownItemSchema = z.object({
 export const rundownItemContentSchema = rundownItemSchema.pick({ visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8)]),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9)]),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -519,10 +519,10 @@ function isSafeProjectPath(value: string): boolean {
   return !value.split(/[\\/]/).some((segment) => segment === '..');
 }
 
-export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
-export const latestSchemaVersion: LinkProjectSchemaVersion = 8;
+export const latestSchemaVersion: LinkProjectSchemaVersion = 9;
 /** The newest file version 0.5.8 and earlier open. Overwriting such a file with a newer version is asked first and
  * keeps the file as it was beside it (main process link-project-service), because going back to 0.5.8 is the rollback. */
 export const legacyReadableSchemaVersion: LinkProjectSchemaVersion = 2;
@@ -565,6 +565,7 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 2: lighting, a console read state or a console material library, which releases before lighting would drop.
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
+  if (project.rundown.some(item => item.pixelTrack?.cues.some(usesPixelLayerComposition))) return 9;
   if (project.rundown.some(item => item.pixelTrack?.cues.some(usesPixelCanvasLayout))) return 8;
   if (project.rundown.some(({ pixelTrack: track }) => track && (track.depth !== undefined || track.sliceOrder || track.points || track.cues.some(cue =>
     cue.sound || cue.macro || cue.script || cue.effect === 'depthChase' || cue.layers?.some(layer => layer.effect === 'depthChase'))))) return 7;

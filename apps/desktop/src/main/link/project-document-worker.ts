@@ -1,3 +1,4 @@
+import { pixelMaterialVideos } from '@tb/core/link';
 import { saveVideo } from './pixel-video-files';
 import type { LinkProject } from '@tb/schema';
 import { parentPort, workerData } from 'node:worker_threads';
@@ -16,11 +17,11 @@ async function videoAssets(project: LinkProject, document: string, id: number): 
     if (Date.now() - lastProgress < 1000) return;
     lastProgress = Date.now(); parentPort?.postMessage({ version: 1, id, kind: 'copying-video' });
   }
-  for (const item of project.rundown) for (const cue of item.pixelTrack?.cues ?? []) {
-    if (!cue.video || seen.has(cue.video.sha256)) continue;
+  for (const item of project.rundown) for (const cue of item.pixelTrack?.cues ?? []) for (const video of pixelMaterialVideos(cue)) {
+    if (seen.has(video.sha256)) continue;
     if (typeof workerData !== 'string') throw new Error('无法访问灯箱视频素材库');
-    await saveVideo(workerData, document, cue.video, videoOrigins.get(cue.video.sha256), advanced);
-    seen.add(cue.video.sha256);
+    await saveVideo(workerData, document, video, videoOrigins.get(video.sha256), advanced);
+    seen.add(video.sha256);
   }
 }
 async function execute(request: ProjectDocumentRequest): Promise<ProjectDocumentResponse> {
@@ -29,7 +30,7 @@ async function execute(request: ProjectDocumentRequest): Promise<ProjectDocument
     case 'open': {
       const opened = await projects.openDocument(request.path);
       for (const item of opened.project.rundown) for (const cue of item.pixelTrack?.cues ?? []) {
-        if (cue.video) videoOrigins.set(cue.video.sha256, request.path);
+        for (const video of pixelMaterialVideos(cue)) videoOrigins.set(video.sha256, request.path);
       }
       return { ...envelope, kind: 'opened', content: JSON.stringify(opened.project), upgraded: opened.upgraded };
     }

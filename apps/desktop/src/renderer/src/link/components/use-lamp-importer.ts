@@ -1,3 +1,4 @@
+import { pixelMaterialVideos } from '@tb/core/link';
 import { useEffect, useRef, useState } from 'react';
 import type { PixelMaterial, PixelTrack } from '@tb/schema';
 import { usePixelMaterialDraft } from '../stores/pixel-material-draft';
@@ -6,14 +7,14 @@ import { linkDesktopViewModel, linkFileViewModel } from '../view-models/link-des
 import { plainPixelMaterial, loadPixelImage, importPixelMaterial } from '../view-models/pixel-materials';
 
 export function useLampImporter(track: PixelTrack, run: (action: () => Promise<void>) => Promise<void>,
-  selectMaterial: (value: PixelMaterial, key: string) => void, setEntries: (value: MaterialEntry[]) => void, setNotice: (text: string) => void, change: (patch: Partial<PixelMaterial>) => void, placeOnImport: boolean) {
+  selectMaterial: (value: PixelMaterial, key: string) => void, setEntries: (value: MaterialEntry[]) => void, setNotice: (text: string) => void, place: (media: PixelMaterial) => void, placeOnImport: boolean) {
   const [importName, setImportName] = useState('');
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   function insertAsset(asset: PixelMaterial): void {
     const media = asset.video ?? asset.image;
     if (!media) throw new Error('这个素材没有可置入的图片或视频');
-    change({ image: asset.image, video: asset.video, mediaRect: fitImportedMedia(track, media) });
+    place({ ...asset, mediaRect: asset.mediaRect ?? fitImportedMedia(track, media) });
   }
   function insertMedia(key: string): void {
     const selection = usePixelMaterialDraft.getState().draft;
@@ -58,7 +59,7 @@ async function importLampSource(file: File, width: number, height: number): Prom
     material = { ...plainPixelMaterial, color: '#000000', name, image };
   } else if (/\.tblamp$/i.test(file.name)) {
     material = await importPixelMaterial(file);
-    if (material.video) material = await linkDesktopViewModel.collectPixelVideoMaterial(linkFileViewModel.getPathForFile(file));
+    if (pixelMaterialVideos(material).length) material = await linkDesktopViewModel.collectPixelVideoMaterial(linkFileViewModel.getPathForFile(file));
   } else {
     const path = linkFileViewModel.getPathForFile(file);
     const video = await linkDesktopViewModel.importPixelVideo({ path, width, height });

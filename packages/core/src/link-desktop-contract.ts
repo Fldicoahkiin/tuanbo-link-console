@@ -215,6 +215,7 @@ export type LinkDesktopApi = {
   exportPixelVideoMaterial(material: import('@tb/schema').PixelMaterial): Promise<boolean>;
   collectPixelVideoMaterial(path: string): Promise<import('@tb/schema').PixelMaterial>;
   checkPixelOutput(): Promise<import('@tb/schema').PixelRoute>;
+  readPixelOutput(slice: number): Promise<import('@tb/schema').PixelCurrentOutput>;
   controlPixelWall(request: import('@tb/schema').PixelWallControl): Promise<void>;
   onPixelWallEnded(listener: (event: import('@tb/schema').PixelWallEnded) => void): () => void;
   checkNativeMidiOutput(request: import('@tb/schema').NativeMidiCheck): Promise<void>;

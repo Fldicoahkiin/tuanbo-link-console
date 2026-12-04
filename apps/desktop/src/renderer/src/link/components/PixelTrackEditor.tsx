@@ -2,8 +2,8 @@ import './pixel-track.css';
 import { createPortal } from 'react-dom';
 import { usePixelMaterialDraft } from '../stores/pixel-material-draft';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { emptyPixelTrack, pixelCueAt, pixelTimelinePosition, programTimecodeOrigin } from '@tb/core/link';
-import { pixelMaterialSchema, type PixelCue, type PixelTrack, type PixelMaterial, type RundownItem, type MtcFrameRate } from '@tb/schema';
+import { emptyPixelTrack, pixelMaterialVideos, pixelCueAt, pixelTimelinePosition, programTimecodeOrigin } from '@tb/core/link';
+import { pixelMaterialSchema, type PixelCue, type PixelTrack, type PixelLayer, type PixelMaterial, type RundownItem, type MtcFrameRate } from '@tb/schema';
 import { Bookmark, ChevronLeft, ChevronRight, Download, FolderInput, Plus, Trash2, Type, RectangleHorizontal, SlidersHorizontal, Undo2, Redo2, Maximize2, Minimize2 } from 'lucide-react';
 import { pixelMaterialLibrary, type MaterialEntry } from '../stores/pixel-material-library';
 import { Button, Dialog, IconButton, TextInput } from '../ui';
@@ -12,13 +12,16 @@ import { PixelOutputSummary } from './PixelOutputSettings';
 import { MadrixStorageFile, type LampColor } from './madrix-storage-file';
 import { pixelPresetCatalog, pixelPresetTiles, plainPixelMaterial, exportPixelMaterial, materialFromCue } from '../view-models/pixel-materials';
 import { PixelPreview } from './PixelPreview';
+import { PixelCurrentOutput } from './PixelCurrentOutput';
 import { dragPixelMaterial, type PixelTrackActions } from './pixel-timeline-actions';
 import { PixelLibraryBrowser } from './PixelLibraryBrowser';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { PixelPatchFields } from './PixelPatchFields';
-import { createPixelCaption, PixelCaptionFields } from './PixelCaptionFields';
+import { createPixelCaption } from './PixelCaptionFields';
 import { ownKeys } from '../keys/key-owner';
 import { useLampImporter } from './use-lamp-importer';
+import { PixelLayerEditor, useLampLayers } from './PixelLayerEditor';
+import { defaultLampLayer, lampMediaLayer } from './pixel-layer-edit';
 import { PixelMaterialFields } from './PixelMaterialFields';
 
 const MadrixCueEditor = lazy(async () => ({ default: (await import('./MadrixCueEditor')).MadrixCueEditor }));
@@ -35,9 +38,7 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
   const current = track.cues[selected] ?? null;
   const { draft, source, choose, change: editDraft, past, future, step } = usePixelMaterialDraft();
   const bound = current && source === 'timeline:' + current.id ? current : null;
-  useEffect(() => {
-    if (bound) choose(materialFromCue(bound), 'timeline:' + bound.id);
-  }, [bound, choose]);
+  useEffect(() => { if (bound) choose(materialFromCue(bound), 'timeline:' + bound.id); }, [bound, choose]);
   const [audition, setAudition] = useState(true);
   const [brightnessDrag, setBrightnessDrag] = useState<{ base: PixelMaterial; value: number } | null>(null);
   const visibleDraft = useMemo(() => brightnessDrag?.base === draft ? { ...draft, brightness: brightnessDrag.value } : draft, [draft, brightnessDrag]);
@@ -72,17 +73,19 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
   }
   function saveFavorite(copy: boolean): void {
     void run(async () => {
-      if (draft.video) await linkDesktopViewModel.keepPixelVideo(draft.video);
+      await keepLampVideos(draft);
       const key = await pixelMaterialLibrary.save(draft, favorite && !copy ? source : undefined);
       setEntries(await pixelMaterialLibrary.list()); choose(draft, key); setRemoveEntry(null); setNotice('已保存到我的收藏');
     });
   }
-  const composing = !!(bound || draft.caption || draft.layers?.length);
+  const canvasLayers = useLampLayers(draft, source, change);
+  const editable = !bound || !actions.pixelLocked;
+  const composing = !!(bound || draft.caption || draft.image || draft.video || draft.layers?.length || source === 'draft');
   const { importName, importFiles, insertMedia } = useLampImporter(track, run, selectMaterial, setEntries, setNotice,
-    change, composing && (!bound || !actions.pixelLocked));
+    media => { const layer = lampMediaLayer(media); if (layer) canvasLayers.add(layer); }, composing && editable);
   function savePreset(reset: boolean): void {
     void run(async () => {
-      if (!reset && draft.video) await linkDesktopViewModel.keepPixelVideo(draft.video);
+      if (!reset) await keepLampVideos(draft);
       if (reset) await pixelMaterialLibrary.remove(source); else await pixelMaterialLibrary.save(draft, source);
       const factory = pixelPresetCatalog.get(source);
       const value = reset ? factory ?? plainPixelMaterial : draft;
@@ -101,7 +104,6 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
     if (brightnessDrag?.base === draft && brightnessDrag.value !== (draft.brightness ?? 1)) change({ brightness: brightnessDrag.value });
     setBrightnessDrag(null);
   }
-  const editable = !bound || !actions.pixelLocked;
   return <><section className="pixel-track-editor pixel-materials pixel-work-surface" data-expanded={expanded} aria-label="灯箱画布编辑"
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
     onDrop={event => {
@@ -112,13 +114,14 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
     <div className="pixel-canvas-header">
       <div className="pixel-mode" role="group" aria-label="灯箱预览方式">
         <Button size="sm" variant="ghost" aria-pressed={audition} onClick={() => setAudition(true)}>编辑画布</Button>
-        <Button size="sm" variant="ghost" aria-pressed={!audition} onClick={() => setAudition(false)}>跟随节目</Button>
+        <Button size="sm" variant="ghost" aria-pressed={!audition} onClick={() => setAudition(false)}>播放头预览</Button>
       </div>
       <IconButton size="sm" label={expanded ? '显示时间线' : '展开画布'} icon={expanded ? Minimize2 : Maximize2} aria-pressed={expanded} onClick={() => setExpanded(!expanded)} />
       <span className="pixel-live-tools" ref={setToolsHost} />
     </div>
     <figure className="pixel-monitor"><PixelPreview itemId={item.id} sourceKey={source} frameRate={frameRate} offsetMs={offsetMs} track={track}
-      toolsHost={toolsHost} objectToolsHost={objectToolsHost} playhead={playhead} material={parsed.success ? visibleDraft : null} audition={audition} onCommit={editable ? change : undefined} /></figure>
+      toolsHost={toolsHost} objectToolsHost={objectToolsHost} selected={canvasLayers.selected} onSelect={canvasLayers.select} playhead={playhead} material={parsed.success ? visibleDraft : null} audition={audition} onCommit={editable ? change : undefined} /></figure>
+    <PixelCurrentOutput />
     {importName && <PixelImportProgress name={importName} fail={setError} />}
     <input hidden multiple type="file" accept=".tblamp,.png,.jpg,.jpeg,.webp,.bmp,.gif,.mp4,.m4v,.mov,.avi,.mkv,.webm" aria-label="导入灯箱素材文件" ref={fileInput} onChange={event => {
       const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; if (files.length) importFiles(files);
@@ -131,6 +134,9 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
         <IconButton size="sm" label="撤销素材修改" icon={Undo2} disabled={!past.length} onClick={() => step('undo')} />
         <IconButton size="sm" label="重做素材修改" icon={Redo2} disabled={!future.length} onClick={() => step('redo')} />
       </>}
+      <IconButton size="sm" label="新建素材" icon={Plus} disabled={busy}
+        onClick={() => selectMaterial({ ...plainPixelMaterial, name: '新灯效', color: '#000000' }, 'draft')} />
+      <IconButton size="sm" label={favorite ? '更新收藏' : '收藏素材'} icon={Bookmark} disabled={busy || !parsed.success} onClick={() => saveFavorite(false)} />
       <IconButton size="sm" label="更多素材选项" icon={SlidersHorizontal} onClick={() => setMoreOpen(true)} />
     </div>
     {audition && <PixelCreateTools composing={composing} draft={draft} track={track} editable={editable} busy={busy} canPlace={!actions.pixelLocked && !busy && parsed.success}
@@ -139,10 +145,10 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
         disabled={!editable} onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
         onChange={e => setBrightnessDrag({ base: draft, value: e.currentTarget.valueAsNumber / 100 })}
         onPointerCancel={() => setBrightnessDrag(null)} onBlur={finishBrightness} onPointerUp={finishBrightness} onKeyUp={finishBrightness} />
-        <output>{Math.round((visibleDraft.brightness ?? 1) * 100)}%</output></label>} change={change} setError={setError} />}
-    {!audition && <Button size="sm" variant="secondary" onClick={() => setAudition(true)}>返回素材编辑</Button>}
-    <div className="pixel-object-tools-host" ref={setObjectToolsHost} />
-    {audition && draft.caption && editable && <PixelCaptionFields track={track} caption={draft.caption} change={caption => change({ caption })} />}
+        <output>{Math.round((visibleDraft.brightness ?? 1) * 100)}%</output></label>} addLayer={canvasLayers.add} setError={setError} />}
+    {audition && editable && <PixelLayerEditor draft={draft} track={track} selected={canvasLayers.selected} select={canvasLayers.select} change={change}>
+      <div className="pixel-object-tools-host" ref={setObjectToolsHost} />
+    </PixelLayerEditor>}
   </section>
     {inspectorHost && createPortal(<div className="pixel-track-editor pixel-inspector">
       <PixelClipInspector track={track} current={current} atHead={atHead} selected={selected} readCue={readCue}
@@ -164,8 +170,6 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
     })} />}</>, libraryHost)}
     {moreOpen && <Dialog title="素材选项" onClose={() => setMoreOpen(false)}>
       <div className="pixel-track-editor pixel-dialog-tools">
-        <Button size="sm" variant="secondary" icon={Bookmark} disabled={busy || !parsed.success} onClick={() => saveFavorite(false)}>{favorite ? '更新收藏' : '收藏当前效果'}</Button>
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => { selectMaterial({ ...plainPixelMaterial, name: '新灯效', color: '#000000' }, 'draft'); setMoreOpen(false); }}>新建素材</Button>
         <PixelMaterialFields draft={draft} change={change} />
         {isPreset && <div className="pixel-import-actions">
           <Button size="sm" variant="secondary" disabled={busy || !parsed.success} onClick={() => savePreset(false)}>保存预设</Button>
@@ -187,7 +191,7 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
 }
 
 async function exportLampMaterial(material: PixelMaterial, notify: (message: string) => void): Promise<void> {
-  if (!material.video) {
+  if (!pixelMaterialVideos(material).length) {
     exportPixelMaterial(material);
     return;
   }
@@ -210,30 +214,32 @@ function usePixelEditFeedback() {
   return { busy, error, setError, notice, setNotice, run, commit };
 }
 
-function PixelCreateTools({ composing, draft, track, editable, busy, canPlace, importFiles, add, replace, brightness, change, setError }: {
+function PixelCreateTools({ composing, draft, track, editable, busy, canPlace, importFiles, add, replace, brightness, addLayer, setError }: {
   composing: boolean; draft: PixelMaterial; track: PixelTrack; editable: boolean; busy: boolean; canPlace: boolean;
   brightness: React.ReactNode; importFiles: () => void; add: () => void; replace: { name: string; run: () => void } | null;
-  change: (patch: Partial<PixelMaterial>) => void; setError: (reason: string) => void;
+  addLayer: (layer: PixelLayer) => void; setError: (reason: string) => void;
 }): JSX.Element {
+  const startsWhite = draft.effect === 'solid' && !draft.image && !draft.video && !draft.layers?.length && draft.color.toLowerCase() === '#ffffff';
   return <div className="pixel-create-tools">
-      <Button size="sm" variant="secondary" icon={Type} disabled={!editable} onClick={() => {
-        if (draft.caption) { document.getElementById('pixel-caption-content')?.focus(); return; }
-        try {
-          const caption = createPixelCaption(track);
-          const whiteBase = draft.effect === 'solid' && !draft.image && !draft.video && !draft.layers?.length && draft.color.toLowerCase() === '#ffffff';
-          change({ caption: whiteBase ? { ...caption, color: '#000000' } : caption });
-        } catch (reason) { setError(String(reason)); }
-      }}>{draft.caption ? '编辑文字' : '添加文字'}</Button>
-      <Button size="sm" variant="secondary" icon={FolderInput} disabled={busy} onClick={importFiles}>{composing && editable ? '置入图片或视频' : '导入图片或视频'}</Button>
-      <Button size="sm" variant="secondary" icon={RectangleHorizontal} disabled={!editable} onClick={() => change({
-        layers: [...draft.layers ?? [], { effect: 'solid', color: draft.color.toLowerCase() === '#ffffff' ? '#101010' : '#ffffff', secondColor: '#000000',
-          periodMs: 2000, opacity: 1, blend: 'normal', paintRect: { x: track.width / 4, y: track.height / 4, width: track.width / 2, height: track.height / 2 } }]
-      })}>添加矩形</Button>
-      {brightness}
-      <Button size="sm" variant="primary" icon={Plus} disabled={!canPlace} onClick={add}>在播放头添加片段</Button>
-      {replace && <Button size="sm" variant="secondary" disabled={!canPlace}
-        onClick={replace.run}>替换「{replace.name}」</Button>}
+    <Button size="sm" variant="secondary" icon={Type} disabled={!editable} onClick={() => {
+      try {
+        const caption = createPixelCaption(track);
+        addLayer({ ...defaultLampLayer, content: { kind: 'text', caption: startsWhite ? { ...caption, color: '#000000' } : caption } });
+      } catch (reason) { setError(String(reason)); }
+    }}>添加文字</Button>
+    <Button size="sm" variant="secondary" icon={FolderInput} disabled={busy} onClick={importFiles}>{composing && editable ? '置入图片或视频' : '导入图片或视频'}</Button>
+    <Button size="sm" variant="secondary" icon={RectangleHorizontal} disabled={!editable} onClick={() => addLayer({
+      ...defaultLampLayer, color: startsWhite ? '#101010' : '#ffffff',
+      paintRect: { x: track.width / 4, y: track.height / 4, width: track.width / 2, height: track.height / 2 }
+    })}>添加形状</Button>
+    {brightness}
+    <Button size="sm" variant="primary" icon={Plus} disabled={!canPlace} onClick={add}>在播放头添加片段</Button>
+    {replace && <Button size="sm" variant="secondary" disabled={!canPlace} onClick={replace.run}>替换「{replace.name}」</Button>}
   </div>;
+}
+
+async function keepLampVideos(material: PixelMaterial): Promise<void> {
+  for (const video of pixelMaterialVideos(material)) await linkDesktopViewModel.keepPixelVideo(video);
 }
 
 function useMaterialShelf(source: string, setError: (error: string) => void) {

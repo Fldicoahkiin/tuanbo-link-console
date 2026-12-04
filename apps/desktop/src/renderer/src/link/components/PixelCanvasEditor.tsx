@@ -6,7 +6,7 @@ import { RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, IconButton, Select, TextInput } from '../ui';
 import type { EditorPlayhead } from './editor-playhead';
 import { useFramedDrag } from './useDragSession';
-import { canvasRectPatch, centerCanvasSize, dragCanvasRect, fitCanvasObject, pixelCanvasObjects, scaleCanvasObject, type CanvasHandle, type CanvasObjectId } from './pixel-canvas-geometry';
+import { canvasRectPatch, centerCanvasSize, dragCanvasRect, fitCanvasObject, objectCaption, pixelCanvasObjects, scaleCanvasObject, type CanvasHandle, type CanvasObjectId } from './pixel-canvas-geometry';
 import './pixel-canvas-editor.css';
 
 const handles = { nw: '左上', n: '上边', ne: '右上', e: '右边', se: '右下', s: '下边', sw: '左下', w: '左边' } as const;
@@ -16,6 +16,8 @@ type Props = {
   track: PixelTrack; material: PixelMaterial; elapsed: EditorPlayhead; children: ReactNode;
   onPreview: (patch: Partial<PixelMaterial> | null) => void; onCommit: (patch: Partial<PixelMaterial>) => void;
   objectToolsHost?: HTMLElement | null | undefined;
+  selected?: CanvasObjectId | null | undefined;
+  onSelect?: ((id: CanvasObjectId) => void) | undefined;
 };
 const pointer = (event: PointerEvent): Pointer => ({ x: event.clientX, y: event.clientY, shift: event.shiftKey });
 const rectStyle = (track: PixelTrack, rect: PixelCanvasRect) => ({
@@ -23,18 +25,19 @@ const rectStyle = (track: PixelTrack, rect: PixelCanvasRect) => ({
   width: 100 * rect.width / track.width + '%', height: 100 * rect.height / track.height + '%'
 });
 
-export function PixelCanvasEditor({ track, material, elapsed, children, onPreview, onCommit, objectToolsHost }: Props): JSX.Element {
+export function PixelCanvasEditor({ track, material, elapsed, children, onPreview, onCommit, objectToolsHost, selected, onSelect }: Props): JSX.Element {
   const stage = useRef<HTMLDivElement>(null), outline = useRef<HTMLDivElement>(null);
-  const [wanted, select] = useState<CanvasObjectId | null>(null);
+  const [wanted, selectLocal] = useState<CanvasObjectId | null>(null);
+  const select = onSelect ?? selectLocal;
   const [ratio, setRatio] = useState(true);
   const objects = useMemo(() => pixelCanvasObjects(track, material), [track, material]);
   const previous = useRef(objects);
   useLayoutEffect(() => {
     const added = objects.filter(value => !previous.current.some(before => before.id === value.id));
     previous.current = objects;
-    if (added.length) select(added[added.length - 1]!.id);
-  }, [objects]);
-  const object = objects.find(value => value.id === wanted) ?? objects[objects.length - 1]!;
+    if (added.length && !onSelect) selectLocal(added[added.length - 1]!.id);
+  }, [objects, onSelect]);
+  const object = objects.find(value => value.id === (onSelect ? selected : wanted)) ?? objects[objects.length - 1]!;
   const session = useFramedDrag<Transform, Pointer>();
   const { current: currentDrag, end: endDrag } = session;
   const drag = session.drag?.material === material ? session.drag : null;
@@ -45,14 +48,14 @@ export function PixelCanvasEditor({ track, material, elapsed, children, onPrevie
   const rect = drag?.rect ?? object.rect;
   // A scrolling title's handles follow the same position sampled by the renderer, without redrawing React each frame.
   useLayoutEffect(() => {
-    const caption = patch?.caption ?? material.caption;
-    if (object.id !== 'caption' || !caption?.speed) return;
+    const caption = objectCaption(patch ? { ...material, ...patch } : material, object.id);
+    if (!caption?.speed) return;
     const follow = (ms: number) => {
       if (outline.current) Object.assign(outline.current.style, rectStyle(track, pixelCaptionRect(track, caption, ms)));
     };
     follow(elapsed.read());
     return elapsed.subscribeFrame(follow);
-  }, [object.id, track, material.caption, elapsed, patch]);
+  }, [object.id, track, material, elapsed, patch]);
   function begin(event: PointerEvent<HTMLDivElement>): void {
     const bounds = stage.current?.getBoundingClientRect();
     if (!event.isPrimary || event.button !== 0 || !bounds?.width || !bounds.height) return;
@@ -60,7 +63,9 @@ export function PixelCanvasEditor({ track, material, elapsed, children, onPrevie
     const handle = (target?.dataset.pixelHandle ?? 'move') as CanvasHandle;
     const point = { x: (event.clientX - bounds.left) * track.width / bounds.width, y: (event.clientY - bounds.top) * track.height / bounds.height };
     const hit = target ? object : [...objects].reverse().find(value => {
-      const box = value.id === 'caption' && material.caption ? pixelCaptionRect(track, material.caption, elapsed.read()) : value.rect;
+      if (value.hidden) return false;
+      const caption = objectCaption(material, value.id);
+      const box = caption ? pixelCaptionRect(track, caption, elapsed.read()) : value.rect;
       return point.x >= box.x && point.x < box.x + box.width && point.y >= box.y && point.y < box.y + box.height;
     });
     if (!hit) return;
@@ -110,21 +115,32 @@ export function PixelCanvasEditor({ track, material, elapsed, children, onPrevie
 function CanvasObjectTools({ material, id, rect, commit }: {
   material: PixelMaterial; id: CanvasObjectId; rect: PixelCanvasRect; commit: Props['onCommit'];
 }): JSX.Element | null {
-  if (id === 'media') return <IconButton label="顺时针旋转 90°" icon={RotateCw} size="sm" onClick={() => {
+  const layer = typeof id === 'number' ? material.layers?.[id] : undefined;
+  const content = layer?.content;
+  const media = content && content.kind !== 'text' ? content : undefined;
+  const caption = objectCaption(material, id);
+  const updateLayer = (patch: Partial<NonNullable<PixelMaterial['layers']>[number]>): void => {
+    commit({ layers: material.layers?.map((value, index) => index === id ? { ...value, ...patch } : value) });
+  };
+  if (id === 'media' || media) return <IconButton label="顺时针旋转 90°" icon={RotateCw} size="sm" onClick={() => {
     const orientations = [90, 180, 270, 0] as const;
-    commit({ mediaRotation: orientations[(material.mediaRotation ?? 0) / 90]!, mediaRect: centerCanvasSize(rect, rect.height, rect.width) });
+    const mediaRotation = orientations[((media?.mediaRotation ?? material.mediaRotation) ?? 0) / 90]!;
+    const resized = centerCanvasSize(rect, rect.height, rect.width);
+    if (media) updateLayer({ content: { ...media, mediaRotation }, paintRect: resized });
+    else commit({ mediaRotation, mediaRect: resized });
   }} />;
-  const paint = id === 'base' ? material : typeof id === 'number' ? material.layers?.[id] : undefined;
-  const color = paint?.color ?? material.caption?.color;
+  const paint = id === 'base' ? material : content ? undefined : layer;
+  const color = paint?.color ?? caption?.color;
   if (!color) return null;
-  const changePaint = (patch: Partial<PixelPaint>) => {
+  const changePaint = (patch: Partial<PixelPaint>): void => {
     if (id === 'base') commit(patch);
-    else if (typeof id === 'number') commit({ layers: material.layers?.map((layer, i) => i === id ? { ...layer, ...patch } : layer) });
+    else updateLayer(patch);
   };
   return <><TextInput aria-label="所选对象颜色" title="所选对象颜色" className="pixel-object-color" type="color" value={color}
     onChange={event => {
       const value = event.currentTarget.value;
       if (id === 'caption' && material.caption) commit({ caption: { ...material.caption, color: value } });
+      else if (content?.kind === 'text') updateLayer({ content: { ...content, caption: { ...content.caption, color: value } } });
       else changePaint({ color: value });
     }} />
     {paint && ['slideX', 'splitY', 'fillUp'].includes(paint.effect) && <>

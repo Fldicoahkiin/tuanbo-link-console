@@ -25,16 +25,7 @@ export const pixelPaintSchema = z.object({
   reverse: z.boolean().optional(), repeat: z.number().int().min(1).max(32).optional(),
   periodMs: z.number().int().min(100).max(600_000), paintRect: pixelCanvasRectSchema.optional()
 }).strict();
-export const pixelLayerSchema = pixelPaintSchema.extend({
-  blend: z.enum(['normal', 'add', 'multiply', 'screen', 'difference', 'subtract', 'lighten', 'darken']),
-  area: z.object({
-    x: z.number().min(0).max(99), y: z.number().min(0).max(99),
-    width: z.number().min(1).max(100), height: z.number().min(1).max(100)
-  }).strict().optional(),
-  opacity: z.number().min(0).max(1)
-}).strict();
 export type PixelPaint = z.infer<typeof pixelPaintSchema>;
-export type PixelLayer = z.infer<typeof pixelLayerSchema>;
 const pixelImageSchema = z.object({
   name: z.string().trim().min(1),
   width: z.number().int().min(1).max(512),
@@ -60,6 +51,36 @@ export const pixelCaptionSchema = z.object({
 }, '文字尺寸与内容不符');
 export type PixelCaption = z.infer<typeof pixelCaptionSchema>;
 
+const pixelMediaSettings = {
+  mediaMirrorX: z.boolean().optional(), mediaMirrorY: z.boolean().optional(),
+  mediaRotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+  mediaGray: z.boolean().optional(), mediaTint: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  mediaOpacity: z.number().min(0).max(1).optional()
+};
+const pixelVideoSettings = {
+  videoSpeed: z.number().min(0.1).max(4).optional(),
+  videoReverse: z.boolean().optional(), videoLoop: z.boolean().optional()
+};
+const pixelLayerContentSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('text'), caption: pixelCaptionSchema }).strict(),
+  z.object({ kind: z.literal('image'), image: pixelImageSchema, ...pixelMediaSettings }).strict(),
+  z.object({ kind: z.literal('video'), video: pixelVideoSchema, ...pixelMediaSettings, ...pixelVideoSettings }).strict()
+]);
+export type PixelLayerContent = z.infer<typeof pixelLayerContentSchema>;
+
+export const pixelLayerSchema = pixelPaintSchema.extend({
+  blend: z.enum(['normal', 'add', 'multiply', 'screen', 'difference', 'subtract', 'lighten', 'darken']),
+  area: z.object({
+    x: z.number().min(0).max(99), y: z.number().min(0).max(99),
+    width: z.number().min(1).max(100), height: z.number().min(1).max(100)
+  }).strict().optional(),
+  opacity: z.number().min(0).max(1),
+  hidden: z.boolean().optional(),
+  label: z.string().trim().min(1).max(128).optional(),
+  shape: z.enum(['ellipse', 'triangle']).optional(),
+  content: pixelLayerContentSchema.optional()
+}).strict();
+export type PixelLayer = z.infer<typeof pixelLayerSchema>;
 export const pixelCueSchema = pixelPaintSchema.extend({
   id: z.string().min(1), name: z.string().trim().min(1),
   startMs: z.number().int().min(0).max(86_399_999),
@@ -84,12 +105,8 @@ export const pixelCueSchema = pixelPaintSchema.extend({
   }).strict().optional(),
   image: pixelImageSchema.optional(),
   video: pixelVideoSchema.optional(), caption: pixelCaptionSchema.optional(), mediaRect: pixelCanvasRectSchema.optional(),
-  mediaMirrorX: z.boolean().optional(), mediaMirrorY: z.boolean().optional(),
-  mediaRotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
-  mediaGray: z.boolean().optional(), mediaTint: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
-  mediaOpacity: z.number().min(0).max(1).optional(),
-  videoSpeed: z.number().min(0.1).max(4).optional(), videoReverse: z.boolean().optional(),
-  videoLoop: z.boolean().optional(), brightness: z.number().min(0).max(1).optional(),
+  ...pixelMediaSettings,
+  ...pixelVideoSettings, brightness: z.number().min(0).max(1).optional(),
   sourceOffsetMs: z.number().int().nonnegative().optional(),
   sourceDurationMs: z.number().int().positive().optional(),
   layers: z.array(pixelLayerSchema).optional(),
@@ -98,6 +115,7 @@ export const pixelCueSchema = pixelPaintSchema.extend({
 }).strict();
 export const pixelMaterialSchema = pixelCueSchema.omit({ id: true, startMs: true });
 export type PixelMaterial = z.infer<typeof pixelMaterialSchema>;
+export const maxPixelMaterialFileBytes = 64 * 1024 * 1024;
 export const pixelMaterialFileSchema = z.object({ version: z.literal(1), material: pixelMaterialSchema }).strict();
 
 export const pixelTrackSchema = z.object({
@@ -146,4 +164,8 @@ export function usesExtendedPixelMaterial(cue: PixelCue): boolean {
     || cue.mediaMirrorX !== undefined || cue.mediaMirrorY !== undefined || cue.mediaTint !== undefined || cue.brightness !== undefined
     || cue.videoSpeed !== undefined || cue.videoLoop !== undefined || cue.videoReverse !== undefined || newPaint(cue)
     || !!cue.layers?.some(layer => newPaint(layer) || !!layer.area || !originalBlends.has(layer.blend));
+}
+
+export function usesPixelLayerComposition(cue: PixelCue): boolean {
+  return !!cue.layers?.some(layer => layer.content || layer.hidden !== undefined || layer.shape || layer.label);
 }

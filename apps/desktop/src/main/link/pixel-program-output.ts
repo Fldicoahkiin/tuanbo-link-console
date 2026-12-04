@@ -1,7 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
 import { pixelCueAt, pixelCueFrameUpdate, pixelFrameKey, pixelTimelinePosition } from '@tb/core/link';
-import type { MtcFrameRate, PixelCue, PixelDestination, PixelTrack } from '@tb/schema';
+import { pixelSentFrameSchema, type MtcFrameRate, type PixelCue, type PixelDestination, type PixelSentFrame, type PixelTrack } from '@tb/schema';
 
 type Frame = { item: string; track: PixelTrack; destination: PixelDestination; ms: number; soundLevel?: number };
 function same(a: Frame | null, b: Frame): boolean {
@@ -26,6 +26,29 @@ export class PixelProgramOutput {
   private closing: (() => void) | null = null;
   private closed: Promise<void> | null = null;
   constructor(private readonly fault: (reason: string) => void, private readonly videoCache?: string, private readonly document?: string) {}
+
+  private monitorId = 0;
+  private monitor: ((value: unknown, error?: string) => void) | null = null;
+
+  readOutput(slice: number): Promise<PixelSentFrame | null> {
+    const worker = this.worker;
+    if (!worker || !this.sent || this.retirement || this.closed || this.closing) return Promise.resolve(null);
+    if (this.monitor) return Promise.reject(new Error('正在读取灯箱输出'));
+    const monitor = ++this.monitorId;
+    return new Promise((resolve, reject) => {
+      const finish = (): void => { clearTimeout(timer); this.monitor = null; };
+      const timer = setTimeout(() => { finish(); reject(new Error('读取灯箱输出超时')); }, 1200);
+      this.monitor = (value, error) => {
+        finish();
+        if (error) { reject(new Error(error)); return; }
+        const result = pixelSentFrameSchema.nullable().safeParse(value);
+        if (result.success) resolve(this.worker === worker && !!this.sent && !this.retirement ? result.data : null);
+        else reject(new Error('灯箱输出返回的画面无效'));
+      };
+      try { worker.postMessage({ monitor, slice }); }
+      catch (error) { finish(); reject(error instanceof Error ? error : new Error(String(error))); }
+    });
+  }
 
   draw(frame: Frame, frameRate: MtcFrameRate, offsetMs: number): void {
     this.drawAtPosition({ ...frame, ms: pixelTimelinePosition(frame.ms, frameRate, offsetMs) });
@@ -55,6 +78,7 @@ export class PixelProgramOutput {
   }
   private terminate(worker: Worker): void {
     this.worker = null;
+    this.monitor?.(null);
     const termination = worker.terminate();
     this.termination = termination;
     void termination.then(() => { if (this.termination === termination) this.termination = null; },
@@ -74,6 +98,12 @@ export class PixelProgramOutput {
         const worker = new Worker(join(__dirname, 'pixel-output-worker.cjs'), { workerData: { cache: this.videoCache, document: this.document } }); this.worker = worker;
         worker.on('message', (value: unknown) => {
           if (this.worker !== worker) return;
+          if (typeof value === 'object' && value !== null && 'monitor' in value) {
+            if (value.monitor === this.monitorId) {
+              this.monitor?.('frame' in value ? value.frame : undefined, 'error' in value && typeof value.error === 'string' ? value.error : undefined);
+            }
+            return;
+          }
           if (typeof value === 'object' && value !== null && 'mediaError' in value && typeof value.mediaError === 'string') {
             this.fault(value.mediaError); return;
           }
