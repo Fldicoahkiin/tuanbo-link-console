@@ -64,6 +64,14 @@ async function expectLampLayout(page: Page): Promise<void> {
     expect(workspace[i - 1]!.x + workspace[i - 1]!.width).toBeLessThanOrEqual(workspace[i]!.x + 1);
   }
   expect(Math.max(...workspace.map(box => box.y))).toBeLessThan(Math.min(...workspace.map(box => box.y + box.height)));
+  const draft = page.getByRole('region', { name: '灯箱编辑预览' });
+  const output = page.getByRole('region', { name: '当前灯箱输出' });
+  await expect(draft).toBeInViewport();
+  await expect(output).toBeInViewport();
+  const [draftBox, outputBox] = await Promise.all([draft.boundingBox(), output.boundingBox()]);
+  expect(draftBox!.y + draftBox!.height).toBeLessThanOrEqual(outputBox!.y);
+  expect(outputBox!.height).toBeGreaterThan(64);
+  expect(outputBox!.y + outputBox!.height).toBeLessThanOrEqual(workspace[0]!.y + workspace[0]!.height);
   const lane = page.getByLabel('节目灯箱轨道', { exact: true });
   await expect(lane).toBeInViewport();
   const track = (await lane.boundingBox())!;
@@ -94,7 +102,12 @@ test('浏览其他灯效后移动片段，保存和撤销均保留已修剪的�
     await expect(page.getByRole('complementary', { name: '灯箱属性' })).toBeHidden();
     await button('灯箱').click();
     await expect(button('左右滑动')).toBeInViewport();
-    await button('左右滑动').click();
+    const motion = page.getByRole('group', { name: '常用动效' }).getByRole('button', { name: '应用左右滑动' });
+    for (const action of await page.getByRole('group', { name: '常用动效' }).getByRole('button').all()) {
+      await expect(action).toBeInViewport({ ratio: 1 });
+    }
+    await motion.click();
+    await expect(motion).toHaveAttribute('aria-pressed', 'true');
     const preview = page.getByRole('img', { name: '灯箱画面预览' });
     await expect(preview).toBeInViewport();
     await expect.poll(() => preview.evaluate(canvas => {
@@ -318,7 +331,8 @@ test('当前输出从真实 sACN 发送帧取色，停止后编辑画布继续�
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     const output = page.getByRole('region', { name: '当前灯箱输出' });
     const canvas = output.getByRole('img', { name: '已发送的灯箱画面' });
-    await expect(output).toContainText('未输出');
+    await expect(output.getByText('节目播放或实灯试调时显示发送画面')).toBeInViewport();
+    await expect(output.getByText('未输出', { exact: true })).toBeVisible();
     await button('纯色').click();
     await button('实灯试调').click();
     await expect(output.getByText('实灯试调 · 纯色')).toBeVisible();

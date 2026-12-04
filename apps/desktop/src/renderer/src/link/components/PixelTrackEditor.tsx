@@ -111,17 +111,20 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
       event.preventDefault(); event.stopPropagation();
       if (!busy) importFiles(Array.from(event.dataTransfer.files));
     }}>
-    <div className="pixel-canvas-header">
-      <div className="pixel-mode" role="group" aria-label="灯箱预览方式">
-        <Button size="sm" variant="ghost" aria-pressed={audition} onClick={() => setAudition(true)}>编辑画布</Button>
-        <Button size="sm" variant="ghost" aria-pressed={!audition} onClick={() => setAudition(false)}>播放头预览</Button>
-      </div>
-      <IconButton size="sm" label={expanded ? '显示时间线' : '展开画布'} icon={expanded ? Minimize2 : Maximize2} aria-pressed={expanded} onClick={() => setExpanded(!expanded)} />
-      <span className="pixel-live-tools" ref={setToolsHost} />
+    <div className="pixel-preview-pair">
+      <section className="pixel-preview-panel" aria-label="灯箱编辑预览">
+        <div className="pixel-view-heading">
+          <div className="pixel-mode" role="group" aria-label="灯箱预览方式">
+            <Button size="sm" variant="ghost" aria-pressed={audition} onClick={() => setAudition(true)}>素材预览</Button>
+            <Button size="sm" variant="ghost" aria-pressed={!audition} onClick={() => setAudition(false)}>播放头预览</Button>
+          </div>
+          <IconButton size="sm" label={expanded ? '显示时间线' : '展开画布'} icon={expanded ? Minimize2 : Maximize2} aria-pressed={expanded} onClick={() => setExpanded(!expanded)} />
+        </div>
+        <figure className="pixel-monitor"><PixelPreview itemId={item.id} sourceKey={source} frameRate={frameRate} offsetMs={offsetMs} track={track}
+          toolsHost={toolsHost} objectToolsHost={objectToolsHost} selected={canvasLayers.selected} onSelect={canvasLayers.select} playhead={playhead} material={parsed.success ? visibleDraft : null} audition={audition} onCommit={editable ? change : undefined} /></figure>
+      </section>
+      <PixelCurrentOutput tools={<span className="pixel-live-tools" ref={setToolsHost} />} />
     </div>
-    <figure className="pixel-monitor"><PixelPreview itemId={item.id} sourceKey={source} frameRate={frameRate} offsetMs={offsetMs} track={track}
-      toolsHost={toolsHost} objectToolsHost={objectToolsHost} selected={canvasLayers.selected} onSelect={canvasLayers.select} playhead={playhead} material={parsed.success ? visibleDraft : null} audition={audition} onCommit={editable ? change : undefined} /></figure>
-    <PixelCurrentOutput />
     {importName && <PixelImportProgress name={importName} fail={setError} />}
     <input hidden multiple type="file" accept=".tblamp,.png,.jpg,.jpeg,.webp,.bmp,.gif,.mp4,.m4v,.mov,.avi,.mkv,.webm" aria-label="导入灯箱素材文件" ref={fileInput} onChange={event => {
       const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; if (files.length) importFiles(files);
@@ -141,11 +144,9 @@ export function PixelTrackEditor({ inspectorHost, libraryHost, selectedId, actio
     </div>
     {audition && <PixelCreateTools composing={composing} draft={draft} track={track} editable={editable} busy={busy} canPlace={!actions.pixelLocked && !busy && parsed.success}
       importFiles={() => fileInput.current?.click()} add={() => place(playhead.read())} replace={current && !bound ? { name: current.name, run: () => place(current.startMs, current) } : null}
-      brightness={<label className="pixel-brightness">亮度<input type="range" {...ownKeys('ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'PageUp', 'PageDown')} min={0} max={100} value={Math.round((visibleDraft.brightness ?? 1) * 100)}
-        disabled={!editable} onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
-        onChange={e => setBrightnessDrag({ base: draft, value: e.currentTarget.valueAsNumber / 100 })}
-        onPointerCancel={() => setBrightnessDrag(null)} onBlur={finishBrightness} onPointerUp={finishBrightness} onKeyUp={finishBrightness} />
-        <output>{Math.round((visibleDraft.brightness ?? 1) * 100)}%</output></label>} addLayer={canvasLayers.add} setError={setError} />}
+      brightness={<PixelBrightness value={visibleDraft.brightness ?? 1} editable={editable}
+        preview={value => setBrightnessDrag(value === null ? null : { base: draft, value })} finish={finishBrightness} />}
+      addLayer={canvasLayers.add} setError={setError} />}
     {audition && editable && <PixelLayerEditor draft={draft} track={track} selected={canvasLayers.selected} select={canvasLayers.select} change={change}>
       <div className="pixel-object-tools-host" ref={setObjectToolsHost} />
     </PixelLayerEditor>}
@@ -212,6 +213,19 @@ function usePixelEditFeedback() {
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return false; }
   }
   return { busy, error, setError, notice, setNotice, run, commit };
+}
+
+function PixelBrightness({ value, editable, preview, finish }: {
+  value: number; editable: boolean; preview: (value: number | null) => void; finish: () => void;
+}): JSX.Element {
+  const percent = Math.round(value * 100);
+  return <label className="pixel-brightness">亮度<input type="range"
+    {...ownKeys('ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'PageUp', 'PageDown')}
+    min={0} max={100} value={percent} disabled={!editable} onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
+    onChange={event => preview(event.currentTarget.valueAsNumber / 100)}
+    onPointerCancel={() => preview(null)} onBlur={finish} onPointerUp={finish} onKeyUp={finish} />
+    <output>{percent}%</output>
+  </label>;
 }
 
 function PixelCreateTools({ composing, draft, track, editable, busy, canPlace, importFiles, add, replace, brightness, addLayer, setError }: {

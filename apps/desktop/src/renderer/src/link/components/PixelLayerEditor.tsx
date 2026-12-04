@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, Trash2 } from 'lucide-react';
-import type { PixelLayer, PixelMaterial, PixelTrack } from '@tb/schema';
+import { ArrowDown, ArrowLeftRight, ArrowUp, ChevronsUpDown, Copy, Eye, EyeOff, Square, Trash2 } from 'lucide-react';
+import type { PixelLayer, PixelMaterial, PixelPaint, PixelTrack } from '@tb/schema';
 import { ownKeys } from '../keys/key-owner';
 import { Button, IconButton, Select } from '../ui';
+import { pixelEffects } from '../view-models/pixel-materials';
 import { PixelCaptionFields } from './PixelCaptionFields';
 import { ColorField, NumberField, PixelPaintFields, pixelBlendNames } from './PixelMaterialFields';
 import { lampOrderedLayers, orderedLayerIndex, orderedLayersPatch, pixelLayerName } from './pixel-layer-edit';
@@ -41,17 +42,25 @@ export function PixelLayerEditor({ draft, track, selected, select, change, child
     replace(next, to);
   }
   return <div className="pixel-layer-editor" role="group" aria-label="素材图层">
-    <div className="pixel-layer-list">
-      <Button size="sm" variant="ghost" aria-pressed={!layer} onClick={() => select('base')}>底层灯效</Button>
-      {layers.map((entry, n) => {
-        const id = n < legacyMedia ? 'media' : n < legacyMedia + (draft.layers?.length ?? 0) ? n - legacyMedia : 'caption';
-        return <Button size="sm" key={n} variant="ghost" aria-pressed={index === n} title={pixelLayerName(entry, n)}
-          icon={entry.hidden ? EyeOff : Eye} onClick={() => {
-            if (n < legacyMedia && legacyMedia > 1) replace(layers, n);
-            else select(id);
-          }}>{pixelLayerName(entry, n)}</Button>;
-      })}
+    <div className="pixel-layer-workspace">
+      <strong>图层</strong>
+      <div className="pixel-layer-list">
+        <Button size="sm" variant="ghost" aria-pressed={!layer} onClick={() => select('base')}>底层灯效</Button>
+        {layers.map((entry, n) => {
+          const id = n < legacyMedia ? 'media' : n < legacyMedia + (draft.layers?.length ?? 0) ? n - legacyMedia : 'caption';
+          return <Button size="sm" key={n} variant="ghost" aria-pressed={index === n} title={pixelLayerName(entry, n)}
+            icon={entry.hidden ? EyeOff : Eye} onClick={() => {
+              if (n < legacyMedia && legacyMedia > 1) replace(layers, n);
+              else select(id);
+            }}>{pixelLayerName(entry, n)}</Button>;
+        })}
+      </div>
     </div>
+    {layer && !layer.content && <label>形状<Select value={layer.shape ?? 'rectangle'} onChange={event => {
+      const value = event.currentTarget.value;
+      update({ shape: value === 'ellipse' || value === 'triangle' ? value : undefined });
+    }}><option value="rectangle">矩形</option><option value="ellipse">椭圆</option><option value="triangle">三角形</option></Select></label>}
+    {!layer?.content && <PixelMotionControls paint={layer ?? draft} change={layer ? update : change} />}
     {layer && <>
       <div className="pixel-device-actions">
         <IconButton size="sm" label={layer.hidden ? '显示图层' : '隐藏图层'} icon={layer.hidden ? EyeOff : Eye} onClick={() => update({ hidden: !layer.hidden })} />
@@ -67,6 +76,25 @@ export function PixelLayerEditor({ draft, track, selected, select, change, child
     </>}
     {children}
     {layer ? <LayerContent layer={layer} track={track} update={update} /> : <details><summary>底层效果</summary><PixelPaintFields paint={draft} onChange={change} /></details>}
+  </div>;
+}
+
+const quickMotions = { solid: Square, slideX: ArrowLeftRight, splitY: ChevronsUpDown, fillUp: ArrowUp } as const;
+
+function PixelMotionControls({ paint, change }: { paint: PixelPaint; change: (patch: Partial<PixelPaint>) => void }): JSX.Element {
+  return <div className="pixel-motion-controls" role="group" aria-label="常用动效">
+    <strong>常用动效</strong>
+    <div className="pixel-motion-options">
+      {Object.entries(quickMotions).map(([key, icon]) => {
+        const effect = key as keyof typeof quickMotions;
+        const label = pixelEffects[effect];
+        return <Button key={effect} size="sm" variant="secondary" icon={icon} aria-label={'应用' + label} aria-pressed={paint.effect === effect} onClick={() => {
+          if (paint.effect === effect) return;
+          const color = paint.color === '#000000' && paint.secondColor === '#000000' && effect !== 'solid' ? '#ffffff' : paint.color;
+          change({ effect, color });
+        }}>{label}</Button>;
+      })}
+    </div>
   </div>;
 }
 
@@ -90,11 +118,7 @@ function LayerContent({ layer, track, update }: { layer: PixelLayer; track: Pixe
     return <PixelCaptionFields track={track} caption={{ ...content.caption, rect: layer.paintRect ?? content.caption.rect }}
       change={caption => { if (caption) update({ content: { ...content, caption }, paintRect: caption.rect }); }} showRemove={false} />;
   }
-  if (!content) return <details><summary>形状与动画</summary>
-    <label>形状<Select value={layer.shape ?? 'rectangle'} onChange={event => {
-      const value = event.currentTarget.value;
-      update({ shape: value === 'ellipse' || value === 'triangle' ? value : undefined });
-    }}><option value="rectangle">矩形</option><option value="ellipse">椭圆</option><option value="triangle">三角形</option></Select></label>
+  if (!content) return <details><summary>动效参数</summary>
     <PixelPaintFields paint={layer} onChange={update} />
   </details>;
   return <details><summary>{content.kind === 'video' ? '视频设置' : '图片设置'}</summary>

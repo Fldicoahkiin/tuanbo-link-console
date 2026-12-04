@@ -1,17 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PixelCurrentOutput as Current } from '@tb/schema';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
+import { MonitorOff } from 'lucide-react';
 import { Button, Select } from '../ui';
 
-export function PixelCurrentOutput(): JSX.Element {
+export function PixelCurrentOutput({ tools }: { tools: ReactNode }): JSX.Element {
   const lowPower = useDisplayPreferences(state => state.lowPower);
   const [enabled, setEnabled] = useState(false);
-  return <section className="pixel-current-output" aria-label="当前灯箱输出">
-    {lowPower && <Button size="sm" variant="ghost" aria-pressed={enabled} onClick={() => setEnabled(!enabled)}>
-      {enabled ? '关闭输出预览' : '查看当前输出'}
-    </Button>}
-    {(!lowPower || enabled) && <OutputMonitor />}
+  const active = !lowPower || enabled;
+  return <section className="pixel-preview-panel pixel-current-output" aria-label="当前灯箱输出">
+    <div className="pixel-view-heading">
+      <strong>当前输出</strong>
+      {tools}
+      {lowPower && <Button size="sm" variant="ghost" aria-pressed={enabled} onClick={() => setEnabled(!enabled)}>
+        {enabled ? '关闭输出预览' : '查看当前输出'}
+      </Button>}
+    </div>
+    {active ? <OutputMonitor /> : <div className="pixel-output-surface"><p>低功耗模式已暂停输出预览</p></div>}
   </section>;
 }
 
@@ -63,16 +69,23 @@ function OutputMonitor(): JSX.Element {
     return () => { mounted = false; clearTimeout(timer); };
   }, []);
   return <>
-    <div className="pixel-output-heading">
-      <span>当前输出</span><strong role="status">{label}</strong>
+    <div className="pixel-output-surface">
+      <canvas hidden={!visible} ref={canvas} role="img" aria-label="已发送的灯箱画面" />
+      {!visible && <div className="pixel-output-placeholder">
+        <MonitorOff aria-hidden="true" />
+        <strong role="status">{label}</strong>
+        {label === '未输出' && <p>节目播放或实灯试调时显示发送画面</p>}
+      </div>}
+    </div>
+    {(visible || depth > 1) && <div className="pixel-output-caption">
+      <span role="status" title={route}>{label}</span>
       {depth > 1 && <Select aria-label="输出层" width="auto" value={Math.min(slice, depth - 1)} onChange={event => {
         requestedSlice.current = Number(event.currentTarget.value);
         setSlice(requestedSlice.current);
       }}>
         {Array.from({ length: depth }, (_, layer) => <option key={layer} value={layer}>第 {layer + 1} 层</option>)}
       </Select>}
-    </div>
-    <canvas hidden={!visible} ref={canvas} role="img" aria-label="已发送的灯箱画面" />
-    {route && <p>{route}</p>}{error && <p role="alert">{error}</p>}
+    </div>}
+    {error && <p role="alert">{error}</p>}
   </>;
 }
