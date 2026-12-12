@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ownKeys } from '../keys/key-owner';
 
 const OVERSCAN = 3;
@@ -29,7 +29,7 @@ export function VirtualResourceList({ keys, rowHeight, renderRow, onContextMenu 
   const start = Math.max(0, Math.min(keys.length - 1, Math.floor(range.top / rowHeight) - OVERSCAN));
   const end = Math.min(keys.length, start + Math.ceil(range.height / rowHeight) + OVERSCAN * 2);
   const indices = new Set(Array.from({ length: Math.max(0, end - start) }, (_, index) => start + index));
-  const focused = focusedKey === null ? -1 : keys.indexOf(focusedKey);
+  const focused = useMemo(() => focusedKey === null ? -1 : keys.indexOf(focusedKey), [keys, focusedKey]);
   if (focused >= 0) indices.add(focused);
   if (requestedFocus !== null && requestedFocus < keys.length) indices.add(requestedFocus);
   useLayoutEffect(() => {
@@ -48,7 +48,7 @@ export function VirtualResourceList({ keys, rowHeight, renderRow, onContextMenu 
   return <div ref={viewport} className="media-resource-table media-view-list" onScroll={event => {
     const element = event.currentTarget;
     const top = element.scrollTop;
-    setRange(current => current.top === top ? current : { ...current, top });
+    setRange(current => Math.floor(current.top / rowHeight) === Math.floor(top / rowHeight) ? current : { ...current, top });
   }} {...ownKeys('ArrowUp', 'ArrowDown', 'Home', 'End')} onContextMenu={event => { event.preventDefault(); onContextMenu(event.clientX, event.clientY); }}
     onFocusCapture={event => {
       const index = event.target.closest<HTMLElement>('[data-resource-index]')?.dataset.resourceIndex;

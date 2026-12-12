@@ -7,7 +7,7 @@ export function timelineItemDuration(props: { clips: readonly ReferenceMediaClip
 }
 
 export function timelineSnapPoints(
-  state: ResolvedTimelineState,
+  state: Pick<ResolvedTimelineState, 'clips' | 'visualObsCues'>,
   cues: readonly LinkCue[],
   frameRate: MtcFrameRate,
   playheadMs?: number,

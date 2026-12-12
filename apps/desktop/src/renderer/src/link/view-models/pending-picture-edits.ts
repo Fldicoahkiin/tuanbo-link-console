@@ -33,6 +33,7 @@ export type SongPicture = { item: RundownItem; frameRate: MtcFrameRate; airtime:
  * on air, undefined when that version does not have it (then nothing of it is on air).
  */
 export function pendingPictureEdits(onAir: SongPicture | undefined, current: SongPicture): PendingPictureEdits {
+  if (onAir?.item === current.item && onAir.frameRate === current.frameRate && onAir.airtime === current.airtime) return NO_PENDING_PICTURE_EDITS;
   const tracks = changedTracks(onAir?.item.visualLayers ?? [], current.item.visualLayers);
   const played = onAir ? playedParts(onAir) : new Set<string>(), plays = playedParts(current);
   const before = onAir ? parts(onAir.item) : new Map<string, Part>(), now = parts(current.item);
@@ -40,20 +41,28 @@ export function pendingPictureEdits(onAir: SongPicture | undefined, current: Son
   for (const [key, part] of now) {
     const was = played.has(key), is = plays.has(key);
     if (!was && !is) continue;
-    if (was !== is || before.get(key)?.picture !== part.picture || (part.layerId !== undefined && tracks.has(part.layerId))) changed.add(key);
+    if (was !== is || !samePart(before.get(key), part) || (part.layerId !== undefined && tracks.has(part.layerId))) changed.add(key);
   }
   return { changed, removed: [...played].filter(key => !now.has(key)).length };
 }
 
-/** A clip or cue: its track, and its picture as OBS gets it (null for a cue without OBS actions). */
-type Part = { layerId: string | undefined; picture: string | null };
+type Part = ReferenceMediaClip | LinkCue;
 
-/** Every clip and cue of a song by its airtime key. */
 function parts(item: RundownItem): Map<string, Part> {
-  return new Map([
-    ...item.referenceMediaClips.map((clip): [string, Part] => [`media:${clip.id}`, { layerId: clip.layerId, picture: clipPicture(clip) }]),
-    ...item.cues.map((cue): [string, Part] => [`cue:${cue.id}`, { layerId: cue.layerId, picture: cuePicture(cue) }])
-  ]);
+  const result = new Map<string, Part>();
+  for (const clip of item.referenceMediaClips) result.set(`media:${clip.id}`, clip);
+  for (const cue of item.cues) result.set(`cue:${cue.id}`, cue);
+  return result;
+}
+
+function samePart(before: Part | undefined, now: Part): boolean {
+  if (before === now) return true;
+  if (!before) return false;
+  // IPC can return fresh objects with identical saved data. Compare the OBS-only projection
+  // only when the saved data differs (including harmless property order or label changes).
+  if (JSON.stringify(before) === JSON.stringify(now)) return true;
+  if ('actions' in now) return 'actions' in before && cuePicture(before) === cuePicture(now);
+  return !('actions' in before) && clipPicture(before) === clipPicture(now);
 }
 
 /** The parts of a song that play in OBS in its version: the clips and cameras with airtime, and the cues with
@@ -73,10 +82,13 @@ function changedTracks(onAir: readonly VisualLayer[], current: readonly VisualLa
   const sharedIds = new Set(shared);
   const wasOrder = onAir.filter(layer => sharedIds.has(layer.id)).map(layer => layer.id);
   const changed = new Set(current.filter(layer => before.has(layer.id) && before.get(layer.id)?.visible !== layer.visible).map(layer => layer.id));
+  const previousRank = new Map(wasOrder.map((id, rank) => [id, rank]));
+  let highestAbove = -1;
   for (const [index, id] of shared.entries()) {
-    const above = new Set(shared.slice(0, index));
-    const wasAbove = wasOrder.slice(0, wasOrder.indexOf(id));
-    if (wasAbove.length !== above.size || wasAbove.some(other => !above.has(other))) changed.add(id);
+    const rank = previousRank.get(id)!;
+    // Equal lengths and all preceding ranks below this one imply the same set above the track.
+    if (rank !== index || highestAbove >= rank) changed.add(id);
+    highestAbove = Math.max(highestAbove, rank);
   }
   return changed;
 }

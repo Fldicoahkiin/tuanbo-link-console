@@ -32,6 +32,16 @@ describe('联动台播放拿着哪首歌：编辑器的走带和画面标记按�
 });
 
 describe('OBS 按哪一版画面在播', () => {
+  it('同一工程复用已经计算过的画面区间，换工程后重新核对', () => {
+    const project = started();
+    const song = songPicture(project, 'song')!;
+    const result = pictureOnAir('song', true, holding('playing', 'song', project), { project, song });
+    expect(result.kind === 'version' && result.song).toBe(song);
+    const other = structuredClone(project);
+    const next = pictureOnAir('song', true, holding('playing', 'song', other), { project, song });
+    expect(next.kind === 'version' && next.song?.item).toBe(other.rundown.find(item => item.id === 'song'));
+  });
+
   it('停止、在播别的歌、跟随 P1 时按时间线本身', () => {
     const project = started();
     expect(pictureOnAir('song', true, holding('stopped', null, project))).toEqual({ kind: 'timeline' });

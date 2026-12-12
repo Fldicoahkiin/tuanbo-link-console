@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
 import {
-  contentPlaceTaken, contentTrimBounds, impliedSceneEnds, moveContentCommand, normalizeContentTimeline, placeContentCommand,
+  contentPlaceTaken, contentTimeRange, contentTrimBounds, impliedSceneEnds, moveContentCommand, normalizeContentTimeline, placeContentCommand,
   removeContentCommand, splitContentCommand, trimContentCommand, withContentTimeline
 } from './content-timeline';
 import { SceneOutputTimeline } from './scene-output-timeline';
@@ -31,6 +31,14 @@ function project(item: Partial<RundownItem>, frameRate: LinkProject['timebase'][
   ], rundown: [{ id: 'song', title: '歌', enabled: true, notes: '', visualLayers: [], referenceMediaClips: [], cues: [], ...item }] });
 }
 const song = (value: LinkProject): RundownItem => value.rundown[0]!;
+
+it('片段数超过函数参数上限时仍能计算整首节目范围', () => {
+  const item = song(project({}));
+  const point = instant('point', 30);
+  const cues = Array<LinkCue>(150_000).fill(point);
+  cues.push(camera('end', 60, 30));
+  expect(contentTimeRange({ ...item, cues }, '30')).toEqual({ startMs: 1000, endMs: 3000 });
+});
 const tracks = (value: LinkProject): string[] => song(value).visualLayers.map(layer => layer.id);
 const layerOf = (value: LinkProject, id: string): string | undefined => [...song(value).cues, ...song(value).referenceMediaClips].find(entry => entry.id === id)?.layerId;
 

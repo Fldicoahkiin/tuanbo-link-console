@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type MouseEvent, type PointerEvent } from 'react';
-import { contentPlaceTaken, contentTrimBounds, millisecondsToFrameNumber, playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds, type ContentRef, type ResolvedTimelineState, type TimelineSpan } from '@tb/core/link';
+import { TrackWindow } from './track-window';
+import { placementProbe, contentTrimBounds, millisecondsToFrameNumber, playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds, type ContentRef, type ResolvedTimelineState, type TimelineSpan } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, LinkProject, MtcFrameRate, ReferenceMediaClip, RundownItem, VisualLayer } from '@tb/schema';
 import { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE, type ObsResource } from './ResourceLibrary';
 import { parseObsResource } from './resource-library-model';
@@ -31,24 +32,28 @@ export type ContentEditRules = {
 };
 
 export function contentEditRules(project: LinkProject, itemId: string): ContentEditRules {
+  let probe: ContentEditRules['placeTaken'] | undefined;
   return {
     trimBounds: (ref) => contentTrimBounds(project, itemId, ref),
-    placeTaken: (ref, startMs, layerId) => contentPlaceTaken(project, itemId, ref, startMs, layerId)
+    placeTaken: (ref, startMs, layerId) => {
+      if (!probe) {
+        const item = project.rundown.find(song => song.id === itemId);
+        if (!item) throw new Error('节目已经不在了');
+        probe = placementProbe(item, project.timebase.frameRate);
+      }
+      return probe(ref, startMs, layerId);
+    }
   };
 }
 
-/**
- * The rules for the song on the page, the same object while the page shows that song (0.5.9 E3), so the timeline's
- * props stay the same between edits. They read the project as it is when they are asked, at a press.
- */
 export function useContentEditRules(project: LinkProject | null, item: RundownItem | null): ContentEditRules | null {
-  const latest = useRef(project);
-  latest.current = project;
   const itemId = item?.id;
+  const latest = useRef<ContentEditRules | null>(null);
+  latest.current = useMemo(() => project && itemId !== undefined ? contentEditRules(project, itemId) : null, [project, itemId]);
   return useMemo(() => {
     if (itemId === undefined) return null;
-    const current = (): LinkProject => { if (!latest.current) throw new Error('工程已经关闭'); return latest.current; };
-    return { trimBounds: (ref) => contentTrimBounds(current(), itemId, ref), placeTaken: (ref, startMs, layerId) => contentPlaceTaken(current(), itemId, ref, startMs, layerId) };
+    const current = (): ContentEditRules => { if (!latest.current) throw new Error('工程已经关闭'); return latest.current; };
+    return { trimBounds: ref => current().trimBounds(ref), placeTaken: (ref, startMs, layerId) => current().placeTaken(ref, startMs, layerId) };
   }, [itemId]);
 }
 
@@ -229,9 +234,14 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
   });
   // Culled to the scroll block's window (useTimelineViewport `view`), so a scroll inside the block draws nothing again.
   const { view } = viewport;
-  const clipsByLayer = useMemo(() => groupByLayer(props.clips), [props.clips]);
-  const cuesByLayer = useMemo(() => groupByLayer(props.cues), [props.cues]);
-  const inView = (left: number, width: number): boolean => left + width >= view.left - CULL_MARGIN && left <= view.left + view.width + CULL_MARGIN;
+  const clipsByLayer = useMemo(() => new TrackWindow(props.clips, clip => resolveTimelineClipSpan(clip, props.frameRate)), [props.clips, props.frameRate]);
+  const cuesByLayer = useMemo(() => new TrackWindow(props.cues, cue => timelineCueSpan(cue, props.frameRate)
+    ?? { startMs: timecodeToMilliseconds(cue.timecode, props.frameRate), durationMs: 0 }), [props.cues, props.frameRate]);
+  const leftMs = (view.left - CULL_MARGIN) * 1000 / viewport.pixelsPerSecond;
+  const rightMs = (view.left + view.width + CULL_MARGIN) * 1000 / viewport.pixelsPerSecond;
+  const pinned = (kind: ContentRef['kind']) => [kind === 'clip' ? props.selectedClipId : props.selectedCueId,
+    itemDrag.drag?.kind === kind ? itemDrag.drag.id : null, trim.drag?.ref.kind === kind ? trim.drag.ref.id : null];
+  const pinnedClips = pinned('clip'), pinnedCues = pinned('cue');
 
   return <>
     {/* Painted in the frames of a drag or trim (paintGuide, the trim's length note), hidden otherwise. */}
@@ -247,8 +257,6 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
       // The row and drop target stay in the grid. Only offscreen contents are
       // left out; a held drag or trim and the selection stay drawn.
       const heldAs = (ref: ContentRef): TimelineItemHeld => partHeld(ref, itemDrag.drag, trim.drag);
-      const shown = (ref: ContentRef, startMs: number, durationMs: number): boolean => (ref.kind === 'clip' ? props.selectedClipId : props.selectedCueId) === ref.id
-        || heldAs(ref) !== null || rowInView && inView(startMs / 1000 * viewport.pixelsPerSecond, durationMs / 1000 * viewport.pixelsPerSecond);
       return <div key={layer.id} style={{ order: 100 + index * 100 }}
         className={`timeline-lane cue-lane all-lane ${layer.locked ? 'is-locked' : ''} ${layer.visible ? '' : 'is-hidden'} ${dropTarget ? 'is-drop-target' : ''} ${dropAbove ? 'is-drop-above' : ''} ${moving?.originLayerId === layer.id ? 'has-item-drag' : ''}`}
         data-visual-layer-id={layer.id} data-layer-locked={String(layer.locked)} {...lanePointer(layer)}
@@ -256,18 +264,14 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
         <span className={`visual-layer-drop-state ${layer.locked ? 'is-locked' : ''}`}>
           {dropAbove ? <em ref={dropNote} style={{ left: (moving.target.startMs + timelineItemDuration(props, moving)) / 1000 * viewport.pixelsPerSecond + 8 }}>放到新轨道</em> : null}
         </span>
-        {clipsByLayer.get(layer.id)?.map((clip) => {
+        {clipsByLayer.visible(layer.id, rowInView, leftMs, rightMs, pinnedClips).map(clip => {
           const ref = { kind: 'clip', id: clip.id } as const;
-          const span = resolveTimelineClipSpan(clip, props.frameRate);
-          if (!shown(ref, span.startMs, span.durationMs)) return null;
           return <TimelineClip key={clip.id} clip={clip} asset={props.assets.get(clip.assetId)} frameRate={props.frameRate}
             pixelsPerSecond={viewport.pixelsPerSecond} selected={props.selectedClipId === clip.id} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
             locked={layer.locked} onAir={props.airtime.get(`media:${clip.id}`)} held={heldAs(ref)} />;
         })}
-        {cuesByLayer.get(layer.id)?.map((cue) => {
+        {cuesByLayer.visible(layer.id, rowInView, leftMs, rightMs, pinnedCues).map(cue => {
           const ref = { kind: 'cue', id: cue.id } as const;
-          const span = timelineCueSpan(cue, props.frameRate);
-          if (!shown(ref, span?.startMs ?? timecodeToMilliseconds(cue.timecode, props.frameRate), span?.durationMs ?? 0)) return null;
           return <TimelineCue key={cue.id} cue={cue} frameRate={props.frameRate} pixelsPerSecond={viewport.pixelsPerSecond}
             selected={props.selectedCueId === cue.id} active={onAir.has(`cue:${cue.id}`)} pending={props.pending.has(`cue:${cue.id}`) ? props.pendingMark : null} locked={layer.locked}
             onAir={props.airtime.get(`cue:${cue.id}`)} held={heldAs(ref)} />;
@@ -276,17 +280,6 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     })}
     <TimelineNewLayerDrop active={moving?.target.layerId === null} onDrop={(event) => drop(event)} />
   </>;
-}
-
-function groupByLayer<T extends { layerId?: string | undefined }>(parts: readonly T[]): Map<string, T[]> {
-  const groups = new Map<string, T[]>();
-  for (const part of parts) {
-    if (!part.layerId) continue;
-    const group = groups.get(part.layerId);
-    if (group) group.push(part);
-    else groups.set(part.layerId, [part]);
-  }
-  return groups;
 }
 
 /** What a part is doing now: pressed, moved or trimmed. */

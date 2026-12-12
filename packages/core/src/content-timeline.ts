@@ -1,3 +1,4 @@
+import { IntervalIndex } from './interval-index';
 import { linkCueSchema, referenceMediaClipSchema, validateItemRelations, type LinkCue, type LinkProject, type MtcFrameRate, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
 import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, timecodeToFrameNumber } from './mtc-timecode';
 import { commitItemContent, createItemContentCommand, draftItemContent, type LinkCommand } from './link-command';
@@ -131,9 +132,9 @@ function claimTrack(item: RundownItem, frameRate: MtcFrameRate, span: Omit<Span,
 }
 
 /** Whether another part on `layerId` overlaps `span`. */
-function takenOn(item: RundownItem, frameRate: MtcFrameRate, layerId: string, span: Pick<Span, 'ref' | 'start' | 'end'>): boolean {
+function takenOn(item: RundownItem, frameRate: MtcFrameRate, layerId: string, span: Pick<Span, 'ref' | 'start' | 'end'>, candidates?: Span[]): boolean {
   const key = `${span.ref.kind === 'clip' ? 'media' : 'cue'}:${span.ref.id}`;
-  return spansOf(item, frameRate).some(other => other.layerId === layerId && other.key !== key && overlaps(other, span));
+  return (candidates ?? spansOf(item, frameRate)).some(other => other.layerId === layerId && other.key !== key && overlaps(other, span));
 }
 
 function pruneEmptyTracks(item: RundownItem): void {
@@ -206,9 +207,28 @@ export function contentPlaceTaken(project: LinkProject, itemId: string, ref: Con
   const item = project.rundown.find(candidate => candidate.id === itemId);
   if (!item) throw new Error('节目已经不在了');
   const frameRate = project.timebase.frameRate;
-  const timecode = frameNumberToTimecode(millisecondsToFrameNumber(Math.max(0, startMs), frameRate), frameRate);
-  const span = ref.kind === 'clip' ? clipSpan({ ...requireClip(item, ref.id), startTimecode: timecode }, frameRate) : cueSpan({ ...requireCue(item, ref.id), timecode }, frameRate);
-  return span !== null && takenOn(item, frameRate, layerId, span);
+  return placementProbe(item, frameRate)(ref, startMs, layerId);
+}
+
+/** Kept by the editor only for the current immutable song. Mutating commands
+ * still check their own draft in takenOn, with the same overlap rule. */
+export function placementProbe(item: RundownItem, frameRate: MtcFrameRate) {
+  const clips = new Map(item.referenceMediaClips.map(clip => [clip.id, clip]));
+  const cues = new Map(item.cues.map(cue => [cue.id, cue]));
+  const groups = new Map<string, Span[]>();
+  for (const span of spansOf(item, frameRate)) {
+    if (span.layerId === undefined) continue;
+    const group = groups.get(span.layerId);
+    if (group) group.push(span);
+    else groups.set(span.layerId, [span]);
+  }
+  const layers = new Map([...groups].map(([id, group]) => [id, new IntervalIndex(group.map(value => ({ start: value.start, end: value.end, value })))]));
+  return (ref: ContentRef, startMs: number, layerId: string): boolean => {
+    const timecode = frameNumberToTimecode(millisecondsToFrameNumber(Math.max(0, startMs), frameRate), frameRate);
+    const span = ref.kind === 'clip' ? clipSpan({ ...(clips.get(ref.id) ?? requireClip(item, ref.id)), startTimecode: timecode }, frameRate)
+      : cueSpan({ ...(cues.get(ref.id) ?? requireCue(item, ref.id)), timecode }, frameRate);
+    return span !== null && takenOn(item, frameRate, layerId, span, layers.get(layerId)?.between(span.start, span.end) ?? []);
+  };
 }
 
 /** The range a clip or camera cue can be trimmed to: up to its neighbours on
@@ -220,8 +240,11 @@ export function contentTrimBounds(project: LinkProject, itemId: string, ref: Con
   const own = ref.kind === 'clip' ? clipSpan(requireClip(item, ref.id), frameRate) : cueSpan(requireCue(item, ref.id), frameRate);
   if (!own) throw new Error('这个 Cue 是一个时间点，没有长度可以修剪');
   const neighbours = spansOf(item, frameRate).filter(span => span.layerId === own.layerId && span.key !== own.key);
-  let min = Math.max(0, ...neighbours.filter(span => span.end <= own.start).map(span => span.end));
-  let max = Math.min(Number.MAX_SAFE_INTEGER, ...neighbours.filter(span => span.start >= own.end).map(span => span.start));
+  let min = 0, max = Number.MAX_SAFE_INTEGER;
+  for (const span of neighbours) {
+    if (span.end <= own.start) min = Math.max(min, span.end);
+    if (span.start >= own.end) max = Math.min(max, span.start);
+  }
   if (ref.kind === 'clip') {
     const clip = requireClip(item, ref.id);
     const sourceMs = project.mediaAssets.find(asset => asset.id === clip.assetId)?.durationMs;
@@ -327,11 +350,21 @@ export function shiftContent(item: RundownItem, deltaFrames: number, frameRate: 
 /** Where the song's earliest part starts and its latest part ends, in ms; null without parts. Instant cues count
  * where they are; a camera cue saved without a length counts where it starts. */
 export function contentTimeRange(item: RundownItem, frameRate: MtcFrameRate): { startMs: number; endMs: number } | null {
-  const spans = [...item.referenceMediaClips.map(clip => clipSpan(clip, frameRate)),
-    ...item.cues.map(cue => cueSpan(cue, frameRate) ?? (() => { const start = timecodeToFrameNumber(cue.timecode, frameRate); return { start, end: start }; })())];
-  if (!spans.length) return null;
+  if (!item.referenceMediaClips.length && !item.cues.length) return null;
+  let first = Infinity, last = -Infinity;
+  for (const clip of item.referenceMediaClips) {
+    const span = clipSpan(clip, frameRate);
+    first = Math.min(first, span.start);
+    last = Math.max(last, span.end);
+  }
+  for (const cue of item.cues) {
+    const span = cueSpan(cue, frameRate);
+    const start = span?.start ?? timecodeToFrameNumber(cue.timecode, frameRate);
+    first = Math.min(first, start);
+    last = Math.max(last, span?.end ?? start);
+  }
   const toMs = (frame: number): number => frame / playbackFramesPerSecond(frameRate) * 1_000;
-  return { startMs: toMs(Math.min(...spans.map(span => span.start))), endMs: toMs(Math.max(...spans.map(span => span.end))) };
+  return { startMs: toMs(first), endMs: toMs(last) };
 }
 
 /** Whether each song object is under the rules, per frame rate. Songs are never changed in place (every change is a
@@ -391,16 +424,25 @@ function normalizeItem(project: LinkProject, source: RundownItem): RundownItem {
     const start = timecodeToFrameNumber(cue.timecode, frameRate);
     cue.layerId = claimTrack(item, frameRate, span ?? { ref: { kind: 'cue', id: cue.id }, start, end: start + 1 }, 'top', !span);
   }
+  const spansByLayer = new Map<string | undefined, Span[]>();
+  for (const span of spansOf(item, frameRate)) {
+    const group = spansByLayer.get(span.layerId);
+    if (group) group.push(span);
+    else spansByLayer.set(span.layerId, [span]);
+  }
   for (const layer of [...item.visualLayers]) {
     // Same start: the smaller key was on top before, so it is lifted last.
-    const spans = spansOf(item, frameRate).filter(span => span.layerId === layer.id)
-      .sort((a, b) => a.start - b.start || b.key.localeCompare(a.key));
+    const spans = spansByLayer.get(layer.id);
+    if (!spans) continue;
+    spans.sort((a, b) => a.start - b.start || b.key.localeCompare(a.key));
     const lanes: string[] = [layer.id];
-    const placed: { span: Span; lane: number }[] = [];
+    // Starts never move backwards. A new part goes above the highest lane still occupied.
+    const laneEnds: number[] = [];
     for (const span of spans) {
-      const lane = Math.max(-1, ...placed.filter(entry => overlaps(entry.span, span)).map(entry => entry.lane)) + 1;
+      while (laneEnds.length && laneEnds[laneEnds.length - 1]! <= span.start) laneEnds.pop();
+      const lane = laneEnds.length;
       if (lane === lanes.length) lanes.push(insertTrack(item, span.ref, item.visualLayers.indexOf(requireTrack(item, lanes[lane - 1]!)), layer));
-      placed.push({ span, lane });
+      laneEnds.push(span.end);
       if (lane === 0) continue;
       const entry = span.ref.kind === 'clip' ? requireClip(item, span.ref.id) : requireCue(item, span.ref.id);
       entry.layerId = lanes[lane];

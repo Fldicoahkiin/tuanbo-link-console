@@ -1,4 +1,5 @@
 import { audioContainsMediaSource } from './audio-edit';
+import { IntervalIndex } from './interval-index';
 import { SceneOutputTimeline } from './scene-output-timeline';
 import { collectManagedMediaTimeline } from './managed-media-timeline';
 import type {
@@ -92,7 +93,15 @@ export function resolveTimelineState(
 export class TimelineStateIndex {
   private readonly clips: ResolvedTimelineClip[];
   private readonly visualObsCues: ResolvedTimelineObsCue[];
-  private readonly clipOrder: number[];
+  readonly geometry: Pick<ResolvedTimelineState, 'clips' | 'visualObsCues'>;
+  private readonly clipTimes: IntervalIndex<number>;
+  private readonly cueTimes: IntervalIndex<number>;
+  private readonly clipIds = new Map<string, number>();
+  private readonly cueIds = new Map<string, number>();
+  private readonly inactiveClips: ResolvedTimelineClip[];
+  private readonly inactiveCues: ResolvedTimelineObsCue[];
+  private previewStarts?: ResolvedTimelineClip[];
+  private previewWindow?: { first: number; end: number; ids: readonly string[] };
   readonly output: SceneOutputTimeline;
   private readonly outsideOutput: ReadonlySet<string>;
   private readonly frameRate: MtcFrameRate;
@@ -152,8 +161,17 @@ export class TimelineStateIndex {
     });
     this.clips = clips;
     this.visualObsCues = visualObsCues;
-    this.clipOrder = clips.map((_, index) => index).sort((left, right) =>
-      (clips[left]!.layerIndex ?? Number.MAX_SAFE_INTEGER) - (clips[right]!.layerIndex ?? Number.MAX_SAFE_INTEGER));
+    this.geometry = { clips, visualObsCues };
+    this.clipTimes = new IntervalIndex(clips.map((entry, value) => ({ start: entry.startMs, end: entry.endMs, value })));
+    this.cueTimes = new IntervalIndex(visualObsCues.map((entry, value) => ({ start: entry.startMs, end: entry.endMs, value })));
+    this.inactiveClips = clips.map((entry, index) => {
+      this.clipIds.set(entry.clip.id, index);
+      return { ...entry, active: false, visible: false, visual: false, audible: false };
+    });
+    this.inactiveCues = visualObsCues.map((entry, index) => {
+      this.cueIds.set(entry.cue.id, index);
+      return { ...entry, active: false, visible: false };
+    });
     // The item may be an edited copy that is not in the project yet.
     const scoped = project.rundown.includes(item) ? project
       : { ...project, rundown: [...project.rundown.filter(entry => entry.id !== item.id), item] };
@@ -169,6 +187,27 @@ export class TimelineStateIndex {
   /** Every time the state can change, sorted: clip and show cue starts and ends, and
    * where the picture changes (a camera's start and end, which covers or reveals clips). */
   boundariesMs(): readonly number[] { return this.boundaries; }
+
+  /** Offline preview preloads pictures starting in (positionMs, endMs]. Live OBS has its own decoder. */
+  upcomingVisualIds(positionMs: number, endMs: number): readonly string[] {
+    const starts = this.previewStarts ??= this.clips.filter(entry => entry.asset.kind !== 'audio' && entry.layer?.visible !== false)
+      .sort((a, b) => a.startMs - b.startMs);
+    const after = (ms: number): number => {
+      let low = 0, high = starts.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (starts[middle]!.startMs <= ms) low = middle + 1;
+        else high = middle;
+      }
+      return low;
+    };
+    const first = after(positionMs), end = after(endMs);
+    if (this.previewWindow?.first === first && this.previewWindow.end === end) return this.previewWindow.ids;
+    const ids = starts.slice(first, end).map(entry => entry.clip.id);
+    this.previewWindow = { first, end, ids };
+    return ids;
+  }
+
   /** The state at `playheadMs`. Between two boundaries nothing changes but `playheadMs`,
    * so a query in the stretch last asked about reuses that answer. */
   at(playheadMs: number): ResolvedTimelineState {
@@ -186,33 +225,44 @@ export class TimelineStateIndex {
     const seen = new Set(picture.clips.map(clip => clip.clipId));
     const covered = new Set(picture.covered.map(clip => clip.clipId));
     const shown = new Set(picture.shows.map(show => show.cueId));
-    // Written out field by field: this runs at every boundary the playhead crosses.
-    const clips = this.clips.map((entry): ResolvedTimelineClip => {
+    // Reuse immutable inactive records. Each result owns its arrays, so a
+    // later seek cannot mutate a previous frame. Include output hits even
+    // when the decoder's interval differs from the item's own span.
+    const clipIndices = new Set(this.clipTimes.at(playheadMs));
+    for (const id of [...seen, ...covered]) {
+      const index = this.clipIds.get(id);
+      if (index !== undefined) clipIndices.add(index);
+    }
+    const cueIndices = new Set(this.cueTimes.at(playheadMs));
+    for (const id of shown) {
+      const index = this.cueIds.get(id);
+      if (index !== undefined) cueIndices.add(index);
+    }
+    const clips = this.inactiveClips.slice(), visualObsCues = this.inactiveCues.slice();
+    const resolvedClips = [...clipIndices].sort((a, b) => a - b).map(index => {
+      const entry = this.clips[index]!;
       const active = isTimelineSpanActive(entry, playheadMs);
       const visual = entry.visual && (this.outsideOutput.has(entry.clip.id) ? active : seen.has(entry.clip.id));
-      return { startMs: entry.startMs, endMs: entry.endMs, startFrame: entry.startFrame, endFrame: entry.endFrame, durationMs: entry.durationMs,
-        clip: entry.clip, asset: entry.asset, layer: entry.layer, layerIndex: entry.layerIndex, active,
-        // A picture clip is visible only when seen; sound follows its span.
-        visible: entry.visual ? visual : active && entry.visible, visual,
+      return clips[index] = { ...entry, active, visible: entry.visual ? visual : active && entry.visible, visual,
         covered: covered.has(entry.clip.id), audible: active && entry.audible };
     });
-    const visualObsCues = this.visualObsCues.map((entry): ResolvedTimelineObsCue => ({
-      startMs: entry.startMs, endMs: entry.endMs, startFrame: entry.startFrame, endFrame: entry.endFrame, durationMs: entry.durationMs,
-      cue: entry.cue, showAction: entry.showAction, layer: entry.layer, layerIndex: entry.layerIndex,
-      active: entry.active && isTimelineSpanActive(entry, playheadMs), visible: shown.has(entry.cue.id) }));
+    const resolvedCues = [...cueIndices].sort((a, b) => a - b).map(index => {
+      const entry = this.visualObsCues[index]!;
+      return visualObsCues[index] = { ...entry, active: entry.active && isTimelineSpanActive(entry, playheadMs), visible: shown.has(entry.cue.id) };
+    });
     const layers = this.item.visualLayers.map((layer, layerIndex): ResolvedTimelineLayer => ({
       layer,
       layerIndex,
       activeVisualClips: [],
       activeObsCues: []
     }));
-    for (const entry of clips) {
+    for (const entry of resolvedClips) {
       if (entry.visual && entry.layerIndex !== null) layers[entry.layerIndex]!.activeVisualClips.push(entry);
     }
-    for (const entry of visualObsCues) {
+    for (const entry of resolvedCues) {
       if (entry.visible) layers[entry.layerIndex]!.activeObsCues.push(entry);
     }
-    const topFirstClips = this.clipOrder.map(index => clips[index]!);
+    const topFirstClips = resolvedClips.sort((a, b) => (a.layerIndex ?? Number.MAX_SAFE_INTEGER) - (b.layerIndex ?? Number.MAX_SAFE_INTEGER));
     return {
       itemId: this.item.id,
       playheadMs,
@@ -222,7 +272,7 @@ export class TimelineStateIndex {
       activeClipIds: topFirstClips.filter((entry) => entry.visible).map((entry) => entry.clip.id),
       activeVisualClipIds: topFirstClips.filter((entry) => entry.visual).map((entry) => entry.clip.id),
       activeAudioClipIds: topFirstClips.filter((entry) => entry.audible).map((entry) => entry.clip.id),
-      activeObsCueIds: visualObsCues.filter((entry) => entry.visible).map((entry) => entry.cue.id)
+      activeObsCueIds: resolvedCues.filter((entry) => entry.visible).map((entry) => entry.cue.id)
     };
   }
 }

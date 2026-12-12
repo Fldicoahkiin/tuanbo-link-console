@@ -90,6 +90,19 @@ describe('拖动的落点：按帧算的和以前每次移动都算的一样', (
   // Camera b drawn at 8 s: x = 200 + 8·50 − 150 = 450; its track 轨道 2 below the ruler (44), the sound row (76), 轨道 1 (50) and lighting (50).
   const grab = { x: 460, y: 300 - 40 + 44 + 76 + 50 + 50 + 20 };
 
+  it('密集且乱序的片段边缘和节拍，首尾吸附与全量搜索相同', () => {
+    const snapshot = snapshotFor(project, ref, originMs, grab);
+    const after = Array.from({ length: 5000 }, (_, i) => (i * 3911 % 5000) * 7);
+    const beats = after.map(ms => ms + 2.5);
+    snapshot.snap = { ...snapshot.snap, after, beats };
+    const all = timelineMoveSnapPoints([...snapshot.snap.before, 7123, ...after, ...beats], snapshot.itemDurationMs);
+    for (let x = 207; x < 1200; x += 11) {
+      const ms = (x - VIEWPORT.left + VIEWPORT.scrollLeft) / VIEWPORT.pixelsPerSecond * 1000 - snapshot.grabOffsetMs;
+      const full = timelineInteractionTime(ms, Math.max(snapshot.durationMs, ms), snapshot.frameRate, true, all, snapshot.snap.thresholdMs);
+      expect(dragTarget(snapshot, { clientX: x, clientY: grab.y, moved: true, playheadMs: 7123 }).startMs).toBe(full);
+    }
+  });
+
   it('整片指针位置上：目标轨道、时间、“放到上方新轨道”都和以前一样', () => {
     const snapshot = snapshotFor(project, ref, originMs, grab);
     let compared = 0;

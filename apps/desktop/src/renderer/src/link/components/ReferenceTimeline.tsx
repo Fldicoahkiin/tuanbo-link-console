@@ -37,7 +37,7 @@ import type { ObsResource } from './ResourceLibrary';
 import { useSongWaveform, type ReferenceWaveformSource } from './ReferenceWaveform';
 import { useScrollPaint } from './timeline-scroll';
 import { waveformDisplay } from '../view-models/waveform-draw';
-import { formatTimelineTimecode, timelineInteractionTime } from './timeline-geometry';
+import { formatTimelineTimecode, snapPointsNear, timelineInteractionTime } from './timeline-geometry';
 import { TimelineContextMenu, type TimelineClipboard, type TimelineContext } from './TimelineContextMenu';
 import { TimelineToolbar } from './TimelineToolbar';
 import { LightingWorkbenchTools } from './LightingRecordingControls';
@@ -106,6 +106,7 @@ type Props = {
   cues: LinkCue[];
   layers: VisualLayer[];
   timelineState: ResolvedTimelineState;
+  geometry: Pick<ResolvedTimelineState, 'clips' | 'visualObsCues'>;
   /** What the output shows of each clip and camera (SceneOutputTimeline.airtime). */
   airtime: Airtime;
   /** What OBS plays by, for the on-air marks: while the song plays, the airtime of the version it started with;
@@ -221,7 +222,16 @@ export function ReferenceTimeline(input: Props): JSX.Element {
   const [snapDistance, setSnapDistance] = useState(14);
   const [clipContext, setClipContext] = useState<TimelineContext | null>(null);
   const layerReorder = useLayerReorder(layers.length, (id, index) => { const target = layers[index]; if (target) input.onMoveLayer(id, input.layers.findIndex((layer) => layer.id === target.id)); });
-  const seekSnapPointsMs = useMemo(() => props.lightingWorkspace ? lightingSnapPoints(props.lighting?.document, beatSegments.snapPoints, props.referenceAudio?.durationMs ?? props.durationMs) : [...timelineSnapPoints(props.timelineState, props.cues, props.frameRate), ...(props.audioEditor?.snapPoints ?? [])], [beatSegments.snapPoints, props.lightingWorkspace, props.lighting?.document, props.referenceAudio?.durationMs, props.durationMs, props.cues, props.frameRate, props.timelineState, props.audioEditor?.snapPoints]);
+  const cueSnapPoints = useMemo(() => {
+    const document = props.lighting?.document;
+    const duration = props.referenceAudio?.durationMs ?? props.durationMs;
+    let held: { id: string | undefined; points: number[] } | undefined;
+    return (id: string | undefined) => {
+      if (!held || held.id !== id) held = { id, points: lightingSnapPoints(document, beatSegments.snapPoints, duration, id) };
+      return held.points;
+    };
+  }, [props.lighting?.document, beatSegments.snapPoints, props.referenceAudio?.durationMs, props.durationMs]);
+  const seekSnapPointsMs = useMemo(() => props.lightingWorkspace ? lightingSnapPoints(props.lighting?.document, beatSegments.snapPoints, props.referenceAudio?.durationMs ?? props.durationMs) : [...timelineSnapPoints(props.geometry, props.cues, props.frameRate), ...(props.audioEditor?.snapPoints ?? [])], [beatSegments.snapPoints, props.lightingWorkspace, props.lighting?.document, props.referenceAudio?.durationMs, props.durationMs, props.cues, props.frameRate, props.geometry, props.audioEditor?.snapPoints]);
   const snapThresholdMs = snapDistance / viewport.pixelsPerSecond * 1_000;
   const musicRow = musicDisplay.sections && beatSegments.points.length > 0;
   const { sectionRow, rulerHeight } = timelineMusicLayout({ ...props, musicRow }, musicDisplay);
@@ -316,7 +326,7 @@ export function ReferenceTimeline(input: Props): JSX.Element {
       </div></div>
       <div className="timeline-viewport" ref={viewport.viewportRef} onScroll={viewport.onScroll}>
         <div className="timeline-content" style={contentStyle} {...lightingMaterialDropHandlers({ onPresetDrop: props.onPresetDrop, onEffectDrop: props.onEffectDrop, onConsoleCueDrop: props.onConsoleCueDrop, onError: props.onPlaybackError, timeAtClientX: x => snap(props, viewport.editTimeAtClientX(x), snapEnabled, seekSnapPointsMs, snapThresholdMs) })}>
-          {props.lightingWorkspace && props.lighting ? <WaveformCuePoints entries={cuePoints.entries} frameRate={props.frameRate} mode={cueMouseMode} height={audioHeight} lighting={{ ...props.lighting, snapTime: (ms, excludedId) => snap(props, ms, snapEnabled, lightingSnapPoints(props.lighting?.document, beatSegments.snapPoints, props.referenceAudio?.durationMs ?? props.durationMs, excludedId), snapThresholdMs) }} pixelsPerSecond={viewport.pixelsPerSecond} top={rulerHeight} view={viewport.view} scroll={scroll} viewportWidth={viewportWidth} durationMs={props.referenceAudio?.durationMs ?? props.durationMs} disabled={false} /> : null}
+          {props.lightingWorkspace && props.lighting ? <WaveformCuePoints entries={cuePoints.entries} frameRate={props.frameRate} mode={cueMouseMode} height={audioHeight} lighting={{ ...props.lighting, snapTime: (ms, excludedId) => snap(props, ms, snapEnabled, cueSnapPoints(excludedId), snapThresholdMs) }} pixelsPerSecond={viewport.pixelsPerSecond} top={rulerHeight} view={viewport.view} scroll={scroll} viewportWidth={viewportWidth} durationMs={props.referenceAudio?.durationMs ?? props.durationMs} disabled={false} /> : null}
           {props.lightingWorkspace ? <AudioRowResizeHandle height={audioHeight} rulerHeight={rulerHeight} onChange={setAudioHeight} /> : null}
           <div className="timeline-ruler" data-sections={sectionRow} data-music={musicRow} {...lanePointer}>
             {sectionRow && props.lighting ? <LightingMusicSectionRow onChange={props.lighting.onChange} candidates={undefined} document={props.lighting.document} left={viewport.view.left} width={viewport.view.width} pixelsPerSecond={viewport.pixelsPerSecond} onSeek={ms => { if (!props.playing) seekTo(ms, true, false); }} /> : null}
@@ -387,7 +397,7 @@ function snap(
   snapPointsMs: readonly number[],
   snapThresholdMs: number
 ): number {
-  return timelineInteractionTime(milliseconds, props.durationMs, props.frameRate, enabled, snapPointsMs, snapThresholdMs);
+  return timelineInteractionTime(milliseconds, props.durationMs, props.frameRate, enabled, enabled ? snapPointsNear(snapPointsMs, [milliseconds], snapThresholdMs + 1) : [], snapThresholdMs);
 }
 
 

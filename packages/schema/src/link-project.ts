@@ -591,9 +591,10 @@ function validateProjectInvariants(project: z.infer<typeof linkProjectSchema>, c
     if (item.referenceAudio?.beats || item.lighting?.musicAnalysis) ctx.addIssue({ code: 'custom', message: '这首歌的节拍存了两份（新旧格式各一份），工程没有打开，免得用错。请导出诊断包发给售后', path: ['rundown', index] });
   }
   const relations = projectItemRelations(project, ctx);
+  const shortcuts = new Set<string>();
   for (const [index, item] of project.rundown.entries()) {
-    validateItemSettings(relations.playlistIds, item, index,
-      (shortcut) => project.rundown.slice(0, index).some((previous) => previous.playback?.shortcut.toLowerCase() === shortcut), ctx);
+    validateItemSettings(relations.playlistIds, item, index, shortcut => shortcuts.has(shortcut), ctx);
+    if (item.playback?.shortcut) shortcuts.add(item.playback.shortcut.toLowerCase());
   }
   const ids = relations.ids;
   const claim: IdClaim = (id, path) => addUniqueId(ids, id, path, ctx);

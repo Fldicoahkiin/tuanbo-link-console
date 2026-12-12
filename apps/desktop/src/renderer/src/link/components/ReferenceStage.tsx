@@ -1,7 +1,7 @@
 import { ObsLiveCanvas, type ObsLiveMaterialEdits } from './ObsLiveCanvas';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import { obsItemPicture } from './obs-live-geometry';
-import { canvasTransformFromObs, stagePlacement, type LinkObsInventory, type ResolvedTimelineClip, type ResolvedTimelineState } from '@tb/core/link';
+import { canvasTransformFromObs, stagePlacement, type LinkObsInventory, type ResolvedTimelineClip, type ResolvedTimelineState, type TimelineStateIndex } from '@tb/core/link';
 import type { LinkMediaAsset, OutputCanvas, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
 import { Boxes, MonitorPlay, RadioTower, Volume2 } from 'lucide-react';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -15,12 +15,15 @@ import { useCapturedDrag } from './useCapturedDrag';
 import { usePlayheadEffect, usePlayheadValue, type EditorPlayhead } from './editor-playhead';
 import './stage-media-look.css';
 
+const NO_UPCOMING_CLIPS: readonly string[] = [];
+
 type Props = {
   /** The clips the output shows; the camera, if any, lies beneath them. */
   activeMediaClipIds?: ReadonlySet<string> | null;
   scenePreview?: { cueId: string; sceneName: string } | null;
   mutePreviewAudio?: boolean;
   itemTitle: string | null;
+  timelineIndex: Pick<TimelineStateIndex, 'upcomingVisualIds'> | null;
   timelineState: ResolvedTimelineState | null;
   outputCanvas: OutputCanvas;
   selectedAsset: LinkMediaAsset | null;
@@ -86,13 +89,25 @@ export function ReferenceStage(props: Props): JSX.Element {
     }
   }), []);
   // Clips starting within 2 s are loaded ahead; the stage draws again only when that list changes.
-  const upcoming = usePlayheadValue(props.playhead, positionMs => props.obsStatus === 'connected' ? '' : upcomingClipKey(props.timelineState, positionMs));
+  const upcoming = usePlayheadValue(props.playhead, positionMs => props.obsStatus === 'connected'
+    ? NO_UPCOMING_CLIPS : props.timelineIndex?.upcomingVisualIds(positionMs, positionMs + 2000) ?? NO_UPCOMING_CLIPS);
   // Clips under a camera stay loaded (hidden), so the camera's end reveals them without reloading.
-  const visibleClips = props.obsStatus === 'connected' ? [] : props.timelineState?.clips.filter((entry) => entry.visual || entry.covered || upcoming.includes(`\n${entry.clip.id}\n`)) ?? [];
+  const byLayer = useMemo(() => {
+    const groups = new Map<string, ResolvedTimelineClip[]>();
+    if (props.obsStatus === 'connected') return groups;
+    const preload = new Set(upcoming);
+    for (const entry of props.timelineState?.clips ?? []) {
+      if (!entry.layer || (!entry.visual && !entry.covered && !preload.has(entry.clip.id))) continue;
+      const group = groups.get(entry.layer.id);
+      if (group) group.push(entry);
+      else groups.set(entry.layer.id, [entry]);
+    }
+    return groups;
+  }, [props.obsStatus, props.timelineState?.clips, upcoming]);
   const activeClipCount = props.timelineState?.activeClipIds.length ?? 0;
   const onAir = (clipId: string): boolean => props.activeMediaClipIds?.has(clipId) === true;
   const audibleClipIds = new Set(props.mutePreviewAudio ? [] : props.timelineState?.activeAudioClipIds.filter(onAir) ?? []);
-  const standaloneAudio = props.timelineState?.clips.filter((entry) => audibleClipIds.has(entry.clip.id) && entry.asset.kind === 'audio') ?? [];
+  const standaloneAudio = !audibleClipIds.size ? [] : props.timelineState?.clips.filter((entry) => audibleClipIds.has(entry.clip.id) && entry.asset.kind === 'audio') ?? [];
   const canvas = props.outputCanvas;
   const obsCanvasMatches = props.obsInventory?.videoSettings?.baseWidth === canvas.width
     && props.obsInventory.videoSettings.baseHeight === canvas.height;
@@ -130,7 +145,7 @@ export function ReferenceStage(props: Props): JSX.Element {
           if (!layer.visible) return null;
           const zIndex = reverseIndex + 2;
           return <Fragment key={layer.id}>
-            {props.projectPath ? visibleClips.filter((entry) => entry.layer?.id === layer.id).map((entry) => {
+            {props.projectPath ? byLayer.get(layer.id)?.map((entry) => {
               return <MediaCanvasLayer
                 key={JSON.stringify([props.projectPath, entry.clip.id, entry.asset.relativePath, entry.asset.sha256])}
                 asset={entry.asset}
@@ -386,13 +401,6 @@ function MediaCanvasLayer(props: {
     <span className="stage-layer-name">{props.asset.name}</span>
     {props.selected && !props.locked ? CANVAS_HANDLES.map((handle) => <i key={handle} className={`stage-media-handle ${handle}`} onPointerDown={(event) => beginGesture(event, 'resize', handle)} />) : null}
   </button>;
-}
-
-/** The clips that start within the next 2 s, to load ahead, as one string (`\nid\n` each). */
-function upcomingClipKey(state: ResolvedTimelineState | null, playheadMs: number): string {
-  const ids = state?.clips.filter((entry) => !entry.visual && entry.layer?.visible !== false && entry.asset.kind !== 'audio'
-    && entry.startMs > playheadMs && entry.startMs <= playheadMs + 2000).map((entry) => entry.clip.id) ?? [];
-  return ids.length ? `\n${ids.join('\n\n')}\n` : '';
 }
 
 function StagePlaceholder(props: { itemTitle: string | null; selectedAsset: LinkMediaAsset | null }): JSX.Element {

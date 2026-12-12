@@ -30,6 +30,10 @@ import { buildObsVisualResources, type ObsResource } from './resource-library-mo
 export { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE } from './resource-library-model';
 export type { ObsResource } from './resource-library-model';
 
+const noFolders: LinkMediaFolder[] = [];
+const noAssets: LinkMediaAsset[] = [];
+const noScenes: ObsResource[] = [];
+
 type Props = {
   folders: LinkMediaFolder[];
   assets: LinkMediaAsset[];
@@ -73,9 +77,11 @@ export function ResourceLibrary(props: Props): JSX.Element {
   const [context, setContext] = useState<ContextState>(null);
   const [fileDropActive, setFileDropActive] = useState(false);
   const obsVisuals = useMemo(() => buildObsVisualResources(props.inventory), [props.inventory]);
-  const visibleObsVisuals = props.obsStatus === 'connected' && section === 'obs'
-    ? obsVisuals.filter((resource) => resource.name.toLocaleLowerCase('zh-CN').includes(query.trim().toLocaleLowerCase('zh-CN')))
-    : [];
+  const visibleObsVisuals = useMemo(() => {
+    if (props.obsStatus !== 'connected' || section !== 'obs') return noScenes;
+    const search = query.trim().toLocaleLowerCase('zh-CN');
+    return search ? obsVisuals.filter(resource => resource.name.toLocaleLowerCase('zh-CN').includes(search)) : obsVisuals;
+  }, [obsVisuals, props.obsStatus, query, section]);
 
   const requestImport = (kind: LinkMediaKind | 'all', folderId: string | null): void => {
     importFolderId.current = folderId;
@@ -161,8 +167,8 @@ export function ResourceLibrary(props: Props): JSX.Element {
     <MediaResourceTable
       key={section}
       rowHeight={section === 'obs' ? 32 : 78}
-      folders={section === 'local' ? props.folders : []}
-      assets={section === 'local' ? props.assets : []}
+      folders={section === 'local' ? props.folders : noFolders}
+      assets={section === 'local' ? props.assets : noAssets}
       view="list"
       emptyMessage={query ? '没有找到匹配的素材，试试其他名称' : section === 'obs' ? props.obsStatus === 'connected' ? 'OBS 中暂无场景' : '连接 OBS 后，可在这里选择场景' : '导入视频、音频或图片，也可以拖放文件到这里'}
       availability={props.assetAvailability}

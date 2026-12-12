@@ -22,6 +22,8 @@
 
 ## 拖动、修剪时落在哪
 
+2026-12-12 拖动预览按当前节目版本建立轨道占用索引，松手仍由内容命令检查最终位置。吸附只查询首尾附近的候选，距离一样时保持原有的优先顺序。回归见 `content-timeline.test.ts`、`drag-preview.test.ts`。
+
 2026-12-03：在内容编辑器拖动时间标尺时，播放头逐帧跟手；停止或暂停时，指针停留 80 毫秒才准备该处的 OBS 画面，松手立即提交最终位置。正在播放时，按住标尺继续放歌，松手只定位一次并从落点续播，取消拖动则回到正在播放的位置。已完成的同一落点只处理一次。回归见 `latest-position.test.ts`。
 
 2026-11-16：场景和素材片段单击时定位到点击处；只有松手时确认没有移动才作为点击定位，拖动、修剪、取消拖动和右键菜单不触发画面。锁定轨道只限制编辑，仍可点击定位；键盘激活定位到片段开头。位置限制在片段内部，不吸到片段结束后的下一帧。实现仍在 `components/ContentTracks.tsx` 和 `components/useTimelineItemDrag.ts`，浏览器回归见 `apps/desktop/test-e2e/editor-picture.browser.spec.ts`。
@@ -29,6 +31,8 @@
 `apps/desktop/src/renderer/src/link/components/drag-preview.ts`（2026-11-11）：按下时拍一份快照（时间线在屏幕上的位置、每条轨道的位置、吸附点），之后每帧用 `dragTarget`、`trimTarget` 算一次，直接写到页面上，松手才发一条命令；放置和修剪的规则仍只在 `content-timeline.ts`。音频片段、灯光点的拖动和框选用 `useFramedDrag` 每帧算一次。拖着的时候给人看的提示也在这里每帧算、直接写到页面上：吸附线和它的颜色（`snapGuideAt`）、修剪时的时长和碰到边界（`trimFrame`）、要不要提示「放到新轨道」（`showsNewTrackAbove`）、拖到左右边上自己滚（`EdgeScroll`，经 `useTimelineViewport` 的 `scrollLeftTo` 滚）。按住 Alt 不吸附从指针事件的 `altKey` 读，不听按键；播放中不吸播放头；吸附关着或按住 Alt 时仍落在整帧上。编辑器的吸附开关记在这台电脑（`stores/timeline-view-store.ts`），以后时间线的界面偏好也放这里。不再用 `elementFromPoint` 找轨道，不在每次鼠标移动时更新 React 状态（`drag-preview.test.ts` 和 `editor-rules.test.ts` 规则 10 守着）
 
 ## 时间线滚动到哪
+
+2026-12-12 机位、素材、灯光片段和波形标记根据窗口范围取出，保留窗口边缘和正在拖动的对象。灯光点保留文档顺序，重叠标签仍放到最靠上的空行。素材库按文件夹建立索引，搜索保留命中项的上级目录。回归见 `track-window.test.ts`、`lighting-event-index.test.ts`、`cue-marker-layout.test.ts` 和 `editor-picture.browser.spec.ts`。
 
 `apps/desktop/src/renderer/src/link/components/timeline-scroll.ts`（2026-11-11）：滚动位置在 React 外（`TimelineScroll`），只由 `useTimelineViewport` 写；React 只在滚过 512 px 时知道，按那一格的窗口（`view`）决定画哪些。要精确跟着滚动的东西（播放头上的时间、贴在左边的名字、拖着的片段）用 `useScrollPaint` 直接写到页面上；页面上的部件都按 `timeline-geometry.ts` 的 `timeToX` 定位，标尺上的节拍刻度只画窗口里的、相邻至少 8 px（`beatMarksInView`）。不再把滚动位置放进 React 状态
 

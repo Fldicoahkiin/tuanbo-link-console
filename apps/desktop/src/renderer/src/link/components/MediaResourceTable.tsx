@@ -18,8 +18,8 @@ import {
 import { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE, type ObsResource } from './resource-library-model';
 import { ownKeys } from '../keys/key-owner';
 
-export type MediaFilter = 'all' | 'folder' | LinkMediaAsset['kind'];
-export type MediaSort = 'name' | 'type' | 'status';
+import { indexResources, type MediaAvailability, type MediaFilter, type MediaRow, type MediaSort } from './media-resource-index';
+export type { MediaFilter, MediaSort } from './media-resource-index';
 export type MediaRenameTarget = { kind: 'asset' | 'folder'; id: string } | null;
 export type MediaContextTarget =
   | { kind: 'blank' }
@@ -32,7 +32,7 @@ type Props = {
   emptyMessage: string;
   folders: LinkMediaFolder[];
   assets: LinkMediaAsset[];
-  availability: Record<string, { fileAvailable: boolean }> | null;
+  availability: MediaAvailability;
   projectPath: string | null;
   query: string;
   filter: MediaFilter;
@@ -55,29 +55,17 @@ type Props = {
   onAddObsResource: (resource: ObsResource) => void;
 };
 
-type MediaRow =
-  | { kind: 'folder'; folder: LinkMediaFolder; depth: number }
-  | { kind: 'asset'; asset: LinkMediaAsset; depth: number };
-
-const nameCollator = new Intl.Collator('zh-CN');
-const searchNames = new WeakMap<LinkMediaAsset | LinkMediaFolder, string>();
-function searchableName(item: LinkMediaAsset | LinkMediaFolder): string {
-  const cached = searchNames.get(item);
-  if (cached !== undefined) return cached;
-  const normalized = item.name.toLocaleLowerCase('zh-CN');
-  searchNames.set(item, normalized);
-  return normalized;
-}
-
 export function MediaResourceTable(props: Props): JSX.Element {
   const { assets, folders, filter, query, sort, availability, expandedFolderIds } = props;
   const searchQuery = useDeferredValue(query);
   const statusAvailability = sort === 'status' ? availability : null;
-  const rows = useMemo(() => buildRows({ assets, folders, filter, query: searchQuery, sort, availability: statusAvailability, expandedFolderIds }),
-    [assets, folders, filter, searchQuery, sort, statusAvailability, expandedFolderIds]);
+  const library = useMemo(() => indexResources(assets, folders, sort, statusAvailability), [assets, folders, sort, statusAvailability]);
+  const rows = useMemo(() => library(searchQuery, filter, expandedFolderIds), [library, searchQuery, filter, expandedFolderIds]);
+  const keys = useMemo(() => [...rows.map(row => row.kind === 'folder' ? `folder:${row.folder.id}` : `asset:${row.asset.id}`),
+    ...props.obsVisuals.map(resource => `obs:${resource.id}`)], [rows, props.obsVisuals]);
   if (props.view === 'list' && rows.length + props.obsVisuals.length > 0) return <VirtualResourceList
     rowHeight={props.rowHeight}
-    keys={[...rows.map(row => row.kind === 'folder' ? `folder:${row.folder.id}` : `asset:${row.asset.id}`), ...props.obsVisuals.map(resource => `obs:${resource.id}`)]}
+    keys={keys}
     onContextMenu={(x, y) => props.onContextMenu({ kind: 'blank' }, x, y)}
     renderRow={index => {
       const row = rows[index];
@@ -248,65 +236,6 @@ function InlineNameEditor(props: { initialValue: string; onCommit: (name: string
       }
     }}
   />;
-}
-
-function buildRows(props: Pick<Props, 'assets' | 'folders' | 'filter' | 'query' | 'sort' | 'availability' | 'expandedFolderIds'>): MediaRow[] {
-  const query = props.query.trim().toLocaleLowerCase('zh-CN');
-  const folderByParent = new Map<string | null, LinkMediaFolder[]>();
-  for (const folder of props.folders) {
-    const children = folderByParent.get(folder.parentId) ?? [];
-    children.push(folder);
-    folderByParent.set(folder.parentId, children);
-  }
-  const assetByFolder = new Map<string | null, LinkMediaAsset[]>();
-  for (const asset of props.assets) {
-    if (props.filter !== 'all' && props.filter !== asset.kind) continue;
-    if (query !== '' && !searchableName(asset).includes(query)) continue;
-    const children = assetByFolder.get(asset.folderId) ?? [];
-    children.push(asset);
-    assetByFolder.set(asset.folderId, children);
-  }
-  const rows: MediaRow[] = [];
-  const append = (parentId: string | null, depth: number): void => {
-    const folders = [...(folderByParent.get(parentId) ?? [])].sort((a, b) => nameCollator.compare(a.name, b.name));
-    for (const folder of folders) {
-      if (!folderMatches(folder.id, query, folderByParent, assetByFolder, folder)) continue;
-      rows.push({ kind: 'folder', folder, depth });
-      if (query !== '' || props.expandedFolderIds.has(folder.id)) append(folder.id, depth + 1);
-    }
-    if (props.filter === 'folder') return;
-    const assets = [...(assetByFolder.get(parentId) ?? [])].sort((a, b) => compareAssets(a, b, props.sort, props.availability));
-    for (const asset of assets) rows.push({ kind: 'asset', asset, depth });
-  };
-  append(null, 0);
-  return rows;
-}
-
-function folderMatches(
-  folderId: string,
-  query: string,
-  folders: Map<string | null, LinkMediaFolder[]>,
-  assets: Map<string | null, LinkMediaAsset[]>,
-  folder: LinkMediaFolder
-): boolean {
-  if (query === '' || searchableName(folder).includes(query)) return true;
-  if ((assets.get(folderId) ?? []).length > 0) return true;
-  return (folders.get(folderId) ?? []).some((child) => folderMatches(child.id, query, folders, assets, child));
-}
-
-function compareAssets(
-  left: LinkMediaAsset,
-  right: LinkMediaAsset,
-  sort: MediaSort,
-  availability: Props['availability']
-): number {
-  if (sort === 'type') return nameCollator.compare(`${left.kind}:${left.name}`, `${right.kind}:${right.name}`);
-  if (sort === 'status') {
-    const leftStatus = availability?.[left.id]?.fileAvailable === false ? 1 : 0;
-    const rightStatus = availability?.[right.id]?.fileAvailable === false ? 1 : 0;
-    if (leftStatus !== rightStatus) return leftStatus - rightStatus;
-  }
-  return nameCollator.compare(left.name, right.name);
 }
 
 function mediaKindLabel(kind: LinkMediaAsset['kind']): string {

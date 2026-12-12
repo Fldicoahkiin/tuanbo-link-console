@@ -50,13 +50,13 @@ export type PictureOnAir =
   | { kind: 'version'; song: SongPicture | undefined; takesEdits: boolean }
   | { kind: 'unconfirmed'; reason: string; waiting?: true };
 
-export function pictureOnAir(itemId: string | null, internal: boolean, player: PlayerVersion): PictureOnAir {
+export function pictureOnAir(itemId: string | null, internal: boolean, player: PlayerVersion, current?: { project: LinkProject; song: SongPicture }): PictureOnAir {
   if (itemId === null || songInPlayer(player.state, internal) !== itemId) return { kind: 'timeline' };
   // A program kept playing over a window reload sends its state first: until it answers, it may play any version.
   if (player.outdated === null) return { kind: 'unconfirmed', reason: '正在确认联动台播放在播哪一版', waiting: true };
   if (player.outdated) return { kind: 'unconfirmed', reason: '界面重新加载过，联动台播放还在按重新加载前的工程播这首歌，和这里打开的不是同一版' };
   if (!player.project) return { kind: 'unconfirmed', reason: '联动台没有记下这首歌开始播放时的时间线' };
-  return { kind: 'version', song: songPicture(player.project, itemId), takesEdits: player.state.pictureTakesEdits ?? true };
+  return { kind: 'version', song: current?.project === player.project && current.song.item.id === itemId ? current.song : songPicture(player.project, itemId), takesEdits: player.state.pictureTakesEdits ?? true };
 }
 
 /** The song as `project` has it, with the frames each of its parts plays there; undefined when it has no such song. */

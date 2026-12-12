@@ -1,3 +1,5 @@
+import { firstAfter, IntervalIndex } from './interval-index';
+export { IntervalIndex } from './interval-index';
 import { compileManagedMediaTimeline, type ManagedMediaEvent } from './managed-media-timeline';
 import { resolveTimelineCueSpan } from './timeline-state';
 import { impliedSceneEnds, isCameraCue } from './content-timeline';
@@ -31,28 +33,6 @@ type SceneIndex = {
   activeShows: IntervalIndex<Show>;
   showCues: ReadonlySet<string>;
 };
-
-/** Sorted starts plus prefix end bounds skip expired suffixes on arbitrary
- * seeks. Queries retain nested and overlapping finite intervals. */
-export class IntervalIndex<T> {
-  private readonly entries: { start: number; end: number; value: T }[];
-  private readonly starts: number[];
-  private readonly furthestEnds: number[];
-  constructor(entries: { start: number; end: number; value: T }[]) {
-    this.entries = entries.sort((a, b) => a.start - b.start);
-    this.starts = this.entries.map(entry => entry.start);
-    let furthest = -Infinity;
-    this.furthestEnds = this.entries.map(entry => (furthest = Math.max(furthest, entry.end)));
-  }
-  at(frame: number): T[] {
-    const result: T[] = [];
-    for (let index = firstAfter(this.starts, frame) - 1; index >= 0 && this.furthestEnds[index]! > frame; index--) {
-      const entry = this.entries[index]!;
-      if (entry.end > frame) result.push(entry.value);
-    }
-    return result;
-  }
-}
 
 /**
  * What the output shows at each frame of one song: the only place that works it
@@ -279,10 +259,4 @@ function continuations(media: readonly Media[], fps: number): Map<string, string
     if (before) result.set(event.clipId, before.event.clipId);
   }
   return result;
-}
-
-function firstAfter(frames: readonly number[], frame: number): number {
-  let low = 0, high = frames.length;
-  while (low < high) { const middle = (low + high) >>> 1; if (frames[middle]! <= frame) low = middle + 1; else high = middle; }
-  return low;
 }

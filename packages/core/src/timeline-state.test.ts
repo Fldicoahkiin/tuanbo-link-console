@@ -16,6 +16,10 @@ describe('timeline state', () => {
   it('复用索引前进、回退和重新定位仍遵守边界，修改修订后重建索引', () => {
     const value = project();
     const index = new TimelineStateIndex(value, value.rundown[0]!);
+    const upcoming = index.upcomingVisualIds(0, 1000);
+    expect(upcoming).toEqual(['video-clip']);
+    expect(index.upcomingVisualIds(500, 1000)).toBe(upcoming);
+    expect(index.upcomingVisualIds(1000, 1000)).toEqual([]);
     const first = index.at(2_000);
     expect(first.activeVisualClipIds).toEqual(['video-clip']);
     expect(first.activeObsCueIds).toEqual(['obs-clip']);
@@ -26,6 +30,25 @@ describe('timeline state', () => {
     const next = { ...value.rundown[0]!, visualLayers: value.rundown[0]!.visualLayers.map(layer => ({ ...layer, visible: false })) };
     expect(new TimelineStateIndex(value, next).at(2_000).activeClipIds).toEqual([]);
     expect(index.at(2_000).activeVisualClipIds).toEqual(['video-clip']);
+  });
+
+  it('跨越大量边界只换当前记录，回退时保持旧画面快照完整', () => {
+    const value = project({ includeObs: false });
+    const item = value.rundown[0]!;
+    const template = item.referenceMediaClips[0]!;
+    item.referenceMediaClips = Array.from({ length: 5000 }, (_, i) => ({
+      ...template, id: String(i), startTimecode: frameNumberToTimecode(i * 90, '30')
+    }));
+    const index = new TimelineStateIndex(value, item);
+    const first = index.at(0);
+    const last = index.at(4999 * 3000);
+    expect(first.clips[1234]).toBe(last.clips[1234]);
+    expect(first.clips[0]?.active).toBe(true);
+    expect(last.clips[0]?.active).toBe(false);
+    expect(last.activeVisualClipIds).toEqual(['4999']);
+    expect(index.at(2000).activeVisualClipIds).toEqual([]);
+    expect(index.at(0).activeVisualClipIds).toEqual(['0']);
+    expect(last.clips[4999]?.active).toBe(true);
   });
 
   it('对本地片段使用统一半开区间边界', () => {

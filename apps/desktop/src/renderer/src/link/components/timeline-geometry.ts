@@ -47,6 +47,32 @@ export function snapTimelineTime(milliseconds: number, frameRate: MtcFrameRate):
   return timecodeToMilliseconds(frameNumberToTimecode(frame, frameRate), frameRate);
 }
 
+type OrderedPoint = { ms: number; order: number };
+const pointIndexes = new WeakMap<readonly number[], OrderedPoint[]>();
+
+/** The press holds immutable edges. Search by time, then restore the original
+ * order because ties go to the first point, even for unsorted tracks. */
+export function snapPointsNear(points: readonly number[], edges: readonly number[], radius: number): readonly number[] {
+  if (points.length < 128) return points;
+  let sorted = pointIndexes.get(points);
+  if (!sorted) {
+    sorted = points.map((ms, order) => ({ ms, order })).sort((a, b) => a.ms - b.ms);
+    pointIndexes.set(points, sorted);
+  }
+  const hits: OrderedPoint[] = [];
+  let previousEnd = 0;
+  for (const edge of edges) {
+    let low = previousEnd, high = sorted.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (sorted[mid]!.ms < edge - radius) low = mid + 1; else high = mid;
+    }
+    while (low < sorted.length && sorted[low]!.ms <= edge + radius) hits.push(sorted[low++]!);
+    previousEnd = low;
+  }
+  return hits.sort((a, b) => a.order - b.order).map(hit => hit.ms);
+}
+
 export function timelineInteractionTime(
   milliseconds: number,
   durationMs: number,

@@ -2,7 +2,7 @@ import { ModalSurface } from '../ui/ModalSurface';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Menu, MenuItem } from '../ui';
-import { moveLightingEffect, removeLightingEffects } from '@tb/core/link';
+import { IntervalIndex, moveLightingEffect, removeLightingEffects } from '@tb/core/link';
 import type { MtcFrameRate } from '@tb/schema';
 import type { cueEventEntries } from './cue-event-view';
 import { formatTimelineTimecode } from './timeline-geometry';
@@ -50,7 +50,21 @@ export function WaveformCuePoints({ entries, mode, height, lighting, frameRate, 
   const [editing, setEditing] = useState<Entry | null>(null);
   const placements = useMemo(() => layoutCueMarkers(entries, pixelsPerSecond), [entries, pixelsPerSecond]);
   const rows = useMemo(() => new Map(placements.map(marker => [marker.id, marker.row])), [placements]);
-  const contentHeight = placements.reduce((size, marker) => Math.max(size, 12 + (marker.row + 1) * 28), height);
+  const contentHeight = useMemo(() => placements.reduce((size, marker) => Math.max(size, 12 + (marker.row + 1) * 28), height), [placements, height]);
+  const byId = useMemo(() => new Map(entries.map((entry, index) => [entry.id, index])), [entries]);
+  const windows = useMemo(() => new IntervalIndex(entries.map((entry, value) => ({
+    start: entry.ms - entry.preparationLeadMs, end: entry.ms, value
+  }))), [entries]);
+  const heldId = drag?.id;
+  const visible = useMemo(() => {
+    const indices = windows.between((view.left - 50) * 1000 / pixelsPerSecond, (view.left + view.width + 50) * 1000 / pixelsPerSecond);
+    const held = heldId === undefined ? undefined : byId.get(heldId);
+    if (held != null && !indices.includes(held)) indices.push(held);
+    return indices.sort((a, b) => a - b).map(index => entries[index]!);
+  }, [windows, view.left, view.width, pixelsPerSecond, heldId, byId, entries]);
+  const currentId = drag?.id ?? (timeVisible ? lighting.selectedEventId : null);
+  const currentIndex = currentId == null ? undefined : byId.get(currentId);
+  const selected = useMemo(() => new Set(selection), [selection]);
   const change = (entry: Entry, ms: number): void => {
     if (disabled || entry.track.locked) return;
     if (!Number.isFinite(ms) || ms < 0 || ms >= durationMs) { lighting.onError?.('请输入时间线范围内的时间'); return; }
@@ -97,15 +111,12 @@ export function WaveformCuePoints({ entries, mode, height, lighting, frameRate, 
     onPointerCancel={() => setRange(null)}>
     {range ? <span className="cue-selection-box" style={{ left: Math.min(range.start, range.end) / 1000 * pixelsPerSecond, width: Math.abs(range.end - range.start) / 1000 * pixelsPerSecond }} /> : null}
     {context ? <Menu x={context.x} y={context.y} label="Cue 菜单" onClose={() => setContext(null)}><MenuItem icon={Trash2} danger shortcut="Backspace" disabled={disabled} onSelect={removeSelected}>{selection.length > 1 ? `删除 ${selection.length} 个 Cue` : '删除 Cue'}</MenuItem></Menu> : null}
-    {entries.filter(entry => rows.has(entry.id)).map((entry) => {
+    {visible.map((entry) => {
       const dragged = drag?.id === entry.id;
       const ms = dragged ? drag.target : entry.ms;
-      // Points well outside the view are left out, but never the dragged one: it holds the pointer, and left out of the
-      // page the move it was dragged to was lost on release (0.5.9), as the lighting points and content tracks keep theirs.
-      if (!dragged && (ms * pixelsPerSecond / 1000 < view.left - 50 || (ms - entry.preparationLeadMs) * pixelsPerSecond / 1000 > view.left + view.width + 50)) return null;
       const width = cueMarkerWidth(entry.cue);
       const markerTop = cueMarkerTop(rows.get(entry.id) ?? 0);
-      return <Fragment key={entry.id}>{entry.preparationLeadMs > 0 ? <span className="waveform-cue-preparation" aria-label={`Cue ${entry.cue} 埋步提前 ${entry.preparationLeadMs / 1000} 秒`} style={{ left: Math.max(0, ms - entry.preparationLeadMs) * pixelsPerSecond / 1000, top: markerTop + 23, width: Math.min(ms, entry.preparationLeadMs) * pixelsPerSecond / 1000 }}><span>埋步</span></span> : null}<button className="waveform-cue-point" data-cue-id={entry.id} aria-label={`音频 Cue ${displayCueNumber(entry.cue)}`} aria-pressed={selection.includes(entry.id) || lighting.selectedEventId === entry.id} title={`Cue ${displayCueNumber(entry.cue)} · ${formatTimelineTimecode(ms, frameRate)} · 拖动定位，双击修改`} style={{ left: ms * pixelsPerSecond / 1000, top: markerTop, width, '--cue-guide-height': `${Math.max(0, contentHeight - markerTop - 32)}px` } as CSSProperties}
+      return <Fragment key={entry.id}>{entry.preparationLeadMs > 0 ? <span className="waveform-cue-preparation" aria-label={`Cue ${entry.cue} 埋步提前 ${entry.preparationLeadMs / 1000} 秒`} style={{ left: Math.max(0, ms - entry.preparationLeadMs) * pixelsPerSecond / 1000, top: markerTop + 23, width: Math.min(ms, entry.preparationLeadMs) * pixelsPerSecond / 1000 }}><span>埋步</span></span> : null}<button className="waveform-cue-point" data-cue-id={entry.id} aria-label={`音频 Cue ${displayCueNumber(entry.cue)}`} aria-pressed={selected.has(entry.id) || lighting.selectedEventId === entry.id} title={`Cue ${displayCueNumber(entry.cue)} · ${formatTimelineTimecode(ms, frameRate)} · 拖动定位，双击修改`} style={{ left: ms * pixelsPerSecond / 1000, top: markerTop, width, '--cue-guide-height': `${Math.max(0, contentHeight - markerTop - 32)}px` } as CSSProperties}
         onContextMenu={event => { event.preventDefault(); event.stopPropagation(); event.currentTarget.focus(); if (!selection.includes(entry.id)) setSelection([entry.id]); setContext({ x: event.clientX, y: event.clientY }); }}
         onPointerDown={event => { if (event.button !== 0) return; setTimeVisible(true); event.stopPropagation(); event.preventDefault(); event.currentTarget.focus(); setSelection(event.ctrlKey || event.metaKey || event.shiftKey ? selection.includes(entry.id) ? selection.filter(id => id !== entry.id) : [...selection, entry.id] : [entry.id]); lighting.onSelectEvent?.(entry.track.id, entry.clip.id, entry.id); if (disabled) return; session.begin(event, { id: entry.id, ids: selection.includes(entry.id) ? selection : [entry.id], x: event.clientX, y: event.clientY, ms: entry.ms, target: entry.ms, snapped: false, moved: false, audition: !event.ctrlKey && !event.metaKey && !event.shiftKey }); }}
         onPointerMove={event => { const current = session.current(); if (current?.id !== entry.id || !current.moved && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 3) return; const raw = current.ms + (event.clientX - current.x) / pixelsPerSecond * 1000; const target = entry.track.locked ? current.ms : Math.max(0, Math.min(durationMs - 1, lighting.snapTime?.(raw, entry.id) ?? raw)); session.update({ ...current, target, snapped: Math.abs(target - raw) > .1, moved: true }); }}
@@ -118,7 +129,7 @@ export function WaveformCuePoints({ entries, mode, height, lighting, frameRate, 
         {...ownKeys('Enter')}
         onKeyDown={event => cuePointEnter(event, !disabled && !entry.track.locked, () => setEditing(entry))}><span className="cue-marker-number">{displayCueNumber(entry.cue)}</span></button></Fragment>;
     })}</div>
-    {entries.filter(entry => entry.id === (drag?.id ?? (timeVisible ? lighting.selectedEventId : null))).map(entry => <output ref={readout} className="cue-position-readout" aria-label="当前 Cue 时间" key={entry.id} data-x={(drag?.target ?? entry.ms) / 1000 * pixelsPerSecond} style={{ top: top + 64, left: readoutLeft((drag?.target ?? entry.ms) / 1000 * pixelsPerSecond, scroll.read().left, viewportWidth) }}>{formatTimelineTimecode(drag?.target ?? entry.ms, frameRate)}{drag && drag.target !== drag.ms ? <><span>{drag.target >= drag.ms ? '+' : ''}{((drag.target - drag.ms) / 1000).toFixed(3)} s</span>{drag.snapped ? <em>已吸附</em> : null}</> : <span>Cue {entry.cue}</span>}</output>)}
+    {(currentIndex === undefined ? [] : [entries[currentIndex]!]).map(entry => <output ref={readout} className="cue-position-readout" aria-label="当前 Cue 时间" key={entry.id} data-x={(drag?.target ?? entry.ms) / 1000 * pixelsPerSecond} style={{ top: top + 64, left: readoutLeft((drag?.target ?? entry.ms) / 1000 * pixelsPerSecond, scroll.read().left, viewportWidth) }}>{formatTimelineTimecode(drag?.target ?? entry.ms, frameRate)}{drag && drag.target !== drag.ms ? <><span>{drag.target >= drag.ms ? '+' : ''}{((drag.target - drag.ms) / 1000).toFixed(3)} s</span>{drag.snapped ? <em>已吸附</em> : null}</> : <span>Cue {entry.cue}</span>}</output>)}
     {editing ? <ModalSurface className="cue-point-dialog" label="修改 Cue 卡点" onClose={() => setEditing(null)}><form className="effect-binding-form" onSubmit={event => { event.preventDefault(); const data = new FormData(event.currentTarget); const time = data.get('time'); if (typeof time === 'string') change(editing, Number(time) * 1000); }}><h3>修改 Cue {editing.cue} 卡点</h3><label>时间（秒）<input name="time" type="number" min="0" step="0.001" defaultValue={(editing.ms / 1000).toFixed(3)} required /></label><footer><button type="button" onClick={() => setEditing(null)}>取消</button><button disabled={disabled}>保存卡点</button></footer></form></ModalSurface> : null}
   </>;
 }
