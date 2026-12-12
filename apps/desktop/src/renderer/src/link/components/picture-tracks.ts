@@ -6,10 +6,10 @@ import { sceneTransition } from './scene-transition';
 type Scene = Extract<LinkAction, { kind: 'obs.setProgramScene' }>;
 export type Block = {
   key: string; parent: ContentRef; parentName: string; origin: number; limit: number;
-  start: number; duration: number; locked: boolean; disabled: boolean;
+  start: number; duration: number; locked: boolean; disabled: boolean; trackHidden: boolean;
 } & ({ kind: 'effect'; id: string; effect: ClipEffect } | { kind: 'transition'; scene: Scene });
 export type Span = { start: number; duration: number };
-export type Row = { kind: Block['kind']; blocks: Block[] };
+export type Row = { id: string; locked: boolean; kind: Block['kind']; blocks: Block[] };
 export type PictureRows = {
   rows: Row[]; selected: Block | undefined; select: (block: Block) => void;
   change: (block: Block, change: Span | 'remove' | 'toggle') => void;
@@ -32,7 +32,7 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate): Row[]
     for (const effect of clip.effects) effects.push({
       kind: 'effect', key: JSON.stringify([clip.id, effect.id]), parent: { kind: 'clip', id: clip.id }, parentName: clip.label,
       origin, limit: origin + clip.durationMs, start: origin + effect.offsetMs, duration: effect.durationMs,
-      id: effect.id, effect: effect.kind, disabled: !!effect.disabled, locked: !!clip.layerId && locks.has(clip.layerId)
+      id: effect.id, effect: effect.kind, disabled: !!effect.disabled, trackHidden: !!effect.trackHidden, locked: !!clip.layerId && locks.has(clip.layerId)
     });
   }
   for (const cue of item.cues) {
@@ -42,19 +42,36 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate): Row[]
       transitions.push({
         kind: 'transition', key: JSON.stringify([cue.id, scene.id]), parent: { kind: 'cue', id: cue.id }, parentName: scene.sceneName,
         origin, limit: origin + 20000, start: origin, duration: scene.transition.durationMs, scene,
-        disabled: !cue.enabled, locked: !!cue.layerId && locks.has(cue.layerId)
+        disabled: false, trackHidden: !!scene.transition.disabled, locked: !!cue.layerId && locks.has(cue.layerId)
       });
     }
   }
+  const pinned = new Map<string, string>();
+  for (const group of item.editorTracks?.groups ?? []) for (const key of group.blocks) pinned.set(key, group.id);
+  const locked = new Set(item.editorTracks?.locked);
+  const reserved = new Set(pinned.values());
   return [effects, transitions].flatMap(blocks => {
     const rows: Row[] = [];
+    // A saved row keeps its members, even if a different row now has space for them.
+    const saved = new Map<string, Row>();
     for (const block of blocks.sort((a, b) => a.start - b.start)) {
-      const row = rows.find(candidate => {
+      const id = pinned.get(block.key);
+      let row = id ? saved.get(id) : rows.find(candidate => {
         const last = candidate.blocks.at(-1)!;
-        return last.start + last.duration <= block.start;
+        return !candidate.locked && !saved.has(candidate.id) && last.start + last.duration <= block.start;
       });
-      if (row) row.blocks.push(block);
-      else rows.push({ kind: block.kind, blocks: [block] });
+      if (row && row.blocks.at(-1)!.start + row.blocks.at(-1)!.duration > block.start) row = undefined;
+      if (!row) {
+        let key = block.kind + ':' + block.key;
+        if (id && !saved.has(id)) key = id;
+        else while (reserved.has(key)) key += ':split';
+        reserved.add(key);
+        row = { id: key, locked: locked.has(key), kind: block.kind, blocks: [] };
+        if (id) saved.set(key, row);
+        rows.push(row);
+      }
+      block.locked ||= row.locked;
+      row.blocks.push(block);
     }
     return rows;
   });

@@ -1,5 +1,5 @@
 import { useState, type PointerEvent } from 'react';
-import { ArrowLeftToLine, ArrowRightToLine, CopyPlus, Eye, EyeOff, GalleryHorizontalEnd, Scissors, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, CopyPlus, Eye, EyeOff, Scissors, Trash2 } from 'lucide-react';
 import { type MtcFrameRate } from '@tb/schema';
 import { type KeyHandlers } from '../keys/key-router';
 import { Button, IconButton, WithUnit } from '../ui';
@@ -21,30 +21,21 @@ export function PictureInspector({ panel, block }: { panel: PictureRows; block: 
       value={block.duration / 1000} disabled={block.locked} min={effect ? 0.001 : 0.05} max={(block.limit - block.start) / 1000}
       onCommit={value => update({ start: block.start, duration: Math.round(value * 1000) })} /></WithUnit></label>
     {block.locked ? <small>请先解锁所属轨道。</small> : effect ?
-      <Button size="sm" icon={block.disabled ? Eye : EyeOff} onClick={() => panel.change(block, 'toggle')}>{block.disabled ? '启用特效' : '停用特效'}</Button>
+      <Button size="sm" disabled={block.locked} icon={block.disabled ? Eye : EyeOff} onClick={() => panel.change(block, 'toggle')}>{block.disabled ? '启用特效' : '停用特效'}</Button>
       : <small>转场从切入机位时开始。固定时长由 OBS 决定。</small>}
     <Button variant="secondary" size="sm" icon={Trash2} disabled={block.locked} onClick={() => panel.change(block, 'remove')}>{effect ? '删除特效' : '移除转场'}</Button>
   </section>;
 }
 
 type TimelineProps = {
-  panel: PictureRows; rate: MtcFrameRate; scale: number; view: { left: number; width: number };
+  panel: PictureRows; positions?: ReadonlyMap<string, number>; rate: MtcFrameRate; scale: number; view: { left: number; width: number };
   focus: () => void; seek: (ms: number) => void; snapAt: (ms: number) => number;
 };
-
-export function PictureHeadings({ panel }: Pick<TimelineProps, 'panel'>) {
-  return <>{panel.rows.map((row, index) => {
-    const Icon = row.kind === 'effect' ? Sparkles : GalleryHorizontalEnd;
-    return <div key={index} className="track-heading picture-heading" style={{ order: 900000 + index }} data-kind={row.kind}>
-      <Icon /><span>{row.kind === 'effect' ? '特效' : '转场'}</span>
-    </div>;
-  })}</>;
-}
 
 export function PictureLanes(props: TimelineProps) {
   const { panel, view, scale } = props;
   return <>{panel.rows.map((row, index) =>
-    <div key={index} className="timeline-lane picture-lane" style={{ order: 900000 + index }} data-kind={row.kind}
+    <div key={row.id} className="timeline-lane picture-lane" data-locked={row.locked} style={{ order: props.positions?.get(row.id) ?? 900000 + index }} data-kind={row.kind}
       onContextMenu={event => event.preventDefault()} onPointerDown={event => {
         if (event.button !== 0 || event.target !== event.currentTarget) return;
         props.focus();
@@ -80,7 +71,7 @@ function PictureBlock({ panel, block, rate, scale, focus, seek, snapAt }: Timeli
     if (next.duration !== block.duration || next.start !== block.start) panel.change(block, next);
   };
   return <button type="button" className="picture-block" title={title + ' · ' + (span.duration / 1000).toFixed(2) + ' 秒'}
-    aria-label={title} aria-pressed={panel.selected?.key === block.key} data-muted={block.disabled} data-held={!!draft}
+    aria-label={title} aria-pressed={panel.selected?.key === block.key} data-muted={block.disabled || block.trackHidden} data-held={!!draft}
     style={{ left: span.start * scale / 1000, width: span.duration * scale / 1000 }}
     onPointerDown={event => {
       if (event.button !== 0) return;

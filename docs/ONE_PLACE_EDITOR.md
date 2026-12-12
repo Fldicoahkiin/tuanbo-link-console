@@ -28,6 +28,8 @@
 
 ## 内容时间线的放置、移动、修剪
 
+2026-12-12 编辑器把音频、灯光、画面、机位、特效和转场统一为紧凑轨道头。拖类型图标换行，靠近上下边缘自动滚动。useLayerReorder 只在按下时量行，松手由 trackLayoutCommand 提交一次。行序和分组记在节目 editorTracks，画面上下关系仍以 visualLayers 为准。编辑锁连同关联的特效和转场由编辑命令检查，锁定不等于静音。使用新轨道数据时按工程格式 20 保存。见 editor-track-layout.test.ts 和 editor-effects.browser.spec.ts。
+
 2026-12-12 界面更新。编辑器沿用原有深色背景、蓝色强调和轨道颜色，保留左侧单列主菜单。剪映作为布局、尺寸与操作参考。素材列表每项高 56 像素，导入和搜索控件高 24 像素。素材区默认显示列表，可切换到缩略图。两种视图共用 `VirtualResourceList`，只挂载可见区域、前后各三行和带焦点的条目，低功耗模式仍只显示图标。放大和还原播放器时保持原播放位置，构图线和编辑框只控制编辑器的显示。属性栏和画布菜单沿用同一画布尺寸，对齐按 `stagePlacement` 取裁剪后的大小，再计算旋转后的边界。见 `editor-library.browser.spec.ts`、`editor-adjustment.browser.spec.ts` 和 `media-canvas-transform.test.ts`。
 
 2026-12-12 更新。点击添加画面或机位默认新建轨道，明确拖到已有轨道时仍按该轨道的放置规则。批量移动、复制和粘贴用 `placeClipBundleCommand` 保留时间间隔及上下关系，分割和修剪用 `cutClipsAtCommand`。批量替换从新文件开头取画面，保留片段长度和已有独立音频。新文件太短或有锁定片段时整组拒绝。
@@ -53,6 +55,8 @@
 `apps/desktop/src/renderer/src/link/components/drag-preview.ts`（2026-11-11）：按下时拍一份快照（时间线在屏幕上的位置、每条轨道的位置、吸附点），之后每帧用 `dragTarget`、`trimTarget` 算一次，直接写到页面上，松手才发一条命令；放置和修剪的规则仍只在 `content-timeline.ts`。音频片段、灯光点的拖动和框选用 `useFramedDrag` 每帧算一次。拖着的时候给人看的提示也在这里每帧算、直接写到页面上：吸附线和它的颜色（`snapGuideAt`）、修剪时的时长和碰到边界（`trimFrame`）、要不要提示「放到新轨道」（`showsNewTrackAbove`）、拖到左右边上自己滚（`EdgeScroll`，经 `useTimelineViewport` 的 `scrollLeftTo` 滚）。按住 Alt 不吸附从指针事件的 `altKey` 读，不听按键；播放中不吸播放头；吸附关着或按住 Alt 时仍落在整帧上。编辑器的吸附开关记在这台电脑（`stores/timeline-view-store.ts`），以后时间线的界面偏好也放这里。不再用 `elementFromPoint` 找轨道，不在每次鼠标移动时更新 React 状态（`drag-preview.test.ts` 和 `editor-rules.test.ts` 规则 10 守着）
 
 ## 时间线滚动到哪
+
+播放头用屏幕刷新回调移动，时间码读数变化时才换文字。无音频且没有外部播放会话时，编辑器游标按已过时间更新。声卡、P1 和 MIDI 时间码仍用各自原来的时钟。播放头靠近左右边界时，视口已到头便不再排滚动。
 
 2026-12-12 更新。新增特效或转场行在可见范围下方时，由 `useTimelineViewport` 显示这一行。时间线刻度与各行仍使用同一个时间比例。
 

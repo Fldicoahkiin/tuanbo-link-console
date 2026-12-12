@@ -14,6 +14,8 @@ describe('media canvas transforms', () => {
   it('按实际横屏画布换算，极大和极小素材不越过工程的缩放范围', () => {
     const canvas = { width: 1920, height: 1080 };
     expect(fitMediaCanvasTransform(960, 540, canvas).scale).toBe(2);
+    expect(fitMediaCanvasTransform(720, 1280, { width: 2160, height: 3840 }).scale).toBe(3);
+    expect(fitMediaCanvasTransform(1920, 1080, canvas, { top: .25, bottom: .25, left: .25, right: .25 }).scale).toBe(2);
     expect(fitMediaCanvasTransform(16, 16, canvas).scale).toBe(8);
     expect(fitMediaCanvasTransform(100000, 100000, canvas).scale).toBe(0.05);
   });

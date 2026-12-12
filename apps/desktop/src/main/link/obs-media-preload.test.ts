@@ -18,6 +18,7 @@ function mockScenes() {
       await run(restart);
     }),
     execute: vi.fn<ObsMediaScenes['execute']>(() => Promise.resolve()), seek: vi.fn<ObsMediaScenes['seek']>(() => Promise.resolve(null)),
+    isEditorPreview: vi.fn<ObsMediaScenes['isEditorPreview']>(() => false),
     isActive: vi.fn<ObsMediaScenes['isActive']>(() => false), continueClip: vi.fn<ObsMediaScenes['continueClip']>(() => false) };
 }
 function mockNative() {
@@ -2521,6 +2522,29 @@ async function earlier(project: LinkProject, obs: FakeObs, change: (primary: str
   await change(primary);
   return primary;
 }
+
+it('编辑器接管已预热的素材后，过期的准备不再停掉预览，新准备使用预备来源', async () => {
+  const project = song([[0, 12000]]), obs = fakeObs(), asset = project.mediaAssets[0]!;
+  const event = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, asset, path);
+  const first = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  first.register(project.projectId, asset, path);
+  await first.prime(event, current);
+  await scenes.seek({ ...event, sourceOffsetMs: 3000 }, path, obs.native.seek, undefined, undefined, 'editor');
+  await first.close();
+  await scenes.releasePrimed([event.sourceName]);
+  expect(obs.decoder(event.sourceName)).toMatchObject({ base: 3000, enabled: true, state: 'OBS_MEDIA_STATE_PAUSED' });
+  const next = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  next.register(project.projectId, asset, path);
+  await next.prime(event, current);
+  expect(obs.decoder(event.sourceName)).toMatchObject({ base: 3000, enabled: true, state: 'OBS_MEDIA_STATE_PAUSED' });
+  expect(obs.decoder(event.sourceName + '·预备')).toMatchObject({ base: 0, enabled: false });
+  await next.execute(event, path);
+  expect(obs.decoder(event.sourceName + '·预备')).toMatchObject({ enabled: true, state: 'OBS_MEDIA_STATE_PLAYING' });
+  expect(obs.decoder(event.sourceName).enabled).toBe(false);
+  await next.close();
+});
 
 it('属性拖动只调整已显示的对应素材，换段清除残留调色，迟到和节目占用时不写入', async () => {
   const project = song([[0, 12000, 100]]), obs = fakeObs();

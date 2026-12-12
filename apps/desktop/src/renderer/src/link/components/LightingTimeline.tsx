@@ -32,6 +32,7 @@ function stackForeground(stack: readonly LightingEvent[], groups: ReadonlyMap<st
 }
 
 export type LightingTimelineProps = {
+  rowOrder?: number | undefined;
   onFileCues?: ((ids: string[], folder: string) => void) | undefined;
   onCreateCue?: ((ms: number) => void) | undefined;
   onClearSelection?: () => void;
@@ -61,12 +62,12 @@ export function LightingHeadings(props: LightingTimelineProps & { durationMs: nu
   const remove = (track: LightingTrack): void => { if (!track.locked) props.onChange({ ...props.document, tracks: props.document.tracks.filter((entry) => entry.id !== track.id) }, '删除灯光轨道'); setContext(null); };
   const update = (track: LightingTrack): void => props.onChange({ ...props.document, tracks: props.document.tracks.map((entry) => entry.id === track.id ? track : entry) }, '修改灯光轨道');
   return <>
-    <div className="track-heading lighting-heading lighting-empty-heading" style={{ display: props.document.tracks.length ? 'none' : undefined, order: 50 + (props.document.laneIndex ?? 0) * 100 }}><button className="lighting-add-track" aria-label="添加灯光轨道" onClick={() => {
+    <div className="track-heading lighting-heading lighting-empty-heading" data-track-position={props.rowOrder} style={{ display: props.document.tracks.length ? 'none' : undefined, order: props.rowOrder ?? 50 + (props.document.laneIndex ?? 0) * 100 }}><button className="lighting-add-track" aria-label="添加灯光轨道" onClick={() => {
       const clip: LightingClip = { id: crypto.randomUUID(), name: '灯光编排', start: 0, duration: Math.max(1, props.durationMs), timeLock: 'time', events: [], muted: false };
       const track: LightingTrack = { id: crypto.randomUUID(), kind: 'ma2', name: '灯光', color: '#ba8fff', group: '', muted: false, solo: false, locked: false, channel: 1, portProfileId: '', controller: 7, noteNames: {}, clips: [clip] };
       props.onChange({ ...props.document, tracks: [...props.document.tracks, track] }, '添加灯光轨道'); props.onSelect(track.id, clip.id);
     }}><Plus />添加灯光轨道</button></div>
-    {(props.document.tracks.length ? [props.document.tracks.find(track => track.clips.some(clip => clip.id === props.selectedClipId)) ?? props.document.tracks[0]!] : []).map((track) => <div className={`track-heading lighting-heading ${moving ? 'is-dragging' : ''}`} key="lighting" onContextMenu={(event) => { event.preventDefault(); setContext({ track, x: event.clientX, y: event.clientY }); }} style={{ borderLeft: '3px solid var(--accent)', order: 50 + (props.document.laneIndex ?? 0) * 100 }}
+    {(props.document.tracks.length ? [props.document.tracks.find(track => track.clips.some(clip => clip.id === props.selectedClipId)) ?? props.document.tracks[0]!] : []).map((track) => <div className={`track-heading lighting-heading ${moving ? 'is-dragging' : ''}`} key="lighting" onContextMenu={(event) => { event.preventDefault(); setContext({ track, x: event.clientX, y: event.clientY }); }} style={{ borderLeft: '3px solid var(--accent)', order: props.rowOrder ?? 50 + (props.document.laneIndex ?? 0) * 100 }}
       onPointerDown={(event) => { if (event.button !== 0 || track.locked || !(event.target as Element).closest('.lighting-track-name,.lighting-grip')) return; reorder.begin(event, { y: event.clientY, target: props.document.laneIndex ?? 0, moving: false, middles: [...(event.currentTarget.parentElement?.querySelectorAll('.visual-layer-heading') ?? [])].map((row) => { const rect = row.getBoundingClientRect(); return rect.top + rect.height / 2; }) }); }}
       onPointerMove={(event) => { const current = reorder.current(); if (!current) return; const target = current.middles.filter((middle) => event.clientY > middle).length; const moved = current.moving || Math.abs(event.clientY - current.y) > 4; if (target !== current.target || moved !== current.moving) reorder.update({ ...current, target, moving: moved }); }}
       onPointerUp={(event) => { const current = reorder.current(); reorder.end(); if (current && Math.abs(event.clientY - current.y) <= 4) props.onSelect(track.id, track.clips[0]?.id ?? null); if (current && Math.abs(event.clientY - current.y) > 4 && current.target !== (props.document.laneIndex ?? 0)) props.onChange({ ...props.document, laneIndex: current.target }, '移动灯光轨道位置'); }} onPointerCancel={reorder.end}>
@@ -192,8 +193,8 @@ export function LightingLanes(props: LightingTimelineProps & { cueNumbers?: Read
   // M in the editor adds a marker at the playhead, as in 剪映 (K7; it added a lighting point before 0.5.9).
   useKeyCommands('editor', !context && !props.detailOpen ? { 'marker.add': () => props.onChange(withMarker(props.document, props.getPlaybackPosition?.() ?? props.playhead.read()), '时间线打标记') } : {});
   return <>
-    {!props.document.tracks.length ? <div className="timeline-lane lighting-empty-lane" style={{ order: 50 + (props.document.laneIndex ?? 0) * 100 }} /> : null}
-    {activeTrack ? <div className="timeline-lane lighting-lane lighting-combined-lane" aria-label="灯光时间线" style={{ order: 50 + (props.document.laneIndex ?? 0) * 100 }} onClick={(event) => { if (event.target === event.currentTarget) { props.onSeek(props.snapTime?.(props.timeAtClientX(event.clientX)) ?? props.timeAtClientX(event.clientX)); props.onSelect(activeTrack.id, null); } }} onDoubleClick={(event) => {
+    {!props.document.tracks.length ? <div className="timeline-lane lighting-empty-lane" style={{ order: props.rowOrder ?? 50 + (props.document.laneIndex ?? 0) * 100 }} /> : null}
+    {activeTrack ? <div className="timeline-lane lighting-lane lighting-combined-lane" aria-label="灯光时间线" style={{ order: props.rowOrder ?? 50 + (props.document.laneIndex ?? 0) * 100 }} onClick={(event) => { if (event.target === event.currentTarget) { props.onSeek(props.snapTime?.(props.timeAtClientX(event.clientX)) ?? props.timeAtClientX(event.clientX)); props.onSelect(activeTrack.id, null); } }} onDoubleClick={(event) => {
       const track = activeTrack;
       if (track.locked || event.target !== event.currentTarget) return;
       const start = Math.max(0, props.timeAtClientX(event.clientX));

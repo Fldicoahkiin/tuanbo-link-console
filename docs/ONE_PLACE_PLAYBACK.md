@@ -70,6 +70,8 @@
 
 ## 后台节目会话和工程版本
 
+2026-12-12 选中节目后，工程修订仍照常送到后台。只改编辑行序或控台读回且画面内容、工程路径、定位方式和开始位置相同时，preloadNow 和 NativeObsPreloadPool 共用 nextPictureIdentity，复用当前准备。改起点会重新准备，准备失败或 OBS 重连使原标识失效。见 native-program-player.test.ts。
+
 主进程 `apps/desktop/src/main/link/native-program-service.ts`（2026-11-11）：一个窗口页面一个长期的节目，页面第一次打开时检查授权，之后每一路输出照旧各自过授权。修改只经 `link:native-program-document` 送新的一版（界面 `runtime/program-document-feed.ts`）：一次只有一个在路上；开歌前先送最新一版，上一次没送进去的也在这时再送一次，别的时候不自己重送。一版只带改过的歌、删掉的歌、顺序和工程自己的字段（`packages/core/src/project-version-change.ts`，按是不是同一个对象来比），主进程只拼在它手里最新的那一版上，对不上就答复重送、界面整份送一次；增量和整份过同一套检查（每首歌和工程字段的 schema、整个工程的关系、和打开节目一样的文件检查）。整份在自己的 worker 里编码（`stores/project-codec.ts` 的 `programDocumentCodec`），不和保存排队。会开歌的控制等它前面的版本，停止和复位不等、并让还在等的开歌作废（主进程 `entry.turn`、界面 `turn`；哪些算开歌只在 `packages/schema/src/native-program.ts` 的 `nativeProgramStartsSong`）。拿着歌时新的一版当场用上，哪些马上生效见下一行。版本按 (sessionId, revision) 认，节目事件带着最新的版本和画面在播的版本（`pictureVersion`），窗口靠它知道在播哪一版（`program-attachment.ts`）；事件序号由服务统一往上数，同一页换了节目也接得上。播放器上的选择不随修改变；声卡按一轮播放固定（`packages/core/src/native-program-player.ts` 的 `runOutput`）。只有换工程或路径、上次打开失败、退出取消以后才重新打开节目，别处不再因为工程变了就关掉重开（`program-session-rules.test.ts` 守着）
 
 ## 拿着歌时改工程
@@ -105,6 +107,8 @@
 主进程 `apps/desktop/src/main/link/waveform-service.ts`（2026-11-11）：一次解码出多级峰值、45–180 Hz 节奏波形和频谱（`waveform-levels.ts`），按 sha256 存在工程的 `cache/waveforms/<sha>.levels.bin`；`<sha>.json` 照旧写成 0.5.8 能读的纯数组，不改它的格式。界面只用 `useSongWaveform` 拿、`WaveformCanvas`（`view-models/waveform-draw.ts`）画，不解码整首音频，不引入波形库（`editor-rules.test.ts` 规则 5 守着）
 
 ## 一首歌多长
+
+2026-12-12 音轨静音和独听只改变混音，长度仍按整首歌计算。所有音轨都静音时保留同样长度的静音音频，继续按真实的音频位置走。见 audio-edit-service.test.ts。
 
 2026-11-25，正式播放和定位在开声前等本次音源解码、校验完成。冷启动长音源可能需要更久，下一首仍可提前准备。声卡反复断流、暂时拿不到准确时钟、播放状态报告积压时继续向声卡送样。使用最后一帧音频在设备中排空来确认正常曲尾。真实设备失效或没有可播放的音频时报告实际故障。回归见 `apps/desktop/src/main/link/native-playback-client.test.ts`、`apps/desktop/src/main/link/native-playback-liveness.test.ts` 和 `apps/desktop/src/main/link/native-player-device-change.test.ts`。
 

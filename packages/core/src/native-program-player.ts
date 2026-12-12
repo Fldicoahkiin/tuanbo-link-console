@@ -127,7 +127,7 @@ export class NativeProgramPlayer {
   private preloadGeneration = 0;
   private selectedItemId: string | null = null;
   /** The selected song's preparation: its picture as this program's project had it at `revision`, in `projectPath`. */
-  private selectedPreload: { request: NativeObsStop; itemId: string; revision: number; projectPath: string } | null = null;
+  private selectedPreload: { identity: string | null; request: NativeObsStop; itemId: string; revision: number; projectPath: string } | null = null;
   /** The selected song's preparation is made again once the edits pause (0.5.9 S7): a drag sends many versions. */
   private preloadRefresh: ReturnType<typeof setTimeout> | null = null;
   /** The sound card a run plays on (0.5.9 S7): read from the settings as a song starts from stopped, kept until the
@@ -343,6 +343,7 @@ export class NativeProgramPlayer {
   obsReconnected(): void {
     const selected = this.selectedPreload;
     if (!selected || this.disposed || !this.projectPath || this.holding() || this.dependencies.configuration().preload === false) return;
+    selected.identity = null;
     this.refreshPreload(selected.itemId);
   }
   private refreshPreload(itemId: string): void {
@@ -360,12 +361,18 @@ export class NativeProgramPlayer {
   private preloadNow(itemId: string): void {
     try {
       const prepared = nativeProgramSnapshot(this.project, itemId, this.revision, undefined, this.dependencies.configuration().audioSampleRate ?? 48000);
+      const picture = { projectPath: this.projectPath, preciseSeeking: this.dependencies.preciseSeeking?.() ?? false,
+        snapshot: createObsProgramSnapshot(this.project, itemId, this.revision) };
+      const identity = nextPictureIdentity(picture, prepared.snapshot.positionMs);
+      // The handover checks this same identity. Reordering rows or reading the console again
+      // must not stop and restart an unchanged decoder under the editor.
+      if (this.selectedPreload?.identity === identity) { this.selectedPreload.revision = this.revision; return; }
       const request: NativeObsStop = { version: 1, sessionId: this.sessionId, generation: ++this.preloadGeneration };
-      const selection = { request, itemId, revision: this.revision, projectPath: this.projectPath }; this.selectedPreload = selection;
-      void this.api.preloadNativeObs({ ...request, projectPath: this.projectPath, positionMs: prepared.snapshot.positionMs,
-        preciseSeeking: this.dependencies.preciseSeeking?.() ?? false, snapshot: createObsProgramSnapshot(this.project, itemId, this.revision) })
+      const selection = { request, itemId, revision: this.revision, projectPath: this.projectPath, identity: identity as string | null };
+      this.selectedPreload = selection;
+      void this.api.preloadNativeObs({ ...request, ...picture, positionMs: prepared.snapshot.positionMs })
         // Once the song is being played it prepares its own picture; a preselection refused meanwhile is not a failure.
-        .catch(error => { if (!this.disposed && this.selectedPreload === selection && !['preparing', 'playing', 'paused'].includes(this.state.status)) this.reportUnavailable(`节目画面没有准备好：${toUserErrorMessage(error)}`); });
+        .catch(error => { selection.identity = null; if (!this.disposed && this.selectedPreload === selection && !['preparing', 'playing', 'paused'].includes(this.state.status)) this.reportUnavailable(`节目画面没有准备好：${toUserErrorMessage(error)}`); });
     } catch (error) { this.reportUnavailable(`节目画面无法准备：${toUserErrorMessage(error)}`); }
   }
   private async cancelPreload(): Promise<void> {

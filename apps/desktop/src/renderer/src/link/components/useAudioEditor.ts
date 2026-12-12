@@ -21,6 +21,7 @@ export function useAudioEditor(item: RundownItem | null, projectPath: string | n
   const audio = item?.referenceAudio;
   useEffect(() => { setSelectedId(null); }, [item?.id]);
   const tracks = audio ? audioTracks(audio, item?.title) : [];
+  const locked = (id: string) => item?.editorTracks?.locked.includes('a:' + id) === true;
   const activeTrack = tracks.find(track => track.id === selectedTrackId) ?? tracks[0];
   const segments = activeTrack?.segments ?? [];
   const selected = segments.find((segment) => segment.id === selectedId) ?? null;
@@ -45,6 +46,9 @@ export function useAudioEditor(item: RundownItem | null, projectPath: string | n
     finally { processing.current = false; setBusy(false); }
   };
   const render = async (next: AudioTrack[], label: string): Promise<void> => {
+    for (const track of tracks) {
+      if (locked(track.id) && !next.includes(track)) throw new Error('请先解锁音轨，再修改');
+    }
     if (!disabled && beforeEdit) await beforeEdit();
     if (disabled || useRuntimeStore.getState().state !== 'idle') throw new Error('请停止播放后编辑音频片段');
     if (!audio || !projectPath) throw new Error('请先保存工程并添加歌曲音频');
@@ -57,6 +61,10 @@ export function useAudioEditor(item: RundownItem | null, projectPath: string | n
     const durationMs = editedSongDurationMs(audio, next);
     const rendered = referenceAudioSchema.parse(await linkDesktopViewModel.renderAudioSegments({ projectPath, source: next[0]!.source, segments: next[0]!.segments, tracks: next,
       ...(durationMs === undefined ? {} : { durationMs }) }));
+    const latest = currentItem();
+    if (tracks.some(track => !next.includes(track) && latest?.editorTracks?.locked.includes('a:' + track.id))) {
+      throw new Error('音轨已锁定，这次修改没有应用');
+    }
     commit(rendered, label);
   };
   const selectTrack = (trackId: string, id: string | null): void => { setSelectedTrackId(trackId); setSelectedId(id); };
@@ -69,8 +77,11 @@ export function useAudioEditor(item: RundownItem | null, projectPath: string | n
   return {
     audio, padding, title: activeTrack?.title ?? '歌曲音频', tracks, activeTrackId: activeTrack?.id, segments, selected, selectedId, setSelectedId, level, setLevel, points, snapPoints,
     /** The song has beats saved. */
-    hasBeats: beats?.state === 'ready', simpleBeats: beats?.state === 'ready' && beats.method === 'ibt', beatsStale: beats?.state === 'stale' ? beats.reason : null, busy, disabled: disabled || busy,
-    trackEditor: (track: AudioTrack) => ({ audio: track.source, title: track.title, segments: track.segments, selectedId: activeTrack?.id === track.id ? selectedId : null, busy, disabled: disabled || busy, select: (id: string | null) => selectTrack(track.id, id), update: (id: string, patch: Partial<Pick<AudioSegment, 'startMs' | 'durationMs' | 'sourceOffsetMs'>>) => update(track, id, patch), remove: () => remove(track, selectedId), split: (timeMs:number) => run(async()=>{ const next=splitAudioSegments(track.segments,[timeMs]);if(next.length===track.segments.length)throw new Error('播放头需要位于音频片段内部');await changeTrack(track.id,next,'分割音频片段'); }) }),
+    hasBeats: beats?.state === 'ready', simpleBeats: beats?.state === 'ready' && beats.method === 'ibt', beatsStale: beats?.state === 'stale' ? beats.reason : null, busy, locked: !!activeTrack && locked(activeTrack.id), disabled: disabled || busy || (!!activeTrack && locked(activeTrack.id)),
+    controlsDisabled: disabled || busy,
+    mixTrack: (id: string, field: 'muted' | 'solo') => run(() => render(tracks.map(track => track.id !== id ? track :
+      { ...track, [field]: !track[field], ...(!track[field] && { [field === 'solo' ? 'muted' : 'solo']: false }) }), field === 'muted' ? '切换音轨静音' : '切换音轨独奏')),
+    trackEditor: (track: AudioTrack) => ({ audio: track.source, title: track.title, segments: track.segments, selectedId: activeTrack?.id === track.id ? selectedId : null, busy, disabled: disabled || busy || locked(track.id), select: (id: string | null) => selectTrack(track.id, id), update: (id: string, patch: Partial<Pick<AudioSegment, 'startMs' | 'durationMs' | 'sourceOffsetMs'>>) => update(track, id, patch), remove: () => remove(track, selectedId), split: (timeMs:number) => run(async()=>{ const next=splitAudioSegments(track.segments,[timeMs]);if(next.length===track.segments.length)throw new Error('播放头需要位于音频片段内部');await changeTrack(track.id,next,'分割音频片段'); }) }),
     removeTrack: (id: string) => run(() => render(tracks.filter(track => track.id !== id), '删除音轨')),
     select: (id: string | null) => { setSelectedId(id); if (id) setSelectedTrackId(tracks.find(track => track.segments.some(segment => segment.id === id))?.id ?? null); },
     splitAtBeats: () => run(async () => {

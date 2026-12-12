@@ -1,3 +1,4 @@
+import { outputLayers } from './editor-track-layout';
 import { compileClipLooks } from './clip-effects';
 import { firstAfter, IntervalIndex } from './interval-index';
 export { IntervalIndex } from './interval-index';
@@ -60,7 +61,7 @@ export class SceneOutputTimeline {
     const item = project.rundown.find(entry => entry.id === itemId);
     if (!item) throw new Error('定位节目不存在');
     const layers = new Map(item.visualLayers.map((layer, order) => [layer.id, order]));
-    const visible = new Set(item.visualLayers.filter(layer => layer.visible).map(layer => layer.id));
+    const visible = new Set(outputLayers(item.visualLayers).filter(layer => layer.visible).map(layer => layer.id));
     // A camera saved without a length (older projects) plays the frames it did before.
     const implied = impliedSceneEnds(project, item);
     const scenes = item.cues.filter(cue => cue.enabled && (!cue.layerId || visible.has(cue.layerId)) && isCameraCue(cue))

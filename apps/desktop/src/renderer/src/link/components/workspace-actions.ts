@@ -17,7 +17,6 @@ import {
   type ContentTrackTarget
 } from '@tb/core/link';
 import {
-  DEFAULT_REFERENCE_CANVAS_TRANSFORM,
   type LinkAction, type LinkCue, type LinkProject,
   type ReferenceCanvasTransform,
   type ReferenceMediaClip
@@ -224,17 +223,6 @@ function createClipActions(input: WorkspaceActionsInput) {
       input.execute(replaceReferenceMediaClipCommand(item.id, { ...clip, obsTransform: 'project' }));
     });
   };
-  /** The clip shows as OBS has it: the editor's own adjustment is dropped, and nothing about the look goes to OBS. */
-  const keepObsClipLook = (clipId: string): void => {
-    if (!input.item) return;
-    const item = input.item;
-    runMutation(input, () => {
-      const clip = { ...requireClip(item, clipId) };
-      delete clip.obsTransform;
-      assertClipUnlocked(input, clip);
-      input.execute(replaceReferenceMediaClipCommand(item.id, { ...clip, canvasTransform: DEFAULT_REFERENCE_CANVAS_TRANSFORM }));
-    });
-  };
   const setClipEmbeddedAudioEnabled = (clipId: string, embeddedAudioEnabled: boolean): void => {
     if (!input.item) return;
     const item = input.item;
@@ -249,7 +237,7 @@ function createClipActions(input: WorkspaceActionsInput) {
     const item = input.item;
     if (runMutation(input, () => input.execute(removeContentCommand(item.id, [{ kind: 'clip', id: clipId }])))) input.setSelectedClipId(null);
   };
-  return { moveClip, moveClipToTop, trim, splitClip, splitCue: (cueId: string, milliseconds: number) => split({ kind: 'cue', id: cueId }, milliseconds), duplicateClip, pasteClip, transformClip, sendClipLookToObs, keepObsClipLook, setClipEmbeddedAudioEnabled, removeClip };
+  return { moveClip, moveClipToTop, trim, splitClip, splitCue: (cueId: string, milliseconds: number) => split({ kind: 'cue', id: cueId }, milliseconds), duplicateClip, pasteClip, transformClip, sendClipLookToObs, setClipEmbeddedAudioEnabled, removeClip };
 }
 
 function createCueActions(input: WorkspaceActionsInput, addAssetClip: (assetId: string, startMs: number, layerId?: string | null) => boolean) {

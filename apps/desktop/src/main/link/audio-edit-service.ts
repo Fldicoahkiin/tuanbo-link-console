@@ -6,7 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import ffmpegPath from 'ffmpeg-static';
 import { ffmpegDeadline } from './ffmpeg-deadline';
 import { analyzeIbtAudio } from './ibt-beat-service';
-import { audioTracksEndMs } from '@tb/core/link';
+import { audibleTracks, audioTracksEndMs } from '@tb/core/link';
 import { audioTracksSchema, referenceAudioSchema, referenceAudioSourceSchema, type AudioBeatAnalysis, type AudioSegment, type AudioTrack, type ReferenceAudio } from '@tb/schema';
 import { hashFile, type LinkProjectService } from './link-project-service';
 import { referencePcmLayout } from './reference-audio-extractor';
@@ -63,11 +63,12 @@ export class AudioEditService {
     return audio;
   }
 
-  private async renderMix(projectPath: string, tracks: AudioTrack[], songMs: number | undefined): Promise<ReferenceAudio> {
+  private async renderMix(projectPath: string, sources: AudioTrack[], songMs: number | undefined): Promise<ReferenceAudio> {
+    const tracks = audibleTracks(sources);
     const track = tracks.length === 1 ? tracks[0] : undefined;
     const segment = track?.segments.length === 1 ? track.segments[0] : undefined;
     // The song's length: its music, plus any silence after it, which the WAV holds as samples of 0.
-    const durationMs = songMs ?? audioTracksEndMs(tracks);
+    const durationMs = songMs ?? audioTracksEndMs(sources);
     if (track) {
       const path = await this.sourcePath(projectPath, track.source);
       const layout = await referencePcmLayout(path);
@@ -97,6 +98,18 @@ export class AudioEditService {
     const cleanup: string[] = [];
     const inputs: string[] = [];
     try {
+      if (tracks.length === 0) {
+        // Keep a real, sample-aligned clock even when every track is muted.
+        const output = join(directory, `${token}-silent.wav`);
+        cleanup.push(output);
+        if (durationMs * 192 + 36 <= 0xffffffff) {
+          const path = await this.sourcePath(projectPath, sources[0]!.source);
+          await composeAudioPcm(path, output, [], { offset: 0, bytes: 0, durationMs });
+        } else {
+          await ffmpeg(['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', String(durationMs / 1000), '-c:a', 'pcm_s16le', '-rf64', 'auto', output]);
+        }
+        return await this.publishPcm(projectPath, output, durationMs);
+      }
       if (tracks.length > 1 && durationMs * 192 + 36 <= 0xffffffff) {
         const pcm = [];
         for (const track of tracks) {
@@ -192,7 +205,7 @@ export class AudioEditService {
 /** The cache name of a mix: the samples it is made of, and the song's length when it lasts past its music. A song
  * without that length keeps the name it had before 0.5.9, so the mixes already rendered are found again. */
 export function mixCacheKey(tracks: readonly AudioTrack[], songMs: number | undefined): string {
-  const parts = tracks.map(track => ({ source: track.source.sha256,
+  const parts = tracks.map(track => ({ source: track.source.sha256, muted: track.muted || undefined, solo: track.solo || undefined,
     durationMs: track.source.durationMs, segments: track.segments.map(({ startMs, sourceOffsetMs, durationMs }) => ({ startMs, sourceOffsetMs, durationMs })) }));
   return createHash('sha256').update(JSON.stringify(songMs === undefined ? parts : { tracks: parts, durationMs: songMs })).digest('hex');
 }

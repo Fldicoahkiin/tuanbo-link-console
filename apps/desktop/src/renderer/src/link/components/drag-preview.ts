@@ -31,13 +31,18 @@ export type TrackBand = { layerId: string; top: number; bottom: number; locked: 
  */
 export type TrackLayout = { bands: readonly TrackBand[]; newTrackTop: number; coveredTop: number };
 
-/** The rows of `layers` in the editor's grid (timeline-layout.ts `visualTracks`): the lighting row sits between them. */
-export function trackLayout(layers: readonly { id: string; locked: boolean }[], tracks: { start: number; lightingIndex: number; lightingHeight: number; coveredTop: number }): TrackLayout {
+export type VisualTrackLayout = { start: number; lightingIndex: number; lightingHeight: number; coveredTop: number;
+  tops?: readonly number[]; orders?: readonly number[]; bottom?: number };
+
+export function visualTrackTop(tracks: VisualTrackLayout, index: number): number {
+  return tracks.tops?.[index] ?? (tracks.start + index * TRACK_HEIGHT + (index >= tracks.lightingIndex ? tracks.lightingHeight : 0));
+}
+export function trackLayout(layers: readonly { id: string; locked: boolean }[], tracks: VisualTrackLayout): TrackLayout {
   const bands = layers.map((layer, index) => {
-    const top = tracks.start + index * TRACK_HEIGHT + (index >= tracks.lightingIndex ? tracks.lightingHeight : 0);
+    const top = visualTrackTop(tracks, index);
     return { layerId: layer.id, top, bottom: top + TRACK_HEIGHT, locked: layer.locked };
   });
-  return { bands, newTrackTop: tracks.start + layers.length * TRACK_HEIGHT + tracks.lightingHeight, coveredTop: tracks.coveredTop };
+  return { bands, newTrackTop: tracks.bottom ?? tracks.start + layers.length * TRACK_HEIGHT + tracks.lightingHeight, coveredTop: tracks.coveredTop };
 }
 
 /** What is under the pointer: a track, the drop area for a new track, or neither (the ruler, a sound or lighting row, outside the timeline). */

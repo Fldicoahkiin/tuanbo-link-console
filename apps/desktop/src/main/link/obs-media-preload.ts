@@ -24,7 +24,7 @@ type Slot = { event: ManagedMediaEvent; sourceName: string; ready: boolean;
 type Media = { path: string; current: Slot | null; pending: Slot | null; following: Slot | null; touched: Set<string>;
   /** Starts, stops and seeks of this material that OBS has not answered yet. */
   busy: number };
-type Scenes = Pick<ObsMediaScenes, 'prepareStandby' | 'copyPresentation' | 'prime' | 'execute' | 'seek' | 'isActive' | 'continueClip'>;
+type Scenes = Pick<ObsMediaScenes, 'prepareStandby' | 'copyPresentation' | 'prime' | 'execute' | 'seek' | 'isActive' | 'isEditorPreview' | 'continueClip'>;
 export type ObsPreparationPhase = 'idle' | 'playback' | 'background' | 'reconnect';
 
 /** The red text of a clip playing on from the decoder of the clip it continues,
@@ -205,7 +205,8 @@ export class ObsMediaPreload {
     }
     if (media.pending) throw new Error(`已经有下一个素材在等待播放：${event.assetName}`);
     const primary = event.sourceName;
-    const sourceName = this.free(media, primary, media.current?.sourceName === primary ? `${primary}·预备` : primary);
+    const previewing = !media.current && this.scenes.isEditorPreview(primary);
+    const sourceName = this.free(media, primary, previewing || media.current?.sourceName === primary ? `${primary}·预备` : primary);
     const handing = this.claim(sourceName, false);
     if (handing) { await handing; assertCurrent(); }
     const slot = { event, sourceName, ready: false }; media.pending = slot;
@@ -341,7 +342,7 @@ export class ObsMediaPreload {
     // The decoder the opening clip does not use. One still holding a stopped song's last frame is left to it: the
     // lookahead prepares this clip once the song plays, by when that frame is gone (R14).
     const primary = opening.sourceName, sourceName = media.pending.sourceName === primary ? `${primary}·预备` : primary, kind = next.assetKind;
-    if (this.held?.decoders().has(sourceName) && !this.claimed.has(sourceName)) return;
+    if (this.scenes.isEditorPreview(sourceName) || this.held?.decoders().has(sourceName) && !this.claimed.has(sourceName)) return;
     this.claimed.add(sourceName);
     media.touched.add(sourceName);
     if (sourceName !== primary) await this.scenes.prepareStandby(primary);
@@ -573,7 +574,7 @@ export class ObsMediaPreload {
       const event = this.starts.find(candidate => candidate.sourceName === logical);
       if (!event) continue;
       for (const sourceName of media.touched) {
-        if (keep.has(sourceName)) continue;
+        if (keep.has(sourceName) || this.scenes.isEditorPreview(sourceName)) continue;
         try {
           await this.scenes.execute({ ...event, sourceName, phase: 'stop' }, media.path);
           media.touched.delete(sourceName);

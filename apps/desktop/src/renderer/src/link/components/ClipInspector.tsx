@@ -8,7 +8,7 @@ import { clipLookOnlyInPreview, lookPartsOf, quarterTurn, withLookParts } from '
 import type { OutputCanvas, LinkMediaAsset, ReferenceCanvasCrop, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
 import type { ClipGroup } from './clip-selection';
 import type { EditorPlayhead } from './editor-playhead';
-import { Scissors, Paintbrush, ChevronsLeft, ChevronsRight, Crosshair, FlipHorizontal2, FlipVertical2, Maximize, MonitorUp, RotateCcw, RotateCcwSquare, RotateCwSquare, Trash2, Undo2 } from 'lucide-react';
+import { Scissors, Paintbrush, ChevronsLeft, ChevronsRight, Crosshair, FlipHorizontal2, FlipVertical2, Maximize, MonitorUp, RotateCcw, RotateCcwSquare, RotateCwSquare, Trash2 } from 'lucide-react';
 import { formatBytes, formatMilliseconds, formatTimecode } from './media-utils';
 import { VideoAudioSource } from './VideoAudioSource';
 import { useDocumentStore } from '../stores/document-store';
@@ -38,6 +38,7 @@ export function ClipGroupInspector({ group, anchor, playhead }: { group: ClipGro
 export function ClipInspector(props: {
   group: ClipGroup;
   canvas: OutputCanvas;
+  readingCanvas?: boolean;
   live: boolean;
   onPreview: (transform: ReferenceCanvasTransform | null) => void;
   itemId: string;
@@ -50,8 +51,6 @@ export function ClipInspector(props: {
   onTransform: (transform: ReferenceCanvasTransform, group?: string) => void;
   /** Sends the position adjusted before 0.5.9 to OBS from now on (E16). */
   onSendLookToObs: () => void;
-  /** Leaves the clip as OBS has it, dropping the editor's own position. */
-  onUseObsLook: () => void;
   onEmbeddedAudioEnabled: (enabled: boolean) => void;
   onRemove: () => void;
 }): JSX.Element {
@@ -79,11 +78,8 @@ export function ClipInspector(props: {
     {locked && isVisual ? <p className="inspector-note">轨道已锁定，解锁后可调整画面。</p> : null}
     {isVisual ? <section className="visual-layout-editor media-layout-editor">
       {clipLookOnlyInPreview(props.clip) ? <Notice tone="warning" title="这个位置只在编辑器预览里，正式画面用的是 OBS 里的样子"
-        actions={<>
-          <Button variant="secondary" size="sm" icon={MonitorUp} disabled={locked} onClick={props.onSendLookToObs}>送到 OBS</Button>
-          <Button variant="ghost" size="sm" icon={Undo2} disabled={locked} onClick={props.onUseObsLook}>用 OBS 里的样子</Button>
-        </>}>
-        以前在这里调的位置和大小没有送到 OBS。要让正式画面也这样摆，点「送到 OBS」；想让正式画面照 OBS 里原来的样子摆，点「用 OBS 里的样子」。
+        actions={<Button variant="secondary" size="sm" icon={MonitorUp} disabled={locked} onClick={props.onSendLookToObs}>送到 OBS</Button>}>
+        以前调整的位置和大小只在预览中生效。要让正式画面也这样摆，点「送到 OBS」。
       </Notice> : null}
       <div className="clip-tabs" role="group" aria-label="画面属性">
         <Button variant="ghost" size="sm" aria-pressed={tab === 'basic'} onClick={() => setTab('basic')}>基础</Button>
@@ -105,7 +101,7 @@ export function ClipInspector(props: {
           <div className="layout-preset-row clip-place">
             <Button variant="secondary" size="sm" icon={RotateCcw} disabled={locked} onClick={() => place(originalMediaCanvasTransform())}>原始大小</Button>
             <Button variant="secondary" size="sm" icon={Crosshair} disabled={locked} onClick={() => props.onTransform(centerMediaCanvasTransform(transform))}>居中</Button>
-            <Button variant="secondary" size="sm" icon={Maximize} disabled={locked} onClick={() => place(fitMediaCanvasTransform(sourceWidth, sourceHeight, canvas))}>适应画布</Button>
+            <Button variant="secondary" size="sm" icon={Maximize} disabled={locked || !!props.readingCanvas} title={props.readingCanvas ? '正在读取 OBS 画布' : `适应画布 ${canvas.width} × ${canvas.height}`} onClick={() => place(fitMediaCanvasTransform(sourceWidth, sourceHeight, canvas, transform.crop))}>{props.readingCanvas ? '读取画布中' : '适应画布'}</Button>
             <IconButton size="sm" label="向左转 90°" icon={RotateCcwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, -1))} />
             <IconButton size="sm" label="向右转 90°" icon={RotateCwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, 1))} />
           </div>
@@ -125,7 +121,6 @@ export function ClipInspector(props: {
           <Adjustment {...controls} label="不透明度" unit="%" value={(transform.opacity ?? 1) * 100} min={0} max={100} reset={100}
             make={value => withLookParts(transform, { opacity: value / 100 })} />
         </Disclosure>
-        {props.clip.obsTransform === 'project' ? <Button variant="ghost" size="sm" icon={Undo2} disabled={locked} onClick={props.onUseObsLook}>用 OBS 里的样子</Button> : null}
       </>}
       {tab === 'crop' && <>
         <div className="layout-preset-row">

@@ -26,9 +26,14 @@
   .editor-player > header :is(.preview-source, .ui-icon-button):hover { background: var(--color-surface-strong); }
   .editor-player:not(:has(.stage-frame)) .player-grid,
   .editor-player:not(:has(.stage-media-layer.is-selected)) .player-outline { display: none; }
-  .editor-player .stage-canvas { background: var(--color-surface-raised); }
-  .editor-player .stage-canvas.portrait .stage-frame { height: 91%; max-width: 91%; }
-  .editor-player .stage-canvas.landscape .stage-frame { width: 91%; max-height: 91%; }
+  .editor-player .stage-canvas { container-type: size; background: var(--color-surface-raised); }
+  .editor-player .stage-canvas:is(.portrait, .landscape) .stage-frame {
+    height: auto; max-width: none; max-height: none;
+    width: min(91cqw, calc(91cqh * var(--canvas-ratio)));
+  }
+  .editor-player .obs-live-container > .obs-live-canvas {
+    --live-canvas-width: min(91cqw, calc(91cqh * var(--canvas-ratio)));
+  }
   .editor-player .stage-frame { box-shadow: none; outline-color: var(--color-separator); }
   .editor-player .stage-frame::after { border: 0; box-shadow: none; }
   .editor-player[data-grid=true] .stage-frame::after {

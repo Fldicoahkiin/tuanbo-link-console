@@ -155,7 +155,7 @@ export class LinkProjectService {
     const largeFormat = project.schemaVersion >= 4;
     if (largeFormat) await verifyProjectSequences(project);
     const upgradeEffects = project.schemaVersion === 20 && existing && existing.version < 20;
-    if (upgradeEffects && !options.replaceOlderFormat) throw new Error('首次保存调色或特效轨前需要确认，请重新保存工程');
+    if (upgradeEffects && !options.replaceOlderFormat) throw new Error('首次保存轨道设置、调色或特效前需要确认，请重新保存工程');
     const olderFormat = upgradeEffects || existing && project.schemaVersion > legacyReadableSchemaVersion && existing.version <= (largeFormat ? 3 : legacyReadableSchemaVersion);
     if (olderFormat && !largeFormat && !options.replaceOlderFormat) throw new Error('这次没有保存：保存后 0.5.8 和更早的版本打不开这个工程，要先确认。请再保存一次，在提示里点“保存”');
     let kept = olderFormat ? await this.keepOlderFormat(absolutePath) : null;

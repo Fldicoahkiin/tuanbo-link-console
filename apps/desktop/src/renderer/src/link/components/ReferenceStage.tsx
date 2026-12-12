@@ -138,7 +138,7 @@ export function ReferenceStage(props: Props): JSX.Element {
       onDragOver={(event) => { if (event.dataTransfer.types.includes(OBS_DRAG_TYPE)) event.preventDefault(); }}
       onDrop={dropObs}
     >
-      <div className="stage-frame" style={{ aspectRatio: `${canvas.width} / ${canvas.height}` }} {...keyDrag}>
+      <div className="stage-frame" style={{ aspectRatio: `${canvas.width} / ${canvas.height}`, '--canvas-ratio': canvas.width / canvas.height } as CSSProperties} {...keyDrag}>
         {props.scenePreview ? <ObsPreviewLayer key={props.scenePreview.sceneName}
           sourceName={props.scenePreview.sceneName} status={props.obsStatus} zIndex={1}
           selected={props.selectedCueId === props.scenePreview.cueId} locked

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { IntegrationProfile, NativePlaybackDevices } from '@tb/schema';
+import type { IntegrationProfile, NativePlaybackDevices, OutputCanvas } from '@tb/schema';
 import type { LinkAppInfo, LinkObsInventory, LinkObsSnapshot, LinkProcessSnapshot } from '@tb/core/link';
 import type { MidiPortSnapshot } from '../../registry/link-midi-adapter';
 
@@ -10,6 +10,8 @@ export type IntegrationStoreState = {
   securityAvailable: boolean;
   obs: LinkObsSnapshot;
   inventory: LinkObsInventory | null;
+  obsCanvas: OutputCanvas | null;
+  observeCanvas: (width: number, height: number) => void;
   processes: Record<LinkProcessSnapshot['id'], LinkProcessSnapshot>;
   midiPorts: MidiPortSnapshot[];
   midiPortsObserved: boolean;
@@ -49,6 +51,11 @@ export const useIntegrationStore = create<IntegrationStoreState>((set) => ({
   securityAvailable: false,
   obs: { status: 'disconnected', obsVersion: null, webSocketVersion: null, error: null },
   inventory: null,
+  obsCanvas: null,
+  observeCanvas: (width, height) => set(state => {
+    if (state.obs.status !== 'connected' || (state.obsCanvas?.width === width && state.obsCanvas.height === height)) return state;
+    return { obsCanvas: { width, height } };
+  }),
   processes: {
     obs: emptyProcess('obs'),
     p1: emptyProcess('p1'),
@@ -65,8 +72,12 @@ export const useIntegrationStore = create<IntegrationStoreState>((set) => ({
   setProfile: (profile) => set({ profile }),
   setAppInfo: (appInfo) => set({ appInfo }),
   setSecurityAvailable: (securityAvailable) => set({ securityAvailable }),
-  setObs: (obs) => set({ obs }),
-  setInventory: (inventory) => set({ inventory }),
+  setObs: (obs) => set(obs.status === 'connected' ? { obs } : { obs, inventory: null, obsCanvas: null }),
+  setInventory: (inventory) => set(state => {
+    const video = inventory?.videoSettings;
+    return { inventory, ...(state.obs.status === 'connected' && video && video.baseWidth > 0 && video.baseHeight > 0 &&
+      { obsCanvas: { width: video.baseWidth, height: video.baseHeight } }) };
+  }),
   setProcess: (snapshot) => set((state) => ({
     processes: { ...state.processes, [snapshot.id]: snapshot }
   })),

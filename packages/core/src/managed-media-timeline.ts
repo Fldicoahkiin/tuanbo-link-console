@@ -1,3 +1,4 @@
+import { outputLayers } from './editor-track-layout';
 import type {
   LinkMediaAsset,
   LinkProject,
@@ -71,7 +72,8 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
   const assets = new Map(project.mediaAssets.map((asset) => [asset.id, asset]));
   const scenes = materialSceneTargets(project, itemId);
   const sceneByLayer = new Map(scenes.filter(target => target.layerId).map(target => [`${target.asset.id}:${target.layerId}`, target]));
-  const layerIndices = new Map(item.visualLayers.map((layer, index) => [layer.id, index]));
+  const layers = outputLayers(item.visualLayers);
+  const layerIndices = new Map(layers.map((layer, index) => [layer.id, index]));
   const refused: RefusedMediaClip[] = [];
   const refuse = (clipId: string, reason: string): [] => { refused.push({ clipId, reason }); return []; };
   const events = item.referenceMediaClips.flatMap((clip): ManagedMediaEvent[] => {
@@ -82,7 +84,7 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
     if (!clip.layerId) return refuse(clip.id, `素材片段“${clip.label}”还没分配视觉图层`);
     const layerIndex = layerIndices.get(clip.layerId);
     if (layerIndex === undefined) return refuse(clip.id, `素材片段“${clip.label}”引用不存在的视觉图层`);
-    if (!item.visualLayers[layerIndex]?.visible) return [];
+    if (!layers[layerIndex]?.visible) return [];
     const span = resolveTimelineClipSpan(clip, project.timebase.frameRate);
     const look = asset.kind === 'audio' ? undefined : clipObsTransform(clip);
     const base = {
@@ -98,9 +100,9 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
       assetKind: asset.kind,
       relativePath: asset.relativePath,
       sourceOffsetMs: clip.sourceOffsetMs ?? 0,
-      embeddedAudioEnabled: asset.kind === 'audio' || asset.kind === 'video' && clip.embeddedAudioEnabled !== false
+      embeddedAudioEnabled: !layers[layerIndex].muted && (asset.kind === 'audio' || asset.kind === 'video' && clip.embeddedAudioEnabled !== false
         && !(project.playbackSource === 'internal' && audioContainsMediaSource(item.referenceAudio, asset.id))
-        && (project.playbackSource !== 'internal' || project.internalVideoAudio === true),
+        && (project.playbackSource !== 'internal' || project.internalVideoAudio === true)),
       transform: look,
       ...(look?.crop && asset.width !== undefined && asset.height !== undefined ? { sourceSize: { width: asset.width, height: asset.height } } : {})
     } as const;

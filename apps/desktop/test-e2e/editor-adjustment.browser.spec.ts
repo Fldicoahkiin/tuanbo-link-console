@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import ffmpeg from 'ffmpeg-static';
 
-for (const mode of ['offline', 'obs', 'proxy']) test(mode === 'proxy' ? '只能读出音轨的素材使用预览副本，按住滑块可见效果'
+for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '热更新后读取 OBS 竖屏基础画布，720p 素材适应 2160 × 3840 并居中，不受输出分辨率影响' : mode === 'proxy' ? '只能读出音轨的素材使用预览副本，按住滑块可见效果'
   : mode === 'obs' ? '停播时按住滑块就发出 OBS 画面变化，撤销恢复原样' : '本地预览拖动中就变色、放大，松手只记一次，可撤销', async ({ page }) => {
   const connected = mode === 'obs';
   if (mode === 'proxy') {
@@ -26,6 +26,8 @@ for (const mode of ['offline', 'obs', 'proxy']) test(mode === 'proxy' ? '只能�
       import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
       import { TimelineStateIndex, replaceReferenceMediaClipCommand } from '@tb/core/link';
       import { useDocumentStore as store } from './src/renderer/src/link/stores/document-store';
+      import { useIntegrationStore as devices } from './src/renderer/src/link/stores/integration-store';
+      import { subscribeObsSceneSync } from './src/renderer/src/link/obs-scene-sync';
       import { ClipInspector } from './src/renderer/src/link/components/ClipInspector';
       import { EditorPlayer } from './src/renderer/src/link/components/EditorPlayer';
       import { ReferenceStage } from './src/renderer/src/link/components/ReferenceStage';
@@ -41,9 +43,10 @@ for (const mode of ['offline', 'obs', 'proxy']) test(mode === 'proxy' ? '只能�
       import './src/renderer/src/link/properties.css';
       import './src/renderer/src/link/interface.css';
       const project = parseLinkProject({ ...createEmptyLinkProject('样片'), obsOutputMode: 'scenes',
-        mediaAssets: [{id:'a', name:'舞台', kind:'${mode === 'proxy' ? 'video' : 'image'}', durationMs:10000, folderId:null, relativePath:'assets/a.png', byteLength:100, width:1080, height:1920, sha256:'d'.repeat(64)}],
+        mediaAssets: [{id:'a', name:'舞台', kind:'${mode === 'proxy' ? 'video' : 'image'}', durationMs:10000, folderId:null, relativePath:'assets/a.png', byteLength:100, width:${mode === 'fit' ? 720 : 1080}, height:${mode === 'fit' ? 1280 : 1920}, sha256:'d'.repeat(64)}],
         rundown:[{id:'s',title:'节目',visualLayers:[{id:'v',name:'视频'}], cues:[],
-          referenceMediaClips:[{id:'p',assetId:'a',startTimecode:{hours:0, minutes:0, seconds:0, frames:0},durationMs:10000,label:'舞台',layerId:'v'}]}] });
+          referenceMediaClips:[{id:'p',assetId:'a',startTimecode:{hours:0, minutes:0, seconds:0, frames:0},durationMs:10000,label:'舞台',layerId:'v',
+            canvasTransform:${mode === 'fit' ? '{x:0.5,y:0.5,scale:1.5,rotation:0}' : 'undefined'}}]}] });
       store.getState().setProject(project, 'C:/test.tblink');
       const playhead = new EditorPlayhead(500);
       const notify = message => { document.body.dataset.error = message; };
@@ -53,8 +56,16 @@ for (const mode of ['offline', 'obs', 'proxy']) test(mode === 'proxy' ? '只能�
         desktop.ensureMediaPreviewUrl = async () => '/preview.webm';
       }
       desktop.previewManagedLook = async ({ event }) => {document.body.dataset.look = JSON.stringify(event.transform || {});};
+      if (${mode === 'fit'}) {
+        desktop.onObsInventoryChanged = () => () => {};
+        desktop.readObsInventory = async () => ({videoSettings: {baseWidth:2160, baseHeight:3840, outputWidth:1080, outputHeight:1920}});
+        subscribeObsSceneSync(notify);
+        devices.getState().setObs({status:'connected'});
+      }
       function Preview() {
+        const observed = devices(state=>state.obsCanvas);
         const {project, execute, undo, past} = store();
+        const canvas = observed ?? project.outputCanvas;
         const item = project.rundown[0], clip = item.referenceMediaClips[0], asset = project.mediaAssets[0];
         const index = useMemo(() => new TimelineStateIndex(project, item), [project]);
         const preview = useLookPreview({project,projectPath:'C:/test.tblink',clip,asset,output:index.output,
@@ -65,11 +76,11 @@ for (const mode of ['offline', 'obs', 'proxy']) test(mode === 'proxy' ? '只能�
           <div className="timeline-workbench" data-editor-picture="true" style={{flex:1}}>
           <div className="editor-preview-row">
             <EditorPlayer title={item.title}>
-            <ReferenceStage obsStatus="${mode === 'proxy' ? 'connected' : 'disconnected'}" localMaterial={${mode === 'proxy'}} timelineIndex={index} timelineState={index.at(0)} outputCanvas={{width:1080,height:1920}}
+            <ReferenceStage obsStatus="${mode === 'proxy' ? 'connected' : 'disconnected'}" localMaterial={${mode === 'proxy'}} timelineIndex={index} timelineState={index.at(0)} outputCanvas={canvas}
               selectedClipId="p" playhead={playhead} activeMediaClipIds={new Set(['p'])} projectPath="C:/test.tblink"/>
             </EditorPlayer>
             <div className="workspace-splitter vertical"/>
-            <div className="cue-inspector"><div className="panel-title">画面属性</div><ClipInspector canvas={project.outputCanvas} clip={clip} asset={asset} itemId="s" live={false} notify={notify}
+            <div className="cue-inspector"><div className="panel-title">画面属性</div><ClipInspector canvas={canvas} clip={clip} asset={asset} itemId="s" live={false} notify={notify}
               onPreview={preview} onTransform={canvasTransform => execute(replaceReferenceMediaClipCommand('s',{...clip,canvasTransform,obsTransform:'project'}))} /></div>
           </div>
           <div className="workspace-splitter horizontal"/><div className="reference-timeline"/>
@@ -87,6 +98,27 @@ for (const mode of ['offline', 'obs', 'proxy']) test(mode === 'proxy' ? '只能�
   page.on('pageerror', error => console.error(error.message));
   await page.addStyleTag({ content: result.outputFiles.find(file => file.path.endsWith('.css'))!.text });
   await page.addScriptTag({ type: 'module', content: result.outputFiles.find(file => file.path.endsWith('.js'))!.text });
+  if (mode === 'fit') {
+    await expect(page.getByRole('button', { name: '送到 OBS' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '用 OBS 里的样子' })).toHaveCount(0);
+    const fit = page.getByRole('button', { name: '适应画布' });
+    await expect(fit).toHaveAttribute('title', '适应画布 2160 × 3840');
+    await fit.click();
+    await expect(page.getByRole('button', { name: '用 OBS 里的样子' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '送到 OBS' })).toHaveCount(0);
+    await expect.poll(() => page.locator('body').getAttribute('data-look')).toContain('"scale":3');
+    await expect(page.getByLabel('位置 X', {exact:true})).toHaveValue('1080');
+    await expect(page.getByLabel('位置 Y', {exact:true})).toHaveValue('1920');
+    for (const width of [1280, 1600]) {
+      await page.setViewportSize({width,height:900});
+      const frame = (await page.locator('.stage-frame').boundingBox())!;
+      const layer = (await page.locator('.stage-media-layer').boundingBox())!;
+      expect(frame.height).toBeGreaterThan(100);
+      expect(frame.width / frame.height).toBeCloseTo(9 / 16, 2);
+      for (const key of ['x','y','width','height'] as const) expect(Math.abs(frame[key] - layer[key])).toBeLessThan(1);
+    }
+    return;
+  }
   const drag = async (label: string) => {
     const slider = page.getByRole('slider', { name: label });
     await slider.scrollIntoViewIfNeeded();

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toUserErrorMessage } from '@tb/core/link';
 import { obsLiveSceneSchema, type ObsLiveEdit, type ObsLiveItem, type ObsLiveScene } from '@tb/schema';
+import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
 import { OBS_PREVIEW_MAX_DIMENSION, obsPreviewRequestSize } from './obs-source-geometry';
 import { useConnectionCheckStore } from '../stores/connection-check-store';
@@ -56,6 +57,7 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, play
   useEffect(() => { active.current = true; return () => { active.current = false; pending.current = null; }; }, []);
   const acceptScene = useCallback((next: ObsLiveScene): void => {
     if (!active.current) return;
+    useIntegrationStore.getState().observeCanvas(next.width, next.height);
     const changed = sceneName.current !== next.sceneName;
     if (changed) { pending.current = null; editing.current = false; setSelected(null); setEditError(null); }
     sceneName.current = next.sceneName;
@@ -183,7 +185,9 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, play
     void send();
   };
   return <div className="obs-live-container">
-    <div className="obs-live-canvas" style={{ aspectRatio: scene ? `${scene.width} / ${scene.height}` : '16 / 9', width: `min(calc(100cqw - 40px), calc((100cqh - 40px) * ${scene ? scene.width / scene.height : 16 / 9}))` }}>
+    <div className="obs-live-canvas" style={{ aspectRatio: scene ? `${scene.width} / ${scene.height}` : '16 / 9',
+      '--canvas-ratio': scene ? scene.width / scene.height : 16 / 9,
+      width: 'var(--live-canvas-width, min(calc(100cqw - 40px), calc((100cqh - 40px) * var(--canvas-ratio))))' } as React.CSSProperties}>
     <canvas ref={canvas} aria-label="OBS 实时画面" />
     {error && snapshot && snapshot.scene === programName ? <img className="obs-preview-snapshot" src={snapshot.url} alt="OBS 场景预览" /> : null}
     {editable && scene && !error ? <ObsLiveSelection key={scene.sceneName} scene={scene} selected={selected} onSelect={setSelected} onEdit={edit}

@@ -24,9 +24,13 @@ export function subscribeObsSceneSync(notify: (message: string, tone?: 'info' | 
     }, 100);
   };
   const unsubscribeInventory = desktop.onObsInventoryChanged(refresh);
-  const unsubscribeStatus = desktop.onObsStatus((snapshot) => {
-    if (snapshot.status === 'connected') refresh();
-    else { ++version; useIntegrationStore.getState().setInventory(null); }
+  // A hot reload attaches to an already connected OBS. Its initial snapshot comes through the
+  // store without a new socket event. Observe both sources once, including a later reconnect.
+  const unsubscribeStatus = useIntegrationStore.subscribe((next, previous) => {
+    if (next.obs.status === previous.obs.status) return;
+    if (next.obs.status === 'connected') refresh();
+    else ++version;
   });
+  if (useIntegrationStore.getState().obs.status === 'connected') refresh();
   return () => { cancelled = true; if (timer) clearTimeout(timer); unsubscribeInventory(); unsubscribeStatus(); };
 }

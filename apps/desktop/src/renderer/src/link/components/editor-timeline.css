@@ -41,29 +41,43 @@
     width: var(--space-2); height: var(--space-2); stroke-width: 1.5;
   }
   .reference-timeline[data-lighting-timeline=false] .timeline-shell {
-    grid-template-columns: calc(var(--space-6) * 3) minmax(0, 1fr);
+    grid-template-columns: calc(var(--space-3) * 5 + var(--space-1)) minmax(0, 1fr);
   }
-  .reference-timeline[data-lighting-timeline=false] .timeline-track-headings .track-heading:not(.is-drop-target, .is-locked) {
+  .reference-timeline[data-lighting-timeline=false] .timeline-track-headings .track-heading:not(.is-drop-target) {
     gap: calc(var(--space-half) / 2); align-items: center; padding-inline: var(--space-half);
     border-block-end: 1px solid var(--edit-line); background-color: var(--color-surface-raised);
     color: var(--color-text); font: var(--edit-font); min-width: 0;
   }
-  .reference-timeline[data-lighting-timeline=false] .track-heading > :is(.lighting-grip, .layer-drag-handle) {
-    flex: none; width: var(--space-2); padding: 0; display: grid; place-items: center;
+  .reference-timeline[data-lighting-timeline=false] .timeline-track-headings .track-heading.editor-track {
+    display: flex; gap: 0; cursor: grab; touch-action: none; user-select: none; position: relative;
   }
-  .reference-timeline[data-lighting-timeline=false] .track-heading > :is(.layer-name, button.audio-track-edit, button.lighting-track-name) {
-    flex: 1; font: inherit; min-width: 0; color: inherit; padding-inline: 0; text-align: start;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  .reference-timeline[data-lighting-timeline=false] .track-heading.editor-track > button {
+    flex: none; display: grid; place-items: center; width: var(--space-3); height: var(--space-3);
+    min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: var(--radius-sm);
+    color: var(--color-text); font: 500 var(--type-caption)/1 var(--font-ui); background: transparent;
   }
-  .reference-timeline[data-lighting-timeline=false] .track-heading > button:not(.audio-track-edit, .lighting-track-name, .ui-button, .lighting-grip, .lighting-add-track) {
-    padding: 0; display: grid; place-items: center; flex: none; width: var(--space-3); height: var(--space-3);
-    border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary);
+  .reference-timeline[data-lighting-timeline=false] .track-heading.editor-track > .track-kind {
+    color: var(--color-text-secondary); cursor: inherit; touch-action: none;
   }
-  .reference-timeline[data-lighting-timeline=false] .track-heading > button:not(:disabled):hover { background: var(--color-input-hover); }
-  .reference-timeline[data-lighting-timeline=false] .track-heading svg {
-    width: var(--space-2); height: var(--space-2); stroke-width: 1.5;
+  .reference-timeline[data-lighting-timeline=false] .track-heading.editor-track > button:enabled:hover { background: var(--color-input-hover); }
+  .reference-timeline[data-lighting-timeline=false] .track-heading.editor-track > button svg {
+    width: var(--space-2); height: var(--space-2); stroke-width: 1.5; color: inherit; pointer-events: none;
   }
-  .reference-timeline[data-lighting-timeline=false] .track-heading.picture-heading svg { color: var(--block-color); }
+  .reference-timeline[data-lighting-timeline=false] .track-heading.editor-track > button:is(:nth-child(2), .track-solo)[aria-pressed=true],
+  .reference-timeline[data-lighting-timeline=false] .track-heading.editor-track > button[data-muted=true] {
+    color: var(--color-accent); background: var(--color-accent-soft-strong);
+  }
+  .reference-timeline[data-lighting-timeline=false] .track-heading.editor-track.is-locked { cursor: default; }
+  .reference-timeline[data-lighting-timeline=false] .track-heading.editor-track[data-dragging=true] {
+    cursor: grabbing; background: var(--color-accent-soft-strong);
+  }
+  .reference-timeline[data-lighting-timeline=false] .editor-track[data-drop-edge]::after {
+    content: ''; position: absolute; pointer-events: none; inset-inline: 0; height: var(--edit-gutter); background: var(--color-accent);
+  }
+  .editor-track[data-drop-edge=before]::after { top: 0; }
+  .editor-track[data-drop-edge=after]::after { bottom: 0; }
+  .reference-timeline[data-lighting-timeline=false] .timeline-lane:is([data-locked=true], [data-muted=true]) { opacity: .68; }
+  .reference-timeline[data-lighting-timeline=false] .timeline-lane[data-locked=true] .picture-block { cursor: default; }
   .reference-timeline[data-lighting-timeline=false] .timeline-lane:not(.is-drop-target, .is-locked) {
     border-color: var(--edit-line); background-color: var(--color-surface);
   }

@@ -130,7 +130,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.updateSnapshot({ status: 'error', error: error.message });
     });
     this.liveEditor = new ObsLiveEditor(client, (operation, label) => this.request(operation, label), operation => this.requests.run('control', operation),
-      (sceneName, sceneItemId) => this.mediaScenes.beforeLiveTransform(sceneName, sceneItemId));
+      (sceneName, sceneItemId) => this.mediaScenes.beforeLiveTransform(sceneName, sceneItemId),
+      (width, height) => this.mediaScenes.observeCanvas(width, height));
     this.sources = new ObsSourceManager(client, (operation, label) => this.request(operation, label), operation => this.requests.run('control', operation));
     // Material scenes put the song's picture on air: the `program` tier (OBS 请求谁先发).
     // Prepared inside `preparePlaybackMedia` they stay in `background`.
@@ -148,8 +149,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     const musicChanged = (): void => { this.musicCarried.clear(); this.musicEpoch++; };
     for (const event of ['SceneRemoved', 'SceneNameChanged', 'SceneListChanged', 'CurrentSceneCollectionChanged', 'InputNameChanged', 'SceneItemCreated',
       'SceneItemRemoved', 'SceneItemEnableStateChanged'] as const) this.client.on(event, musicChanged);
+    this.client.on('CurrentProfileChanged', () => this.mediaScenes.invalidateCanvas());
     const inventoryChanged = (): void => { for (const listener of this.inventoryListeners) listener(); };
-    for (const event of ['SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged', 'CurrentSceneCollectionChanged', 'InputCreated', 'InputRemoved', 'InputNameChanged', 'SceneItemCreated', 'SceneItemRemoved'] as const) {
+    for (const event of ['CurrentProfileChanged', 'SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged', 'CurrentSceneCollectionChanged', 'InputCreated', 'InputRemoved', 'InputNameChanged', 'SceneItemCreated', 'SceneItemRemoved'] as const) {
       this.client.on(event, inventoryChanged);
     }
     // What this app showed may have changed in OBS: another scene collection (an
@@ -383,7 +385,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     switch (action.kind) {
       case 'obs.setProgramScene':
         if (action.sceneLayers) { await this.mediaScenes.compose(action.sceneName, action.sceneLayers); return; }
-        if (action.transition) {
+        if (action.transition && !action.transition.disabled) {
           const desiredTransition = action.transition;
           await this.request(() => this.client.call('SetCurrentSceneTransition', { transitionName: desiredTransition.name }), 'SetCurrentSceneTransition');
           const transition = await this.request(() => this.client.call('GetCurrentSceneTransition'), 'GetCurrentSceneTransition');
@@ -667,6 +669,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.request(() => this.client.call('GetSceneTransitionList'), 'GetSceneTransitionList'),
       this.request(() => this.client.call('GetVideoSettings'), 'GetVideoSettings')
     ]);
+    this.mediaScenes.observeCanvas(videoResponse.baseWidth, videoResponse.baseHeight);
     const scenes = collectNames(sceneResponse.scenes, 'sceneName');
     const inputs = collectNames(inputResponse.inputs, 'inputName');
     const inputKinds = collectNameValueMap(inputResponse.inputs, 'inputName', 'inputKind');

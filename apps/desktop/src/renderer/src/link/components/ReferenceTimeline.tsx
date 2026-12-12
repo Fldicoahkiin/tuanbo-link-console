@@ -7,7 +7,7 @@ import { usePlayheadTimeLabel } from './usePlayheadTimeLabel';
 import { useAudioRowHeight } from './useAudioRowHeight';
 import { useTimelineStamp } from './useTimelineStamp';
 import { TimelinePanelButton } from './TimelinePanelButton';
-import { Button, Field, IconButton, Select } from '../ui';
+import { Field, IconButton, Select } from '../ui';
 import { useTimelineWheelSeek } from './useTimelineWheelSeek';
 import { AudioRowResizeHandle } from './AudioRowResizeHandle';
 import { LightingTimelineControls, MusicAnalysisPanelPortal, type LightingTimelineDisplay } from './LightingTimelineControls';
@@ -33,7 +33,7 @@ import {
   type ResolvedTimelineState
 } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, MtcFrameRate, ReferenceMediaClip, RundownItem, VisualLayer } from '@tb/schema';
-import { Music2, Trash2, MousePointer2, SquareDashedMousePointer, AudioLines, X, type LucideIcon } from 'lucide-react';
+import { Music2, MousePointer2, SquareDashedMousePointer, AudioLines, X } from 'lucide-react';
 import type { ObsResource } from './ResourceLibrary';
 import { useSongWaveform, type ReferenceWaveformSource } from './ReferenceWaveform';
 import { useScrollPaint } from './timeline-scroll';
@@ -42,12 +42,11 @@ import { formatTimelineTimecode, snapPointsNear, timelineInteractionTime } from 
 import { TimelineContextMenu, type TimelineClipboard, type TimelineContext } from './TimelineContextMenu';
 import { TimelineToolbar } from './TimelineToolbar';
 import { LightingWorkbenchTools } from './LightingRecordingControls';
-import { PictureHeadings, PictureLanes, EditButtons } from './PictureTracks';
+import { PictureLanes, EditButtons } from './PictureTracks';
 import type { PictureRows } from './picture-tracks';
-import { TimelineLayerHeading } from './TimelineLayerHeading';
+import { EditorTrackHeadings } from './EditorTrackHeadings';
 import { ContentTracks, type ContentEditRules } from './ContentTracks';
 import type { Airtime } from './timeline-air';
-import { useLayerReorder } from './useLayerReorder';
 import { useTimelineViewport } from './useTimelineViewport';
 import { timelineLayout, timelineMusicLayout, timelineRulerHeight } from './timeline-layout';
 import { LightingHeadings, LightingLanes, type LightingTimelineProps } from './LightingTimeline';
@@ -62,6 +61,17 @@ import { usePlayheadPaint, type EditorPlayhead } from './editor-playhead';
 import { DragSession } from './drag-session';
 import { keyRouter } from '../keys/key-router';
 import type { PendingMark } from '../view-models/picture-on-air';
+
+// Animate the two overlays without laying out the timeline on every playback frame.
+function movePlayheadOverlay(element: HTMLElement, x: number, playing: boolean): void {
+  if (playing) {
+    if (element.style.left !== '0px') element.style.left = '0px';
+    element.style.translate = `${x}px 0`;
+  } else {
+    element.style.translate = '';
+    element.style.left = `${x}px`;
+  }
+}
 
 /**
  * The playhead a key moves (the frame steps, Shift+←/→, ↑↓, Home, End): a held key's seeks merged into one per frame
@@ -152,7 +162,7 @@ type Props = {
   onPasteClip: (clip: ReferenceMediaClip, startMs: number) => void;
   onDuplicateCue: (cueId: string, startMs: number) => void;
   onMoveCue: (cueId: string, timeMs: number, layerId?: string | null) => void;
-  onMoveLayer: (layerId: string, targetIndex: number) => void;
+  onTrackCommand: (command: import('@tb/core/link').LinkCommand) => void;
   onUpdateLayer: (layer: VisualLayer) => void; onDeleteLayer: (layerId: string) => void;
   onDeleteClip: (clipId: string) => void;
   onDeleteCue: (cueId: string) => void;
@@ -202,7 +212,7 @@ function useTimelinePreview(props: Props, audioRef: React.RefObject<HTMLAudioEle
 }
 
 export function ReferenceTimeline(input: Props): JSX.Element {
-  const { timelineRef, cueMouseMode, setCueMouseMode, props, layers, audioHeight, setAudioHeight, waveformGain, waveformMode, setWaveformMode } = useTimelineDisplay(input);
+  const { timelineRef, cueMouseMode, setCueMouseMode, props, audioHeight, setAudioHeight, waveformGain, waveformMode, setWaveformMode } = useTimelineDisplay(input);
   // The song's beats and their recognition, the same on the editor and the lighting workbench: one record per song
   // (core songBeats) and one recognition task per song (musicRecognitionKey), 0.5.9 E11.
   const musicSource = props.musicItem ? songMusicSource(props.musicItem) : undefined;
@@ -229,7 +239,6 @@ export function ReferenceTimeline(input: Props): JSX.Element {
   const [snapEnabled, setSnapEnabled] = useTimelineSnap(props.lightingWorkspace === true);
   const [snapDistance, setSnapDistance] = useState(14);
   const [clipContext, setClipContext] = useState<TimelineContext | null>(null);
-  const layerReorder = useLayerReorder(layers.length, (id, index) => { const target = layers[index]; if (target) input.onMoveLayer(id, input.layers.findIndex((layer) => layer.id === target.id)); });
   const cueSnapPoints = useMemo(() => {
     const document = props.lighting?.document;
     const duration = props.referenceAudio?.durationMs ?? props.durationMs;
@@ -244,7 +253,7 @@ export function ReferenceTimeline(input: Props): JSX.Element {
   const musicRow = musicDisplay.sections && beatSegments.points.length > 0;
   const { sectionRow, rulerHeight } = timelineMusicLayout({ ...props, musicRow }, musicDisplay);
   const cuePoints = useTimelineCuePoints(props);
-  const { audioTop, contentStyle, headingStyle, visualTracks } = timelineLayout({ ...props, sectionRow, musicRow }, viewport.contentWidth, viewport.pixelsPerSecond, viewport.gridSize);
+  const { order, positions, audioTop, contentStyle, headingStyle, visualTracks } = timelineLayout({ ...props, sectionRow, musicRow }, viewport.contentWidth, viewport.pixelsPerSecond, viewport.gridSize);
   // The playhead line, the time above it and the page turning while playing follow the playhead straight into the DOM.
   const playheadLine = useRef<HTMLSpanElement>(null);
   const playheadTime = useRef<HTMLElement>(null);
@@ -254,12 +263,13 @@ export function ReferenceTimeline(input: Props): JSX.Element {
   // Painted on every move of the playhead and of the scroll (the time keeps inside the visible part), not by React.
   const paintPlayhead = useCallback((playheadMs: number) => {
     const at = playheadPlace(playheadMs, pixelsPerSecond, scroll.read().left, viewportWidth, timeInset);
-    if (playheadLine.current) playheadLine.current.style.left = `${at.left}px`;
+    if (playheadLine.current) movePlayheadOverlay(playheadLine.current, at.left, playing);
     const time = playheadTime.current;
     if (time) {
-      time.style.left = `${at.timeLeft}px`;
+      movePlayheadOverlay(time, at.timeLeft, playing);
       time.style.visibility = at.visible ? 'visible' : 'hidden';
-      time.textContent = formatTimelineTimecode(playheadMs, frameRate);
+      const label = formatTimelineTimecode(playheadMs, frameRate);
+      if (time.textContent !== label) time.textContent = label;
     }
     if (playing) revealTimelineTime(playheadMs);
   }, [frameRate, pixelsPerSecond, playing, revealTimelineTime, scroll, timeInset, viewportWidth]);
@@ -326,17 +336,10 @@ export function ReferenceTimeline(input: Props): JSX.Element {
     {props.transportStatus}</div><div className="timeline-shell">
       <div className="timeline-heading-viewport" ref={viewport.headingViewportRef} onWheel={viewport.onHeadingsWheel}><div className="timeline-track-headings" style={headingStyle}>
         <div className="track-heading time-heading"><span>时间</span><small>{props.frameRate} fps</small></div>
-        {props.audioEditor?.tracks.length ? props.audioEditor.tracks.map(track => <div className="track-heading" key={track.id}><Music2 />{props.lightingWorkspace ? <span>{track.title}</span> : <><button className="audio-track-edit" title={track.title} onClick={() => { props.audioEditor?.trackEditor(track).select(track.segments[0]!.id); props.onSelectAudio?.(track.segments[0]!.id); }}>{track.title}</button><button title={`删除音轨 ${track.title}`} disabled={props.audioEditor?.disabled} onClick={() => void props.audioEditor?.removeTrack(track.id)}><Trash2 /></button></>}</div>) : props.onAddAudio && !props.musicItem?.referenceAudio ? <div className="track-heading"><Button size="sm" variant="secondary" icon={Music2} disabled={props.audioEditor?.disabled} onClick={props.onAddAudio}>添加音频</Button></div> : <TrackHeading icon={Music2} label="歌曲音频" onClick={props.lightingWorkspace ? undefined : () => props.onSelectAudio?.()} />}
-        {props.layers.map((layer, index) => <TimelineLayerHeading key={layer.id} layer={layer} index={index}
-          dragging={layerReorder.drag?.layerId === layer.id}
-          dropTarget={layerReorder.drag !== null && layerReorder.drag.targetIndex === index}
-          onDragBegin={layerReorder.begin} onDragMove={layerReorder.move}
-          onDragEnd={layerReorder.end} onDragCancel={layerReorder.cancel}
-          onUpdateLayer={props.onUpdateLayer}
-          onDeleteLayer={props.onDeleteLayer}
-        />)}
-        {props.lighting ? <LightingHeadings {...props.lighting} durationMs={props.durationMs} /> : null}
-        {blocks && <PictureHeadings panel={blocks} />}
+        {props.lightingWorkspace ? <>
+          {props.audioEditor?.tracks.length ? props.audioEditor.tracks.map(track => <div className="track-heading" key={track.id}><Music2 /><span>{track.title}</span></div>) : <div className="track-heading"><Music2 /><span>歌曲音频</span></div>}
+          {props.lighting && <LightingHeadings {...props.lighting} durationMs={props.durationMs} />}
+        </> : <EditorTrackHeadings editor={props} trackScroller={viewport.trackScroller} order={order} positions={positions} />}
         <div className="timeline-new-layer-heading" />
       </div></div>
       <div className="timeline-viewport" ref={viewport.viewportRef} onScroll={viewport.onScroll}>
@@ -346,15 +349,15 @@ export function ReferenceTimeline(input: Props): JSX.Element {
           <div className="timeline-ruler" data-sections={sectionRow} data-music={musicRow} {...lanePointer}>
             {sectionRow && props.lighting ? <LightingMusicSectionRow onChange={props.lighting.onChange} candidates={undefined} document={props.lighting.document} left={viewport.view.left} width={viewport.view.width} pixelsPerSecond={viewport.pixelsPerSecond} onSeek={ms => { if (!props.playing) seekTo(ms, true, false); }} /> : null}
             {viewport.ticks.filter(tick => (props.lightingWorkspace || props.lighting?.document.music?.ruler !== 'beats') && Math.round(tick.left / viewport.gridSize) % Math.ceil(104 / viewport.gridSize) === 0).map((tick) => <span key={tick.milliseconds} style={{ left: tick.left }}>{props.lightingWorkspace || tick.milliseconds % 1000 ? formatTimelineTimecode(tick.milliseconds, props.frameRate) : formatTimelineTimecode(tick.milliseconds, props.frameRate, true).slice(tick.milliseconds < 3600000 ? 3 : 0, -3)}</span>)}
-            <strong ref={playheadTime} className="timeline-current-time" style={{ left: drawnPlayhead.timeLeft, visibility: drawnPlayhead.visible ? 'visible' : 'hidden' }}>{formatTimelineTimecode(playhead.read(), props.frameRate)}</strong>
+            <strong ref={playheadTime} className="timeline-current-time" style={{ left: playing ? 0 : drawnPlayhead.timeLeft, visibility: drawnPlayhead.visible ? 'visible' : 'hidden' }}>{formatTimelineTimecode(playhead.read(), props.frameRate)}</strong>
             {props.lighting && (!props.lightingWorkspace || musicDisplay.markers) ? <TimelineMarkers {...props.lighting} hideAnalysis={props.lightingWorkspace === true} pixelsPerSecond={viewport.pixelsPerSecond} timeAtClientX={viewport.editTimeAtClientX} onSeek={ms => seekPosition(ms, true)} /> : null}
             <MusicBeatMarkers beats={beatSegments} view={viewport.view} scroll={scroll} viewportWidth={viewportWidth} pixelsPerSecond={viewport.pixelsPerSecond} top={sectionRow ? 24 : 0} rulerHeight={rulerHeight} showSegments={musicDisplay.sections} showBeats={musicDisplay.rawAnalysis} density={props.lightingWorkspace ? DEFAULT_TIMELINE_BEAT_LEVEL : props.audioEditor?.level ?? DEFAULT_TIMELINE_BEAT_LEVEL} disabled={props.playing} onSeek={ms => seekTo(ms, true, false)} />
           </div>
-          {props.audioEditor?.tracks.length ? props.audioEditor.tracks.map(track => <AudioTrackLane readOnly={props.lightingWorkspace === true} referencePointer={props.lightingWorkspace ? lanePointer : undefined} playhead={props.playhead} display={props.lightingWorkspace === true ? waveformDisplay(waveformMode) : 'waveform'} key={track.id} track={track} snapTime={ms => snap(props, ms, snapEnabled, seekSnapPointsMs, snapThresholdMs)} editor={props.audioEditor!} projectPath={props.projectPath} pixelsPerSecond={viewport.pixelsPerSecond} view={viewport.view} scroll={scroll} onSelect={id => props.onSelectAudio?.(id)} onSeek={ms => seekTo(ms, true)} />) : <div className="timeline-lane waveform-lane" {...lanePointer}>
+          {props.audioEditor?.tracks.length ? props.audioEditor.tracks.map(track => <AudioTrackLane order={positions.get('a:' + track.id)} readOnly={props.lightingWorkspace === true} referencePointer={props.lightingWorkspace ? lanePointer : undefined} playhead={props.playhead} display={props.lightingWorkspace === true ? waveformDisplay(waveformMode) : 'waveform'} key={track.id} track={track} snapTime={ms => snap(props, ms, snapEnabled, seekSnapPointsMs, snapThresholdMs)} editor={props.audioEditor!} projectPath={props.projectPath} pixelsPerSecond={viewport.pixelsPerSecond} view={viewport.view} scroll={scroll} onSelect={id => props.onSelectAudio?.(id)} onSeek={ms => seekTo(ms, true)} />) : <div className="timeline-lane waveform-lane" style={{ order: positions.get('a:') }} {...lanePointer}>
             {waveform.waveform && !waveform.error ? null : <span className={waveform.error ? 'timeline-lane-error' : 'timeline-lane-empty'}>{waveform.error ?? (props.referenceAudio ? '正在生成歌曲音频波形…' : '当前节目还没添加音频')}</span>}
             {props.audioEditor ? <AudioTimelineSegments readOnly={props.lightingWorkspace === true} playhead={props.playhead} editor={props.audioEditor} waveform={waveform.waveform} display="waveform" view={viewport.view} scroll={scroll} pixelsPerSecond={viewport.pixelsPerSecond} onSelect={(id) => props.onSelectAudio?.(id)} onSeek={(ms) => seekTo(ms, true)} /> : null}
           </div>}
-          {props.audioEditor && !props.lightingWorkspace ? <SongPaddingHandles padding={props.audioEditor.padding} pixelsPerSecond={viewport.pixelsPerSecond} contentWidth={viewport.contentWidth} viewport={viewport} top={audioTop} height={Math.max(1, props.audioEditor?.tracks.length ?? 0) * (props.audioRowHeight ?? 76)} /> : null}
+          {props.audioEditor && !props.lightingWorkspace ? <SongPaddingHandles padding={props.audioEditor.padding} pixelsPerSecond={viewport.pixelsPerSecond} contentWidth={viewport.contentWidth} viewport={viewport} top={audioTop} height={props.audioRowHeight ?? 76} /> : null}
           {props.lightingWorkspace ? null : <ContentTracks projectPath={props.projectPath} layers={props.layers} clips={props.clips} cues={props.cues} assets={assets} frameRate={props.frameRate}
             durationMs={props.durationMs} playhead={props.playhead} timelineState={props.timelineState} airtime={props.airtime} onAirtime={props.onAirtime} pending={props.pending} pendingMark={props.pendingMark}
             group={props.group} selectedClipId={props.selectedClipId} selectedCueId={props.selectedCueId} beatSnapPoints={props.audioEditor?.snapPoints ?? []} markerSnapPoints={markerSnapPoints(props.lighting?.document.markers)} playing={props.playing}
@@ -362,14 +365,14 @@ export function ReferenceTimeline(input: Props): JSX.Element {
             lanePointer={lanePointer} focusTimeline={() => timelineRef.current?.focus()} onSeek={ms => { seekTo(ms, true, false); }}
             onOpenMenu={(target, x, y) => setClipContext({ target, x, y })} onSelectClip={props.onSelectClip} onSelectCue={props.onSelectCue}
             onMoveClip={props.onMoveClip} onMoveCue={props.onMoveCue} onTrim={props.onTrim} onDropAsset={props.onDropAsset} onDropFiles={props.onDropFiles} onDropObsResource={props.onDropObsResource} />}
-          {props.lighting ? <LightingLanes {...props.lighting} cueNumbers={cuePoints.editorCues} cueEndMs={props.referenceAudio ? props.durationMs : 86_399_000} snapTime={(ms) => snap({ ...props, durationMs: 86_399_000 }, ms, snapEnabled, props.lightingWorkspace ? [] : props.audioEditor?.snapPoints ?? [], snapThresholdMs)} getPlaybackPosition={() => props.playing && clock.read().ready ? clock.read().positionMs : props.playheadMs} scrollLeft={viewport.view.left} viewportWidth={viewport.view.width} playhead={props.playhead} timeAtClientX={viewport.editTimeAtClientX} onSeek={ms => seekPosition(ms, true)} pixelsPerSecond={viewport.pixelsPerSecond} /> : null}
-          {blocks && <PictureLanes panel={blocks} scale={pixelsPerSecond} rate={frameRate} view={viewport.view}
+          {props.lighting ? <LightingLanes {...props.lighting} rowOrder={positions.get('lighting')} cueNumbers={cuePoints.editorCues} cueEndMs={props.referenceAudio ? props.durationMs : 86_399_000} snapTime={(ms) => snap({ ...props, durationMs: 86_399_000 }, ms, snapEnabled, props.lightingWorkspace ? [] : props.audioEditor?.snapPoints ?? [], snapThresholdMs)} getPlaybackPosition={() => props.playing && clock.read().ready ? clock.read().positionMs : props.playheadMs} scrollLeft={viewport.view.left} viewportWidth={viewport.view.width} playhead={props.playhead} timeAtClientX={viewport.editTimeAtClientX} onSeek={ms => seekPosition(ms, true)} pixelsPerSecond={viewport.pixelsPerSecond} /> : null}
+          {blocks && <PictureLanes panel={blocks} positions={positions} scale={pixelsPerSecond} rate={frameRate} view={viewport.view}
             focus={() => timelineRef.current?.focus()} seek={ms => { if (!playing) seekTo(Math.min(props.durationMs, Math.max(0, ms)), true, false); }}
             snapAt={ms => snap(props, ms, snapEnabled, seekSnapPointsMs, snapThresholdMs)} />}
           {props.lightingWorkspace ? <div className="timeline-new-layer-drop" /> : null}
           {!props.lightingWorkspace && props.referenceAudio ? <div className="timeline-audio-end" style={{ left: props.referenceAudio.durationMs / 1000 * viewport.pixelsPerSecond }}><span>音频结束{props.durationMs > props.referenceAudio.durationMs ? ` · 内容超出 ${((props.durationMs - props.referenceAudio.durationMs) / 1000).toFixed(2)} 秒` : ''}</span></div> : null}
           {props.referenceAudio && props.durationMs > props.referenceAudio.durationMs ? <div className="timeline-audio-overrun" aria-label="内容超出音频范围" style={{ left: props.referenceAudio.durationMs / 1000 * viewport.pixelsPerSecond, width: (props.durationMs - props.referenceAudio.durationMs) / 1000 * viewport.pixelsPerSecond }} /> : null}
-          <span ref={playheadLine} className="timeline-playhead" style={{ left: drawnPlayhead.left }} />
+          <span ref={playheadLine} className="timeline-playhead" style={{ left: playing ? 0 : drawnPlayhead.left }} />
         </div>
       </div>
     </div>
@@ -426,11 +429,6 @@ function playheadPlace(playheadMs: number, pixelsPerSecond: number, scrollLeft: 
   return { left, timeLeft: Math.min(Math.max(left, scrollLeft + inset), scrollLeft + viewportWidth - inset),
     visible: left >= scrollLeft && left <= scrollLeft + viewportWidth };
 }
-
-function TrackHeading({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick?: (() => void) | undefined }): JSX.Element {
-  return <div className="track-heading"><Icon />{onClick ? <button className="audio-track-edit" title="音频编辑与自动节拍" onClick={onClick}>{label}</button> : <span>{label}</span>}</div>;
-}
-
 
 function useTimelineDisplay(input: Props) {
   const { timelineRef, audioHeight, setAudioHeight } = useAudioRowHeight(Math.max(1, input.audioEditor?.tracks.length ?? 0), timelineRulerHeight(input));

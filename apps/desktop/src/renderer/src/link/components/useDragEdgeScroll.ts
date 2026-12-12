@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DragEdgeScroll } from './drag-edge-scroll';
+import { DragEdgeScroll, type EdgeScroller } from './drag-edge-scroll';
 import type { Point } from './program-grid-geometry';
 
 /** Edge scrolling (`DragEdgeScroll`) for a list that drags its items; it stops when the component leaves. */
-export function useDragEdgeScroll(onScrolled: (pointer: Point) => void): { follow: (scroller: HTMLElement, pointer: Point) => void; stop: () => void } {
+export function useDragEdgeScroll(onScrolled: (pointer: Point) => void): { follow: (scroller: EdgeScroller, pointer: Point) => void; stop: () => void } {
   const scrolled = useRef(onScrolled);
   useEffect(() => { scrolled.current = onScrolled; });
   const [edge] = useState(() => new DragEdgeScroll({
@@ -11,7 +11,7 @@ export function useDragEdgeScroll(onScrolled: (pointer: Point) => void): { follo
     cancel: frame => cancelAnimationFrame(frame)
   }, pointer => scrolled.current(pointer)));
   useEffect(() => () => edge.stop(), [edge]);
-  const follow = useCallback((scroller: HTMLElement, pointer: Point) => edge.follow(scroller, pointer), [edge]);
+  const follow = useCallback((scroller: EdgeScroller, pointer: Point) => edge.follow(scroller, pointer), [edge]);
   const stop = useCallback(() => edge.stop(), [edge]);
   return { follow, stop };
 }

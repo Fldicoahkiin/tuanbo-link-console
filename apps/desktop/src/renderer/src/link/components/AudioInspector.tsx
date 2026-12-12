@@ -25,7 +25,7 @@ export function AudioInspector({ editor, playhead, onRecognise }: { editor: Audi
         </div> : <p>点击波形定位，拖动片段移动位置，拖动两端调整范围。</p>}
         <div className="audio-edit-actions"><Button variant="secondary" size="sm" icon={Scissors} onClick={() => void editor.split(playhead.read())}>播放头处分割</Button><Button variant="danger" size="sm" icon={Trash2} disabled={!segment} onClick={() => void editor.remove()}>删除片段</Button></div>
       </fieldset>
-      {editor.disabled && !editor.busy ? <p>停止播放后才能移动、裁剪或删除音频片段。</p> : null}
+      {editor.disabled && !editor.busy ? <p>{editor.locked ? '音轨已锁定，请先解锁再编辑。' : '停止播放后才能移动、裁剪或删除音频片段。'}</p> : null}
     </section>
     <SongPaddingFields padding={editor.padding} />
     <Disclosure title="节拍识别与切分">

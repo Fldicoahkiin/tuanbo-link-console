@@ -2390,7 +2390,7 @@ function registerIpc(
     try {
       // Resolve the transport before starting a short video: process discovery can outlast the clip.
       await nativeSeek.prepare(address);
-      await obs.mediaScenes.seek(payload.event, absolutePath, (name, position) => nativeSeek.seek(address, name, position));
+      await obs.mediaScenes.seek(payload.event, absolutePath, (name, position) => nativeSeek.seek(address, name, position), undefined, undefined, 'editor');
     }
     catch (error) { await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) }); throw error; }
   });

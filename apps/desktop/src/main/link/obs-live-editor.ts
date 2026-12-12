@@ -7,8 +7,9 @@ export class ObsLiveEditor {
   /** `beforeTransform`: asked before a transform is written to a scene item (the console's own material decoders keep
    * their own look first, 0.5.9 E16); a failure refuses the write. */
   constructor(private readonly client: OBSWebSocket, private readonly request: <T>(operation: () => Promise<T>, label: string) => Promise<T>, private readonly run: ObsOperationRunner,
-    private readonly beforeTransform: (sceneName: string, sceneItemId: number) => Promise<void> = () => Promise.resolve()) {
-    for (const event of ['CurrentProgramSceneChanged', 'SceneItemTransformChanged', 'SceneItemEnableStateChanged', 'SceneItemLockStateChanged', 'SceneItemListReindexed', 'SceneItemCreated', 'SceneItemRemoved', 'InputNameChanged'] as const) {
+    private readonly beforeTransform: (sceneName: string, sceneItemId: number) => Promise<void> = () => Promise.resolve(),
+    private readonly observeCanvas?: (width: number, height: number) => void) {
+    for (const event of ['CurrentProfileChanged', 'CurrentProgramSceneChanged', 'SceneItemTransformChanged', 'SceneItemEnableStateChanged', 'SceneItemLockStateChanged', 'SceneItemListReindexed', 'SceneItemCreated', 'SceneItemRemoved', 'InputNameChanged'] as const) {
       client.on(event, () => { for (const listener of this.listeners) listener(); });
     }
   }
@@ -20,6 +21,7 @@ export class ObsLiveEditor {
         this.request(() => this.client.call('GetSceneItemList', { sceneName: scene.sceneName }), '读取 OBS 画布来源'),
         this.request(() => this.client.call('GetVideoSettings'), '读取 OBS 画布尺寸')
       ]);
+      this.observeCanvas?.(video.baseWidth, video.baseHeight);
       return { sceneName: scene.sceneName, width: video.baseWidth, height: video.baseHeight, items: items.sceneItems.map((item) => obsLiveItemSchema.parse(item)) };
     });
   }

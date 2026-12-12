@@ -15,7 +15,7 @@ import { useContentTrim, type ContentTrimDrag, type TrimBounds } from './useCont
 import { useTimelineItemDrag, type TimelineDrag } from './useTimelineItemDrag';
 import type { TimelineViewport } from './useTimelineViewport';
 import { usePlayheadValue, type EditorPlayhead } from './editor-playhead';
-import { EdgeScroll, TRACK_HEIGHT, showsNewTrackAbove, snapshotTimeAt, trackLayout, type DragViewport, type ItemDragSnapshot, type SnapGuide } from './drag-preview';
+import { EdgeScroll, TRACK_HEIGHT, showsNewTrackAbove, snapshotTimeAt, trackLayout, visualTrackTop, type VisualTrackLayout, type DragViewport, type ItemDragSnapshot, type SnapGuide } from './drag-preview';
 import './timeline-drag-hints.css';
 import { useScrollPaint, type ScrollPosition } from './timeline-scroll';
 import type { PendingMark } from '../view-models/picture-on-air';
@@ -90,7 +90,7 @@ export type ContentTracksProps = {
   rules: ContentEditRules;
   viewport: Pick<TimelineViewport, 'viewportRef' | 'pixelsPerSecond' | 'scroll' | 'view' | 'timeAtClientX' | 'scrollLeftTo' | 'maxScrollLeft'>;
   /** Where the first track starts, where the lighting row sits between tracks, and how much of the top the ruler covers. */
-  tracks: { start: number; lightingIndex: number; lightingHeight: number; coveredTop: number };
+  tracks: VisualTrackLayout;
   snap: { enabled: boolean; thresholdMs: number };
   lanePointer: Pick<HTMLAttributes<HTMLElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'>;
   focusTimeline: () => void;
@@ -271,7 +271,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     <small ref={durationNote} className="timeline-trim-length" hidden />
 
     {props.layers.map((layer, index) => {
-      const rowTop = props.tracks.start + index * TRACK_HEIGHT + (index >= props.tracks.lightingIndex ? props.tracks.lightingHeight : 0);
+      const rowTop = visualTrackTop(props.tracks, index);
       const rowInView = rowTop + TRACK_HEIGHT >= view.top - TRACK_HEIGHT && rowTop <= view.top + view.height + TRACK_HEIGHT;
       const dropTarget = moving?.target.layerId === layer.id;
       // Dropped here the part would overlap another, so it goes on a new track above this one (drag-preview.ts `taken`).
@@ -279,7 +279,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
       // The row and drop target stay in the grid. Only offscreen contents are
       // left out; a held drag or trim and the selection stay drawn.
       const heldAs = (ref: ContentRef): TimelineItemHeld => partHeld(ref, itemDrag.drag, trim.drag);
-      return <div key={layer.id} style={{ order: 100 + index * 100 }}
+      return <div key={layer.id} style={{ order: props.tracks.orders?.[index] ?? 100 + index * 100 }}
         className={`timeline-lane cue-lane all-lane ${layer.locked ? 'is-locked' : ''} ${layer.visible ? '' : 'is-hidden'} ${dropTarget ? 'is-drop-target' : ''} ${dropAbove ? 'is-drop-above' : ''} ${moving?.originLayerId === layer.id ? 'has-item-drag' : ''}`}
         data-visual-layer-id={layer.id} data-layer-locked={String(layer.locked)} {...lanePointer(layer)}
         onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }} onDrop={(event) => drop(event, layer)}>

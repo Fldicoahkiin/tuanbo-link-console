@@ -41,13 +41,13 @@ function testLoop(display: ReturnType<typeof testDisplay>, editing = { value: fa
 }
 
 describe('OBS 实时画布的帧数上限', () => {
-  it('平时每秒约 30 帧，请求本身就按上限发，不是全速取再丢', async () => {
+  it('静止时每秒约 60 帧，按显示节奏请求画面', async () => {
     const display = testDisplay(144);
     const { loop, fetched, drawn } = testLoop(display);
     loop.start();
     await display.run(1_000);
-    expect(fetched.length).toBeGreaterThanOrEqual(29);
-    expect(fetched.length).toBeLessThanOrEqual(31);
+    expect(fetched.length).toBeGreaterThanOrEqual(59);
+    expect(fetched.length).toBeLessThanOrEqual(61);
     expect(drawn.length).toBe(fetched.length);
   });
 
@@ -61,7 +61,7 @@ describe('OBS 实时画布的帧数上限', () => {
     for (let index = 1; index < fetched.length; index += 1) expect((fetched[index] ?? 0) - (fetched[index - 1] ?? 0)).toBeGreaterThan(MOVING_FRAME_MS - 1_000 / 144);
   });
 
-  it('停下 300 ms 后回到每秒 30 帧，手刚离开仍尽快显示最后画面', async () => {
+  it('停下 300 ms 后仍保持每秒 60 帧，手离开不降速', async () => {
     const display = testDisplay(144);
     const { loop, fetched } = testLoop(display);
     loop.start();
@@ -73,8 +73,8 @@ describe('OBS 实时画布的帧数上限', () => {
     const restedAt = display.now();
     await display.run(1_000);
     const after = fetched.filter(time => time > restedAt).length;
-    expect(after).toBeGreaterThanOrEqual(29);
-    expect(after).toBeLessThanOrEqual(31);
+    expect(after).toBeGreaterThanOrEqual(59);
+    expect(after).toBeLessThanOrEqual(61);
   });
 
   it('在实时画布上拖来源时不设上限，跟着屏幕刷新走，时间线在动也一样', async () => {

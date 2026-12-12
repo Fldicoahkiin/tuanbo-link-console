@@ -106,6 +106,8 @@ export function songPaddingRefusal(project: LinkProject, itemId: string, leadDel
   if (!audio || !limits) return '这首歌还没有音频，不能加空白';
   if (!Number.isFinite(leadDeltaMs) || !Number.isFinite(tailMs) || tailMs < 0) return '空白的长度无效';
   const deltaMs = blankFramesMs(blankFrames(leadDeltaMs, frameRate), frameRate);
+  if (deltaMs && (item.visualLayers.some(layer => layer.locked) || item.lighting?.tracks.some(track => track.locked) ||
+    item.editorTracks?.locked.length)) return '有轨道已锁定，请先解锁再移动整首歌';
   if (deltaMs < 0 && -deltaMs > limits.lead.maxRemoveMs) return paddingStopText('lead', limits.lead.stop);
   const tail = blankFramesMs(blankFrames(tailMs, frameRate), frameRate);
   if (limits.tail.blankMs - tail > limits.tail.maxRemoveMs) return paddingStopText('tail', limits.tail.stop);

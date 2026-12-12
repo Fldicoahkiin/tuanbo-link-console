@@ -7,6 +7,7 @@ export * from './p1-follow-session';
 export * from './cue-runtime';
 export * from './cue-action-runner';
 export * from './link-command';
+export * from './editor-track-layout';
 export * from './song-volume-gesture';
 export * from './audio-edit';
 export * from './ibt-beat-result';

@@ -58,7 +58,7 @@ export function compileClipLooks(clip: ReferenceMediaClip, asset: LinkMediaAsset
   };
   const effects = clip.effects ?? [];
   effects.forEach((effect, index) => {
-    if (effect.disabled) return;
+    if (effect.disabled || effect.trackHidden) return;
     const from = start + millisecondsToFrameNumber(effect.offsetMs, rate);
     const to = start + millisecondsToFrameNumber(effect.offsetMs + effect.durationMs, rate);
     add(from, index, true);

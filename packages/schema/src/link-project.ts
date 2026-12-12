@@ -47,6 +47,7 @@ export const linkActionSchema = z.discriminatedUnion('kind', [
     sceneName: z.string().min(1),
     sceneLayers: z.array(z.string().min(1)).min(1).max(128).optional(),
     transition: z.object({
+      disabled: z.boolean().optional(),
       name: z.string().min(1),
       durationMs: z.number().int().min(50).max(20_000)
     }).optional()
@@ -196,6 +197,7 @@ export const referenceAudioSourceSchema = z.object({
 });
 
 export const audioTrackSchema = z.object({
+  muted: z.boolean().optional(), solo: z.boolean().optional(),
   id: z.string().min(1), title: z.string().min(1), source: referenceAudioSourceSchema,
   segments: z.array(audioSegmentSchema).min(1).max(10_000)
 }).strict().superRefine((track, ctx) => {
@@ -347,6 +349,7 @@ export function canvasTransformHasLookParts(transform: Pick<z.infer<typeof refer
 }
 
 export const visualLayerSchema = z.object({
+  muted: z.boolean().optional(), solo: z.boolean().optional(),
   id: z.string().min(1),
   name: z.string().trim().min(1),
   visible: z.boolean().default(true),
@@ -358,7 +361,8 @@ const pictureEffectSchema = z.object({
   kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset']),
   offsetMs: z.number().int().nonnegative(),
   durationMs: z.number().int().positive(),
-  disabled: z.boolean().optional()
+  disabled: z.boolean().optional(),
+  trackHidden: z.boolean().optional()
 });
 
 export const referenceMediaClipSchema = z.object({
@@ -379,7 +383,18 @@ export const referenceMediaClipSchema = z.object({
   obsTransform: z.literal('project').optional()
 });
 
+const trackKeys = z.array(z.string().min(1)).refine(keys => new Set(keys).size === keys.length, '轨道编号重复');
+const editorTracksSchema = z.object({
+  order: trackKeys, locked: trackKeys,
+  groups: z.array(z.object({ id: z.string().min(1), blocks: trackKeys }).strict())
+}).strict().refine(value => {
+  const ids = value.groups.map(group => group.id);
+  const blocks = value.groups.flatMap(group => group.blocks);
+  return new Set(ids).size === ids.length && new Set(blocks).size === blocks.length;
+}, '同一特效或转场不能同时属于两条轨道');
+
 export const rundownItemSchema = z.object({
+  editorTracks: editorTracksSchema.optional(),
   p1UnavailableSourceKey: z.string().optional(),
   lighting: lightingDocumentSchema.optional(),
   /** The song's beats and sections, the only copy (schema 3). Read through core `songBeats(item)`. */
@@ -407,7 +422,7 @@ export const rundownItemSchema = z.object({
 });
 
 /** What the content editor changes in a song: its tracks, clips and cues. A song's content command parses only this. */
-export const rundownItemContentSchema = rundownItemSchema.pick({ visualLayers: true, referenceMediaClips: true, cues: true });
+export const rundownItemContentSchema = rundownItemSchema.pick({ editorTracks: true, visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
   schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(20)], { error: issue => newerProjectMessage(issue.input) }),
@@ -591,7 +606,10 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 2: lighting, a console read state or a console material library, which releases before lighting would drop.
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
-  if (project.rundown.some(item => item.referenceMediaClips.some(clip => clip.effects?.length || clip.canvasTransform.adjustment !== undefined))) return 20;
+  if (project.rundown.some(item => item.editorTracks || item.visualLayers.some(layer => layer.muted || layer.solo) ||
+    item.referenceAudio?.timeline?.tracks?.some(track => track.muted || track.solo) ||
+    item.referenceMediaClips.some(clip => clip.effects?.length || clip.canvasTransform.adjustment !== undefined) ||
+    item.cues.some(cue => cue.actions.some(action => action.kind === 'obs.setProgramScene' && action.transition?.disabled)))) return 20;
   if (!packedProjectSequences(project).next().done) return 4;
   if (schemaVersion3Reasons(project).length) return 3;
   if (project.ma2ReadState || project.ma2MaterialLibrary || project.rundown.some((item) => item.lighting !== undefined)) return 2;

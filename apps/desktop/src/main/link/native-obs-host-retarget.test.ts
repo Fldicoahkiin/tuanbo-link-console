@@ -177,6 +177,7 @@ function mockScenes() {
     copyPresentation: vi.fn<ObsMediaScenes['copyPresentation']>(() => Promise.resolve()),
     prime: vi.fn<ObsMediaScenes['prime']>(async (_event, _path, run) => { await run(false); }),
     execute: vi.fn<ObsMediaScenes['execute']>(() => Promise.resolve()), seek: vi.fn<ObsMediaScenes['seek']>(() => Promise.resolve(null)),
+    isEditorPreview: () => false,
     isActive: vi.fn<ObsMediaScenes['isActive']>(() => false), continueClip: vi.fn<ObsMediaScenes['continueClip']>(() => false) };
 }
 

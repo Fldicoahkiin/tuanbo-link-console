@@ -6,8 +6,8 @@ import { timelineMotion } from './timeline-motion';
  * keep only the latest pixels until the display is ready. Polling readers
  * schedule their requests on display refreshes. */
 
-export const LIVE_FRAME_MS = 1_000 / 30;
-export const MOVING_FRAME_MS = 1_000 / 60;
+export const LIVE_FRAME_MS = 1_000 / 60;
+export const MOVING_FRAME_MS = LIVE_FRAME_MS;
 /** OBS scene screenshots while the native preview recovers. */
 export const SCENE_SNAPSHOT_MS = 500;
 /** A due frame may come this much early: animation frames do not land on the exact millisecond. */

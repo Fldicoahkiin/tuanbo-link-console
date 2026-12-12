@@ -1495,6 +1495,24 @@ describe('节目换上新的一版工程', () => {
     await f.player.dispose();
   });
 
+  it('只调整轨道行序不重启已准备的画面，换了起点仍重新准备', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture(); f.project.obsOutputMode = 'scenes';
+      f.player.preloadSelected('song-0');
+      const next = structuredClone(f.project);
+      next.rundown[0]!.editorTracks = { order: ['lighting'], groups: [], locked: [] };
+      f.player.updateProject(next, 8, 'C:/test/project.tblink');
+      f.player.preloadSelected('song-0');
+      await vi.advanceTimersByTimeAsync(350);
+      expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(1);
+      f.player.updateProject(edited(next, 800), 9, 'C:/test/project.tblink');
+      f.player.preloadSelected('song-0');
+      await vi.advanceTimersByTimeAsync(350);
+      expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('选中的歌在换了新的一版以后重新准备画面，等修改停 300 ms 才做一次；歌被删了就不准备', async () => {
     vi.useFakeTimers();
     try {
@@ -1502,7 +1520,7 @@ describe('节目换上新的一版工程', () => {
       f.player.preloadSelected('song-0');
       expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(1);
       for (const revision of [8, 9, 10]) {
-        const next = edited(f.project, 500); next.obsOutputMode = 'scenes';
+        const next = edited(f.project, 800); next.obsOutputMode = 'scenes';
         f.player.updateProject(next, revision, 'C:/test/project.tblink'); f.player.preloadSelected('song-0');
         await vi.advanceTimersByTimeAsync(100);
       }
@@ -1510,6 +1528,7 @@ describe('节目换上新的一版工程', () => {
       await vi.advanceTimersByTimeAsync(200);
       expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(2);
       expect(f.api.preloadNativeObs.mock.calls[1]?.[0].snapshot.revision).toBe(10);
+      expect(f.api.preloadNativeObs.mock.calls[1]?.[0].positionMs).toBe(800);
       // The same version again does nothing.
       f.player.preloadSelected('song-0'); await vi.advanceTimersByTimeAsync(300);
       expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(2);

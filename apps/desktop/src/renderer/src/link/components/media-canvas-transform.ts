@@ -11,8 +11,10 @@ export function centerMediaCanvasTransform(current: ReferenceCanvasTransform): R
   return { ...current, x: 0.5, y: 0.5 };
 }
 
-export function fitMediaCanvasTransform(sourceWidth: number, sourceHeight: number, canvas = REFERENCE_CANVAS): ReferenceCanvasTransform {
-  const scale = Math.min(canvas.width / sourceWidth, canvas.height / sourceHeight);
+export function fitMediaCanvasTransform(sourceWidth: number, sourceHeight: number, canvas = REFERENCE_CANVAS, crop?: ReferenceCanvasTransform['crop']): ReferenceCanvasTransform {
+  const visible = stagePlacement({ ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, ...(crop && { crop }) },
+    { width: sourceWidth, height: sourceHeight }, canvas);
+  const scale = 1 / Math.max(visible.width, visible.height);
   return { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, scale: Math.min(8, Math.max(0.05, scale)) };
 }
 

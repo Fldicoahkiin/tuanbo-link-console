@@ -1,3 +1,4 @@
+import { outputLayers } from './editor-track-layout';
 import { audioContainsMediaSource } from './audio-edit';
 import { IntervalIndex } from './interval-index';
 import { SceneOutputTimeline } from './scene-output-timeline';
@@ -111,7 +112,7 @@ export class TimelineStateIndex {
     const frameRate = project.timebase.frameRate;
     this.frameRate = frameRate;
     const assetById = new Map(project.mediaAssets.map((asset) => [asset.id, asset]));
-    const layerById = new Map(item.visualLayers.map((layer, layerIndex) => [layer.id, { layer, layerIndex }]));
+    const layerById = new Map(outputLayers(item.visualLayers).map((layer, layerIndex) => [layer.id, { layer, layerIndex }]));
     const clips = item.referenceMediaClips.map((clip): ResolvedTimelineClip => {
       const asset = assetById.get(clip.assetId);
       if (!asset) throw new Error(`媒体素材不存在：${clip.assetId}`);
@@ -135,7 +136,7 @@ export class TimelineStateIndex {
         visible,
         visual: active && layerVisible && isVisualAsset,
         covered: false,
-        audible: active && layerVisible && (asset.kind === 'audio' || (asset.kind === 'video' && clip.embeddedAudioEnabled !== false && !audioContainsMediaSource(item.referenceAudio, asset.id)))
+        audible: active && layerVisible && !layerEntry?.layer.muted && (asset.kind === 'audio' || (asset.kind === 'video' && clip.embeddedAudioEnabled !== false && !audioContainsMediaSource(item.referenceAudio, asset.id)))
       };
     });
     const visualObsCues = item.cues.flatMap((cue): ResolvedTimelineObsCue[] => {

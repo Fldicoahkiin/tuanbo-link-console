@@ -153,7 +153,7 @@ export class ObsMediaScenes {
   /** Clip each running decoder was last started for, and whether that clip's own
    * sound plays. A start of the same clip continues it; a scene switch back to the
    * decoder's scene gives it that sound again. */
-  private readonly startedClips = new Map<string, { clipId: string; audible: boolean }>();
+  private readonly startedClips = new Map<string, { clipId: string; audible: boolean; editor?: boolean }>();
   private readonly cameraItems = new Map<string, number>();
   private outputItems: z.infer<typeof compositionItemsSchema> | null = null;
   private outputEpoch = 0;
@@ -680,6 +680,7 @@ export class ObsMediaScenes {
   }
 
   /** Whether this decoder may still be on air, as far as OBS executed our requests. */
+  isEditorPreview(inputName: string): boolean { return this.active.has(inputName) && this.startedClips.get(inputName)?.editor === true; }
   isActive(inputName: string): boolean { return this.active.has(inputName); }
 
   /** The material's next clip goes on in the file where the clip on this decoder
@@ -833,7 +834,7 @@ export class ObsMediaScenes {
   /** Shows the clip from the middle and locates it. Resolves with the red text of a look that could not be worked out
    * (the clip is shown and located as OBS has it), or null: the caller logs it, since a located clip's failure would
    * read as not located (E16). */
-  async seek(event: ManagedMediaEvent, path: string, native: (name: string, position: number) => Promise<void>, held?: ReadonlyMap<string, string>, running?: RunningPictureSeek): Promise<string | null> {
+  async seek(event: ManagedMediaEvent, path: string, native: (name: string, position: number) => Promise<void>, held?: ReadonlyMap<string, string>, running?: RunningPictureSeek, origin: 'program' | 'editor' = 'program'): Promise<string | null> {
     return this.positionDecoder(event.sourceName, async () => {
       const target = this.prepared.get(event.sourceName);
       if (event.phase !== 'start' || !target || target.path !== path || target.sceneName !== event.sceneName) throw new Error('要定位的素材还没准备好，或和工程对不上');
@@ -853,6 +854,11 @@ export class ObsMediaScenes {
         ...(event.assetKind !== 'image' ? [{ requestType: 'SetInputMute' as const, requestData: { inputName: event.sourceName, inputMuted: true } }] : []),
         ...(event.deferSceneSwitch ? [] : [{ requestType: 'SetCurrentProgramScene' as const, requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }])
       ], event, others.length + look.requests.length);
+      // A seek takes ownership of the decoder even when it used to hold a preloaded opening.
+      // The old preparation must not stop this frame when an edit replaces the preparation.
+      this.primed.delete(event.sourceName);
+      const started = this.startedClips.get(event.sourceName);
+      if (origin === 'editor' && started) started.editor = true;
       if (look.requests.length) this.settleLook(event.sourceName, look);
       if (look.filterLater) filterProblem = await this.filterAfterShow(event.sourceName);
       if (event.assetKind !== 'image') {
@@ -1187,6 +1193,13 @@ export class ObsMediaScenes {
     if (!this.untrusted.has(decoder)) this.untrusted.set(decoder, failureReason(error));
     this.looks.delete(decoder); this.looks.delete(`${decoder}${STANDBY_SUFFIX}`);
   }
+
+  /** Live scene reads, inventory and the next material edit must agree after an OBS profile change. */
+  observeCanvas(width: number, height: number): void {
+    if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) this.canvas = { width, height };
+  }
+
+  invalidateCanvas(): void { this.canvas = null; }
 
   private async canvasSize(): Promise<{ width: number; height: number }> {
     if (!this.canvas) {
