@@ -9,8 +9,8 @@ import { selectMa2Timeline, unlinkMa2Timeline } from '../runtime/ma2-timeline-ac
 import { ma2TimelineRows, timelineSequenceReferences, type Ma2TimelineRow } from '../view-models/ma2-timeline-list';
 import { ownKeys } from '../keys/key-owner';
 import { Button, Dialog, Menu, MenuItem } from '../ui';
-import { Ma2NativeTimeline } from './Ma2NativeTimeline';
-import { Ma2TimelineInventory } from './Ma2TimelineInventory';
+import { Ma2NativeTimeline, NativeTimelineHost } from './Ma2NativeTimeline';
+import { Ma2TimelineInventory, TimelineViews, type TimelineView } from './Ma2TimelineInventory';
 import { Ma2TimelineProperties } from './Ma2TimelineProperties';
 import { Ma2SequenceTimeline } from './Ma2SequenceTimeline';
 import { scanMa2, useMa2ReadStore } from '../stores/ma2-read-store';
@@ -108,6 +108,7 @@ function Ma2TimelineWorkspace({ sequenceLibrary, onOpenMulti, playhead, itemId, 
   const session = useMa2SyncStore(state => state.session);
   const documentId = useDocumentStore(state => state.documentId);
   const read = useMa2ReadStore();
+  const [view, setView] = useState<TimelineView>('list');
   const [unlinking, setUnlinking] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<{ target: number; owner: string | null } | null>(null);
@@ -153,7 +154,10 @@ function Ma2TimelineWorkspace({ sequenceLibrary, onOpenMulti, playhead, itemId, 
   const showCurrent = (): void => { setSelected(null); onClearSearch?.(); };
   const selectRow = (value: Ma2TimelineRow): void => { setSelected({ target: value.target, owner: value.owner }); setError(''); setMessage(''); };
   const refresh = (): void => { void run(async () => { await scanMa2(await ma2MaterialConnection()); return '控台时间线已刷新'; }); };
+  const views = <TimelineViews view={view} onChange={setView} />;
   return <section className="ma2-timeline-pool" aria-label="控台时间线与歌曲">
+    <NativeTimelineHost key={documentId} rate={project.timebase.frameRate} backTo={view === 'list' ? '时间线列表' : view === 'show' ? '总时间轴' : '扫描与整理'}>
+    {view !== 'list' ? <Ma2TimelineInventory project={project} documentId={documentId} disabled={disabled || busy} overview={view === 'show'}>{views}</Ma2TimelineInventory> : <>
     <div className="ma2-timeline-pool-actions">
       <dl className="ma2-timeline-summary">
         <div className="ma2-summary-program"><dt>当前节目</dt><dd>{item?.title ?? '未选择'}</dd></div>
@@ -167,7 +171,7 @@ function Ma2TimelineWorkspace({ sequenceLibrary, onOpenMulti, playhead, itemId, 
     </div>
     <div className="ma2-timeline-pool-body">
       <div className="ma2-timeline-main">
-          <div className="ma2-timeline-list-heading"><h2>控台时间线</h2><span>{visible.length} 条</span><Ma2TimelineInventory project={project} documentId={documentId} disabled={disabled || busy} /><small><ArrowDownWideNarrow aria-hidden="true" size={16} strokeWidth={1.5} />MTC 升序</small></div>
+          <div className="ma2-timeline-list-heading"><h2>控台时间线</h2><span>{visible.length} 条</span>{views}<small><ArrowDownWideNarrow aria-hidden="true" size={16} strokeWidth={1.5} />MTC 升序</small></div>
           <div className="ma2-timeline-list-scroll">
             <div className="ma2-timeline-headers" aria-hidden="true"><TimelineColumnLabels /><TimelineColumnLabels /></div>
             <div className="ma2-timeline-list" role="listbox" {...ownKeys('ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End')} aria-label="控台所有时间线">
@@ -198,7 +202,7 @@ function Ma2TimelineWorkspace({ sequenceLibrary, onOpenMulti, playhead, itemId, 
         </dl>
         <div className="ma2-timeline-status" role="status" aria-label="时间线状态"><span data-tone={current && status?.state === 'matched' ? 'success' : 'neutral'}>{current ? row.pending ? '已关联 · 等待创建' : status?.state === 'matched' ? '已匹配当前节目' : '起始码未匹配' : usedElsewhere ? '已关联其他节目' : '未关联当前节目'}</span>{current ? <span data-tone={syncText === '已同步' ? 'success' : confirmed.tone === 'error' ? 'error' : 'waiting'}>{syncText}</span> : null}</div>
         {project.ma2ReadState?.catalog.directory.entries.some(entry => entry.target === row.target) &&
-          <Ma2NativeTimeline key={row.target} target={row.target} rate={project.timebase.frameRate} directory={project.ma2ReadState.catalog.directory} />}
+          <Ma2NativeTimeline key={row.target} target={row.target} directory={project.ma2ReadState.catalog.directory} />}
         <TimelineSequenceLinks key={row.target} project={project} row={row} sequenceLibrary={sequenceLibrary} onOpenMulti={onOpenMulti} />
         {row.count === 0 && row.loaded && <p>可以进入编辑添加第一个 Cue。</p>}
         {row.error ? <p role="alert">{row.error}</p> : null}
@@ -210,6 +214,8 @@ function Ma2TimelineWorkspace({ sequenceLibrary, onOpenMulti, playhead, itemId, 
       {read.busy ? <p role="status">{read.progress?.detail ?? read.message}</p> : null}
       </aside>
     </div>
+    </>}
+    </NativeTimelineHost>
     {menu ? <Menu x={menu.x} y={menu.y} label="时间线右键菜单" title={`Timecode ${menu.row.target} · ${menu.row.name}`} onClose={() => setMenu(null)}><MenuItem icon={Check} disabled={busy || disabled || Boolean(menu.row.owner && menu.row.owner !== itemId) || !item?.referenceAudio} onSelect={() => use(menu.row)}>用于当前节目</MenuItem><MenuItem icon={Pencil} disabled={busy || disabled} onSelect={() => { setEditing([menu.row.target]); setMenu(null); }}>修改名称 / MTC</MenuItem><MenuItem disabled={busy || disabled || Boolean(menu.row.owner && menu.row.owner !== itemId) || !item?.referenceAudio} onSelect={() => use(menu.row, true)}>编辑 Cue</MenuItem></Menu> : null}
     {unlinking !== null && itemId && <Dialog title="取消时间线关联" onClose={() => setUnlinking(null)}>
       <p>取消「{item?.title}」与 Timecode {unlinking} 的关联？{item?.lighting?.ma2Bindings?.some(binding => binding.timecode === unlinking) && project.ma2ReadState ? '这条时间线导入的轨道和 Cue 会归档。' : '本地 Cue 会保留。'}控台上的时间线会保留，可通过撤销恢复关联。</p>

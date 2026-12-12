@@ -4,7 +4,7 @@ import type { LinkProject, Ma2Catalog } from '@tb/schema';
 export type TimelineMark = '常用' | '待确认' | '暂不用';
 export type TimelineMarks = Record<string, { fingerprint: string; mark: TimelineMark }>;
 
-export function inventoryRows(project: LinkProject, catalog: Ma2Catalog, marks: TimelineMarks) {
+export function inventoryRows(project: LinkProject, catalog: Ma2Catalog, marks: TimelineMarks, source: 'scan' | 'project' = 'scan') {
   const references = new Map<number, Set<string>>();
   const note = (target: number | undefined, text: string) => {
     if (!target) return;
@@ -25,13 +25,13 @@ export function inventoryRows(project: LinkProject, catalog: Ma2Catalog, marks: 
     note(archive.binding.timecode, '已归档 · ' + (project.rundown.find(song => song.id === archive.itemId)?.title ?? archive.binding.name));
   }
   const entries = new Map(catalog.entries.map(entry => [entry.target, entry]));
-  const verified = !catalog.incomplete && !catalog.sourceUnverified;
+  const verified = source === 'scan' && !catalog.incomplete && !catalog.sourceUnverified;
   const offsets = new Map<number, number>();
   const rows = catalog.directory.entries.map(({ target, name, internal }) => {
     const entry = entries.get(target);
     const facts = entry?.inventory;
     const ticks = entry?.offset == null ? null : ma2ShowStartTicks(entry);
-    const issue = entry?.error || (!facts || entry?.eventCount == null ? '还没读到内容' :
+    const issue = entry?.error || ((source === 'scan' && !facts) || entry?.eventCount == null ? '还没读到内容' :
       ticks === null || !Number.isFinite(ticks) ? '起始码无法识别' : '');
     const start = issue ? null : ticks;
     const labels = internal ? [] : [...references.get(target) ?? []];

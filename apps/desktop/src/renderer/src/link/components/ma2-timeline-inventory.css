@@ -1,24 +1,52 @@
 @layer components {
-  .ma2-inventory-frame {
-    box-sizing: border-box;
+  .ma2-show-map button, .ma2-inventory-scroll :is(input, button) { min-height: 0; }
+  .ma2-inventory-scroll input[type=checkbox] { padding: 0; }
+  .ma2-timeline-content:not([hidden]) { display: contents; }
+  .ma2-timeline-views {
     display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    width: min(1100px, 94vw);
-    max-height: 90vh;
-    padding: var(--space-2) var(--space-3);
-    font: 400 var(--type-control)/1.5 var(--font-ui);
+    align-items: center;
+    flex-shrink: 0;
+    padding: var(--space-half);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-raised);
   }
-  .ma2-inventory-frame .ui-dialog-header { align-items: center; padding: 0; }
-  .ma2-inventory-frame .ui-dialog-header > div { flex: 1; min-width: 0; }
+  .ma2-inventory-frame, .ma2-native-frame {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    grid-area: 1 / 1 / -1 / -1;
+    gap: var(--space-1);
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    font: 400 var(--type-control)/1.5 var(--font-ui);
+    color: var(--color-text);
+    background: var(--color-surface);
+    font-variant-numeric: tabular-nums;
+    --track-label: 23ch;
+  }
+  :is(.ma2-inventory-frame, .ma2-native-frame) > header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  :is(.ma2-inventory-frame, .ma2-native-frame) > header :is(p, strong) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--type-caption);
+  }
+  .ma2-inventory-frame > header p { flex: 1; }
   .ma2-inventory-frame p { margin: 0; overflow-wrap: anywhere; }
-  .ma2-inventory-frame .ui-dialog-header p { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .ma2-inventory-tools { display: flex; gap: var(--space-1); align-items: center; flex-wrap: wrap; }
   .ma2-inventory-tools .ui-input { flex: 1 1 28ch; min-width: 0; }
   .ma2-inventory-tools > span:last-child { margin-inline-start: auto; }
   .ma2-inventory-tools > span:first-child { margin-inline-end: auto; }
   .ma2-inventory-scroll {
-    height: 55vh;
+    flex: 1;
+    min-height: calc(3 * var(--space-4));
     overflow: auto;
     overscroll-behavior: contain;
     border: 1px solid var(--color-hairline);
@@ -51,7 +79,7 @@
   .ma2-inventory-scroll p { padding: var(--space-3); text-align: center; }
   .ma2-inventory-detail { overflow: auto; max-height: 12vh; overflow-wrap: anywhere; }
   .ma2-inventory-detail strong { font-weight: 500; }
-  .ma2-inventory-detail div, .ma2-inventory-note { color: var(--color-text-secondary); }
+  .ma2-inventory-detail div { color: var(--color-text-secondary); }
   .ma2-inventory-scroll [data-duplicate=true] { color: var(--color-accent); }
   .ma2-inventory-frame :is([role=alert], [data-issue=true]) { color: var(--color-danger); }
 }

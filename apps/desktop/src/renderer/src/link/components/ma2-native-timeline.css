@@ -1,42 +1,47 @@
 @layer components {
   .ma2-inventory-selected { display: flex; justify-content: space-between; gap: var(--space-2); align-items: center; }
-  .ma2-native-frame {
-    box-sizing: border-box;
+  .ma2-timeline-split {
+    flex: 1;
+    min-height: calc(5 * var(--space-4));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(36ch, 31%, 56ch);
+    gap: var(--space-2);
+  }
+  .ma2-timeline-column {
     display: flex;
     flex-direction: column;
-    width: min(1440px, 96vw);
-    height: 92vh;
     gap: var(--space-1);
-    overflow: auto;
-    padding: var(--space-2);
-    font: 400 var(--type-control)/1.5 var(--font-ui);
-    font-variant-numeric: tabular-nums;
-    --track-label: 25ch;
+    min-width: 0;
+    min-height: 0;
   }
-  .ma2-native-frame .ui-dialog-header { padding: 0; overflow-wrap: anywhere; }
+  .ma2-timeline-column .ma2-native-tools { flex: none; }
+  .ma2-timeline-column .ma2-native-tools .ui-input { flex: 1 1 16ch; min-width: 12ch; }
+  .ma2-timeline-column .ma2-native-tools > span:not(.ui-select) { font-size: var(--type-caption); }
+  @container (max-width: 840px) {
+    .ma2-timeline-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(240px, 3fr) minmax(160px, 2fr); min-height: 420px; }
+  }
   .ma2-native-frame p { margin: 0; color: var(--color-text-secondary); }
   .ma2-native-frame [role=alert] { color: var(--color-danger); }
   .ma2-native-frame pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .ma2-native-tools { display: flex; gap: var(--space-1); align-items: center; flex-wrap: wrap; }
   .ma2-native-tools > span:not(.ui-select) { margin-inline-end: auto; color: var(--color-text-secondary); }
-  .ma2-native-tools .ui-input { min-width: 32ch; }
   .ma2-native-chart, .ma2-native-events {
     overflow: auto;
     flex: 1 1 0;
-    min-height: 16vh;
+    min-height: calc(2 * var(--space-4));
     border-radius: var(--radius-md);
     border: 1px solid var(--color-border);
     background: var(--color-surface-raised);
     overscroll-behavior: contain;
   }
-  .ma2-native-chart { scroll-padding-block-start: var(--space-4); }
+  .ma2-native-chart { container-type: inline-size; scroll-padding-block-start: var(--space-4); }
   .ma2-native-ruler, .ma2-native-lane {
     display: grid;
     grid-template-columns: var(--track-label) minmax(0, 1fr);
     border-bottom: 1px solid var(--color-hairline);
   }
-  .ma2-native-ruler, .ma2-native-events > div { position: sticky; top: 0; z-index: var(--z-raised); background: var(--color-surface-strong); color: var(--color-text-secondary); }
-  .ma2-native-ruler > div { display: flex; justify-content: space-between; padding-block: var(--space-1); }
+  .ma2-native-ruler { position: sticky; top: 0; z-index: var(--z-raised); background: var(--color-surface-strong); color: var(--color-text-secondary); }
+  .ma2-native-ruler > div { font-size: var(--type-caption); display: flex; justify-content: space-between; padding-block: var(--space-1); }
   .ma2-native-ruler > div span { width: 0; display: flex; justify-content: center; white-space: nowrap; }
   .ma2-native-ruler > div span:first-child { justify-content: start; }
   .ma2-native-ruler > div span:last-child { justify-content: end; }
@@ -58,17 +63,31 @@
   .ma2-native-lane i { position: absolute; inset-block: 0; border-left: 1px solid var(--color-text); }
   .ma2-native-lane i.ma2-native-end { border-left: 2px dashed var(--color-danger); }
   .ma2-native-events { scroll-padding-block-start: var(--space-4); }
-  .ma2-native-events > :is(div,button) {
+  @container (max-width: 930px) {
+    .ma2-native-ruler > div span:nth-child(even) { visibility: hidden; }
+  }
+  @container (max-width: 550px) {
+    .ma2-native-ruler > div span:not(:nth-child(6n + 1)) { visibility: hidden; }
+  }
+  .ma2-native-events > button {
     box-sizing: border-box;
     display: grid;
-    grid-template-columns: 15ch 15ch 8ch 12ch 1fr 1.4fr;
+    grid-template-columns: auto minmax(0, 1fr) fit-content(40%);
+    gap: var(--space-half) var(--space-1);
+    font-size: var(--type-caption);
     width: 100%;
-    min-width: 720px;
     padding: var(--space-1);
     border-bottom: 1px solid var(--color-hairline);
     overflow-wrap: anywhere;
     text-align: start;
   }
+  .ma2-native-events button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ma2-native-events button span:nth-child(1) { color: var(--color-accent); }
+  .ma2-native-events button span:nth-child(3)::before { content: '轨道 '; }
+  .ma2-native-events button span:nth-child(4)::before { content: '执行器 '; }
+  .ma2-native-events button span:is(:nth-child(3), :nth-child(4)) { color: var(--color-text-secondary); }
+  .ma2-native-events button span:nth-child(5) { grid-area: 2 / 3; text-align: end; }
+  .ma2-native-events button span:nth-child(6) { grid-area: 2 / 2; }
   .ma2-native-lane button:hover, .ma2-native-events button:hover { background: var(--color-input-hover); }
   .ma2-native-events button[aria-pressed=true] { background: var(--color-selection); }
   .ma2-native-fields { overflow-wrap: anywhere; overflow: auto; max-height: 10vh; }
