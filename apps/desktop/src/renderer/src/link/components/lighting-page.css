@@ -16,6 +16,7 @@
   .ma2-material-header, .ma2-material-body, .ma2-sequence-preview > .ma2-timeline-pool {
     display: grid; grid-template-columns: var(--ma2-material-columns); gap: var(--space-1); min-width: 0;
   }
+  .ma2-sequence-preview:has(.ma2-inventory-frame, .ma2-native-frame) .ma2-material-search-tools { display: none; }
   .ma2-material-header { flex: none; align-items: center; }
   .ma2-material-header .ma2-material-menubar { min-width: 0; scrollbar-width: none; }
   .ma2-material-search-tools { display: flex; gap: var(--space-1); align-items: center; min-width: 0; }

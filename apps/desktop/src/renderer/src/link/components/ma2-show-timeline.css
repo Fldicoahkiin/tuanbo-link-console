@@ -1,6 +1,4 @@
 @layer components {
-  .ma2-show .ma2-inventory-frame { width: min(1640px, 96vw); max-height: 94vh; height: 94vh; gap: var(--space-1); }
-  .ma2-show .ma2-show-chart { flex: 2.5 1 0; }
   .ma2-show .ma2-native-tools > span:not(.ui-select):first-child { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .ma2-show .ma2-native-tools > span:not(.ui-select):nth-last-child(2) { margin-inline-end: 0; }
   .ma2-show-chart [data-timecode] { content-visibility: auto; contain-intrinsic-size: auto var(--space-6); }
@@ -25,7 +23,7 @@
   .ma2-show-strip svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .ma2-show-span { position: absolute; inset-block: var(--space-1); min-width: var(--space-1); background: var(--color-accent); border-radius: var(--radius-sm); }
   .ma2-show-span[data-overlap=true] { outline: 1px solid var(--color-warning); }
-  .ma2-show-events.ma2-native-events > :is(button,div) { grid-template-columns: 15ch minmax(16ch, 1fr) 8ch 12ch 1fr 1.5fr; }
+
   .ma2-show .ma2-native-lane > div { padding-inline-start: var(--space-3); }
   .ma2-timeline-list-heading:has(.ui-button) { align-items: center; flex-wrap: wrap; }
 }

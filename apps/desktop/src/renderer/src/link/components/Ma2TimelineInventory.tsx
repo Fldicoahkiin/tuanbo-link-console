@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { GanttChart, ListFilter, ScanSearch, X } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { GanttChart, List, ListFilter, ScanSearch } from 'lucide-react';
 import type { LinkProject, Ma2Catalog } from '@tb/schema';
 import { Ma2ShowTimeline } from './Ma2ShowTimeline';
 import { Ma2NativeTimeline } from './Ma2NativeTimeline';
-import { Button, IconButton, ModalSurface, Select, TextInput } from '../ui';
+import { Button, Select, TextInput } from '../ui';
 import { useShowGate } from '../stores/show-state-store';
 import { useMa2MaterialReadStore } from '../stores/ma2-material-read-store';
 import { useMa2ReadStore } from '../stores/ma2-read-store';
@@ -12,9 +11,18 @@ import { cancelInventory, markTimelines, scanInventory, useMa2Inventory } from '
 import { filterInventory, inventoryFilters, inventoryRows, type InventoryRow, type TimelineMark } from '../view-models/ma2-timeline-inventory';
 import './ma2-timeline-inventory.css';
 
-export function Ma2TimelineInventory({ project, documentId, disabled }: { project: LinkProject; documentId: number; disabled: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [overview, showOverview] = useState(false);
+export type TimelineView = 'list' | 'show' | 'organize';
+
+export function TimelineViews({ view, onChange }: { view: TimelineView; onChange: (view: TimelineView) => void }) {
+  return <div role="group" aria-label="时间线视图" className="ma2-timeline-views">
+    {([['list', '时间线列表', List], ['show', '总时间轴', GanttChart], ['organize', '扫描与整理', ListFilter]] as const).map(([key, label, icon]) =>
+      <Button key={key} size="sm" icon={icon} variant={view === key ? 'primary' : 'ghost'} aria-pressed={view === key} onClick={() => onChange(key)}>{label}</Button>)}
+  </div>;
+}
+
+export function Ma2TimelineInventory({ project, documentId, disabled, overview, children }: {
+  project: LinkProject; documentId: number; disabled: boolean; overview: boolean; children: ReactNode;
+}) {
   const state = useMa2Inventory();
   const reading = useMa2ReadStore(s => s.busy);
   const materialBusy = useMa2MaterialReadStore(s => s.busy);
@@ -23,41 +31,33 @@ export function Ma2TimelineInventory({ project, documentId, disabled }: { projec
   const same = state.documentId === documentId;
   const catalog = same ? state.catalog : null;
   const busy = same && state.activeId;
-  const shown = catalog ?? (overview ? project.ma2ReadState?.catalog : undefined);
-  const title = overview ? '全部时间线总览' : '扫描与整理控台时间线';
-  return <>
-    <Button size="sm" variant="primary" icon={GanttChart} onClick={() => { showOverview(true); setOpen(true); }}>总时间轴</Button>
-    <Button size="sm" variant="secondary" icon={ListFilter} onClick={() => { showOverview(false); setOpen(true); }}>{busy ? '正在扫描' : '扫描与整理'}</Button>
-    {open && createPortal(<ModalSurface label={title} className={overview ? 'ui-dialog ma2-inventory ma2-show' : 'ui-dialog ma2-inventory'} onClose={() => setOpen(false)}>
-      <div className={overview ? 'ma2-inventory-frame ma2-native-frame' : 'ma2-inventory-frame'}>
-        <header className="ui-dialog-header">
-          <div><h2>{title}</h2>
-            <p>{shown && !catalog ? `${shown.directory.show} · 工程上次读取于 ${new Date(shown.readAt).toLocaleString('zh-CN')} · 扫描全部可补齐空轨、推杆和按键细节` : catalog ? `${catalog.directory.show} · ${state.source} · ${new Date(catalog.readAt).toLocaleString('zh-CN', { hour12: false })} 的扫描结果` :
-              '读取当前 Show 的全部时间线，包括选曲辅助线。不会导入 Cue 或改动时间线。'}</p>
-          </div>
-          <Button variant="secondary" onClick={() => showOverview(!overview)}>{overview ? '整理列表' : '总时间轴'}</Button>
-          {busy ? <Button variant="secondary" disabled={state.cancelling} onClick={() => void cancelInventory()}>停止扫描</Button> :
-            <Button variant="primary" icon={ScanSearch} disabled={!!wait} onClick={() => void scanInventory()}>{catalog ? '重新扫描' : '扫描全部'}</Button>}
-          <IconButton icon={X} label="关闭" onClick={() => setOpen(false)} />
-        </header>
-        {!busy && wait && <p role="status">{wait}</p>}
-        {same && state.error && <p role="alert">{state.error}</p>}
-        {same && state.message && <p role="status">{state.message}</p>}
-        {overview ? shown && <Ma2ShowTimeline key={shown.readAt} catalog={shown} rate={project.timebase.frameRate} /> : catalog && <InventoryTable project={project} catalog={catalog} />}
-        {!overview && <p className="ma2-inventory-note">标记只保存在本机。其他工程、控台宏或手动播放仍可能用到这些时间线。</p>}
-      </div>
-    </ModalSurface>, document.body)}
-  </>;
+  const shown = catalog ?? project.ma2ReadState?.catalog;
+  const source = shown && [shown.directory.show, catalog ? state.source : '工程上次读取', new Date(shown.readAt).toLocaleString('zh-CN')].join(' · ');
+  const hint = overview ? '扫描全部可补齐空轨、推杆和按键细节' : '扫描全部后可批量标记，标记只保存在本机';
+  return <section className="ma2-inventory-frame" aria-label={overview ? '全部时间线总览' : '扫描与整理控台时间线'}>
+    <header>
+      {children}
+      <p title={source}>{source}</p>
+      {busy ? <Button size="sm" variant="secondary" disabled={state.cancelling} onClick={() => void cancelInventory()}>停止扫描</Button> :
+        <Button size="sm" variant="primary" icon={ScanSearch} disabled={!!wait} onClick={() => void scanInventory()}>{catalog ? '重新扫描' : '扫描全部'}</Button>}
+    </header>
+    {same && state.error && <p role="alert">{state.error}</p>}
+    {same && state.message ? <p role="status">{state.message}</p> : wait ? <p role="status">{wait}</p> :
+      !catalog && <p>{shown ? hint : '点“扫描全部”读取当前 Show 的时间线，不改动控台或节目。'}</p>}
+    {shown && (overview ? <Ma2ShowTimeline key={shown.readAt} catalog={shown} rate={project.timebase.frameRate} /> :
+      <InventoryTable key={shown.readAt} project={project} catalog={shown} scanned={!!catalog} />)}
+  </section>;
 }
 
-function InventoryTable({ project, catalog }: { project: LinkProject; catalog: Ma2Catalog }) {
-  const { marks, storageKey } = useMa2Inventory();
+function InventoryTable({ project, catalog, scanned }: { project: LinkProject; catalog: Ma2Catalog; scanned: boolean }) {
+  const state = useMa2Inventory();
+  const storageKey = scanned && state.storageKey;
   const [filter, setFilter] = useState('全部');
   const [query, setQuery] = useState('');
   const [order, setOrder] = useState('编号');
   const [selection, select] = useState(new Set<number>());
   const [focus, inspect] = useState<number | null>(null);
-  const rows = useMemo(() => inventoryRows(project, catalog, marks), [project, catalog, marks]);
+  const rows = useMemo(() => inventoryRows(project, catalog, state.marks, scanned ? 'scan' : 'project'), [project, catalog, scanned, state.marks]);
   const visible = filterInventory(rows, filter, query, order);
   const available = visible.filter(row => storageKey && row.fingerprint);
   const picked = available.filter(row => selection.has(row.target));
@@ -97,13 +97,13 @@ function InventoryTable({ project, catalog }: { project: LinkProject; catalog: M
       {!visible.length && <p>{rows.length ? '没有符合条件的时间线' : '控台目录里没有时间线'}</p>}
     </div>
     {detail && <div className="ma2-inventory-selected"><InventoryDetail row={detail} />
-      {!catalog.incomplete && !catalog.sourceUnverified && <Ma2NativeTimeline key={detail.target} target={detail.target} rate={project.timebase.frameRate} directory={catalog.directory} />}
+      {!catalog.incomplete && !catalog.sourceUnverified && <Ma2NativeTimeline key={detail.target} target={detail.target} directory={catalog.directory} />}
     </div>}
-    <div className="ma2-inventory-tools">
-      <span>{picked.length ? `已选 ${picked.length} 条` : '点名称查看动作和位置，勾选后批量标记'}</span>
+    {scanned && <div className="ma2-inventory-tools">
+      <span>{picked.length ? `已选 ${picked.length} 条` : '勾选后批量标记 · 仅本机可见'}</span>
       {(['常用', '待确认', '暂不用'] as const).map(mark => <Button size="sm" key={mark} variant="secondary" disabled={!picked.length} onClick={() => apply(mark)}>标为{mark}</Button>)}
       <Button size="sm" variant="ghost" disabled={!picked.length} onClick={() => apply(null)}>清除标记</Button>
-    </div>
+    </div>}
   </>;
 }
 

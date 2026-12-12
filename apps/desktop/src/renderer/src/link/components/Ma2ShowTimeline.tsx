@@ -44,7 +44,7 @@ export function Ma2ShowTimeline({ catalog, rate }: { catalog: Ma2Catalog; rate: 
     if (!host || !lane) return;
     const rect = lane.getBoundingClientRect(), box = host.getBoundingClientRect();
     const label = lane.querySelector<HTMLElement>('.ma2-show-row button')?.offsetWidth ?? 0;
-    if (rect.top < box.top + 40 || rect.top > box.bottom - 40) host.scrollTop += rect.top - box.top - 50;
+    host.scrollTop += rect.top - box.top - Math.max(40, host.clientHeight * 0.32);
     if (row.start !== null) host.scrollLeft = (row.start + (point?.at ?? 0)) / model.span * (rect.width - label) - (host.clientWidth - label) * 0.35;
   }
   function select(row: Row, point?: Point) {
@@ -68,8 +68,10 @@ export function Ma2ShowTimeline({ catalog, rate }: { catalog: Ma2Catalog; rate: 
   }
   return <>
     {(catalog.incomplete || catalog.sourceUnverified) && <p role="alert">{catalog.incomplete || '目录没有确认，请重新扫描'}</p>}
+    <div className="ma2-timeline-split ma2-show">
+    <div className="ma2-timeline-column">
     <div className="ma2-native-tools">
-      <TextInput type="search" width="auto" value={query} aria-label="搜索总时间轴" placeholder="搜索时间线、时码、执行器或 Cue" onChange={event => {
+      <TextInput type="search" width="auto" value={query} aria-label="搜索总时间轴" placeholder="时间线、时码、执行器或 Cue" onChange={event => {
         setQuery(event.target.value); changePage(0); setSelected(null); setOnly(false); chart.current?.scrollTo(0, 0);
       }} />
       <span>{matches.rows.length} / {rows.length} 条 · {matches.events.length} 个事件 · {rows.filter(row => row.overlap).length} 条时段重叠
@@ -125,20 +127,26 @@ export function Ma2ShowTimeline({ catalog, rate }: { catalog: Ma2Catalog; rate: 
     </div>
     <div className="ma2-native-tools">
       <span>{focus ? `#${focus.target} ${focus.name} · ${clock(focus.start)} — ${clock(focus.end)}${focus.known ? '' : '（未读到设定时长）'} ${focus.issue}` : '按绝对时间码排列 · 点名称展开轨道，点时间段定位事件'}</span>
-      {focus && <><Ma2NativeTimeline key={focus.target} target={focus.target} directory={catalog.directory} rate={rate} />
+      {focus && <><Ma2NativeTimeline key={focus.target} target={focus.target} directory={catalog.directory} />
         <Button size="sm" variant="secondary" aria-pressed={only} onClick={() => { setOnly(!only); changePage(0); }}>{only ? '显示全部事件' : '只看这条的事件'}</Button></>}
+    </div>
+    </div>
+    <div className="ma2-timeline-column">
+    <div className="ma2-native-tools">
+      <span>{only && focus ? '#' + focus.target + ' 事件' : '全场事件'}</span>
       <Button size="sm" variant="secondary" disabled={page === 0} onClick={() => changePage(page - 1)}>上一页</Button>
       <span>{page + 1} / {pages}</span>
       <Button size="sm" variant="secondary" disabled={page + 1 >= pages} onClick={() => changePage(page + 1)}>下一页</Button>
     </div>
     <div className="ma2-native-events ma2-show-events" ref={list} aria-label="全场事件">
-      <div><span>绝对时间码</span><span>时间线</span><span>轨道</span><span>执行器</span><span>动作</span><span>序列与 Cue</span></div>
       {events.slice(page * pageSize, (page + 1) * pageSize).map(({ point, row, tick }) =>
-        <button key={row.target + ':' + point.event.path} aria-pressed={selected?.point === point} onClick={() => {
+        <button key={row.target + ':' + point.event.path} title={[clock(tick), row.name, point.executor, point.action, point.name].join(' · ')} aria-pressed={selected?.point === point} onClick={() => {
           setSelected({ row, point }); setExpanded(new Set(expanded).add(row.target)); requestAnimationFrame(() => centerOn(row, point));
         }}><span>{clock(tick)}</span><span>#{row.target} {row.name}</span><span>{point.id}</span><span>{point.executor || '—'}</span>
           <span>{point.action}</span><span>{point.name || '—'}</span></button>)}
       {!events.length && <p>没有可显示的事件</p>}
+    </div>
+    </div>
     </div>
   </>;
 }

@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { X, GanttChart } from 'lucide-react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, GanttChart } from 'lucide-react';
 import type { Ma2Catalog, MtcFrameRate } from '@tb/schema';
 import { toUserErrorMessage } from '@tb/core/link';
-import { Button, IconButton, ModalSurface, Select, TextInput } from '../ui';
+import { Button, Select, TextInput } from '../ui';
 import { useShowGate } from '../stores/show-state-store';
 import { useMa2ReadStore } from '../stores/ma2-read-store';
 import { useMa2MaterialReadStore } from '../stores/ma2-material-read-store';
@@ -11,25 +10,35 @@ import { readNativeTimeline } from '../stores/ma2-inventory-store';
 import { nativeClock, nativeTimeline, type NativeEntry, type NativeView } from '../view-models/ma2-native-timeline';
 import './ma2-native-timeline.css';
 
-export function Ma2NativeTimeline({ target, directory, rate }: { target: number; directory: Ma2Catalog['directory']; rate: MtcFrameRate }) {
-  const [open, setOpen] = useState(false);
+type NativeRequest = { target: number; directory: Ma2Catalog['directory'] };
+const InspectTimeline = createContext<((request: NativeRequest) => Promise<void>) | null>(null);
+
+export function Ma2NativeTimeline({ target, directory }: NativeRequest) {
+  const inspect = useContext(InspectTimeline);
+  const gate = useShowGate('ma2.sync.read');
+  const busy = useMa2ReadStore(s => s.busy);
+  const materialBusy = useMa2MaterialReadStore(s => s.busy);
+  return <Button icon={GanttChart} size="sm" variant="secondary" onClick={() => void inspect?.({ target, directory })}
+    disabled={!inspect || busy || materialBusy || gate.kind === 'wait'}
+    title={gate.kind === 'wait' ? gate.message : '从控台读取全部轨道和动作，不改变节目'}>查看完整时间线</Button>;
+}
+
+export function NativeTimelineHost({ rate, backTo, children }: { rate: MtcFrameRate; backTo: string; children: ReactNode }) {
+  const [request, setRequest] = useState<NativeRequest | null>(null);
   const [entry, setEntry] = useState<NativeEntry | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const task = useRef<AbortController | null>(null);
-  const gate = useShowGate('ma2.sync.read');
-  const busy = useMa2ReadStore(s => s.busy);
-  const materialBusy = useMa2MaterialReadStore(s => s.busy);
   useEffect(() => () => task.current?.abort(), []);
   function close() {
     task.current?.abort();
-    setOpen(false);
+    setRequest(null);
     setEntry(null);
   }
-  async function read() {
+  async function read({ target, directory }: NativeRequest) {
     const controller = new AbortController();
     task.current = controller;
-    setOpen(true); setError(''); setMessage('正在读取全部轨道和动作…');
+    setRequest({ target, directory }); setError(''); setMessage('正在读取全部轨道和动作…');
     try {
       const value = await readNativeTimeline(target, directory, controller.signal, setMessage);
       if (!controller.signal.aborted) setEntry(value);
@@ -39,18 +48,17 @@ export function Ma2NativeTimeline({ target, directory, rate }: { target: number;
       if (task.current === controller) task.current = null;
     }
   }
-  return <>
-    <Button icon={GanttChart} size="sm" variant="secondary" onClick={() => void read()} disabled={busy || materialBusy || gate.kind === 'wait'}
-      title={gate.kind === 'wait' ? gate.message : '从控台读取全部轨道和动作，不改变节目'}>查看完整时间线</Button>
-    {open && createPortal(<ModalSurface className="ui-dialog ma2-native" label="完整时间线" onClose={close}>
-      <div className="ma2-native-frame">
-        <header className="ui-dialog-header"><div><h2>Timecode {target}　{entry?.name}</h2>
-          <p>{directory.show} · 只读{entry?.readAt ? ' · ' + new Date(entry.readAt).toLocaleString('zh-CN') : ''}</p></div>
-          <IconButton icon={X} label="关闭完整时间线" onClick={close} /></header>
-        {entry ? <TimelineContents entry={entry} rate={rate} /> : error ? <p role="alert">{error}</p> : <p role="status">{message}</p>}
-      </div>
-    </ModalSurface>, document.body)}
-  </>;
+  return <InspectTimeline.Provider value={read}>
+    <div className="ma2-timeline-content" hidden={!!request}>{children}</div>
+    {request && <section className="ma2-native-frame" aria-label="完整时间线">
+      <header>
+        <Button size="sm" icon={ArrowLeft} variant="secondary" onClick={close}>返回{backTo}</Button>
+        <strong>Timecode {request.target}　{entry?.name}</strong>
+        <p>{request.directory.show} · 只读{entry?.readAt ? ' · ' + new Date(entry.readAt).toLocaleString('zh-CN') : ''}</p>
+      </header>
+      {entry ? <TimelineContents entry={entry} rate={rate} /> : error ? <p role="alert">{error}</p> : <p role="status">{message}</p>}
+    </section>}
+  </InspectTimeline.Provider>;
 }
 
 type Point = NativeView['events'][number];
@@ -133,7 +141,8 @@ function TimelineContents({ entry, rate }: { entry: NativeEntry; rate: MtcFrameR
       <Button size="sm" variant="secondary" onClick={() => setRaw(!raw)}>{raw ? '返回时间轴' : '查看控台原文'}</Button>
     </div>
     {entry.error && <p role="alert">部分内容没有确认。{entry.error}</p>}
-    {raw ? <pre>{entry.sourceXml}</pre> : <>
+    {raw ? <pre>{entry.sourceXml}</pre> : <div className="ma2-timeline-split">
+      <div className="ma2-timeline-column">
       <div className="ma2-native-tools">
         <Select width="auto" aria-label="时间轴读数" value={relative ? 'relative' : 'absolute'} onChange={e => setRelative(e.target.value === 'relative')}>
           <option value="relative">相对时间</option><option value="absolute">绝对时间码</option>
@@ -152,6 +161,8 @@ function TimelineContents({ entry, rate }: { entry: NativeEntry; rate: MtcFrameR
           {!view.lanes.length && <p>这条时间线没有轨道。</p>}
         </div>
       </div>
+      </div>
+      <div className="ma2-timeline-column">
       <div className="ma2-native-tools">
         <TextInput type="search" width="auto" aria-label="搜索事件" placeholder="搜索 Cue、动作或时间" value={query} onChange={event => {
           setQuery(event.target.value); setPage(0); setSelected(undefined); list.current?.scrollTo(0, 0);
@@ -161,15 +172,15 @@ function TimelineContents({ entry, rate }: { entry: NativeEntry; rate: MtcFrameR
         <Button size="sm" variant="secondary" disabled={page + 1 >= pageCount} onClick={() => { setPage(page + 1); list.current?.scrollTo(0, 0); }}>下一页</Button>
       </div>
       <div className="ma2-native-events" ref={list} aria-label="全部事件">
-        <div><span>相对时间</span><span>绝对时间码</span><span>轨道</span><span>执行器</span><span>动作</span><span>序列与 Cue</span></div>
         {results.slice(page * pageSize, page * pageSize + pageSize).map(point =>
-          <button key={point.event.path} aria-pressed={selected === point} onClick={() => fromList(point)}>
+          <button key={point.event.path} title={[point.relative, point.absolute, point.executor, point.action, point.name].join(' · ')} aria-pressed={selected === point} onClick={() => fromList(point)}>
             <span>{point.relative === '—' ? point.event.attributes.time : point.relative}</span><span>{point.absolute}</span><span>{point.id}</span><span>{point.executor || '—'}</span>
             <span>{point.action}{point.beyond && ' · 超出时长'}</span><span>{point.name || '—'}</span>
           </button>)}
         {!results.length && <p>{query ? '没有符合条件的事件' : '没有录制事件'}</p>}
       </div>
       {selected && <p className="ma2-native-fields">轨道 {selected.id} · {selected.relative} · {selected.action}　{selected.name}　{selected.at === null ? '时间无法识别' : `控台位置 ${selected.at} 帧（每秒 30 帧）`}</p>}
-    </>}
+      </div>
+    </div>}
   </>;
 }

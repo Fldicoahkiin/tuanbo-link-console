@@ -11,6 +11,8 @@ test.beforeAll(async () => {
       import './src/renderer/src/styles/layers.css';
       import './src/renderer/src/styles/tokens.css';
       import './src/renderer/src/link/ui/ui.css';
+      import './src/renderer/src/link/ma2-sequence-preview.css';
+      import './src/renderer/src/link/components/lighting-page.css';
       import { createRoot } from 'react-dom/client';
       import { createEmptyLinkProject, createLightingDocument, lightingTrackSchema, parseLinkProject } from '@tb/schema';
       import { emptyInternalPlayerState, reconcileMa2ReadState, setItemPlaybackCommand } from '@tb/core/link';
@@ -96,7 +98,7 @@ test.beforeAll(async () => {
           <button onClick={() => useDocumentStore.getState().undo()}>撤销</button>
           <button onClick={() => setBrowserOpen(true)}>控台时间线</button>
           <output aria-label="当前歌曲">{item.title}</output>
-          {browserOpen || requestedBrowser ? <Ma2CachedBrowser playhead={transport.playhead} disabled={false} notify={setError} onClose={() => setBrowserOpen(false)} /> : null}
+          {browserOpen || requestedBrowser ? <div className="ma2-sequence-preview" style={{display:"flex",flexDirection:"column",height:"52vh",width:"83vw"}}><Ma2CachedBrowser playhead={transport.playhead} disabled={false} notify={setError} onClose={() => setBrowserOpen(false)} /></div> : null}
           <Ma2PendingChanges notify={setError} playback="已停止" mode="mtc" modeLocked={false} midiTrigger={{ state: "ready", value: "已连接", detail: "" }} lighting={lights} selectedEvent={undefined} />
           <LightingLanes document={lights} selectedClipId={null} onSelect={() => {}} onChange={() => {}} pixelsPerSecond={100} scrollLeft={0} viewportWidth={1000}
             playhead={transport.playhead} onSeek={transport.setPlayheadMs} timeAtClientX={x => x * 10} /></>;
@@ -190,30 +192,31 @@ test('整理控台时间线只读扫描，按工程引用筛选，批量标记�
   await page.getByRole('button', { name: '修改起始码', exact: true }).click();
   await page.getByRole('button', { name: '控台时间线', exact: true }).click();
   await page.getByRole('button', { name: '扫描与整理', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '扫描与整理控台时间线' });
-  await dialog.getByRole('button', { name: '扫描全部', exact: true }).click();
-  await expect(dialog.getByRole('row')).toHaveCount(71);
-  await expect(dialog.getByLabel('选择时间线 70')).toBeDisabled();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const panel = page.getByLabel('控台时间线与歌曲').getByRole('region', { name: '扫描与整理控台时间线' });
+  await panel.getByRole('button', { name: '扫描全部', exact: true }).click();
+  await expect(panel.getByRole('row')).toHaveCount(71);
+  await expect(panel.getByLabel('选择时间线 70')).toBeDisabled();
   // #1 shares the clock, #7 is already bound, #70 is the selector.
-  await dialog.getByLabel('筛选时间线').selectOption('本工程未引用');
-  for (const n of [1, 7, 70]) await expect(dialog.getByLabel(`选择时间线 ${n}`, { exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole('row')).toHaveCount(68);
-  await dialog.getByLabel('全选可标记的结果').check();
-  await dialog.getByText('标为暂不用').click();
-  await expect(dialog.getByRole('status')).toContainText('67 条');
-  await dialog.getByText('重新扫描').click();
-  await dialog.getByLabel('筛选时间线').selectOption('暂不用');
-  await expect(dialog.getByRole('row')).toHaveCount(68);
-  await dialog.getByText('开场舞 2', { exact: true }).click();
-  await expect(dialog).toContainText('执行器 1.101');
-  await expect(dialog).toContainText('直接引用序列 102');
-  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true);
-  expect(await dialog.locator('td').first().evaluate(cell => getComputedStyle(cell).color)).not.toBe('rgb(0, 0, 0)');
+  await panel.getByLabel('筛选时间线').selectOption('本工程未引用');
+  for (const n of [1, 7, 70]) await expect(panel.getByLabel(`选择时间线 ${n}`, { exact: true })).toHaveCount(0);
+  await expect(panel.getByRole('row')).toHaveCount(68);
+  await panel.getByLabel('全选可标记的结果').check();
+  await panel.getByText('标为暂不用').click();
+  await expect(panel.getByRole('status')).toContainText('67 条');
+  await panel.getByText('重新扫描').click();
+  await panel.getByLabel('筛选时间线').selectOption('暂不用');
+  await expect(panel.getByRole('row')).toHaveCount(68);
+  await panel.getByText('开场舞 2', { exact: true }).click();
+  await expect(panel).toContainText('执行器 1.101');
+  await expect(panel).toContainText('直接引用序列 102');
+  expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true);
+  expect(await panel.locator('td').first().evaluate(cell => getComputedStyle(cell).color)).not.toBe('rgb(0, 0, 0)');
   await page.screenshot({ path: info.outputPath('inventory.png') });
-  await dialog.getByLabel('选择时间线 2', { exact: true }).check();
-  await dialog.getByText('清除标记').click();
-  await expect(dialog.getByRole('row')).toHaveCount(67);
-  await dialog.getByLabel('关闭', { exact: true }).click();
+  await panel.getByLabel('选择时间线 2', { exact: true }).check();
+  await panel.getByText('清除标记').click();
+  await expect(panel.getByRole('row')).toHaveCount(67);
+  await panel.getByText('时间线列表', { exact: true }).click();
   await expect(page.getByRole('listbox', { name: '控台所有时间线' }).getByRole('option')).toHaveCount(1);
 });
 
@@ -221,9 +224,10 @@ test('控台时间线标题旁直接查看 71 条共用的总时间轴，同码�
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByRole('button', { name: '控台时间线', exact: true }).click();
   await page.getByRole('button', { name: '总时间轴', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '全部时间线总览' });
-  await expect(dialog).toContainText('工程上次读取');
-  await expect(dialog.locator('.ma2-show-row')).toHaveCount(1);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const panel = page.getByLabel('控台时间线与歌曲').getByRole('region', { name: '全部时间线总览' });
+  await expect(panel).toContainText('工程上次读取');
+  await expect(panel.locator('.ma2-show-row')).toHaveCount(1);
   await page.evaluate(() => {
     const names = ['Timecode 50', 'Timecode 74', 'Timecode 76', 'k', 'hzy v05', 'jump x', 'mag bad', 'max', 'dayishujia', 'pai', 'pai star', 'dream'];
     const entries = Array.from({ length: 71 }, (_, i) => ({ target: [50,74,76,160,15,17,20,21,37,23,24,14][i] ?? 200 + i, name: names[i] ?? '节目 ' + (i + 1) }));
@@ -243,23 +247,31 @@ test('控台时间线标题旁直接查看 71 条共用的总时间轴，同码�
         }) });
     };
   });
-  await dialog.getByRole('button', { name: '扫描全部', exact: true }).click();
-  await expect(dialog.locator('.ma2-show-row')).toHaveCount(71);
-  const position = (target: number) => dialog.locator(`[data-timecode="${target}"] .ma2-show-span`).evaluate(el => el.getBoundingClientRect().left);
+  await panel.getByRole('button', { name: '扫描全部', exact: true }).click();
+  await expect(panel.locator('.ma2-show-row')).toHaveCount(71);
+  expect(await panel.locator('.ma2-show-map').evaluate(map => map.scrollHeight <= map.clientHeight)).toBe(true);
+  const position = (target: number) => panel.locator(`[data-timecode="${target}"] .ma2-show-span`).evaluate(el => el.getBoundingClientRect().left);
   expect(await position(21)).toBe(await position(37));
-  await dialog.getByRole('button', { name: /^#21 max/ }).click();
-  await expect(dialog.locator('[data-timecode="21"] .ma2-native-lane')).toHaveCount(1);
-  await dialog.getByLabel('总时间轴缩放').selectOption('8');
-  await dialog.getByText('只看这条的事件').click();
-  await expect(dialog.locator('.ma2-show-events button')).toHaveCount(17);
-  await expect(dialog.locator('[data-timecode="21"] .ma2-show-span')).toBeInViewport();
-  await expect(dialog.locator('[data-timecode="37"] .ma2-show-span')).toBeInViewport();
-  await dialog.screenshot({ path: info.outputPath('show-timeline.png') });
-  await dialog.getByText('展开全部轨道').click();
-  await expect(dialog.locator('.ma2-native-lane')).toHaveCount(71);
-  await dialog.getByLabel('搜索总时间轴').fill('dayishujia');
-  await expect(dialog.locator('.ma2-show-row')).toHaveCount(1);
-  await expect(dialog.locator('.ma2-show-events')).toContainText('00:19:00:00');
+  await panel.getByRole('button', { name: /^#21 max/ }).click();
+  await expect(panel.locator('[data-timecode="21"] .ma2-native-lane')).toHaveCount(1);
+  await panel.getByLabel('总时间轴缩放').selectOption('8');
+  await panel.getByText('只看这条的事件').click();
+  await expect(panel.locator('.ma2-show-events button')).toHaveCount(17);
+  await expect(panel.locator('[data-timecode="21"] .ma2-show-span')).toBeInViewport();
+  await expect(panel.locator('[data-timecode="37"] .ma2-show-span')).toBeInViewport();
+  await expect(page.getByRole('button', { name: '播放', exact: true })).toBeEnabled();
+  expect(await panel.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
+  await panel.screenshot({ path: info.outputPath('show-timeline.png') });
+  await panel.getByText('展开全部轨道').click();
+  await expect(panel.locator('.ma2-native-lane')).toHaveCount(71);
+  await panel.getByLabel('搜索总时间轴').fill('dayishujia');
+  await expect(panel.locator('.ma2-show-row')).toHaveCount(1);
+  await expect(panel.locator('.ma2-show-events')).toContainText('00:19:00:00');
+  await panel.getByText('扫描与整理', { exact: true }).click();
+  await expect(page.getByRole('table', { name: '控台扫描结果' }).getByRole('row')).toHaveCount(72);
+  await page.getByText('总时间轴', { exact: true }).click();
+  await expect(panel.locator('.ma2-show-row')).toHaveCount(71);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('完整时间线保留未转换的事件、同时发生的动作和空轨，查看不导入节目', async ({ page }, info) => {
@@ -282,29 +294,32 @@ test('完整时间线保留未转换的事件、同时发生的动作和空轨�
   await page.getByRole('button', { name: '控台时间线', exact: true }).click();
   await page.getByRole('option', { name: /Timecode 7/ }).click();
   await page.getByText('查看完整时间线').click();
-  const dialog = page.getByRole('dialog', { name: '完整时间线' });
-  await expect(dialog).toContainText('2 轨 · 107 个事件');
-  await expect(dialog).toContainText('空轨');
-  await expect(dialog).toContainText('静音');
-  await dialog.getByLabel('时间轴读数').selectOption('absolute');
-  await expect(dialog.locator('.ma2-native-ruler')).toContainText('00:02:44:00');
-  await dialog.getByRole('button', { name: /轨道 1.2/ }).click({ position: { x: 800, y: 10 } });
-  await expect(dialog.locator('.ma2-native-fields')).toContainText('推杆 0.755');
-  await dialog.getByLabel('搜索事件').fill('Flash');
-  await dialog.getByRole('button', { name: /Flash · 松开/ }).click();
-  await expect(dialog.locator('.ma2-native-fields')).toContainText('舞台 104');
-  await dialog.getByLabel('搜索事件').clear();
-  await dialog.getByLabel('时间轴缩放').selectOption('8');
-  await expect(dialog.locator('.ma2-native-lane').first()).toContainText('舞台 0');
-  await dialog.getByLabel('时间轴缩放').selectOption('1');
-  await dialog.getByText('下一页', { exact: true }).click();
-  await expect(dialog.getByRole('button', { name: /Flash · 松开/ })).toBeVisible();
-  await dialog.getByText('上一页', { exact: true }).click();
-  await dialog.getByRole('button', { name: /舞台 1$/ }).click();
-  await dialog.screenshot({ path: info.outputPath('complete-timeline.png') });
-  await dialog.getByText('查看控台原文').click();
-  await expect(dialog.locator('pre')).toContainText('<Timecode name="开场" />');
-  await dialog.getByLabel('关闭完整时间线').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const panel = page.getByLabel('控台时间线与歌曲').getByRole('region', { name: '完整时间线' });
+  await expect(panel).toContainText('2 轨 · 107 个事件');
+  await expect(panel).toContainText('空轨');
+  await expect(panel).toContainText('静音');
+  await panel.getByLabel('时间轴读数').selectOption('absolute');
+  await expect(panel.locator('.ma2-native-ruler')).toContainText('00:02:44:00');
+  const fader = panel.getByRole('button', { name: /^轨道 1\.2/ });
+  await fader.click({ position: { x: await fader.evaluate(node => node.clientWidth * 0.9), y: 10 } });
+  await expect(panel.locator('.ma2-native-fields')).toContainText('推杆 0.755');
+  await panel.getByLabel('搜索事件').fill('Flash');
+  await panel.getByRole('button', { name: /Flash · 松开/ }).click();
+  await expect(panel.locator('.ma2-native-fields')).toContainText('舞台 104');
+  await panel.getByLabel('搜索事件').clear();
+  await panel.getByLabel('时间轴缩放').selectOption('8');
+  await expect(panel.locator('.ma2-native-lane').first()).toContainText('舞台 0');
+  await panel.getByLabel('时间轴缩放').selectOption('1');
+  await panel.getByText('下一页', { exact: true }).click();
+  await expect(panel.getByRole('button', { name: /Flash · 松开/ })).toBeVisible();
+  await panel.getByText('上一页', { exact: true }).click();
+  await panel.getByRole('button', { name: /舞台 1$/ }).click();
+  await panel.screenshot({ path: info.outputPath('complete-timeline.png') });
+  await panel.getByText('查看控台原文').click();
+  await expect(panel.locator('pre')).toContainText('<Timecode name="开场" />');
+  await panel.getByText('返回时间线列表').click();
+  await expect(page.getByRole('option', { name: /Timecode 7/ })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: '灯光点 控台第一步', exact: true })).toHaveCount(0);
 });
 

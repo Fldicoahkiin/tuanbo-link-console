@@ -44,3 +44,12 @@ it('整理请求不能与工程保存、部分读取和选曲检查混用', () =
     expect(ma2CatalogReadRequestSchema.safeParse({ ...input, ...extra }).success).toBe(false);
   }
 });
+
+it('工程上次读取的目录能看起始码和事件数，完整扫描前不下未引用结论也不能标记', () => {
+  const saved = structuredClone(catalog);
+  delete saved.entries[0]!.inventory;
+  const rows = inventoryRows(project, saved, {}, 'project');
+  expect(rows[0]).toMatchObject({ start: 1800, count: 0, issue: '' });
+  expect(rows.every(row => !row.fingerprint && !row.unrelated)).toBe(true);
+  expect(inventoryRows(project, saved, {})[0]?.issue).toBe('还没读到内容');
+});
