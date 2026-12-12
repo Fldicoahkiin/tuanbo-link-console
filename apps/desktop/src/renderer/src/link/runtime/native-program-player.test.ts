@@ -55,6 +55,51 @@ function fixture() {
   return { player, project, deps, api, lighting, emit, state: () => state };
 }
 
+it('每次声卡读数只更新一次节目，发码和播放位置一起到达', async () => {
+  const f = fixture();
+  try {
+    await f.player.play('song-0');
+    const changed = vi.spyOn(f.deps, 'changed');
+    for (let tick = 1; tick <= 100; tick++) f.emit({ positionMs: 500 + 10 * tick, mtcSent: tick });
+    expect(changed).toHaveBeenCalledTimes(100);
+    expect(changed.mock.calls.every(([state]) => state.mtcSentPositionMs === state.positionMs + 480000)).toBe(true);
+  } finally { await f.player.dispose(); }
+});
+
+it('起播后始终没有发码会提示，恢复时保留之后的机位故障', async () => {
+  const f = fixture();
+  try {
+    await f.player.play('song-0');
+    f.emit({ positionMs: 750 });
+    expect(f.state().fault).toBeNull();
+    f.emit({ positionMs: 760 });
+    expect(f.state().fault).toContain('没有新的发码记录');
+    f.player.reportFault('机位 2 没有切换');
+    f.emit({ positionMs: 800, mtcSent: 1 });
+    expect(f.state()).toMatchObject({ mtcSentPositionMs: 480800, mtcConnectionFailed: false, fault: '机位 2 没有切换' });
+  } finally { await f.player.dispose(); }
+});
+
+it('发码短暂停顿保留最后读数，持续停顿只报一次，恢复后跟进，换歌清空', async () => {
+  const f = fixture();
+  try {
+    await f.player.play('song-0');
+    f.emit({ positionMs: 2000, mtcSent: 40 });
+    expect(f.state().mtcSentPositionMs).toBe(482000);
+    f.emit({ positionMs: 2100, mtcSent: 40 });
+    expect(f.state().mtcSentPositionMs).toBe(482000);
+    f.emit({ positionMs: 2250, mtcSent: 40 });
+    f.emit({ positionMs: 3500, mtcSent: 40 });
+    expect(f.state()).toMatchObject({ mtcConnectionFailed: true, mtcSentPositionMs: null, status: 'playing' });
+    expect(f.state().fault).toContain('没有新的发码记录');
+    expect(f.deps.notice.mock.calls.filter(([message]) => String(message).includes('没有新的发码记录'))).toHaveLength(1);
+    f.emit({ positionMs: 3600, mtcSent: 48 });
+    expect(f.state()).toMatchObject({ mtcSentPositionMs: 483600, mtcConnectionFailed: false, fault: null });
+    await f.player.play('song-1');
+    expect(f.state().mtcSentPositionMs).toBeNull();
+  } finally { await f.player.dispose(); }
+});
+
 it('正在播放的同一节目复用画面后，连续松开标尺不重复准备来源；明确暂停后再拖仍走定帧', async () => {
   const f = fixture(), retain = vi.fn(() => true);
   Object.assign(f.api, { retainPlayingPicture: retain });
@@ -742,10 +787,10 @@ describe('原生正式播放器的操作与会话', () => {
     await vi.waitFor(() => expect(f.state().status).toBe('paused'));
     expect(f.deps.pause).toHaveBeenCalledOnce(); expect(f.state().playedItemIds).toEqual(['song-1']); await f.player.stop();
   });
-  it('准备过程中关闭再打开时间码，迟到的准备不得在本首重新启用 MIDI', async () => {
+  it.each([true, false])('准备过程中关闭再打开时间码，迟到的准备不得在本首重新启用 MIDI（接口在线 %s）', async online => {
     const f = fixture(), original = f.api.prepareNativePlayback.getMockImplementation()!;
     let release: (() => void) | undefined; const gate = new Promise<void>(resolve => { release = resolve; });
-    f.api.prepareNativePlayback.mockImplementation(async request => { await gate; return original(request); });
+    f.api.prepareNativePlayback.mockImplementation(async request => { await gate; return original(online ? request : { ...request, midiPortName: null }); });
     const playing = f.player.play('song-0');
     await vi.waitFor(() => expect(f.api.prepareNativePlayback).toHaveBeenCalledOnce());
     f.player.toggleMtc(); f.player.toggleMtc(); release!(); await playing;

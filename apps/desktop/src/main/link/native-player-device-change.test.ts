@@ -134,6 +134,41 @@ it('明确关闭 MIDI 的音频播放不进入系统 MIDI 枚举，仍可定位�
   } finally { await f.service.close(); }
 });
 
+it.each(['查询失败', '查询超时'])('播放中定位遇到 MIDI %s，音乐仍能定位和继续，原接口发码后才报告恢复', async fault => {
+  const f = fixture(), envelope = { version: 1 as const, sessionId: f.request.sessionId };
+  let completeCheck: (() => void) | undefined;
+  try {
+    await f.service.prepare(f.request);
+    await f.service.control({ ...envelope, generation: 2, kind: 'play' });
+    if (fault === '查询失败') native.devices.mockRejectedValueOnce(new Error('设备清单读取失败'));
+    else f.checkDeviceHealth.mockImplementationOnce(() => new Promise(resolve => { completeCheck = resolve; }));
+    const seek = await f.service.control({ ...envelope, generation: 3, kind: 'seek', positionMs: 2000 });
+    expect(seek).toMatchObject({ status: 'paused', positionMs: 2000, audioError: null, mtcPortName: null });
+    expect(seek.mtcError).toContain(fault === '查询失败' ? '设备清单读取失败' : '超时');
+    completeCheck?.();
+    expect(native.commands.mock.calls.map(([command]) => command.kind)).not.toContain('reopen-mtc');
+    f.devices.midiOutputs = [{ id: 2, name: 'another-port' }, { id: 3, name: 'test-mtc' }];
+    await f.service.control({ ...envelope, generation: 4, kind: 'play' });
+    await vi.waitFor(() => expect(f.service.status?.mtcRecovered?.portName).toBe('test-mtc'), { timeout: 3000 });
+    expect(native.commands.mock.calls.flatMap(([command]) => command.kind === 'reopen-mtc' ? [command.midiDevice] : [])).toEqual([3]);
+  } finally { completeCheck?.(); await f.service.close(); }
+});
+
+it('准备时找不到原接口，起播时已接回就立即检查，不空等一秒或重复打开', async () => {
+  const f = fixture();
+  vi.useFakeTimers();
+  try {
+    f.devices.midiOutputs = [];
+    await f.service.prepare(f.request);
+    f.devices.midiOutputs = [{ id: 3, name: 'test-mtc' }];
+    await f.service.control({ version: 1, sessionId: f.request.sessionId, generation: 2, kind: 'play' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(f.service.status?.mtcRecovered?.portName).toBe('test-mtc');
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(native.commands.mock.calls.flatMap(([command]) => command.kind === 'reopen-mtc' ? [command.midiDevice] : [])).toEqual([3]);
+  } finally { vi.useRealTimers(); await f.service.close(); }
+});
+
 it('定位时 MIDI 端口消失只退出时间码通道，音频仍可定位和继续；同一端口回来后，继续播放时自动重新打开', async () => {
   const f = fixture(), envelope = { version: 1 as const, sessionId: f.request.sessionId };
   try {
@@ -243,6 +278,21 @@ it('接口断开时设备查询失败一次：等待期间重新打开查询，�
     await vi.waitFor(() => expect(recovered).toHaveBeenCalledOnce(), { timeout: 3000 });
     expect(service.status).toMatchObject({ status: 'playing', mtcPortName: 'test-mtc', mtcError: null });
   } finally { await service.close(); }
+});
+
+it('等待断开的接口时关掉时间码，旧的断线读数不能让接口重新开始发码', async () => {
+  const f = fixture(), envelope = { version: 1 as const, sessionId: f.request.sessionId };
+  try {
+    await f.service.prepare(f.request);
+    await f.service.control({ ...envelope, generation: 2, kind: 'play' });
+    f.devices.midiOutputs = [];
+    native.emit!({ midiSent: 40, midiError: 6 });
+    await f.service.control({ ...envelope, generation: 3, kind: 'stop-mtc' });
+    f.devices.midiOutputs = [{ id: 3, name: 'test-mtc' }];
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    expect(native.commands.mock.calls.map(([command]) => command.kind)).not.toContain('reopen-mtc');
+    expect(f.service.status).toMatchObject({ status: 'playing', mtcPortName: null, mtcRecovered: null });
+  } finally { await f.service.close(); }
 });
 
 it('定位设备查询未返回时切歌，旧设备缺失结果不能清除新歌曲的 MIDI', async () => {

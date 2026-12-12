@@ -1,3 +1,6 @@
+// The optimized Windows build defines NDEBUG. This executable verifies the
+// production math, so its assertions must also run in that build.
+#undef NDEBUG
 #include "signal.h"
 #include "timecode.h"
 #include <assert.h>
@@ -45,5 +48,15 @@ int main(void) {
   assert(timecode_frame_position(79, 0, 25, 0) < 2);
   assert(timecode_frame_position(57900, 100 - 1000.0 / 48000, 30, 0) < 1740);
   assert(timecode_frame_position(57900, 100 + 1000.0 / 48000, 30, 0) > 1740);
+  const unsigned rates[] = { 24, 25, 30, 30 };
+  for (unsigned i = 0; i < 4; i++) {
+    unsigned fps = rates[i]; int drop = i == 3;
+    double frame_ms = timecode_frame_ms(fps, drop);
+    double origin = round(1800 * frame_ms);
+    assert(timecode_first_quarter(timecode_frame_position(origin, 0, fps, drop)) == 7200);
+    assert(timecode_first_quarter(timecode_frame_position(origin, frame_ms / 4 - 1000.0 / 48000, fps, drop)) == 7200);
+    assert(timecode_first_quarter(timecode_frame_position(origin, frame_ms / 4, fps, drop)) == 7204);
+    assert(timecode_first_quarter(timecode_frame_position(origin, frame_ms, fps, drop)) == 7204);
+  }
   puts("{\"passed\":true,\"scope\":\"native sample envelope, 2048-point stereo monitor math and timecode labels\"}"); return 0;
 }

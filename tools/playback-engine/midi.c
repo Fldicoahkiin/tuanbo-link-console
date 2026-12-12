@@ -201,7 +201,7 @@ DWORD WINAPI midi_worker(void *unused) {
         engine.midi_sent++;
       }
       generation = current_generation; epoch = current_epoch; running = TRUE; piece = 0;
-      quarter = (UINT64)ceil(frame_position) * 4;
+      quarter = timecode_first_quarter(frame_position);
     }
     double late = (frame_position - (double)quarter / 4.0) * frame_ms;
     if (late > engine.max_late) engine.max_late = late;

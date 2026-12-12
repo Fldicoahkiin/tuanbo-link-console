@@ -28,6 +28,10 @@
 
 ## 时间码怎么发
 
+2026-12-12，起播、定位或中断后，声卡位置还在当前帧的第一个四分之一内时，从这一帧开始发连续时间码。过了这段才等下一整帧，沿用原有 Full Frame 开关。没有预滚，不提前发灯光。见 `tools/playback-engine/signal-test.c`。
+
+音乐前进时，只有播放器发码计数增加才更新“已发送”的位置。连续两次看到音乐前进、距上次发码或起播已达 250 ms 且计数没变时，提示并记录一次，收到新发送后清除本条提示。这个判断只用于显示，无权重开发码或补发动作。正常播放时同一次声卡读数的时间码和节目位置一起通知，机位和动作 MIDI 仍直接用原生时钟。见 `native-timecode-output.ts` 和 `native-program-player.test.ts`。
+
 2026-11-23，操作员须修正两首时码首尾过近的安排。正常播放按钮从现有工程和最近一次控台核对结果判断，本曲已知间隔不足时停用本次灯光 MTC 并明确提示，音频与画面仍可播放。间隔按 `packages/core/src/ma2-mtc-selection.ts` 的规则计算，由 `packages/core/src/program-start.test.ts` 核对。
 
 2026-11-17 用户要求：歌曲及控台时间线的 MTC 起始码输入、显示只保留 `时:分:秒`，解析/格式化统一用 `mtc-timecode.ts` 的 `parseMtcStart` / `formatMtcStart`，允许中文冒号和六位数字。实际 MIDI MTC 和 Cue 定位继续保留工程帧率；29.97 DF 的整分钟使用该秒首个有效帧。既有精确起点不因显示或只改时间线名称而重写。输入草稿复用 `useFieldDraft`，外部起点更新不重建输入框、不丢焦点，换歌才重置；是否可改仍由 `showGate('song.audio.edit')` 决定并显示等待原因。回归：`mtc-timecode.test.ts`、`apps/desktop/test-e2e/mtc-start.browser.spec.ts`。
@@ -45,6 +49,8 @@
 暂停时由 `tools/playback-engine/audio.c` 先停声卡，再读取冻结的设备位置。播放和暂停共用从设备读数到歌曲位置的换算。已经停住或只做了定位时保留当前位置。44.1 和 48 kHz 的实测见[暂停位置核对](./LIGHTING_LIVE_AUDIT_20261119.md#11-月-22-日核对声卡实际暂停位置)。
 
 ## MIDI 端口的开关
+
+2026-12-12，准备或定位时指定接口查不到、查询失败或超时，音乐仍可播放和定位。暂停时不打开，起播时立即检查原接口，不等下一秒。已经在查的不用再查。只有唯一匹配、重新打开且确认发码才报恢复。手动关闭时间码后，迟到的断线消息不能重启等待。见 `midi-port-recovery.test.ts` 和 `native-player-device-change.test.ts`。
 
 主进程 `midi-port-broker.ts`。界面不用 Web MIDI：`navigator.requestMIDIAccess` 会占住电脑上全部 MIDI 端口，Windows 报错误 7 或 4
 

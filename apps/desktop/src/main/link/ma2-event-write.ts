@@ -2,7 +2,7 @@ import { alignMa2SnapshotToFrames, matchMa2Readback, resolveMa2ReadbackTracks, r
 import { lightingDocumentSchema, ma2TimecodePreviewSchema, type LightingDocument, type Ma2ConsoleChanges, type Ma2SyncSnapshot, type Ma2TimecodePreview } from '@tb/schema';
 import { z } from 'zod';
 import { compareMa2LightingReadback, recoverMa2TrackMappings } from './ma2-comparison';
-import { editMa2TrackStates, extendMa2TimecodeLength, inspectMa2SequenceXml, inspectMa2TimecodeXml, prepareMa2TimecodeEvents, resolveMa2CueNumber, sameMa2XmlObjects, type Ma2EventEdit } from './ma2-timecode-xml';
+import { editMa2TrackStates, extendMa2TimecodeLength, inspectMa2SequenceXml, inspectMa2TimecodeXml, ma2TrackPlaybackMuted, prepareMa2TimecodeEvents, resolveMa2CueNumber, sameMa2XmlObjects, type Ma2EventEdit } from './ma2-timecode-xml';
 import { convertMa2Timecode } from './ma2-timecode-conversion';
 import { appendMa2Subtracks, appendMa2Tracks, removeMa2Tracks } from './ma2-track-write';
 
@@ -174,7 +174,8 @@ export function prepareMa2MergedEvents(documentInput: LightingDocument, bindingI
       }
       continue;
     }
-    if (value.action !== 'off' && (!original || Number(original.event.attributes.time ?? 0) !== Number(rawTime))) {
+    if (value.action !== 'off' && desiredObjects.get(object.parentId)?.properties.muted === 'false'
+      && (!original || Number(original.event.attributes.time ?? 0) !== Number(rawTime))) {
       lastEditedCue = Math.max(lastEditedCue, Number(rawTime));
     }
     let cue: { sequence: number; cueIndex: number; name: string } | undefined;
@@ -232,13 +233,26 @@ export function prepareMa2MergedEvents(documentInput: LightingDocument, bindingI
   // Native selection switches off the song at its end. A new terminal Cue needs a hold
   // when the old end is already reached, unless the operator placed a separate ending action.
   const oldLength = Number(report.timecodes[0]?.attributes.lenght ?? 0);
-  const tail = lastEditedCue >= 0 && lastEditedCue + 1 >= oldLength
-    ? inspectMa2TimecodeXml(desiredXml).timecodes[0]?.tracks.flatMap(track => track.subtracks.flatMap(subtrack =>
-      subtrack.events.filter(event => Number(event.attributes.time ?? 0) >= lastEditedCue))) : undefined;
-  const endsWithEdit = tail?.length && tail.every(event => Number(event.attributes.time ?? 0) === lastEditedCue
-    && (event.attributes.command === 'Go' || event.attributes.command === 'Goto') && event.attributes.pressed === 'true');
+  const endTick = lastEditedCue >= 0 ? terminalCueEnd(desiredXml, lastEditedCue) : undefined;
   return { expectedXml: readback.sourceXml, desiredXml, desired, eventPaths, trackPaths, timeOriginMs: readback.timeOriginMs,
-    ...(endsWithEdit ? { editedEndCueTick: lastEditedCue } : {}) };
+    ...(endTick !== undefined && endTick + 1 >= oldLength ? { editedEndCueTick: endTick } : {}) };
+}
+
+/** Go/Goto button-up is part of its recorded press. Include it in the occupied
+ * interval; an independent later action still owns the end of the timeline. */
+function terminalCueEnd(xml: string, cueTick: number): number | undefined {
+  const report = inspectMa2TimecodeXml(xml);
+  const playingTracks = report.timecodes[0]!.tracks.filter(track => !ma2TrackPlaybackMuted(track.attributes));
+  const tail = playingTracks.flatMap(track => track.subtracks.flatMap(subtrack =>
+    subtrack.events.filter(event => Number(event.attributes.time ?? 0) >= cueTick)));
+  const presses = tail.filter(event => Number(event.attributes.time ?? 0) === cueTick
+    && (event.attributes.command === 'Go' || event.attributes.command === 'Goto') && event.attributes.pressed === 'true');
+  if (!presses.length) return undefined;
+  if (presses.length === tail.length) return cueTick;
+  const followers = ma2ReleaseFollowers(report);
+  const paired = new Set(presses.flatMap(press => [press.path, ...(followers.get(press.path) ?? [])]));
+  if (!tail.every(event => paired.has(event.path))) return undefined;
+  return tail.reduce((last, event) => Math.max(last, Math.floor(Number(event.attributes.time ?? 0))), cueTick);
 }
 
 /** Confirm native output and restore stable IDs before a project baseline may advance. */

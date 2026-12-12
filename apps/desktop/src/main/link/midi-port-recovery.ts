@@ -37,6 +37,15 @@ export class MidiPortRecovery {
     void this.check(watch);
   }
 
+  /** The first playing clock can arrive just after a check deferred while paused.
+   * Move that scheduled check forward. A running lookup or reopen has no timer. */
+  playing(): void {
+    const watch = this.watch;
+    if (!watch?.timer) return;
+    clearTimeout(watch.timer);
+    void this.check(watch);
+  }
+
   cancel(): void {
     if (this.watch?.timer) clearTimeout(this.watch.timer);
     this.watch = null;
@@ -48,6 +57,7 @@ export class MidiPortRecovery {
       if (!this.dependencies.active()) { this.next(watch); return; }
       const matches = (await this.dependencies.list()).filter(output => output.name === watch.portName);
       if (this.watch !== watch) return;
+      if (!this.dependencies.active()) { this.next(watch); return; }
       if (matches.length === 1) {
         await this.dependencies.reopen(matches[0]!.id, watch.portName);
         if (this.watch !== watch) return;

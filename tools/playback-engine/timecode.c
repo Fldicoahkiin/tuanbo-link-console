@@ -17,6 +17,14 @@ double timecode_frame_position(double origin_ms, double audio_ms, unsigned fps, 
   return fabs(frames - nearest_quarter) <= 4.0 * DBL_EPSILON * fmax(1.0, frames) ? nearest_quarter : frames;
 }
 
+uint64_t timecode_first_quarter(double frame_position) {
+  // Piece zero still belongs to this frame during its first quarter. Once
+  // that slot has passed, start a fresh group at the next frame boundary.
+  uint64_t frame = (uint64_t)floor(frame_position);
+  if (frame_position - (double)frame >= 0.25) frame++;
+  return frame * 4;
+}
+
 void timecode_parts(uint64_t frame, unsigned fps, int drop, unsigned char out[4]) {
   // A day of drop-frame holds 2 589 408 frames: 24 h x 6 blocks of 17 982.
   frame %= drop ? 2589408u : (uint64_t)fps * 86400u;

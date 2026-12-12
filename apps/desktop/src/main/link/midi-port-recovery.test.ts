@@ -12,6 +12,19 @@ function fixture() {
   return { recovery, list, reopen, active, recovered, log, set: (next: { id: number; name: string }[]) => { outputs = next; } };
 }
 
+it('查询接口期间节目暂停，查询完成后继续等待，恢复播放才重新打开', async () => {
+  const f = fixture();
+  f.set([{ id: 4, name: 'MTC' }]);
+  f.recovery.lost('MTC');
+  f.active.mockReturnValue(false);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(f.reopen).not.toHaveBeenCalled();
+  expect(f.recovery.watching).toBe('MTC');
+  f.active.mockReturnValue(true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(f.reopen).toHaveBeenCalledExactlyOnceWith(4, 'MTC');
+});
+
 it('端口消失后每秒检查一次；同名端口重新出现即按序号重新打开，并报告中断时长', async () => {
   const f = fixture();
   f.recovery.lost('团播联动台 P1 MTC');

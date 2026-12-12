@@ -96,8 +96,11 @@ export class Ma2ApplyService {
         if (prepared.editedEndCueTick !== undefined && request.songEndTick !== undefined && source) {
           const ranges = await readMa2MtcRanges(this.bridge);
           if (ranges.show !== source.show || ranges.generation !== source.generation) throw new Error('控台或 Show 已改变，请重新核对当前节目');
-          const offset = Number(inspectMa2TimecodeXml(current.sourceXml).timecodes[0]?.attributes.offset ?? 0);
-          const hold = ma2EditedCueHold(ranges.entries, binding.timecode, offset, prepared.editedEndCueTick, request.songEndTick, ranges.afterRollSeconds);
+          const header = inspectMa2TimecodeXml(prepared.desiredXml).timecodes[0]!.attributes;
+          const offset = Number(header.offset ?? 0);
+          // Muted events still occupy native Timecode positions when checking the gap to the next song.
+          const end = Math.max(request.songEndTick, offset + Number(header.lenght ?? 0));
+          const hold = ma2EditedCueHold(ranges.entries, binding.timecode, offset, prepared.editedEndCueTick, end, ranges.afterRollSeconds);
           prepared.desiredXml = extendMa2TimecodeLength(prepared.desiredXml, binding.timecode, hold);
         }
         prepared.desiredXml = ma2MtcPlaybackSettings(prepared.desiredXml, false);
