@@ -194,7 +194,7 @@ input:disabled, textarea:disabled, select:disabled { opacity: .5; cursor: not-al
   .editor-resource-sidebar > .lighting-workbench-nav { flex: none; }
   .editor-resource-sidebar .resource-toolbar { margin: 0 0 var(--space-half); padding: 0; }
   .editor-resource-sidebar .resource-filterbar { padding: 0; }
-  .editor-resource-sidebar .obs-camera-row {
+  .editor-resource-sidebar :is(.obs-camera-row, .picture-choice) {
     display: grid; grid-template-columns: var(--space-2) minmax(0, 1fr) var(--space-3);
     align-items: center; gap: var(--space-1); min-height: 0; min-width: 0;
     padding: 0 var(--space-half) 0 calc(var(--space-1) + var(--space-half));
@@ -211,10 +211,10 @@ input:disabled, textarea:disabled, select:disabled { opacity: .5; cursor: not-al
     position: static; grid-area: 1 / 3; width: var(--space-3); height: var(--space-3);
   }
   .editor-resource-sidebar .scene-row-online { grid-area: 1 / 3; }
-  .editor-resource-sidebar .obs-camera-row:hover { background: var(--color-input); }
-  .editor-resource-sidebar .obs-camera-row.is-selected {
+  .editor-resource-sidebar :is(.obs-camera-row, .picture-choice):hover:not(:disabled) { background: var(--color-input); }
+  .editor-resource-sidebar :is(.obs-camera-row, .picture-choice).is-selected {
     color: var(--color-text-strong); background: color-mix(in srgb, var(--color-accent) 27%, var(--color-surface-raised));
     box-shadow: inset 0 0 0 1px var(--color-accent-border);
   }
-  .editor-resource-sidebar .obs-camera-row.is-selected > svg { color: var(--color-accent); }
+  .editor-resource-sidebar :is(.obs-camera-row, .picture-choice).is-selected > svg { color: var(--color-accent); }
 }

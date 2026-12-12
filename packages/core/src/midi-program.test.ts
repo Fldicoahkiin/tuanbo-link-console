@@ -17,8 +17,33 @@ function fixture(cues: { frame: number; actions: LinkAction[] }[], mode: OutputM
   const session = new MidiProgramSession(project, 'song', { prepare, send, close, now: () => now, sent: reported,
     missed: message => missed.push(message), late: message => late.push(message), failed: error => errors.push(error) }, mode);
   const clock = async (position: number) => { now = 1000 + position; session.clock(position, now); await session.settled(); };
-  return { session, send, sent, errors, missed, late, prepare, close, reported, clock, time: (value: number) => { now = value; } };
+  return { project, session, send, sent, errors, missed, late, prepare, close, reported, clock, time: (value: number) => { now = value; } };
 }
+
+it('密集按键还在排队时改时长和删动作，已发的音各松一次，不重发按键', async () => {
+  const actions = Array.from({ length: 1000 }, (_, i): LinkAction => ({
+    id: 'on-' + i, label: '按键', kind: 'midi.noteOn', portProfileId: 'out', channel: 1 + (i >> 7),
+    note: i % 128, velocity: 100, durationMs: 500
+  }));
+  const f = fixture([{ frame: 0, actions }]);
+  await f.session.prepare(0);
+  f.session.clock(0, 1000);
+  const next = structuredClone(f.project);
+  const cue = next.rundown[0]!.cues[0]!;
+  cue.actions = cue.actions.slice(0, 500).map(action => ({ ...action, durationMs: 800 }));
+  f.session.retarget(next);
+  await f.session.settled();
+  expect(f.sent).toHaveLength(1000);
+  f.session.retarget(next);
+  await f.clock(500);
+  expect(f.sent).toHaveLength(1500);
+  await f.clock(800);
+  expect(f.sent).toHaveLength(2000);
+  const released = f.sent.slice(1000).map(([status, pitch]) => [status! + 16, pitch, 100]);
+  expect(released).toEqual([...f.sent.slice(500, 1000), ...f.sent.slice(0, 500)]);
+  expect(f.errors).toEqual([]);
+  await f.session.close();
+});
 
 it('依音频位置释放脉冲，中间的其他 Cue 不被 Note 持续时长阻塞，也不发送 OBS 动作', async () => {
   const f = fixture([{ frame: 0, actions: [note('pulse', 200), { id: 'obs', label: '画面', kind: 'obs.setProgramScene', sceneName: '机位' }] },

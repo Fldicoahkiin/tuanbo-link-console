@@ -1,4 +1,25 @@
 import { purchaseCatalogResponseSchema } from '../../../packages/schema/src/purchase';
+import { checkInstaller } from './check-installer';
+
+const installer = document.querySelector<HTMLInputElement>('#installer-file');
+const result = document.getElementById('installer-result');
+if (installer && result) installer.addEventListener('change', () => { void verifySelected(installer, result); });
+
+async function verifySelected(installer: HTMLInputElement, result: HTMLElement): Promise<void> {
+  const file = installer.files?.[0];
+  if (!file) return;
+  installer.disabled = true;
+  const { size, sha512, version } = installer.dataset;
+  try {
+    const ok = await checkInstaller(file, Number(size), sha512, percent => {
+      result.textContent = `正在本机检查文件… ${percent}%`;
+    });
+    result.textContent = ok ? `文件与官网 ${version} 版一致。请退出旧版后打开安装包。`
+      : `文件与官网 ${version} 版不一致。请按 Ctrl+J 检查下载是否中断，或重新下载当前版本。`;
+  } catch (error) {
+    result.textContent = `无法检查文件，请重新选择。原因：${error instanceof Error ? error.message : String(error)}`;
+  } finally { installer.disabled = false; installer.value = ''; }
+}
 
 const plans = document.getElementById('catalog-plans');
 const reload = document.getElementById('catalog-reload');

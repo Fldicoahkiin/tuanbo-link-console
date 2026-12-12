@@ -54,8 +54,9 @@ export function useLookPreview(context: Context) {
     const frame = millisecondsToFrameNumber(ctx.playhead.read(), rate);
     const event = scene.at(frame).media.find(entry => entry.clipId === selected.id);
     if (!event) return;
-    const transform = next && selected.effects?.length
-      ? compileClipLooks({ ...selected, canvasTransform: next }, asset, event.frameNumber, rate).at(frame) ?? next
+    const sides = scene.transitionSides.get(selected.id);
+    const transform = next && (selected.effects?.length || sides)
+      ? compileClipLooks({ ...selected, canvasTransform: next }, asset, event.frameNumber, rate, sides).at(frame) ?? next
       : next ?? event.transform;
     if (!ctx.connected || ctx.local) {
       if (next && transform) draft.setState({ look: { id: selected.id, transform } });

@@ -1,7 +1,7 @@
 {
   "name": "@tb/desktop",
   "private": true,
-  "version": "0.5.27",
+  "version": "0.5.28",
   "productName": "团播联动台",
   "type": "module",
   "main": "out/main/index.cjs",
@@ -62,7 +62,9 @@
       "artifactName": "Tuanbo-Link-Console-${version}-${arch}.${ext}"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
+      "allowElevation": false,
+      "include": "build/installer.nsh",
       "perMachine": false,
       "packElevateHelper": false,
       "createDesktopShortcut": true,

@@ -4,7 +4,7 @@ import { firstAfter, IntervalIndex } from './interval-index';
 export { IntervalIndex } from './interval-index';
 import { compileManagedMediaTimeline, type ManagedMediaEvent } from './managed-media-timeline';
 import { resolveTimelineCueSpan } from './timeline-state';
-import { impliedSceneEnds, isCameraCue } from './content-timeline';
+import { clipTransitionPlan, impliedSceneEnds, isCameraCue } from './content-timeline';
 import { playbackFramesPerSecond, timecodeToFrameNumber } from './mtc-timecode';
 import type { RuntimeUpdate } from './cue-runtime';
 import type { CompositionLayer, OnAirPicture, PictureClip, PictureShow, PictureTarget } from './on-air-picture';
@@ -55,6 +55,8 @@ export class SceneOutputTimeline {
   private readonly index: SceneIndex;
   private readonly fps: number;
   private readonly looks = new Map<string, ReturnType<typeof compileClipLooks>>();
+  private readonly motions?: IntervalIndex<string>;
+  readonly transitionSides: ReturnType<typeof clipTransitionPlan> = new Map();
   constructor(project: LinkProject, itemId: string, events = compileManagedMediaTimeline(project, itemId).events) {
     const frameRate = project.timebase.frameRate;
     this.fps = playbackFramesPerSecond(frameRate);
@@ -71,17 +73,22 @@ export class SceneOutputTimeline {
     const stops = new Map(events.filter(event => event.phase === 'stop').map(event => [event.clipId, event.frameNumber]));
     const starts = events.filter(event => event.phase === 'start');
     const effectCuts: number[] = [];
+    const motions: (FrameRange & { value: string })[] = [];
     if (item.referenceMediaClips.some(clip => clip.effects?.length)) {
       const clips = new Map(item.referenceMediaClips.map(clip => [clip.id, clip]));
       const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
+      this.transitionSides = clipTransitionPlan(item.referenceMediaClips.filter(clip => assets.get(clip.assetId)?.kind !== 'audio'), frameRate);
       for (const event of starts) {
         const clip = clips.get(event.clipId), asset = assets.get(event.assetId);
-        if (!clip?.effects?.length || !asset || asset.kind === 'audio') continue;
-        const looks = compileClipLooks(clip, asset, event.frameNumber, frameRate);
+        const sides = this.transitionSides.get(event.clipId);
+        if (!clip || (!clip.effects?.length && !sides) || !asset || asset.kind === 'audio') continue;
+        const looks = compileClipLooks(clip, asset, event.frameNumber, frameRate, sides);
         this.looks.set(clip.id, looks);
+        for (const range of looks.motionRanges) motions.push({ ...range, value: clip.id });
         for (const frame of looks.frames) if (frame < (stops.get(clip.id) ?? 0)) effectCuts.push(frame);
       }
     }
+    if (motions.length) this.motions = new IntervalIndex(motions);
     const media = starts.map(event => ({ event, end: stops.get(event.clipId) ?? -1 }));
     // A show cue is a span on a track; one that is off, or on a hidden track, never opens.
     // One without a length has no span (opening a project refuses it; the playback session still plays its point).
@@ -132,8 +139,13 @@ export class SceneOutputTimeline {
       shows: this.index.activeShows.at(frame).sort((a, b) => a.order - b.order).map(entry => entry.show) };
   }
 
-  /** Every frame where the picture can change: clip, camera and show source starts and ends, in order. */
+  /** Structural boundaries only. Animated frames never expand the preload or airtime scans. */
   cutPoints(): readonly number[] { return this.index.cuts; }
+  motionAt(frame: number, clipId?: string): boolean {
+    if (!this.motions) return false;
+    const active = this.motions.at(frame);
+    return clipId === undefined ? active.length > 0 : active.includes(clipId);
+  }
   /** The "show source" Cues that are spans of the picture: their shows and hides are picture state, not point actions. */
   showCueIds(): ReadonlySet<string> { return this.index.showCues; }
 
@@ -200,6 +212,11 @@ export class SceneOutputTimeline {
     return result;
   }
 
+  /** A preload starts at the requested frame, with that frame's look and file position. */
+  preloadEvent(event: ManagedMediaEvent, frame: number): ManagedMediaEvent {
+    return frame === event.frameNumber ? event : { ...event, frameNumber: frame, sourceOffsetMs: this.offsetAt(event, frame) };
+  }
+
   /** Visible entries, including a camera's end revealing a clip midway. Built
    * once per playback snapshot; no hidden clip starts merely to be preloaded. */
   preloadEntries(): ManagedMediaEvent[] {
@@ -217,9 +234,8 @@ export class SceneOutputTimeline {
       for (const start of this.inStackOrder(entering)) {
         if (start.assetKind === 'image') continue;
         const event = this.mediaAt(start.clipId, frame);
-        entries.push({ ...event, frameNumber: frame,
-          ...(target.kind === 'composition' ? { deferSceneSwitch: true } : {}),
-          sourceOffsetMs: event.sourceOffsetMs + Math.round((frame - event.frameNumber) * 1000 / this.fps) });
+        const ready = this.preloadEvent(event, frame);
+        entries.push(target.kind === 'composition' ? { ...ready, deferSceneSwitch: true } : ready);
       }
       const reusable = previous;
       previous = current;
@@ -238,9 +254,12 @@ export class SceneOutputTimeline {
   private inStackOrder(clips: readonly PictureClip[]): ManagedMediaEvent[] {
     return clips.map(clip => mediaEntry(this.index, this.event(clip.clipId))).sort(stackOrder).map(entry => entry.media);
   }
+  private offsetAt(event: ManagedMediaEvent, frame: number): number {
+    return event.sourceOffsetMs + Math.round((frame - event.frameNumber) * 1000 / this.fps);
+  }
   private clipAt(event: ManagedMediaEvent, frame: number): PictureClip {
     return { clipId: event.clipId, sourceName: event.sourceName, assetId: event.assetId, layerId: event.layerId, sceneName: event.sceneName,
-      offsetMs: event.sourceOffsetMs + Math.round((frame - event.frameNumber) * 1000 / this.fps),
+      offsetMs: this.offsetAt(event, frame),
       continuesFrom: this.index.continues.get(event.clipId) };
   }
 }

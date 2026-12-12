@@ -107,7 +107,7 @@ export class TimelineStateIndex {
   private readonly outsideOutput: ReadonlySet<string>;
   private readonly frameRate: MtcFrameRate;
   private readonly boundaries: number[];
-  private last: { stretch: number; state: ResolvedTimelineState } | null = null;
+  private last: { stretch: number; motion: number | null; state: ResolvedTimelineState } | null = null;
   constructor(project: LinkProject, private readonly item: RundownItem) {
     const frameRate = project.timebase.frameRate;
     this.frameRate = frameRate;
@@ -209,16 +209,23 @@ export class TimelineStateIndex {
     return ids;
   }
 
-  /** The state at `playheadMs`. Between two boundaries nothing changes but `playheadMs`,
-   * so a query in the stretch last asked about reuses that answer. */
+  /** Only the local preview layer subscribes to changing transforms within a stretch. */
+  motionLook(clipId: string, ms: number) {
+    const frame = frameAtMilliseconds(ms, this.frameRate);
+    return this.output.motionAt(frame, clipId) ? this.output.mediaAt(clipId, frame).transform : undefined;
+  }
+
+  /** Reuse static stretches. A motion also needs the frame within the stretch. */
   at(playheadMs: number): ResolvedTimelineState {
     if (!Number.isFinite(playheadMs) || playheadMs < 0) throw new Error('播放头时间必须是非负有限毫秒数');
     let low = 0, high = this.boundaries.length;
     while (low < high) { const middle = (low + high) >>> 1; if (this.boundaries[middle]! <= playheadMs) low = middle + 1; else high = middle; }
     const last = this.last;
-    if (last?.stretch === low) return last.state.playheadMs === playheadMs ? last.state : { ...last.state, playheadMs };
+    const frame = frameAtMilliseconds(playheadMs, this.frameRate);
+    const motion = this.output.motionAt(frame) ? frame : null;
+    if (last?.stretch === low && last.motion === motion) return last.state.playheadMs === playheadMs ? last.state : { ...last.state, playheadMs };
     const state = this.resolve(playheadMs);
-    this.last = { stretch: low, state };
+    this.last = { stretch: low, motion, state };
     return state;
   }
   private resolve(playheadMs: number): ResolvedTimelineState {
@@ -245,7 +252,7 @@ export class TimelineStateIndex {
       const entry = this.clips[index]!;
       const active = isTimelineSpanActive(entry, playheadMs);
       const visual = entry.visual && (this.outsideOutput.has(entry.clip.id) ? active : seen.has(entry.clip.id));
-      const transform = visual && seen.has(entry.clip.id) && entry.clip.effects?.length ? this.output.mediaAt(entry.clip.id, frame).transform : undefined;
+      const transform = visual && seen.has(entry.clip.id) && this.output.hasEffects ? this.output.mediaAt(entry.clip.id, frame).transform : undefined;
       const clip = transform && transform !== entry.clip.canvasTransform ? { ...entry.clip, canvasTransform: transform } : entry.clip;
       return clips[index] = { ...entry, clip, active, visible: entry.visual ? visual : active && entry.visible, visual,
         covered: covered.has(entry.clip.id), audible: active && entry.audible };

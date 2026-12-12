@@ -90,9 +90,8 @@ export class MidiProgramSession {
   private epoch = 0;
   private state: 'new' | 'preparing' | 'ready' | 'running' | 'closed' | 'failed' = 'new';
   private readonly cancellation = new AbortController();
-  private readonly notes = new Map<string, Set<number>>();
-  /** The Note On each sounding token belongs to (`notes`), for a newer version to find its release (retarget). */
-  private readonly noteOns = new Map<number, Event>();
+  /** Keep the originating event only until its note is released. */
+  private readonly notes = new Map<string, Map<number, Event>>();
   private tail: Promise<void> = Promise.resolve();
   private queued = 0;
   private failure: Error | null = null;
@@ -208,28 +207,49 @@ export class MidiProgramSession {
    * pass, and that is reported once. Lateness and recovery are as before. Nothing happens once it is closed or failed. */
   retarget(project: LinkProject): void {
     if (this.state !== 'preparing' && this.state !== 'ready' && this.state !== 'running') return;
-    const fresh = this.compile(project), ahead = this.events.slice(this.cursor);
+    const fresh = this.compile(project);
     const due = (event: Event): boolean => event.atMs > this.position || this.takesPosition && event.atMs === this.position;
     // The Note Ons this session sounds or has queued to sound, by token.
     const sounding = new Map(this.sounding);
-    for (const [key, tokens] of this.notes) for (const token of tokens) { const on = this.noteOns.get(token); if (on && noteKey(on.action) === key) sounding.set(token, on); }
+    for (const notes of this.notes.values()) for (const [token, on] of notes) sounding.set(token, on);
+    const soundingByAction = new Map<string, Event>();
+    for (const note of sounding.values()) soundingByAction.set(actionKey(note), note);
+    const retained = new Set<number>(), explicitOffs = new Set<string>();
+    const oldReleases = new Map<number, Event>(), oldOffs = new Map<string, Event>();
+    // Index the old schedule once, preserving the first explicit release of each note.
+    if (sounding.size) for (let i = this.cursor; i < this.events.length; i++) {
+      const event = this.events[i]!;
+      if (event.release) {
+        if (sounding.has(event.token)) oldReleases.set(event.token, event);
+      } else if (endsNote(event.action)) {
+        const key = noteKey(event.action)!;
+        if (!oldOffs.has(key)) oldOffs.set(key, event);
+      }
+    }
     const unprepared: string[] = [], events: Event[] = [];
     for (const event of fresh) {
       if (!due(event)) continue;
       if (!this.ports.includes(event.action.portProfileId)) { if (!event.release) unprepared.push(event.action.label); continue; }
-      if (!this.handled.has(actionKey(event))) { events.push(event); continue; }
+      const key = actionKey(event);
+      if (!this.handled.has(key)) {
+        if (!event.release && endsNote(event.action)) explicitOffs.add(noteKey(event.action)!);
+        events.push(event);
+        continue;
+      }
       // The release of a Note On whose turn came already: it releases that note, if it sounds.
-      const on = event.release ? [...sounding.values()].find(note => actionKey(note) === actionKey(event) && noteKey(note.action) === noteKey(event.action)) : undefined;
-      if (on) events.push({ ...event, token: on.token });
+      const on = event.release ? soundingByAction.get(key) : undefined;
+      if (on && noteKey(on.action) === noteKey(event.action)) {
+        retained.add(on.token);
+        events.push({ ...event, token: on.token });
+      }
     }
     for (const [token, on] of sounding) {
-      if (events.some(event => event.release && event.token === token)) continue;
-      const release = ahead.find(event => event.release && event.token === token);
+      if (retained.has(token)) continue;
+      const release = oldReleases.get(token);
       if (release) { events.push(release); continue; }
-      const key = noteKey(on.action);
-      if (events.some(event => !event.release && endsNote(event.action) && noteKey(event.action) === key)) continue;
-      const off = ahead.find(event => !event.release && endsNote(event.action) && noteKey(event.action) === key);
-      if (off && !events.includes(off)) events.push(off);
+      const key = noteKey(on.action)!;
+      const off = oldOffs.get(key);
+      if (off && !explicitOffs.has(key)) { events.push(off); explicitOffs.add(key); }
     }
     this.events = events.sort(eventOrder); this.cursor = 0;
     if (unprepared.length) this.dependencies.missed(`改过的 MIDI 动作用到了这首歌开始时没打开的接口，这一遍不发：${labels(unprepared)}。停下重播这首歌后照常发送`);
@@ -251,7 +271,7 @@ export class MidiProgramSession {
   private queue(event: Event, bytes: readonly number[], dueAtMs: number, epoch: number, tick: Tick): void {
     this.queued++;
     const sounds = event.action.kind === 'midi.noteOn' && event.action.velocity > 0 && !event.release;
-    if (sounds) { this.sounding.set(event.token, event); this.noteOns.set(event.token, event); }
+    if (sounds) this.sounding.set(event.token, event);
     this.tail = this.tail.then(async () => {
       if (epoch !== this.epoch || this.failure) { if (this.failure && !event.release) this.unsentFromMs ??= event.atMs; return; }
       if (this.holding() && midiMessageKind(bytes) !== 'release') { tick.held++; return; }
@@ -274,7 +294,7 @@ export class MidiProgramSession {
       }
       if (epoch !== this.epoch || this.failure) return;
       if (key && event.action.kind === 'midi.noteOn' && event.action.velocity > 0) {
-        const notes = this.notes.get(key) ?? new Set<number>(); notes.add(event.token); this.notes.set(key, notes);
+        const notes = this.notes.get(key) ?? new Map<number, Event>(); notes.set(event.token, event); this.notes.set(key, notes);
       } else if (key) this.notes.delete(key);
       if (!confirmed) return;
       if (verdict.markLate) tick.late.push({ label: event.action.label, lateMs: Math.round(verdict.lateMs) });
@@ -292,10 +312,14 @@ export class MidiProgramSession {
   private report(tick: Tick): void {
     if (tick.missed.length) this.dependencies.missed(`MIDI 动作晚了超过 100 ms，没有补发：${labels(tick.missed)}`);
     const reasons = new Map<string, string[]>();
-    for (const { label, reason } of tick.refused) reasons.set(reason, [...reasons.get(reason) ?? [], label]);
+    for (const { label, reason } of tick.refused) {
+      const group = reasons.get(reason);
+      if (group) group.push(label);
+      else reasons.set(reason, [label]);
+    }
     for (const [reason, refused] of reasons) this.dependencies.missed(`MIDI 动作没有发出：${labels(refused)}，后面的动作照常发送。原因：${reason}`);
     if (tick.late.length) {
-      const most = Math.max(...tick.late.map(entry => entry.lateMs));
+      const most = tick.late.reduce((max, entry) => Math.max(max, entry.lateMs), 0);
       this.dependencies.late(`MIDI 动作晚了 ${most} ms 才发出：${labels(tick.late.map(entry => entry.label))}。请看一下接收的设备有没有切过去；经常这样时，检查电脑是否太忙`);
     }
     if (tick.held) this.dependencies.missed(`排练时前面的 MIDI 动作没有发出，后面的 ${tick.held} 个动作不再发送。检查后重新播放这首歌`);

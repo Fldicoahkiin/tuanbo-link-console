@@ -6,6 +6,22 @@ const video = (id: string): LinkMediaAsset => ({ id, name: `${id}.mp4`, kind: 'v
   sha256: 'a'.repeat(64), byteLength: 100, durationMs: 40000 });
 const input = { documentId: 1, projectPath: 'D:/show/test.tblink', assets: [video('one'), video('two')], idle: true };
 
+it('界面重新接管播放时主进程要求等待，原声提取等停止，不报失败或跳过这个文件', async () => {
+  const prepare = vi.fn().mockRejectedValueOnce(new Error('演出还没停止，停止后再导入素材。')).mockResolvedValue(undefined);
+  const report = vi.fn(), service = new MediaAudioPreparation(prepare, report);
+  service.update(input);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(report).not.toHaveBeenCalled();
+  service.update({ ...input });
+  expect(prepare).toHaveBeenCalledOnce();
+  service.update({ ...input, idle: false });
+  service.update(input);
+  await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(3));
+  expect(prepare.mock.calls[1]).toEqual(prepare.mock.calls[0]);
+  service.dispose();
+});
+
 it('打开旧工程提前逐个准备；更新、切页和重复渲染不重复提取', async () => {
   let finish: (() => void) | undefined;
   const prepare = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; })).mockResolvedValue(undefined);

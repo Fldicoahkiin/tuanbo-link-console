@@ -24,7 +24,7 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
       import React, { useMemo } from 'react';
       import { createRoot } from 'react-dom/client';
       import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
-      import { TimelineStateIndex, replaceReferenceMediaClipCommand } from '@tb/core/link';
+      import { TimelineStateIndex, editClipPicturesCommand, replaceReferenceMediaClipCommand } from '@tb/core/link';
       import { useDocumentStore as store } from './src/renderer/src/link/stores/document-store';
       import { useIntegrationStore as devices } from './src/renderer/src/link/stores/integration-store';
       import { subscribeObsSceneSync } from './src/renderer/src/link/obs-scene-sync';
@@ -72,6 +72,10 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
           playhead,connected:${mode !== 'offline'},local:${mode === 'proxy'},playerOwns:false,notify});
         return <>
           <button onClick={undo}>撤销</button><output>{past.length}</output>
+          {${mode === 'offline'} && <>
+            <button onClick={() => execute(editClipPicturesCommand('s', ['p'], { effect: 'impact', atMs: 500 }))}>冲击推近</button>
+            {[500, 1000, 3500].map(ms => <button key={ms} onClick={() => playhead.set(ms)}>{ms} ms</button>)}
+          </>}
           <div className="cue-studio" data-inspector="true" style={{width:'calc(100vw - 224px)',height:'calc(100vh - 80px)', '--preview-inspector-width':'388px','--timeline-height':'300px'}}>
           <div className="timeline-workbench" data-editor-picture="true" style={{flex:1}}>
           <div className="editor-preview-row">
@@ -130,6 +134,21 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
   await expect(page.getByRole('slider', { name: '缩放' })).toBeVisible({ timeout: 4000 });
   const read = () => page.locator('body').getAttribute('data-look');
   const layer = page.locator('.stage-media-layer');
+  if (mode === 'offline') {
+    const width = () => layer.evaluate(node => parseFloat(node.style.width));
+    const original = await width();
+    await page.getByRole('button', { name: '冲击推近' }).click();
+    await expect.poll(width).toBeGreaterThan(original * 1.4);
+    const peak = await width();
+    await page.getByRole('button', { name: '1000 ms' }).click();
+    await expect.poll(width).toBeLessThan(peak);
+    await page.getByRole('button', { name: '3500 ms' }).click();
+    await expect.poll(width).toBe(original);
+    await page.getByRole('button', { name: '500 ms', exact: true }).click();
+    await expect.poll(width).toBe(peak);
+    await page.getByRole('button', { name: '撤销' }).click();
+    await expect.poll(width).toBe(original);
+  }
   if (mode === 'proxy') {
     await expect(page.locator('video')).toHaveAttribute('src', '/preview.webm');
     await expect.poll(() => page.locator('video').evaluate(video => video instanceof HTMLVideoElement ? video.videoWidth : 0)).toBe(64);

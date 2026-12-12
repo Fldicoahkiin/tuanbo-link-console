@@ -596,7 +596,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
         if (inputName === null) { read.push({ sourceName: decoder.sourceName, state: 'absent', driftMs: null }); continue; }
         const status = await this.request(() => this.client.call('GetMediaInputStatus', { inputName }), '读回素材播放位置');
         const state = MEDIA_READ_STATES[status.mediaState] ?? 'other';
-        const driftMs = state === 'playing' && typeof status.mediaCursor === 'number' ? status.mediaCursor - decoder.positionAt(performance.now()) : null;
+        const driftMs = state === 'playing' && typeof status.mediaCursor === 'number'
+          && !this.mediaScenes.isStartupCursor(inputName, status.mediaCursor) ? status.mediaCursor - decoder.positionAt(performance.now()) : null;
         read.push({ sourceName: decoder.sourceName, state, driftMs });
       }
       const music: MusicReading = this.globalMusicActive ? await this.globalMusicReading()

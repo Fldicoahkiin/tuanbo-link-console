@@ -480,7 +480,9 @@ export class ObsProgramSession {
     const cuts = this.timeline.cutPoints();
     if (to <= from) return null;
     const cut = cuts[firstAfter(cuts, from)];
-    return cut !== undefined && cut <= to ? cut : null;
+    if (cut !== undefined && cut <= to) return cut;
+    // A slow OBS only needs the latest animation frame, never a replay of missed frames.
+    return this.timeline.motionAt(to) ? to : null;
   }
   /** The point actions of due Cues: what the picture does not cover. Camera switches
    * and the shows and hides of "show source" spans are picture state, sent by the planner. */

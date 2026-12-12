@@ -45,6 +45,7 @@ function fakeObs() {
   const handle = (type: string, data: Record<string, unknown>): unknown => {
     if (refuse.has(type)) throw new Error(`OBS 拒绝了 ${type}`);
     switch (type) {
+      case 'Sleep': return {};
       case 'SetSceneItemIndex': {
         const id = Number(data.sceneItemId);
         order.splice(order.indexOf(id), 1); order.splice(Number(data.sceneItemIndex), 0, id);

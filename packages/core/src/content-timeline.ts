@@ -1,4 +1,5 @@
-import { cropEffects, editEffect, type ClipEffect, type EffectEdit } from './clip-effects';
+import { cropEffects, editEffect, type ClipEffect, type EffectEdit, type TransitionSide } from './clip-effects';
+import { isClipTransition, type ClipTransition } from '@tb/schema';
 export type { ClipEffect, EffectEdit } from './clip-effects';
 import { outputLayers } from './editor-track-layout';
 import { IntervalIndex } from './interval-index';
@@ -338,15 +339,40 @@ export function splitContentCommand(itemId: string, ref: ContentRef, atMs: numbe
   }, now);
 }
 
+/** One owner on the incoming clip. Derive the outgoing side only for a touching clip on the same layer. */
+export function clipTransitionPlan(clips: readonly ReferenceMediaClip[], rate: MtcFrameRate) {
+  const sides = new Map<string, TransitionSide[]>();
+  if (!clips.some(clip => clip.effects?.some(effect => isClipTransition(effect.kind)))) return sides;
+  const add = (id: string, side: TransitionSide) => {
+    const list = sides.get(id) ?? [];
+    list.push(side);
+    sides.set(id, list);
+  };
+  const ends = new Map<string, ReferenceMediaClip>();
+  for (const clip of clips) if (clip.layerId) ends.set(JSON.stringify([clip.layerId, clipSpan(clip, rate).end]), clip);
+  for (const clip of clips) {
+    const cut = clip.effects?.find(effect => isClipTransition(effect.kind));
+    if (!cut || !isClipTransition(cut.kind)) continue;
+    const start = clipSpan(clip, rate).start;
+    const previous = ends.get(JSON.stringify([clip.layerId, start]));
+    const before = previous ? Math.min(Math.floor(cut.durationMs / 2), Math.floor(previous.durationMs / 2)) : 0;
+    const shared = { kind: cut.kind, disabled: Boolean(cut.disabled || cut.trackHidden) };
+    if (previous && before) add(previous.id, { ...shared, outgoing: true, offsetMs: previous.durationMs - before, durationMs: before });
+    add(clip.id, { ...shared, outgoing: false, offsetMs: 0, durationMs: cut.durationMs - before });
+  }
+  return sides;
+}
+
 export type ClipPictureEdit = { adjustment: NonNullable<ReferenceMediaClip['canvasTransform']['adjustment']> } | { transform: ReferenceMediaClip['canvasTransform'] } | { assetId: string }
-  | { effect: ClipEffect; atMs?: number } | { effectEdit: EffectEdit };
+  | { effect: Exclude<ClipEffect, ClipTransition>; atMs?: number } | { effectEdit: EffectEdit }
+  | { transition: ClipTransition | null; durationMs: number };
 
 /** Picture edits never change the clip's identity, timing, independent sound, or cues. */
 export function editClipPicturesCommand(itemId: string, ids: readonly string[],
   edit: ClipPictureEdit): LinkCommand {
   const selected = new Set(ids);
-  const effectId = 'effect' in edit ? crypto.randomUUID() : '';
-  const title = 'adjustment' in edit ? '应用调色' : 'assetId' in edit ? '替换片段画面' : 'effect' in edit ? '添加画面特效' : 'effectEdit' in edit ? '编辑特效片段' : '粘贴画面属性';
+  const effectId = 'effect' in edit || 'transition' in edit ? crypto.randomUUID() : '';
+  const title = 'transition' in edit ? '修改素材转场' : 'adjustment' in edit ? '应用调色' : 'assetId' in edit ? '替换片段画面' : 'effect' in edit ? '添加画面特效' : 'effectEdit' in edit ? '编辑特效片段' : '粘贴画面属性';
   return createItemContentCommand(title, itemId, (item, project) => {
     const media = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
     const source = 'assetId' in edit ? media.get(edit.assetId) : undefined;
@@ -359,6 +385,18 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
       const current = media.get(clip.assetId);
       if (!current || current.kind === 'audio') throw new Error('请只选择图片或视频片段');
       if ('effectEdit' in edit) { editEffect(clip, edit.effectEdit); continue; }
+      if ('transition' in edit) {
+        const existing = clip.effects?.find(effect => isClipTransition(effect.kind));
+        if (!edit.transition) {
+          if (existing) editEffect(clip, { id: existing.id, change: 'remove' });
+          continue;
+        }
+        if (!Number.isInteger(edit.durationMs) || edit.durationMs < 1 || edit.durationMs > 20000) throw new Error('请检查素材转场时长');
+        const durationMs = Math.min(edit.durationMs, clip.durationMs);
+        if (existing) Object.assign(existing, { kind: edit.transition, durationMs });
+        else (clip.effects ??= []).push({ kind: edit.transition, id: effectId, durationMs, offsetMs: 0 });
+        continue;
+      }
       if ('effect' in edit) {
         const rate = project.timebase.frameRate;
         const delta = Math.round((edit.atMs ?? 0) - Math.round(timecodeToFrameNumber(clip.startTimecode, rate) * 1000 / playbackFramesPerSecond(rate)));
@@ -396,7 +434,7 @@ export type ClipCut = 'split' | 'start' | 'end';
 
 function divideClip(clip: ReferenceMediaClip, leftMs: number, timecode: ReferenceMediaClip['startTimecode'], id: string): ReferenceMediaClip {
   const right = { ...clip, id, startTimecode: timecode, durationMs: clip.durationMs - leftMs, sourceOffsetMs: (clip.sourceOffsetMs ?? 0) + leftMs };
-  cropEffects(right, leftMs, right.durationMs);
+  cropEffects(right, leftMs, right.durationMs, true);
   cropEffects(clip, 0, leftMs);
   clip.durationMs = leftMs;
   return right;

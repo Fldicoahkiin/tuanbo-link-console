@@ -356,9 +356,19 @@ export const visualLayerSchema = z.object({
   locked: z.boolean().default(false)
 });
 
+export const clipTransitionKinds = ['cutZoom', 'cutPull', 'cutWhite', 'cutBlack', 'cutGlitch', 'cutShake',
+  'cutLeft', 'cutRight', 'cutUp', 'cutDown', 'cutCurtain', 'cutShutter', 'cutSpin', 'cutStretch'] as const;
+export type ClipTransition = typeof clipTransitionKinds[number];
+export function isClipTransition(kind: string): kind is ClipTransition {
+  return clipTransitionKinds.some(value => value === kind);
+}
+
 const pictureEffectSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset']),
+  kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset',
+    'impact', 'shake', 'heartbeat', 'glitch', 'breathe', 'sway', 'spin', 'bounce',
+    'flash', 'blackout', 'neon', 'iris', ...clipTransitionKinds]),
+  motionSource: z.object({ offsetMs: z.number().int().nonnegative(), durationMs: z.number().int().positive() }).optional(),
   offsetMs: z.number().int().nonnegative(),
   durationMs: z.number().int().positive(),
   disabled: z.boolean().optional(),
@@ -758,7 +768,10 @@ function validateItemContent(frameRate: MtcFrameRate, assetById: MediaAssetsById
   const obsIntervalsBySource = new Map<string, TimelineValidationInterval[]>();
   for (const [clipIndex, clip] of item.referenceMediaClips.entries()) {
     if (clip.effects?.length && (new Set(clip.effects.map(effect => effect.id)).size !== clip.effects.length ||
-        clip.effects.some(effect => effect.offsetMs + effect.durationMs > clip.durationMs))) {
+        clip.effects.filter(effect => isClipTransition(effect.kind)).length > 1 ||
+        clip.effects.some(effect => (isClipTransition(effect.kind) && (effect.offsetMs !== 0 || effect.durationMs > 20000)) ||
+          effect.offsetMs + effect.durationMs > clip.durationMs ||
+          (effect.motionSource && effect.motionSource.offsetMs + effect.durationMs > effect.motionSource.durationMs)))) {
       ctx.addIssue({ code: 'custom', message: '特效重复或超出所属片段', path: ['rundown', itemIndex, 'referenceMediaClips', clipIndex, 'effects'] });
     }
     if (!assetById.has(clip.assetId)) {

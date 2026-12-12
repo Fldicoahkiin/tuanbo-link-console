@@ -28,7 +28,7 @@ type Props = {
   scenePreview?: { cueId: string; sceneName: string } | null;
   mutePreviewAudio?: boolean;
   itemTitle: string | null;
-  timelineIndex: Pick<TimelineStateIndex, 'upcomingVisualIds'> | null;
+  timelineIndex: Pick<TimelineStateIndex, 'upcomingVisualIds' | 'motionLook'> | null;
   timelineState: ResolvedTimelineState | null;
   outputCanvas: OutputCanvas;
   selectedAsset: LinkMediaAsset | null;
@@ -158,6 +158,7 @@ export function ReferenceStage(props: Props): JSX.Element {
                 key={JSON.stringify([props.projectPath, entry.clip.id, entry.asset.relativePath, entry.asset.sha256])}
                 asset={entry.asset}
                 clip={entry.clip}
+                timelineIndex={props.timelineIndex}
                 startMs={entry.startMs}
                 locked={layer.locked}
                 hidden={!entry.visual || !onAir(entry.clip.id)}
@@ -248,6 +249,7 @@ function StandaloneAudioPreview(props: {
 }
 
 function MediaCanvasLayer(props: {
+  timelineIndex: Pick<TimelineStateIndex, 'motionLook'> | null;
   asset: LinkMediaAsset;
   clip: ReferenceMediaClip;
   startMs: number;
@@ -346,7 +348,9 @@ function MediaCanvasLayer(props: {
   // picture left after the crop, rotated; inside it the picture is mirrored and faded, and the source is shifted by the
   // crop, as OBS does it (E17).
   const draftLook = useLayerDraft(props.clip.id);
-  const placement = stagePlacement(draftLook ?? preview, { width: props.asset.width ?? props.canvasWidth, height: props.asset.height ?? props.canvasHeight },
+  const motion = usePlayheadValue(playhead, ms => !hidden
+    ? props.timelineIndex?.motionLook(props.clip.id, ms) : undefined);
+  const placement = stagePlacement(draftLook ?? (gesture.current ? preview : motion ?? preview), { width: props.asset.width ?? props.canvasWidth, height: props.asset.height ?? props.canvasHeight },
     { width: props.canvasWidth, height: props.canvasHeight });
   const style: CSSProperties = {
     zIndex: props.zIndex,

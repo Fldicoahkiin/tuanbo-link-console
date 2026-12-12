@@ -150,10 +150,12 @@ export class ObsMediaScenes {
    * Only its first use may resume that reset. An existing input, including one left by
    * another song, can report PLAYING/PAUSED after STOP while its decoder is idle. */
   private readonly openingDecoders = new Map<string, number>();
+  // STOP acknowledges dispatch. The previous ffmpeg reset may still replace a later PAUSE or RESTART.
+  private readonly stoppingDecoders = new Map<string, number>();
   /** Clip each running decoder was last started for, and whether that clip's own
    * sound plays. A start of the same clip continues it; a scene switch back to the
    * decoder's scene gives it that sound again. */
-  private readonly startedClips = new Map<string, { clipId: string; audible: boolean; editor?: boolean }>();
+  private readonly startedClips = new Map<string, { clipId: string; audible: boolean; editor?: boolean; startup?: { cursor: number; until: number } }>();
   private readonly cameraItems = new Map<string, number>();
   private outputItems: z.infer<typeof compositionItemsSchema> | null = null;
   private outputEpoch = 0;
@@ -228,7 +230,7 @@ export class ObsMediaScenes {
   constructor(private readonly client: OBSWebSocket, private readonly request: Request, private readonly run: ObsOperationRunner,
     private readonly ownLooks: MaterialOwnLooks = new MemoryMaterialOwnLooks(), private readonly legacyVideo?: () => void) {}
   /** OBS disconnected or reconnected: this session's book goes; the material's own looks kept on the machine stay. */
-  clear(): void { this.editorSeeks.clear(); this.prepared.clear(); this.active.clear(); this.openingDecoders.clear(); this.startedClips.clear(); this.cameraItems.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false; this.invalidateLayout(); this.layoutLayers = []; this.primed.clear(); this.looks.clear(); this.liveItems.clear(); this.untrusted.clear(); this.filterStates.clear(); this.filterProblems.clear(); this.canvas = null; }
+  clear(): void { this.editorSeeks.clear(); this.prepared.clear(); this.active.clear(); this.openingDecoders.clear(); this.stoppingDecoders.clear(); this.startedClips.clear(); this.cameraItems.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false; this.invalidateLayout(); this.layoutLayers = []; this.primed.clear(); this.looks.clear(); this.liveItems.clear(); this.untrusted.clear(); this.filterStates.clear(); this.filterProblems.clear(); this.canvas = null; }
 
   /** Before the live canvas writes a transform to a scene item (0.5.9 E16): when it is one of our material decoders, its
    * own look is kept on this machine first (if none is kept yet), and this session no longer knows what it shows. Found
@@ -359,7 +361,7 @@ export class ObsMediaScenes {
       const output = inventory.scenes.find(scene => scene.sceneName === MANAGED_OBS_SCENE_NAME);
       const uuid = output?.sceneUuid ?? (!output ? (await this.request(() => this.client.call('CreateScene', { sceneName: MANAGED_OBS_SCENE_NAME }), '创建联动台输出')).sceneUuid : null);
       if (typeof uuid === 'string' && this.outputUuid !== uuid) {
-        this.outputUuid = uuid; this.cameraItems.clear(); this.savedMaterials.clear(); this.openingDecoders.clear(); this.restoredItemIds = false; this.invalidateLayout();
+        this.outputUuid = uuid; this.cameraItems.clear(); this.savedMaterials.clear(); this.openingDecoders.clear(); this.stoppingDecoders.clear(); this.restoredItemIds = false; this.invalidateLayout();
       }
     }).finally(() => { if (this.creatingOutput === pending) this.creatingOutput = null; });
     this.creatingOutput = pending;
@@ -443,10 +445,11 @@ export class ObsMediaScenes {
       }
       if (asset.kind !== 'image') {
         await this.request(() => this.client.call('SetInputMute', { inputName: sourceName, inputMuted: true }), '准备素材静音');
-        const status = await this.request(() => this.client.call('GetMediaInputStatus', { inputName: sourceName }), '准备素材状态');
+        const status = await this.stoppedBeforeReuse(sourceName) ??
+          await this.request(() => this.client.call('GetMediaInputStatus', { inputName: sourceName }), '准备素材状态');
         if (status.mediaState === 'OBS_MEDIA_STATE_PLAYING') {
           await this.request(() => this.client.call('TriggerMediaInputAction', { inputName: sourceName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PAUSE' }), '准备素材暂停');
-          await this.waitForState(sourceName, 'OBS_MEDIA_STATE_PAUSED');
+          await this.waitForState(sourceName, 'OBS_MEDIA_STATE_PAUSED', false, true);
         }
       }
       this.prepared.set(sourceName, { path, playbackPath, sha256: asset.sha256, playbackPaths, sceneName, sceneItemId, kind: asset.kind, inputKind });
@@ -469,6 +472,7 @@ export class ObsMediaScenes {
       const target = this.prepared.get(event.sourceName);
       if (!target || target.path !== path || target.sceneName !== event.sceneName || event.phase !== 'start'
         || event.assetKind === 'image') throw new Error('仅可预热已准备的音视频素材');
+      if (this.stoppingDecoders.has(event.sourceName)) await this.stoppedBeforeReuse(event.sourceName);
       this.primed.set(event.sourceName, 'preparing');
       await this.request(() => this.client.call('SetInputMute', { inputName: event.sourceName, inputMuted: true }), '预热素材静音');
       // The clip's look goes on while the decoder is off air, so its start shows it as it should be at once.
@@ -664,9 +668,15 @@ export class ObsMediaScenes {
         // every layer start, which needlessly spends the output deadline.
         const status = await this.waitForState(event.sourceName, 'OBS_MEDIA_STATE_PLAYING');
         const expected = Math.round(event.sourceOffsetMs + performance.now() - startedAt);
-        // Right after PLAY on a paused decoder, OBS reports a cursor about 500 ms
-        // ahead that stays frozen for a few hundred ms (measured on the field
-        // machine, 2026-10-22). Seeked and primed starts were verified before
+        // OBS 33's ffmpeg source can report the same 1531 ms cursor from the
+        // first PLAY acknowledgement through the first drift check, even as
+        // frames advance normally. Only distrust this exact early reading.
+        const started = this.startedClips.get(event.sourceName);
+        if (started && (primedStart || seekedStart) && target.inputKind === 'ffmpeg_source' &&
+          status.mediaCursor - expected > MEDIA_DRIFT_TOLERANCE_MS) {
+          started.startup = { cursor: status.mediaCursor, until: performance.now() + Math.min(2000, status.mediaCursor - expected) };
+        }
+        // Seeked and primed starts were verified before
         // PLAY: the paused frame, and for a seek the moment the music reached it.
         // A decoder that OBS reset behind the music is still caught. A decoder left
         // running on air for this clip is judged by the tolerance it was left by.
@@ -850,6 +860,7 @@ export class ObsMediaScenes {
     return this.positionDecoder(event.sourceName, async () => {
       const target = this.prepared.get(event.sourceName);
       if (event.phase !== 'start' || !target || target.path !== path || target.sceneName !== event.sceneName) throw new Error('要定位的素材还没准备好，或和工程对不上');
+      if (this.stoppingDecoders.has(event.sourceName)) await this.stoppedBeforeReuse(event.sourceName);
       this.openingDecoders.delete(event.sourceName);
       const others = await this.startLayout(event, target.sceneName, undefined, held);
       // A look that could not be worked out is left out here and the clip shown as OBS has it; the session book stays
@@ -958,11 +969,15 @@ export class ObsMediaScenes {
    * reports -1 until the selected frame has been submitted to OBS. */
   private async waitForSeekDispatch(inputName: string): Promise<boolean> {
     if (this.prepared.get(inputName)?.inputKind !== EXACT_OBS_VIDEO) return false;
+    await this.waitForMediaDispatch();
+    return true;
+  }
+
+  private async waitForMediaDispatch(): Promise<void> {
     const results = await this.request(() => this.client.callBatch([
       { requestType: 'Sleep', requestData: { sleepFrames: 2 } }
     ], { executionType: 1, haltOnFailure: true }), '等待 OBS 处理视频定位');
     if (!results[0]?.requestStatus.result) throw new Error('OBS 没有确认处理视频定位');
-    return true;
   }
 
   private async setPausedCursor(inputName: string, mediaCursor: number): Promise<void> {
@@ -1228,6 +1243,28 @@ export class ObsMediaScenes {
     let results: Awaited<ReturnType<OBSWebSocket['callBatch']>>;
     try { results = await this.request(() => this.client.callBatch(requests, { executionType: 0, haltOnFailure: true }), '素材场景批量控制'); }
     catch (error) { this.invalidateLayout(); throw error; }
+    // A hidden editor frame is no longer a candidate for this material. Keep program
+    // decoders (covered clips play on) and reservations for pending editor seeks.
+    for (let i = 0; i < results.length && results[i]!.requestStatus.result; i++) {
+      const request = requests[i];
+      if (request?.requestType === 'TriggerMediaInputAction') {
+        const action = request.requestData;
+        if (action && 'inputName' in action && typeof action.inputName === 'string') {
+          if (action.mediaAction === 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP' && this.prepared.get(action.inputName)?.inputKind === 'ffmpeg_source')
+            this.stoppingDecoders.set(action.inputName, performance.now());
+          else this.stoppingDecoders.delete(action.inputName);
+        }
+      }
+      if (request?.requestType !== 'SetSceneItemEnabled') continue;
+      const data = request.requestData;
+      if (!data || !('sceneItemEnabled' in data) || data.sceneItemEnabled || data.sceneName !== MANAGED_OBS_SCENE_NAME) continue;
+      for (const name of this.active) {
+        if (!this.startedClips.get(name)?.editor || this.prepared.get(name)?.sceneItemId !== data.sceneItemId) continue;
+        this.active.delete(name);
+        this.startedClips.delete(name);
+        break;
+      }
+    }
     if (results.length !== requests.length || results.some(entry => !entry.requestStatus.result)) this.invalidateLayout();
     if (epoch === this.outputEpoch && this.outputItems) {
       for (const request of requests) {
@@ -1282,10 +1319,22 @@ export class ObsMediaScenes {
     }
   }
 
-  private async waitForState(inputName: string, expected: string, requirePresentedFrame = false): Promise<MediaState> {
+  private async stoppedBeforeReuse(inputName: string): Promise<MediaState | undefined> {
+    const sent = this.stoppingDecoders.get(inputName);
+    if (sent === undefined) return;
+    this.stoppingDecoders.delete(inputName);
+    if (this.openingDecoders.has(inputName) || performance.now() - sent >= 150) return;
+    // STOPPED itself can be transient while the demuxer is still closing.
+    // Drain only a recent STOP of this same input, never the whole show.
+    await this.waitForMediaDispatch();
+    return this.waitForState(inputName, 'OBS_MEDIA_STATE_PAUSED', false, true);
+  }
+
+  private async waitForState(inputName: string, expected: string, requirePresentedFrame = false, allowStopped = false): Promise<MediaState> {
     const deadline = performance.now() + 2000;
     do {
       const status = await this.request(() => this.client.call('GetMediaInputStatus', { inputName }), '确认素材实际状态');
+      if (allowStopped && (status.mediaState === 'OBS_MEDIA_STATE_ENDED' || status.mediaState === 'OBS_MEDIA_STATE_STOPPED')) return status;
       if (status.mediaState === expected && (!requirePresentedFrame || status.mediaCursor >= 0)) return status;
       if (status.mediaState === 'OBS_MEDIA_STATE_ERROR' || performance.now() >= deadline) throw new Error(`素材“${inputName}”未进入 ${expected}：OBS 状态 ${status.mediaState}，位置 ${status.mediaCursor} ms`);
       // Poll acknowledgement only: never resend a failed playback action.
@@ -1351,6 +1400,16 @@ export class ObsMediaScenes {
    * this decoder's playing clip. */
   /** `mayCorrect` is asked with a drift beyond the tolerance before anything is corrected: false
    * (the clip was corrected within the last minute, 0.5.9 R5) leaves the clip as it is. */
+  /** A paused start's first reported position may be decode-ahead. A changed
+   * reading or the clock reaching that position ends the exception permanently. */
+  isStartupCursor(inputName: string, cursor: number): boolean {
+    const started = this.startedClips.get(inputName);
+    if (!started?.startup) return false;
+    if (cursor === started.startup.cursor && performance.now() < started.startup.until) return true;
+    delete started.startup;
+    return false;
+  }
+
   async correctDrift(event: ManagedMediaEvent, aligned: () => number, mayCorrect: (driftMs: number) => boolean = () => true): Promise<number | null> {
     return this.run(async () => {
       if (!this.active.has(event.sourceName) || this.startedClips.get(event.sourceName)?.clipId !== event.clipId) return null;
@@ -1358,6 +1417,7 @@ export class ObsMediaScenes {
       if (status.mediaState !== 'OBS_MEDIA_STATE_PLAYING' || typeof status.mediaCursor !== 'number') return null;
       if (status.mediaCursor < 0 && this.prepared.get(event.sourceName)?.inputKind === EXACT_OBS_VIDEO)
         status = await this.waitForState(event.sourceName, 'OBS_MEDIA_STATE_PLAYING', true);
+      if (this.isStartupCursor(event.sourceName, status.mediaCursor)) return null;
       const drift = Math.round(status.mediaCursor - aligned());
       if (Math.abs(drift) <= MEDIA_DRIFT_TOLERANCE_MS || !mayCorrect(drift)) return null;
       await this.alignPlayingClip(event.sourceName, aligned, MEDIA_DRIFT_TOLERANCE_MS);

@@ -2,5 +2,7 @@
   "version": "0.5.27",
   "date": "2026-12-03",
   "url": "https://updates.tuanbo-link.jinhefilm.com/windows/x64/Tuanbo-Link-Console-0.5.27-x64.exe",
-  "source": "https://updates.tuanbo-link.jinhefilm.com/windows/x64/latest.yml"
+  "source": "https://updates.tuanbo-link.jinhefilm.com/windows/x64/latest.yml",
+  "size": 709121737,
+  "sha512": "IKd7u0jfGk6+XD3ymix3NZwV3DJxHaVtRzgR/eFjbLWK8rzfs0IV+aeeVCzF7tHRYBGq8YiQkyAJxQgZWadtFw=="
 }

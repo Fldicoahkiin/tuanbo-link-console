@@ -8,7 +8,8 @@ if (args.length > 1) throw new Error('用法：node scripts/write-website-releas
 const feedUrl = JSON.parse(readFileSync('apps/desktop/package.json', 'utf8')).build.publish.url;
 const live = args.length === 0;
 const text = live ? await fetchText(new URL('latest.yml', feedUrl)) : readFileSync(args[0], 'utf8');
-const { size, ...release } = websiteRelease(text, feedUrl);
+const release = websiteRelease(text, feedUrl);
+const { size } = release;
 if (live) {
   // The page must never link to an installer the feed does not serve.
   const response = await fetch(release.url, { method: 'HEAD', signal: AbortSignal.timeout(20_000) });

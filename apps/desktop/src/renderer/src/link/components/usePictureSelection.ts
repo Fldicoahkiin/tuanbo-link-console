@@ -39,6 +39,7 @@ export function usePictureSelection(project: LinkProject | null, lightingWorkspa
     if (remaining.length !== selected.size) selectClips(remaining);
   }, [item, selectedClipId, selectedCueId, selected, selectClips, setSelectedClipId, setSelectedCueId]);
 
-  const rows = useMemo(() => lightingWorkspace ? [] : pictureRows(item, project?.timebase.frameRate ?? '30'), [item, lightingWorkspace, project?.timebase.frameRate]);
+  const rows = useMemo(() => lightingWorkspace ? [] : pictureRows(item, project?.timebase.frameRate ?? '30',
+    new Set(project?.mediaAssets.filter(asset => asset.kind === 'audio').map(asset => asset.id))), [item, lightingWorkspace, project?.timebase.frameRate, project?.mediaAssets]);
   return { rows, selectedBlock: part?.block, selectBlock, selected, selectClips, selectedClipId, selectedCueId, setSelectedClipId, setSelectedCueId };
 }

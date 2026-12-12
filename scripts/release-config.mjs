@@ -140,7 +140,10 @@ export function websiteRelease(text, feedUrl) {
   if (path !== `Tuanbo-Link-Console-${version}-x64.exe`) throw new Error(`latest.yml 的安装包名不是正式安装包：${String(path)}`);
   if (typeof releaseDate !== 'string' || !Number.isFinite(Date.parse(releaseDate))) throw new Error('latest.yml 缺少 releaseDate');
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.parse(releaseDate));
-  return { version, date, url: new URL(path, feedUrl).href, source: new URL('latest.yml', feedUrl).href, size: metadata.files?.[0]?.size };
+  const file = metadata.files?.[0];
+  if (!file || file.url !== path || !Number.isSafeInteger(file.size) || file.size < 1 || typeof file.sha512 !== 'string'
+    || file.sha512 !== metadata.sha512 || !/^[A-Za-z0-9+/]{86}==$/.test(file.sha512)) throw new Error('官网安装包大小或 SHA-512 不一致');
+  return { version, date, url: new URL(path, feedUrl).href, source: new URL('latest.yml', feedUrl).href, size: file.size, sha512: file.sha512 };
 }
 
 /** The payload the release key signs; the desktop client (release-signature.ts) checks the same fields. */

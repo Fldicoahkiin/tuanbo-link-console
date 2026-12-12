@@ -1,7 +1,7 @@
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { expect, it, vi } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, type LinkAction, type LinkProject, type ReferenceCanvasTransform } from '@tb/schema';
-import { MediaPreparationFailed, ObsProgramSession, SceneOutputTimeline, materialSceneNames, obsMaterialPresentation, type CueExecutionReport, type LinkDesktopApi, type ManagedMediaEvent } from '@tb/core/link';
+import { editClipPicturesCommand, MediaPreparationFailed, ObsProgramSession, SceneOutputTimeline, materialSceneNames, obsMaterialPresentation, type CueExecutionReport, type LinkDesktopApi, type ManagedMediaEvent } from '@tb/core/link';
 import { ObsMediaPreload, ObsPreparationNotNeeded } from './obs-media-preload';
 import { MediaOutOfStepError, ObsMediaScenes, lookFailure, opacityFailure } from './obs-media-scenes';
 import { pictureDriftCheck, pictureExecutor, pictureSeekStep, pictureUpcoming } from './native-obs-outputs';
@@ -58,6 +58,27 @@ function mocked(project: LinkProject) {
   return { preload, scenes, native, events: new SceneOutputTimeline(project, 'song').preloadEntries() };
 }
 
+it.each([false, true])('同一视频在第173帧分割，连续的下一段不重启解码器，含转场 %s', async transition => {
+  const project = song([[0, 5767], [6, 47233, 5767]]);
+  project.rundown[0]!.referenceMediaClips[1]!.startTimecode = { hours: 0, minutes: 0, seconds: 5, frames: 23 };
+  const revised = transition ? editClipPicturesCommand('song', ['clip-1'], { transition: 'cutWhite', durationMs: 600 }).execute(project) : project;
+  const t = mocked(revised), [first, second] = t.events;
+  if (transition) expect(second!.transform).toBeDefined();
+  await t.preload.prime(first!, current);
+  await t.preload.primeFollowing(first!, current);
+  expect(t.native.prime).toHaveBeenCalledOnce();
+  await t.preload.execute(first!, path);
+  t.scenes.isActive.mockReturnValue(true);
+  t.scenes.continueClip.mockReturnValue(true);
+  expect(await t.preload.upcoming(3, current)).toBeNull();
+  expect(t.preload.clipState(second!)).toBe('ready');
+  await t.preload.execute(second!, path);
+  expect(t.preload.decoderOf(first!.sourceName)).toBe(first!.sourceName);
+  expect(t.native.prime).toHaveBeenCalledOnce();
+  expect(t.native.seek).not.toHaveBeenCalled();
+  expect(t.scenes.continueClip).toHaveBeenCalledOnce();
+});
+
 it('开头机位很快露出视频：开播前预热实际出现的位置，首个边界直接播放，不临时补播', async () => {
   const t = mocked(song([[0, 12000]], [0, 0.1]));
   const initial = [...t.preload.initialEntries(0, 'playback').decoders.values()];
@@ -76,6 +97,18 @@ it('开播预热沿用十秒范围，每个素材只占一个位置；中途起�
   expect(primed(0)).toEqual([]);
   expect(primed(2000)).toEqual([expect.objectContaining({ clipId: 'clip-0', frameNumber: 330, sourceOffsetMs: 11000 })]);
   expect(primed(13000)).toEqual([expect.objectContaining({ clipId: 'clip-1' })]);
+});
+
+it('从特效所在的片段中段预热，起点和迟到位置都计入文件入点，只定位一次', async () => {
+  const project = song([[1, 12000, 450]]);
+  project.rundown[0]!.referenceMediaClips[0]!.effects = [{ kind: 'shake', id: 'shake', offsetMs: 1500, durationMs: 2000 }];
+  const t = mocked(project);
+  const opening = [...t.preload.initialEntries(3000, 'idle').decoders.values()][0]!;
+  expect(opening).toMatchObject({ frameNumber: 90, sourceOffsetMs: 2450 });
+  expect(opening.transform?.scale).toBeGreaterThan(1);
+  const late = await t.preload.upcoming(105, current);
+  expect(late).toMatchObject({ frameNumber: 105, sourceOffsetMs: 2950 });
+  expect(t.native.seek).toHaveBeenCalledExactlyOnceWith(opening.sourceName, 2950);
 });
 
 it('从中间定位只读一次当前视频，仍为机位之后才显示的其他素材预热', () => {
@@ -97,7 +130,7 @@ it('从中间定位只读一次当前视频，仍为机位之后才显示的其�
   expect(decoders(5000, 'reconnect')).toEqual([]);
 });
 
-type FakeInput = { scene: string; item: number; state: string; base: number; since: number; muted: boolean; enabled: boolean; look?: Record<string, unknown> };
+type FakeInput = { scene: string; item: number; state: string; base: number; since: number; muted: boolean; enabled: boolean; look?: Record<string, unknown>; reportedPlayingCursor?: number };
 /** A write of a scene item's look: whose, to what, and whether the audience saw that item then. */
 type LookWrite = { sceneName: string; input: string; look: Record<string, unknown>; onAir: boolean };
 type OnAir = { decoder: string | null; state: string; cursor: number };
@@ -201,6 +234,7 @@ function fakeObs() {
         list.splice(list.indexOf(found), 1); list.splice(Number(data.filterIndex), 0, found); return {};
       }
       case 'RemoveSourceFilter': { const found = filterOf(data); writeFilter(type, data); const list = filters.get(String(data.sourceName))!; list.splice(list.indexOf(found), 1); return {}; }
+      case 'Sleep': return {};
       case 'GetSourceScreenshot': return { imageData: 'data:image/png;base64,x' };
       case 'SetSceneItemTransform': {
         const entry = itemOf(data);
@@ -221,7 +255,8 @@ function fakeObs() {
       case 'GetMediaInputStatus': {
         const name = String(data.inputName), target = input(name), pending = landing.get(name);
         if (pending && performance.now() >= pending.at) { freeze(target); target.base = pending.to; landing.delete(name); }
-        return { mediaState: target.state, mediaCursor: Math.round(cursor(target)), mediaDuration: 60000 };
+        return { mediaState: target.state, mediaCursor: target.state === 'OBS_MEDIA_STATE_PLAYING' && target.reportedPlayingCursor !== undefined
+          ? target.reportedPlayingCursor : Math.round(cursor(target)), mediaDuration: 60000 };
       }
       case 'SetMediaInputCursor': {
         const name = String(data.inputName), to = Number(data.mediaCursor), target = input(name);
@@ -510,6 +545,57 @@ it('正式播放前预热首段和接续段，播放中不重复创建或预热�
   await t.preload.prime(third, current);
   expect(t.native.prime).toHaveBeenLastCalledWith(first.sourceName, true, 'video');
   await t.preload.close();
+});
+
+it('OBS 起播就报 1531 毫秒时，旧读数不触发多余定位，变化或超时后仍纠偏', async () => {
+  const project = song([[0, 12000]]), obs = fakeObs(), asset = project.mediaAssets[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  const first = new SceneOutputTimeline(project, 'song').preloadEntries()[0]!;
+  await scenes.prepare(project.projectId, asset, path);
+  const target = obs.decoder(first.sourceName);
+  target.reportedPlayingCursor = 1531;
+  vi.useFakeTimers();
+  try {
+    for (const changed of [true, false]) {
+      const preload = new ObsMediaPreload(project, 'song', scenes, obs.native);
+      preload.register(project.projectId, asset, path);
+      await preload.prime(first, current);
+      await preload.execute(first, path);
+      vi.advanceTimersByTime(1050);
+      const correct = vi.fn(() => false);
+      await scenes.correctDrift(first, () => 1050, correct);
+      expect(correct).not.toHaveBeenCalled();
+      if (changed) expect(scenes.isStartupCursor(first.sourceName, 1540)).toBe(false);
+      else vi.advanceTimersByTime(1000);
+      await scenes.correctDrift(first, () => changed ? 1050 : 2050, correct);
+      expect(correct).toHaveBeenCalledOnce();
+      await preload.close();
+      vi.advanceTimersByTime(500);
+    }
+  } finally { vi.useRealTimers(); }
+});
+
+it('快速重播时等上次停止落地，结束的解码器不再等待暂停', async () => {
+  const t = await handover();
+  await t.preload.close();
+  const target = t.obs.decoder(t.primary);
+  target.state = 'OBS_MEDIA_STATE_PLAYING';
+  const timer = setTimeout(() => { target.state = 'OBS_MEDIA_STATE_ENDED'; }, 10);
+  t.obs.sent.length = 0;
+  try {
+    await t.scenes.prepare(t.project.projectId, t.project.mediaAssets[0]!, path);
+    expect(target.state).toBe('OBS_MEDIA_STATE_ENDED');
+    expect(t.obs.sent.some(line => line.startsWith('PAUSE'))).toBe(false);
+  } finally { clearTimeout(timer); }
+});
+
+it('移除所有片段后关歌也能收回主来源和预备来源', async () => {
+  const t = await handover();
+  const next = structuredClone(t.project);
+  next.rundown[0]!.referenceMediaClips = [];
+  t.preload.retarget(next, 'song');
+  await t.preload.close();
+  for (const name of [t.primary, t.standby]) expect(t.obs.decoder(name)).toMatchObject({ state: 'OBS_MEDIA_STATE_STOPPED', enabled: false });
 });
 
 it('再次准备同一节目时，已有主来源和预备来源都显式重启，刚创建的来源只接手首次解码', async () => {
@@ -2544,6 +2630,37 @@ it('编辑器接管已预热的素材后，过期的准备不再停掉预览，�
   expect(obs.decoder(event.sourceName + '·预备')).toMatchObject({ enabled: true, state: 'OBS_MEDIA_STATE_PLAYING' });
   expect(obs.decoder(event.sourceName).enabled).toBe(false);
   await next.close();
+});
+
+it('编辑器预览让给预备来源后，切回素材不再选中旧预览，再次预热失败也保留节目最后一帧', async () => {
+  const project = song([[0, 12000]]), obs = fakeObs(), asset = project.mediaAssets[0]!;
+  const event = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const primary = event.sourceName, standby = primary + '·预备';
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, asset, path);
+  const preview = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  preview.register(project.projectId, asset, path);
+  await preview.prime(event, current);
+  await scenes.seek({ ...event, sourceOffsetMs: 3000 }, path, obs.native.seek, undefined, undefined, 'editor');
+  await preview.close();
+  const first = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  first.register(project.projectId, asset, path);
+  await first.prime(event, current);
+  await first.execute(event, path);
+  await scenes.switchScene(event.sceneName);
+  expect(obs.decoder(primary).enabled).toBe(false);
+  expect(obs.decoder(standby).enabled).toBe(true);
+  expect(scenes.isEditorPreview(primary)).toBe(false);
+  const hold = holding(standby);
+  const next = new ObsMediaPreload(project, 'song', scenes, { ...obs.native,
+    prime: () => Promise.reject(new Error('OBS 拒绝了画面定位，错误码 4'))
+  }, hold.pictures);
+  next.register(project.projectId, asset, path);
+  await expect(next.prime(event, current)).rejects.toThrow('错误码 4');
+  expect(hold.pictures.takeOver).not.toHaveBeenCalled();
+  expect(obs.decoder(standby).enabled).toBe(true);
+  await next.close();
+  await first.close();
 });
 
 it('属性拖动只调整已显示的对应素材，换段清除残留调色，迟到和节目占用时不写入', async () => {

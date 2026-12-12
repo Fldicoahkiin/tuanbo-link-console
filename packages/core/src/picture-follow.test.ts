@@ -65,6 +65,12 @@ describe('画面在不在跟（R8，写法照“控台在不在跟”）', () =>
     expect(isHandSwitch('手动', null, null)).toBe(false);
   });
 
+  it('刚开播的解码读数未确认时，等下次读回，不判断成功也不校正', () => {
+    const sample = reading({ decoders: [{ sourceName: '素材甲', state: 'playing', driftMs: null }] });
+    expect(pictureFollowVerdict(target(), sample)).toMatchObject({ kind: 'wait' });
+    expect(driftedDecoders(target(), sample)).toEqual([]);
+  });
+
   it('素材该在的位置和漂移：音乐过了片段开头多久就往后多少', () => {
     expect(materialPositionMs(5000, 1000, 3500)).toBe(7500);
     expect(materialPositionMs(5000, 1000, 500)).toBe(5000);

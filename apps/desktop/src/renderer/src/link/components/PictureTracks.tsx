@@ -18,11 +18,12 @@ export function PictureInspector({ panel, block }: { panel: PictureRows; block: 
       value={block.start / 1000} disabled={!effect || block.locked} min={block.origin / 1000} max={(block.limit - block.duration) / 1000}
       onCommit={value => update({ start: Math.round(value * 1000), duration: block.duration })} /></WithUnit></label>
     <label>持续时间<WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="持续时间" step={0.001} precision={3}
-      value={block.duration / 1000} disabled={block.locked} min={effect ? 0.001 : 0.05} max={(block.limit - block.start) / 1000}
+      value={block.duration / 1000} disabled={block.locked} min={effect ? 0.001 : Math.min(0.05, (block.limit - block.start) / 1000)} max={(block.limit - block.start) / 1000}
       onCommit={value => update({ start: block.start, duration: Math.round(value * 1000) })} /></WithUnit></label>
     {block.locked ? <small>请先解锁所属轨道。</small> : effect ?
       <Button size="sm" disabled={block.locked} icon={block.disabled ? Eye : EyeOff} onClick={() => panel.change(block, 'toggle')}>{block.disabled ? '启用特效' : '停用特效'}</Button>
-      : <small>转场从切入机位时开始。固定时长由 OBS 决定。</small>}
+      : <small>{'scene' in block ? '转场从切入机位时开始。固定时长由 OBS 决定。' :
+        block.before ? '转场跨过两个片段的切点。' : '从片头开始入场。'}</small>}
     <Button variant="secondary" size="sm" icon={Trash2} disabled={block.locked} onClick={() => panel.change(block, 'remove')}>{effect ? '删除特效' : '移除转场'}</Button>
   </section>;
 }

@@ -57,8 +57,9 @@ import { useDocumentStore } from '../stores/document-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import type { LinkRuntimeCoordinator } from '../runtime/link-runtime-coordinator';
 import { PictureInspector } from './PictureTracks';
-import { pictureRowActions } from './picture-tracks';
+import { pictureRowActions, type Row } from './picture-tracks';
 import { usePictureSelection } from './usePictureSelection';
+import { selectedPictureTools } from './PictureLibrary';
 import { useLookPreview } from './useLookPreview';
 import { EditorPlayer } from './EditorPlayer';
 import { ClipGroupInspector, ClipInspector } from './ClipInspector';
@@ -115,14 +116,24 @@ function LightingProjectEntry({ project, onShowProject, onOpenProject, onIndepen
 }
 
 function selectedWorkspaceContent(item: LinkProject['rundown'][number] | null, project: LinkProject | null,
-  selectedCueId: string | null, selectedClipId: string | null, selectedAssetId: string | null) {
+  selectedCueId: string | null, selectedClipId: string | null, selectedAssetId: string | null,
+  selected: ReadonlySet<string>, rows: Row[], selectedBlock: string | undefined) {
   const cue = item?.cues.find((candidate) => candidate.id === selectedCueId) ?? null;
   const clip = item?.referenceMediaClips.find((candidate) => candidate.id === selectedClipId) ?? null;
   const selectedAsset = project?.mediaAssets.find((asset) => asset.id === (clip?.assetId ?? selectedAssetId)) ?? null;
-  const scene = cue?.actions.find(action => action.kind === 'obs.setProgramScene');
+  const transitions = rows.filter(row => row.kind === 'transition').flatMap(row => row.blocks);
+  const transition = cue && selectedBlock && transitions.find(block => block.parent.id === cue.id && block.key === selectedBlock);
+  const scene = transition && 'scene' in transition ? transition.scene : cue?.actions.find(action => action.kind === 'obs.setProgramScene');
+  const material = clip && transitions.find(block => 'before' in block && block.parent.id === clip.id);
+  const lockedLayers = new Set(item?.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
+  const locked = cue ? Boolean((cue.layerId && lockedLayers.has(cue.layerId)) || (scene?.transition && transitions.some(block =>
+    'scene' in block && block.parent.id === cue.id && block.scene.id === scene.id && block.locked))) :
+    Boolean(lockedLayers.size && item?.referenceMediaClips.some(entry => selected.has(entry.id) && entry.layerId && lockedLayers.has(entry.layerId)));
   const pictureTarget = {
     scene: scene?.sceneLayers?.length ? undefined : scene,
-    locked: Boolean(item?.visualLayers.some(layer => layer.locked && layer.id === (cue?.layerId ?? clip?.layerId))),
+    material: material && 'before' in material ? material : undefined,
+    transitionLocked: locked || transitions.some(block => 'before' in block && selected.has(block.parent.id) && block.locked),
+    locked,
     clipName: clip && selectedAsset && selectedAsset.kind !== 'audio' ? clip.label : undefined
   };
   return { cue, clip, selectedAsset, pictureTarget };
@@ -237,8 +248,8 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   const changeLighting = lightingEditHandler({ itemId: item?.id ?? null, project, notify });
   const selectCreatedCue = (document: LightingDocument, id: string): void => { const selection = cueSelection(document, id); if (!selection) return; showCommonProperties(); setLightingSelection(selection); setPointDetails(true); };
   useEffect(() => { setSongSettingsPage('playback'); setAnalysisOpen(false); reset(); setAudioStatus('stopped'); setSelectedCueId(null); setSelectedClipId(null); setLightingSelection(null); setLightingPreview(false); setLightingTool(null); }, [currentItemId, documentId, item?.referenceAudio?.relativePath, item?.referenceAudio?.sha256, reset, setAnalysisOpen, setAudioStatus, setSelectedClipId, setSelectedCueId]);
-  const selection = useMemo(() => selectedWorkspaceContent(item, project, selectedCueId, selectedClipId, selectedAssetId),
-    [item, project, selectedCueId, selectedClipId, selectedAssetId]);
+  const selection = useMemo(() => selectedWorkspaceContent(item, project, selectedCueId, selectedClipId, selectedAssetId, selected, rows, selectedBlock),
+    [item, project, selectedCueId, selectedClipId, selectedAssetId, selected, rows, selectedBlock]);
   useTimelinePlaybackClock({ playing: playing && !item?.referenceAudio && !externalTransport, playhead, durationMs, itemId: item?.id ?? null, onPlayheadChange: setPlayheadMs, onPlayingChange: setPlaying });
   const timelineReferenceAudio = useSongWaveformSource(item?.referenceAudio, projectPath, audioUrl);
   const { timelineIndex, timelineState, sceneOutput, liveLook, previewLook, local, source, pictureLayout } = useWorkspacePicture(project, item, playhead, pictureVisible, obs.status === 'connected', player, playbackProject, selection, playing, projectPath, notify, !lightingWorkspace && !lowPower, lowPower);
@@ -290,11 +301,9 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
         selectedAssetId={selectedAsset?.id ?? selectedAssetId}
         selectedObsResourceId={selectedObsResource?.id ?? null}
         onImport={(files, folderId) => void importMedia(files, folderId)}
-        pictureTools={{
-          ...pictureTarget, clipCount: selected.size,
-          applyEffect: effect => clipGroup.editPicture([...selected], { effect, atMs: playhead.read() }),
-          applyTransition: action => { if (cue && item) runCommand(replaceActionCommand(item.id, cue.id, action)); }
-        }}
+        pictureTools={selectedPictureTools(pictureTarget, clipGroup, playhead, action => {
+          if (cue && item) runCommand(replaceActionCommand(item.id, cue.id, action));
+        })}
         onAddFolder={(name, parentId) => { runCommand(addMediaFolderCommand({ id: crypto.randomUUID(), name, parentId })); }}
         onRenameFolder={(folderId, name) => { runCommand(renameMediaFolderCommand(folderId, name)); }}
         onMoveFolder={(folderId, parentId) => { runCommand(moveMediaFolderCommand(folderId, parentId)); }}

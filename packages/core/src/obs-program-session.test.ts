@@ -5,6 +5,7 @@ import type { PictureReading } from './picture-follow';
 import { compileManagedMediaTimeline, type ManagedMediaEvent } from './managed-media-timeline';
 import type { ManagedMediaOutcome } from './managed-output-runtime';
 import type { CueExecutionReport } from './cue-action-runner';
+import { editClipPicturesCommand } from './content-timeline';
 import type { RuntimeUpdate } from './cue-runtime';
 import type { LinkDesktopApi } from './link-desktop-contract';
 
@@ -240,6 +241,75 @@ function videoFixture(): LinkProject {
     mediaAssets: [{ id: 'video', name: '视频', kind: 'video', relativePath: 'assets/video.mp4', sha256: 'a'.repeat(64), byteLength: 1, durationMs: 10000, width: 1920, height: 1080 }],
     rundown: [{ id: 'song', title: '歌曲', visualLayers: [{ id: 'video-layer', name: '视频' }], referenceMediaClips: [{ id: 'clip', assetId: 'video', layerId: 'video-layer', label: '视频', startTimecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 }, durationMs: 10000 }], cues: [] }] });
 }
+
+it('播放中把震屏移到播放头再移开，只更新外观，最后一帧仍有震幅，结束帧还原', async () => {
+  const project = videoFixture();
+  const placed = editClipPicturesCommand('song', ['clip'], { effect: 'shake' }).execute(project);
+  const id = placed.rundown[0]!.referenceMediaClips[0]!.effects![0]!.id;
+  const moved = (offsetMs: number) => parseLinkProject(editClipPicturesCommand('song', ['clip'], {
+    effectEdit: { id, change: { offsetMs, durationMs: 2000 } }
+  }).execute(placed));
+  const test = setup(project);
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  const advance = async (ms: number) => { test.time(ms); session.clock(ms); await session.settled(); };
+  for (let t = 0; t <= 2000; t += 100) await advance(t);
+  const last = () => relookMedia.mock.calls.at(-1)?.[0].transform;
+  session.retarget(moved(1500), 2); await session.settled();
+  expect(last()?.scale).toBeGreaterThan(1);
+  session.retarget(moved(2100), 3); await session.settled();
+  expect(last()).toBeUndefined();
+  for (let t = 2100; t <= 4000; t += 100) await advance(t);
+  await advance(4067);
+  expect(last()?.scale).toBeGreaterThan(1.01);
+  await advance(4100);
+  expect(last()).toBeUndefined();
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledOnce();
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+  expect(test.faults).toEqual([]);
+  expect(test.actions).toEqual([]);
+});
+
+it('动态特效随节目时钟更新，跳过中间帧后恢复原样，不重启或重新定位素材', async () => {
+  const project = videoFixture();
+  project.rundown[0]!.referenceMediaClips[0]!.effects = [{ kind: 'impact', offsetMs: 200, durationMs: 600, id: 'impact' }];
+  const test = setup(project);
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  for (const t of [0, 100, 200, 300, 300, 400, 600, 800, 900]) { test.time(t); session.clock(t); await session.settled(); }
+  const scales = relookMedia.mock.calls.map(([event]) => event.transform?.scale);
+  expect(scales).toHaveLength(5);
+  expect(scales[0]).toBeGreaterThan(1.4);
+  expect(scales[1]).toBeGreaterThan(scales[3]!);
+  expect(scales.at(-1)).toBeUndefined();
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledTimes(1);
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+  expect(test.actions).toEqual([]);
+  const seek = setup(project);
+  await seek.session.prepare(400);
+  expect(seek.dependencies.seekMedia.mock.calls[0]?.[0].transform?.scale).toBe(scales[2]);
+});
+
+it('OBS 忙时合并动态特效，越过结尾只恢复原画面', async () => {
+  const project = videoFixture();
+  project.rundown[0]!.referenceMediaClips[0]!.effects = [{ kind: 'shake', offsetMs: 100, durationMs: 500, id: 'shake' }];
+  const test = setup(project);
+  let release: () => void = () => { throw new Error('没有发出画面'); };
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  relookMedia.mockImplementationOnce(() => new Promise(resolve => { release = () => { resolve(null); }; }));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  session.clock(0); await session.settled();
+  test.time(100); session.clock(100);
+  await vi.waitFor(() => expect(relookMedia).toHaveBeenCalledOnce());
+  for (let t = 150; t <= 700; t += 50) { test.time(t); session.clock(t); }
+  release(); await session.settled();
+  expect(relookMedia.mock.calls.map(([event]) => Boolean(event.transform))).toEqual([true, false]);
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledOnce();
+  expect(test.actions).toEqual([]);
+});
 
 it('特效边界只更新一次画面，不重启、不定位媒体，直接定位到特效内部也显示对应画面', async () => {
   const project = videoFixture();

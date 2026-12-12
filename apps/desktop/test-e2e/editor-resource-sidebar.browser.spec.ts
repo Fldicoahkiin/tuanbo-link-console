@@ -22,15 +22,21 @@ test.beforeAll(async () => {
       const scenes = [${JSON.stringify(scene)}, ...Array.from({length: 60}, (_, index) => '备用场景 ' + index)];
       function Sidebar() {
         const [selected, select] = useState(null), [added, add] = useState('');
+        const [camera, change] = useState({kind:'obs.setProgramScene',id:'switch',sceneName:'机位二'});
+        const [locked, lock] = useState(false), [connected, connect] = useState(true);
+        const [material, cut] = useState(undefined);
         return <><div className="sidebar-editor" style={{width: 192, height: 500, display: 'flex'}}>
           <ResourceLibrary folders={[{ id: 'f', name: '开场素材', parentId: null }]} assets={[{ id: 'test', kind: 'video', name: '舞台.mxf', folderId: null, byteLength: 256 }]} assetAvailability={{}}
             replaceCount={2} onSelectAsset={() => {}} onAddAssetToTimeline={(id, mode) => add(id + '-' + mode)}
-            projectPath={null} pictureTools={{scene:{kind:'obs.setProgramScene',id:'switch',sceneName:'机位二'}, locked:false, clipName:'舞台.mxf', clipCount:1,
-              applyEffect: effect=>add('effect-'+effect), applyTransition: action=>add('transition-'+action.transition.name+'-'+action.transition.durationMs)}}
-            inventory={{scenes, transitions:['淡入淡出','滑动']}} obsStatus="connected" selectedAssetId={null}
+            projectPath={null} pictureTools={{scene:camera, locked, transitionLocked:locked, clipName:'舞台.mxf', clipCount:1, material,
+              applyMaterial:(effect,duration)=>{cut(effect ? {effect,duration} : undefined); add(effect+'-'+duration);},
+              applyEffect: effect=>add('effect-'+effect), applyTransition: action=>{ change(action); add(action.transition ? 'transition-'+action.transition.name+'-'+action.transition.durationMs : 'clear'); }}}
+            inventory={{scenes, transitions:['淡入淡出','滑动','滑动','',${JSON.stringify(scene)}]}} obsStatus={connected?'connected':'disconnected'} selectedAssetId={null}
             selectedObsResourceId={selected} onSelectObsResource={resource => select(resource.id)}
             onAddObsResource={resource => { add(resource.name); return true; }} />
-          </div><output aria-label="已添加场景">{added}</output></>;
+          </div><output aria-label="已添加场景">{added}</output>
+          <button onClick={()=>change(undefined)}>选择视频</button>
+          <button onClick={()=>lock(!locked)}>切换锁定</button><button onClick={()=>connect(!connected)}>切换连接</button></>;
       }
       createRoot(document.getElementById('root')).render(<Sidebar />);
     ` },
@@ -64,8 +70,8 @@ test('素材导航切换后内容在菜单下方，OBS 长场景名可悬停、�
   await page.getByRole('button', { name: '淡入淡出' }).click();
   await expect(page.getByLabel('已添加场景')).toHaveText('transition-淡入淡出-450');
   await menu.getByRole('button', { name: '特效', exact: true }).click();
-  await page.getByRole('button', { name: '画中画' }).click();
-  await expect(page.getByLabel('已添加场景')).toHaveText('effect-inset');
+  await page.getByRole('button', { name: '震屏' }).click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('effect-shake');
   await menu.getByRole('button', { name: 'OBS 场景' }).click();
   await expect(menu.getByRole('button', { name: 'OBS 场景' })).toHaveAttribute('aria-pressed', 'true');
   const list = page.getByRole('complementary', { name: 'OBS 场景列表' });
@@ -86,6 +92,51 @@ test('素材导航切换后内容在菜单下方，OBS 长场景名可悬停、�
   await list.getByRole('textbox', { name: '搜索素材' }).fill('');
   await menu.getByRole('button', { name: '本地素材' }).click();
   await expect(local.getByText('开场素材')).toBeVisible();
+});
+
+test('转场和动态特效在窄栏单行显示，锁定和断线时不能误用', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.route('http://127.0.0.1/editor-sidebar', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
+  await page.goto('http://127.0.0.1/editor-sidebar');
+  await page.addStyleTag({ content: styles });
+  await page.addScriptTag({ type: 'module', content: script });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('转场').click();
+  await expect(button('滑动')).toHaveCount(1);
+  await expect(button(scene)).toHaveCSS('height', '32px');
+  await expect(button(scene)).toHaveAttribute('title', scene);
+  await button('滑动').click();
+  await button('600 毫秒').click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('transition-滑动-600');
+  await expect(button('滑动')).toHaveAttribute('aria-pressed', 'true');
+  await button('切换锁定').click();
+  await expect(button('淡入淡出')).toBeDisabled();
+  await expect(button('沿用 OBS')).toBeDisabled();
+  await button('切换锁定').click();
+  await button('切换连接').click();
+  await expect(button('滑动')).toHaveCount(0);
+  await button('沿用 OBS').click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('clear');
+  await button('选择视频').click();
+  await expect(page.locator('.picture-choice')).toHaveCount(15);
+  await button('横向拉幕').click();
+  await button('300 毫秒').click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('cutCurtain-300');
+  await button('向左推屏').click();
+  await expect(button('向左推屏')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('横向拉幕')).toHaveAttribute('aria-pressed', 'false');
+  await button('直接切换').click();
+  await expect(button('直接切换')).toBeDisabled();
+  await button('特效').click();
+  await expect(page.locator('.picture-choice')).toHaveCount(12);
+  await expect(button('黑白')).toHaveCount(0);
+  await expect(button('震屏')).toHaveCSS('height', '32px');
+  await expect(button('震屏').locator('svg').first()).toHaveCSS('width', '16px');
+  await button('弹跳入场').click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('effect-bounce');
+  await button('切换锁定').click();
+  await expect(button('闪白')).toBeDisabled();
+  expect(await page.locator('.picture-choices').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 test('切到编辑器时，左侧四个主菜单的顺序、位置、宽度和高度保持不变', async ({ page }) => {
