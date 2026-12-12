@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, GanttChart } from 'lucide-react';
 import type { Ma2Catalog, MtcFrameRate } from '@tb/schema';
 import { toUserErrorMessage } from '@tb/core/link';
@@ -41,26 +42,26 @@ export function Ma2NativeTimeline({ target, directory, rate }: { target: number;
   return <>
     <Button icon={GanttChart} size="sm" variant="secondary" onClick={() => void read()} disabled={busy || materialBusy || gate.kind === 'wait'}
       title={gate.kind === 'wait' ? gate.message : '从控台读取全部轨道和动作，不改变节目'}>查看完整时间线</Button>
-    {open && <ModalSurface className="ui-dialog ma2-native" label="完整时间线" onClose={close}>
+    {open && createPortal(<ModalSurface className="ui-dialog ma2-native" label="完整时间线" onClose={close}>
       <div className="ma2-native-frame">
         <header className="ui-dialog-header"><div><h2>Timecode {target}　{entry?.name}</h2>
           <p>{directory.show} · 只读{entry?.readAt ? ' · ' + new Date(entry.readAt).toLocaleString('zh-CN') : ''}</p></div>
           <IconButton icon={X} label="关闭完整时间线" onClick={close} /></header>
         {entry ? <TimelineContents entry={entry} rate={rate} /> : error ? <p role="alert">{error}</p> : <p role="status">{message}</p>}
       </div>
-    </ModalSurface>}
+    </ModalSurface>, document.body)}
   </>;
 }
 
 type Point = NativeView['events'][number];
 type Lane = NativeView['lanes'][number];
-function LanePlot({ lane, span, length, zoom, selected, choose }: { lane: Lane; span: number; zoom: number; length: number | null; selected: Point | undefined; choose: (point: Point) => void }) {
+export function LanePlot({ lane, span, length, zoom, selected, choose, offset = 0 }: { offset?: number; lane: Lane; span: number; zoom: number; length: number | null; selected: Point | undefined; choose: (point: Point) => void }) {
   const shapes = useMemo(() => {
     const marks: string[] = [], levels: string[] = [];
     const labels: { at: number; text: string; width: number }[] = [];
     for (const point of lane.points) {
       if (point.at === null) continue;
-      const x = point.at / span * 1000;
+      const x = (offset + point.at) / span * 1000;
       const fader = Number(point.level);
       if (Number.isFinite(fader)) {
         const y = 28 - Math.min(1, Math.max(0, fader)) * 24;
@@ -74,13 +75,13 @@ function LanePlot({ lane, span, length, zoom, selected, choose }: { lane: Lane; 
       }
     }
     return { marks: marks.join(' '), levels: levels.join(' '), labels: labels.filter(label => label.width * zoom >= 55) };
-  }, [lane, span, zoom]);
+  }, [lane, span, zoom, offset]);
   const label = [lane.id, lane.executor, lane.sub?.attributes.fader_command, lane.muted && '静音'].filter(Boolean).join(' · ');
   return <div className="ma2-native-lane">
     <div title={lane.track.executorName ?? label}>{label}<small>{lane.track.executorName || '—'} · {lane.points.length} 个事件</small></div>
     <button type="button" disabled={!lane.points.length} aria-label={`轨道 ${label}，定位事件`} onClick={event => {
       const rect = event.currentTarget.getBoundingClientRect();
-      const tick = event.detail ? (event.clientX - rect.left) / rect.width * span : 0;
+      const tick = event.detail ? (event.clientX - rect.left) / rect.width * span - offset : 0;
       const distance = (point: Point) => Math.abs((point.at ?? Infinity) - tick);
       choose(lane.points.reduce((best, point) => distance(point) < distance(best) ? point : best));
     }}>
@@ -90,7 +91,7 @@ function LanePlot({ lane, span, length, zoom, selected, choose }: { lane: Lane; 
       </svg>
       {shapes.labels.map(label => <span key={label.at} style={{ left: label.at / 10 + '%', width: label.width / 10 + '%' }}>{label.text}</span>)}
       {length !== null && length < span && <i className="ma2-native-end" title="控台设定终点" style={{ left: length / span * 100 + '%' }} />}
-      {selected?.at != null && <i style={{ left: selected.at / span * 100 + '%' }} />}
+      {selected?.at != null && <i style={{ left: (offset + selected.at) / span * 100 + '%' }} />}
     </button>
   </div>;
 }

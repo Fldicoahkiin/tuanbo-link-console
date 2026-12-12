@@ -26,6 +26,7 @@ it('整理扫描保留稀疏编号、选曲辅助线和失败项，不读取序�
   expect(result.entries[0]).toMatchObject({ error: '无法读取', eventCount: null });
   expect(result.entries[1]).toMatchObject({ eventCount: 2, inventory: { tracks: 1, actions: ['Goto'], executors: ['99.219'], sequences: [9901] } });
   expect(result.entries[2]?.inventory?.fingerprint).toHaveLength(64);
+  expect(result.entries[2]?.nativeTimeline?.tracks[0]?.subtracks[0]?.events).toHaveLength(2);
   expect(result.entries.every(entry => !entry.preview && !entry.sourceXml && !entry.events.length)).toBe(true);
   expect(request.mock.calls.map(call => call[0])).toEqual(['LIST', 'READ', 'READ', 'READ', 'LIST']);
   request.mockReset().mockResolvedValue(pool);

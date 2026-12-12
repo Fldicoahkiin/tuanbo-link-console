@@ -33,6 +33,7 @@ export function nativeTimeline(entry: NativeEntry, rate: MtcFrameRate) {
         const command = event.attributes.command || sub?.attributes.fader_command || '未知动作';
         const action = [command, key, level === undefined ? '' : '推杆 ' + level].filter(Boolean).join(' · ');
         const cue = read?.cue ? '序列 ' + read.cue.replace(' / ', ' · Cue ') :
+          event.cueAddress.length === 3 && event.cueAddress[0] === '1' ? '序列 ' + event.cueAddress[1] + ' · 步索引 ' + event.cueAddress[2] :
           event.cueAddress.length ? '控台引用 ' + event.cueAddress.join('/') : '';
         const name = [cue, read?.name, event.cueName !== read?.name ? event.cueName : ''].filter(Boolean).join(' · ');
         return { id, event, at, action, name, executor, level, relative: nativeClock(at, rate),

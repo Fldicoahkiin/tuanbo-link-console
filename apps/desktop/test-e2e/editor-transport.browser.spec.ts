@@ -191,7 +191,7 @@ test('整理控台时间线只读扫描，按工程引用筛选，批量标记�
   await page.getByRole('button', { name: '控台时间线', exact: true }).click();
   await page.getByRole('button', { name: '扫描与整理', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '扫描与整理控台时间线' });
-  await dialog.getByText('扫描全部').click();
+  await dialog.getByRole('button', { name: '扫描全部', exact: true }).click();
   await expect(dialog.getByRole('row')).toHaveCount(71);
   await expect(dialog.getByLabel('选择时间线 70')).toBeDisabled();
   // #1 shares the clock, #7 is already bound, #70 is the selector.
@@ -215,6 +215,51 @@ test('整理控台时间线只读扫描，按工程引用筛选，批量标记�
   await expect(dialog.getByRole('row')).toHaveCount(67);
   await dialog.getByLabel('关闭', { exact: true }).click();
   await expect(page.getByRole('listbox', { name: '控台所有时间线' }).getByRole('option')).toHaveCount(1);
+});
+
+test('控台时间线标题旁直接查看 71 条共用的总时间轴，同码在不同行上下对齐', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole('button', { name: '控台时间线', exact: true }).click();
+  await page.getByRole('button', { name: '总时间轴', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '全部时间线总览' });
+  await expect(dialog).toContainText('工程上次读取');
+  await expect(dialog.locator('.ma2-show-row')).toHaveCount(1);
+  await page.evaluate(() => {
+    const names = ['Timecode 50', 'Timecode 74', 'Timecode 76', 'k', 'hzy v05', 'jump x', 'mag bad', 'max', 'dayishujia', 'pai', 'pai star', 'dream'];
+    const entries = Array.from({ length: 71 }, (_, i) => ({ target: [50,74,76,160,15,17,20,21,37,23,24,14][i] ?? 200 + i, name: names[i] ?? '节目 ' + (i + 1) }));
+    window.tbLink.getMa2NetworkStatus = () => Promise.resolve({ state: 'connected' as const, settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, passwordSaved: false, version: '3.3.4.3', error: null });
+    window.tbLink.readMa2Catalog = request => {
+      if (request.inventory !== true) throw new Error('总时间轴不应逐个请求');
+      return Promise.resolve({ readAt: new Date().toISOString(), directory: { show: '模拟演出', version: '3.3.4', generation: '1', entries },
+        entries: entries.map(({ target, name }, i) => {
+          const offset = String(([0,0,0,0,7,11,17,19,19,23,25,28][i] ?? i * 3) * 1800);
+          const count = i === 0 ? 0 : 10 + i;
+          return { target, name, offset, length: i === 0 ? '0' : '3240', frameFormat: '30 FPS', slot: 'TC Slot 2', eventCount: count, events: [], warnings: [], error: null,
+            nativeTimeline: { index: target - 1, attributes: { offset, lenght: '3240' }, tracks: [
+              { index: 0, attributes: {}, executorAddress: ['30','1','1',String(101+i)], executorName: name, subtracks: [
+                { index: 0, attributes: {}, events: Array.from({ length: count }, (_, j) => ({ path: 'event' + j, attributes: { command: 'Goto', time: String(Math.floor(3000 * j / count)) }, cueName: '灯光 ' + (j + 1), cueAddress: [] })) }
+              ] }
+            ] } };
+        }) });
+    };
+  });
+  await dialog.getByRole('button', { name: '扫描全部', exact: true }).click();
+  await expect(dialog.locator('.ma2-show-row')).toHaveCount(71);
+  const position = (target: number) => dialog.locator(`[data-timecode="${target}"] .ma2-show-span`).evaluate(el => el.getBoundingClientRect().left);
+  expect(await position(21)).toBe(await position(37));
+  await dialog.getByRole('button', { name: /^#21 max/ }).click();
+  await expect(dialog.locator('[data-timecode="21"] .ma2-native-lane')).toHaveCount(1);
+  await dialog.getByLabel('总时间轴缩放').selectOption('8');
+  await dialog.getByText('只看这条的事件').click();
+  await expect(dialog.locator('.ma2-show-events button')).toHaveCount(17);
+  await expect(dialog.locator('[data-timecode="21"] .ma2-show-span')).toBeInViewport();
+  await expect(dialog.locator('[data-timecode="37"] .ma2-show-span')).toBeInViewport();
+  await dialog.screenshot({ path: info.outputPath('show-timeline.png') });
+  await dialog.getByText('展开全部轨道').click();
+  await expect(dialog.locator('.ma2-native-lane')).toHaveCount(71);
+  await dialog.getByLabel('搜索总时间轴').fill('dayishujia');
+  await expect(dialog.locator('.ma2-show-row')).toHaveCount(1);
+  await expect(dialog.locator('.ma2-show-events')).toContainText('00:19:00:00');
 });
 
 test('完整时间线保留未转换的事件、同时发生的动作和空轨，查看不导入节目', async ({ page }, info) => {

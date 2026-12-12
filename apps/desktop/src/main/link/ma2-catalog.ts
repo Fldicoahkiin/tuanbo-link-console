@@ -73,7 +73,8 @@ export async function readMa2Catalog(bridge: Pick<Ma2OnpcBridge, 'request'>, sho
       entry.eventCount = tc.tracks.reduce((sum, track) => sum + track.subtracks.reduce((count, subtrack) => count + subtrack.events.length, 0), 0);
       if (inventory === true) {
         // Count native events, including faders and actions that have no corresponding Cue.
-        // Do not retain XML or resolve Cue data across the entire pool.
+        // Keep the native track tree for the common time axis without duplicating XML or importing a song.
+        entry.nativeTimeline = tc;
         const executors = new Set<string>(), actions = new Set<string>();
         for (const track of tc.tracks) {
           const address = track.executorAddress;

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ListFilter, ScanSearch, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { GanttChart, ListFilter, ScanSearch, X } from 'lucide-react';
 import type { LinkProject, Ma2Catalog } from '@tb/schema';
+import { Ma2ShowTimeline } from './Ma2ShowTimeline';
 import { Ma2NativeTimeline } from './Ma2NativeTimeline';
 import { Button, IconButton, ModalSurface, Select, TextInput } from '../ui';
 import { useShowGate } from '../stores/show-state-store';
@@ -12,6 +14,7 @@ import './ma2-timeline-inventory.css';
 
 export function Ma2TimelineInventory({ project, documentId, disabled }: { project: LinkProject; documentId: number; disabled: boolean }) {
   const [open, setOpen] = useState(false);
+  const [overview, showOverview] = useState(false);
   const state = useMa2Inventory();
   const reading = useMa2ReadStore(s => s.busy);
   const materialBusy = useMa2MaterialReadStore(s => s.busy);
@@ -20,15 +23,19 @@ export function Ma2TimelineInventory({ project, documentId, disabled }: { projec
   const same = state.documentId === documentId;
   const catalog = same ? state.catalog : null;
   const busy = same && state.activeId;
+  const shown = catalog ?? (overview ? project.ma2ReadState?.catalog : undefined);
+  const title = overview ? '全部时间线总览' : '扫描与整理控台时间线';
   return <>
-    <Button size="sm" variant="secondary" icon={ListFilter} onClick={() => setOpen(true)}>{busy ? '正在扫描' : '扫描与整理'}</Button>
-    {open && <ModalSurface label="扫描与整理控台时间线" className="ui-dialog ma2-inventory" onClose={() => setOpen(false)}>
-      <div className="ma2-inventory-frame">
+    <Button size="sm" variant="primary" icon={GanttChart} onClick={() => { showOverview(true); setOpen(true); }}>总时间轴</Button>
+    <Button size="sm" variant="secondary" icon={ListFilter} onClick={() => { showOverview(false); setOpen(true); }}>{busy ? '正在扫描' : '扫描与整理'}</Button>
+    {open && createPortal(<ModalSurface label={title} className={overview ? 'ui-dialog ma2-inventory ma2-show' : 'ui-dialog ma2-inventory'} onClose={() => setOpen(false)}>
+      <div className={overview ? 'ma2-inventory-frame ma2-native-frame' : 'ma2-inventory-frame'}>
         <header className="ui-dialog-header">
-          <div><h2>扫描与整理控台时间线</h2>
-            <p>{catalog ? `${catalog.directory.show} · ${state.source} · ${new Date(catalog.readAt).toLocaleString('zh-CN', { hour12: false })} 的扫描结果` :
+          <div><h2>{title}</h2>
+            <p>{shown && !catalog ? `${shown.directory.show} · 工程上次读取于 ${new Date(shown.readAt).toLocaleString('zh-CN')} · 扫描全部可补齐空轨、推杆和按键细节` : catalog ? `${catalog.directory.show} · ${state.source} · ${new Date(catalog.readAt).toLocaleString('zh-CN', { hour12: false })} 的扫描结果` :
               '读取当前 Show 的全部时间线，包括选曲辅助线。不会导入 Cue 或改动时间线。'}</p>
           </div>
+          <Button variant="secondary" onClick={() => showOverview(!overview)}>{overview ? '整理列表' : '总时间轴'}</Button>
           {busy ? <Button variant="secondary" disabled={state.cancelling} onClick={() => void cancelInventory()}>停止扫描</Button> :
             <Button variant="primary" icon={ScanSearch} disabled={!!wait} onClick={() => void scanInventory()}>{catalog ? '重新扫描' : '扫描全部'}</Button>}
           <IconButton icon={X} label="关闭" onClick={() => setOpen(false)} />
@@ -36,10 +43,10 @@ export function Ma2TimelineInventory({ project, documentId, disabled }: { projec
         {!busy && wait && <p role="status">{wait}</p>}
         {same && state.error && <p role="alert">{state.error}</p>}
         {same && state.message && <p role="status">{state.message}</p>}
-        {catalog && <InventoryTable project={project} catalog={catalog} />}
-        <p className="ma2-inventory-note">标记只保存在本机。其他工程、控台宏或手动播放仍可能用到这些时间线。</p>
+        {overview ? shown && <Ma2ShowTimeline key={shown.readAt} catalog={shown} rate={project.timebase.frameRate} /> : catalog && <InventoryTable project={project} catalog={catalog} />}
+        {!overview && <p className="ma2-inventory-note">标记只保存在本机。其他工程、控台宏或手动播放仍可能用到这些时间线。</p>}
       </div>
-    </ModalSurface>}
+    </ModalSurface>, document.body)}
   </>;
 }
 
