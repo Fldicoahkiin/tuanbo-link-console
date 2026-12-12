@@ -174,6 +174,140 @@ for (const action of ['暂停', '停止']) test(`定位期间按${action}：OBS 
   expect(await page.evaluate('window.transportCalls()')).toEqual(action === '停止' ? [{ kind: 'stop' }] : []);
 });
 
+test('整理控台时间线只读扫描，按工程引用筛选，批量标记后能恢复', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => {
+    const entries = Array.from({ length: 70 }, (_, i) => ({ target: i + 1, name: i === 69 ? '选曲' : '开场舞 ' + (i + 1),
+      ...(i === 69 ? { internal: true as const } : {}) }));
+    window.tbLink.getMa2NetworkStatus = () => Promise.resolve({ state: 'connected' as const, settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, passwordSaved: false, version: '3.3.4.3', error: null });
+    window.tbLink.readMa2Catalog = request => {
+      if (!request.inventory || request.projectPath || request.targets) throw new Error('扫描调用了工程读取');
+      return Promise.resolve({ readAt: new Date().toISOString(), directory: { show: '演出', version: '3.3.4', generation: '1', entries },
+        entries: entries.map(({ target, name }) => ({ target, name, offset: String(target * 1800), frameFormat: '30 FPS', slot: 'TC Slot 2', eventCount: target % 3, events: [], warnings: [], error: null,
+          inventory: { tracks: 1, fingerprint: 'f'.repeat(64), sequences: [100 + target], actions: ['Goto'], executors: ['1.101'] } })) });
+    };
+  });
+  await page.getByRole('button', { name: '修改起始码', exact: true }).click();
+  await page.getByRole('button', { name: '控台时间线', exact: true }).click();
+  await page.getByRole('button', { name: '扫描与整理', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '扫描与整理控台时间线' });
+  await dialog.getByRole('button', { name: '扫描全部', exact: true }).click();
+  await expect(dialog.getByRole('row')).toHaveCount(71);
+  await expect(dialog.getByLabel('选择时间线 70')).toBeDisabled();
+  // #1 shares the clock, #7 is already bound, #70 is the selector.
+  await dialog.getByLabel('筛选时间线').selectOption('本工程未引用');
+  for (const n of [1, 7, 70]) await expect(dialog.getByLabel(`选择时间线 ${n}`, { exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('row')).toHaveCount(68);
+  await dialog.getByLabel('全选可标记的结果').check();
+  await dialog.getByText('标为暂不用').click();
+  await expect(dialog.getByRole('status')).toContainText('67 条');
+  await dialog.getByText('重新扫描').click();
+  await dialog.getByLabel('筛选时间线').selectOption('暂不用');
+  await expect(dialog.getByRole('row')).toHaveCount(68);
+  await dialog.getByText('开场舞 2', { exact: true }).click();
+  await expect(dialog).toContainText('执行器 1.101');
+  await expect(dialog).toContainText('直接引用序列 102');
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true);
+  expect(await dialog.locator('td').first().evaluate(cell => getComputedStyle(cell).color)).not.toBe('rgb(0, 0, 0)');
+  await page.screenshot({ path: info.outputPath('inventory.png') });
+  await dialog.getByLabel('选择时间线 2', { exact: true }).check();
+  await dialog.getByText('清除标记').click();
+  await expect(dialog.getByRole('row')).toHaveCount(67);
+  await dialog.getByLabel('关闭', { exact: true }).click();
+  await expect(page.getByRole('listbox', { name: '控台所有时间线' }).getByRole('option')).toHaveCount(1);
+});
+
+test('控台时间线标题旁直接查看 71 条共用的总时间轴，同码在不同行上下对齐', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole('button', { name: '控台时间线', exact: true }).click();
+  await page.getByRole('button', { name: '总时间轴', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '全部时间线总览' });
+  await expect(dialog).toContainText('工程上次读取');
+  await expect(dialog.locator('.ma2-show-row')).toHaveCount(1);
+  await page.evaluate(() => {
+    const names = ['Timecode 50', 'Timecode 74', 'Timecode 76', 'k', 'hzy v05', 'jump x', 'mag bad', 'max', 'dayishujia', 'pai', 'pai star', 'dream'];
+    const entries = Array.from({ length: 71 }, (_, i) => ({ target: [50,74,76,160,15,17,20,21,37,23,24,14][i] ?? 200 + i, name: names[i] ?? '节目 ' + (i + 1) }));
+    window.tbLink.getMa2NetworkStatus = () => Promise.resolve({ state: 'connected' as const, settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, passwordSaved: false, version: '3.3.4.3', error: null });
+    window.tbLink.readMa2Catalog = request => {
+      if (request.inventory !== true) throw new Error('总时间轴不应逐个请求');
+      return Promise.resolve({ readAt: new Date().toISOString(), directory: { show: '模拟演出', version: '3.3.4', generation: '1', entries },
+        entries: entries.map(({ target, name }, i) => {
+          const offset = String(([0,0,0,0,7,11,17,19,19,23,25,28][i] ?? i * 3) * 1800);
+          const count = i === 0 ? 0 : 10 + i;
+          return { target, name, offset, length: i === 0 ? '0' : '3240', frameFormat: '30 FPS', slot: 'TC Slot 2', eventCount: count, events: [], warnings: [], error: null,
+            nativeTimeline: { index: target - 1, attributes: { offset, lenght: '3240' }, tracks: [
+              { index: 0, attributes: {}, executorAddress: ['30','1','1',String(101+i)], executorName: name, subtracks: [
+                { index: 0, attributes: {}, events: Array.from({ length: count }, (_, j) => ({ path: 'event' + j, attributes: { command: 'Goto', time: String(Math.floor(3000 * j / count)) }, cueName: '灯光 ' + (j + 1), cueAddress: [] })) }
+              ] }
+            ] } };
+        }) });
+    };
+  });
+  await dialog.getByRole('button', { name: '扫描全部', exact: true }).click();
+  await expect(dialog.locator('.ma2-show-row')).toHaveCount(71);
+  const position = (target: number) => dialog.locator(`[data-timecode="${target}"] .ma2-show-span`).evaluate(el => el.getBoundingClientRect().left);
+  expect(await position(21)).toBe(await position(37));
+  await dialog.getByRole('button', { name: /^#21 max/ }).click();
+  await expect(dialog.locator('[data-timecode="21"] .ma2-native-lane')).toHaveCount(1);
+  await dialog.getByLabel('总时间轴缩放').selectOption('8');
+  await dialog.getByText('只看这条的事件').click();
+  await expect(dialog.locator('.ma2-show-events button')).toHaveCount(17);
+  await expect(dialog.locator('[data-timecode="21"] .ma2-show-span')).toBeInViewport();
+  await expect(dialog.locator('[data-timecode="37"] .ma2-show-span')).toBeInViewport();
+  await dialog.screenshot({ path: info.outputPath('show-timeline.png') });
+  await dialog.getByText('展开全部轨道').click();
+  await expect(dialog.locator('.ma2-native-lane')).toHaveCount(71);
+  await dialog.getByLabel('搜索总时间轴').fill('dayishujia');
+  await expect(dialog.locator('.ma2-show-row')).toHaveCount(1);
+  await expect(dialog.locator('.ma2-show-events')).toContainText('00:19:00:00');
+});
+
+test('完整时间线保留未转换的事件、同时发生的动作和空轨，查看不导入节目', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => {
+    window.tbLink.getMa2NetworkStatus = () => Promise.resolve({ state: 'connected' as const, settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, passwordSaved: false, version: '3.3.4.3', error: null });
+    window.tbLink.readMa2Catalog = request => {
+      if (request.inventory !== 7 || request.expectedSource?.show !== 'show') throw new Error('时间线来源错误');
+      const events = Array.from({ length: 105 }, (_, i) => ({ path: 'point' + i, attributes: { time: String(i * 30), command: i === 104 ? 'Flash' : 'Goto', pressed: String(i !== 104) }, cueName: '舞台 ' + i, cueAddress: [] }));
+      return Promise.resolve({ readAt: new Date().toISOString(), directory: { show: 'show', generation: '1', version: '3.3.4', entries: [{ target: 7, name: '开场' }] },
+        entries: [{ target: 7, name: '开场', offset: '1800', frameFormat: '30 FPS', slot: 'TC Slot 2', eventCount: 107, events: [], warnings: [], error: null,
+          sourceXml: '<Timecode name="开场" />', nativeTimeline: { index: 6, attributes: { offset: '1800', lenght: '3000' }, tracks: [
+            { index: 0, attributes: { muted: 'true' }, executorAddress: ['30','1','2','101'], executorName: '面光', subtracks: [
+              { index: 0, attributes: {}, events },
+              { index: 1, attributes: { fader_command: 'Master' }, events: ['0.25','0.755'].map((level, i) => ({ path: 'level' + i, attributes: { time: String(i * 2850), fader_level: level }, cueName: null, cueAddress: [] })) }
+            ] }, { index: 1, attributes: {}, executorAddress: [], executorName: '空轨', subtracks: [] }
+          ] } }] });
+    };
+  });
+  await page.getByRole('button', { name: '控台时间线', exact: true }).click();
+  await page.getByRole('option', { name: /Timecode 7/ }).click();
+  await page.getByText('查看完整时间线').click();
+  const dialog = page.getByRole('dialog', { name: '完整时间线' });
+  await expect(dialog).toContainText('2 轨 · 107 个事件');
+  await expect(dialog).toContainText('空轨');
+  await expect(dialog).toContainText('静音');
+  await dialog.getByLabel('时间轴读数').selectOption('absolute');
+  await expect(dialog.locator('.ma2-native-ruler')).toContainText('00:02:44:00');
+  await dialog.getByRole('button', { name: /轨道 1.2/ }).click({ position: { x: 800, y: 10 } });
+  await expect(dialog.locator('.ma2-native-fields')).toContainText('推杆 0.755');
+  await dialog.getByLabel('搜索事件').fill('Flash');
+  await dialog.getByRole('button', { name: /Flash · 松开/ }).click();
+  await expect(dialog.locator('.ma2-native-fields')).toContainText('舞台 104');
+  await dialog.getByLabel('搜索事件').clear();
+  await dialog.getByLabel('时间轴缩放').selectOption('8');
+  await expect(dialog.locator('.ma2-native-lane').first()).toContainText('舞台 0');
+  await dialog.getByLabel('时间轴缩放').selectOption('1');
+  await dialog.getByText('下一页', { exact: true }).click();
+  await expect(dialog.getByRole('button', { name: /Flash · 松开/ })).toBeVisible();
+  await dialog.getByText('上一页', { exact: true }).click();
+  await dialog.getByRole('button', { name: /舞台 1$/ }).click();
+  await dialog.screenshot({ path: info.outputPath('complete-timeline.png') });
+  await dialog.getByText('查看控台原文').click();
+  await expect(dialog.locator('pre')).toContainText('<Timecode name="开场" />');
+  await dialog.getByLabel('关闭完整时间线').click();
+  await expect(page.getByRole('button', { name: '灯光点 控台第一步', exact: true })).toHaveCount(0);
+});
+
 test('时间线列表默认选中当前匹配；新建空时间线立即显示并可进入编辑', async ({ page }, info) => {
   await page.setViewportSize({ width: 1260, height: 800 });
   await page.addStyleTag({ content: 'body { margin: 0; background: #08080a; color: #e8e9ec; font-family: "Microsoft YaHei", sans-serif; } .ma2-cached-browser { box-sizing: border-box; height: auto; min-height: 400px; }' });

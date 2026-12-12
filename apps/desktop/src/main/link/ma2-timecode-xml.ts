@@ -3,7 +3,7 @@ import { DOMParser, XMLSerializer, type Element as XmlElement } from '@xmldom/xm
 import { z } from 'zod';
 import { SaxesParser } from 'saxes';
 import { MA2_MAX_SEQUENCE_BYTES, MA2_PLAIN_SEQUENCE_BYTES } from '@tb/schema';
-import { ma2CueAttributesSchema, ma2LayoutSnapshotSchema, ma2TimecodeFrameFormatSchema, type Ma2CueAttributes, type Ma2LayoutSnapshot } from '@tb/schema';
+import { ma2CueAttributesSchema, ma2LayoutSnapshotSchema, ma2TimecodeFrameFormatSchema, type Ma2CueAttributes, type Ma2LayoutSnapshot, type Ma2NativeTimeline } from '@tb/schema';
 import { inspectMa2CueContent } from './ma2-cue-content';
 import { cueChannelSummary, nativeSequenceChannels } from './ma2-sequence-channels';
 import { ma2ExecutorPageSchema, type Ma2ExecutorPage } from '@tb/schema';
@@ -615,26 +615,11 @@ export function resolveMa2CueNumber(sequenceNumber: number, cueNumber: string, r
   return { sequence: sequenceNumber, cueIndex: cue.index, cueNumber: cue.number, cueName: cue.name };
 }
 
-export type Ma2XmlEvent = {
-  path: string;
-  attributes: Record<string, string>;
-  cueName: string | null;
-  cueAddress: string[];
-};
+export type Ma2XmlEvent = Ma2NativeTimeline['tracks'][number]['subtracks'][number]['events'][number];
 export type Ma2XmlReport = {
   sha256: string;
   version: string;
-  timecodes: Array<{
-    index: number;
-    attributes: Record<string, string>;
-    tracks: Array<{
-      index: number;
-      attributes: Record<string, string>;
-      executorName: string | null;
-      executorAddress: string[];
-      subtracks: Array<{ index: number; attributes: Record<string, string>; events: Ma2XmlEvent[] }>;
-    }>;
-  }>;
+  timecodes: Ma2NativeTimeline[];
   warnings: string[];
 };
 

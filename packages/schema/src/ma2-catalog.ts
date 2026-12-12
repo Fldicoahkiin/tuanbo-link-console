@@ -37,7 +37,12 @@ export type Ma2SelectorTrackConflict = z.infer<typeof selectorTrackConflict>;
 const songSettingsTargets = z.array(z.number().int().min(1).max(99999)).min(1).max(256);
 export const ma2PlaybackPrepareSchema = ma2CatalogRequestSchema.pick({ expectedSource: true }).extend({ muteSelectorTrack: selectorTrackConflict.optional(), selectorTriggerTarget: selectorSettingsTarget.optional(), selectorCommandTarget: selectorSettingsTarget.optional(), selectorSettingsTarget: selectorSettingsTarget.optional(), songSettingsTargets: songSettingsTargets.optional(), songTriggerTargets: songSettingsTargets.optional(), network: ma2NetworkTargetSchema, progressId: z.string().uuid() });
 export type Ma2PlaybackPrepare = z.infer<typeof ma2PlaybackPrepareSchema>;
-export type Ma2CatalogRequest = z.infer<typeof ma2CatalogRequestSchema>;
+// true reads pool summaries. A number requests one complete native timeline in a known Show.
+// Neither inspection feeds song pairing, program checkpoints or playback checks.
+export const ma2CatalogReadRequestSchema = ma2CatalogRequestSchema.extend({ inventory: z.union([z.literal(true), z.number().int().min(1).max(99999)]).optional() })
+  .refine(request => !request.inventory || (request.progressId && (request.inventory === true || request.expectedSource) && Object.keys(request).every(key =>
+    ['inventory', 'progressId', 'dataDirectory', 'network'].includes(key) || (typeof request.inventory === 'number' && key === 'expectedSource'))), '扫描全部时间线不能同时读取节目');
+export type Ma2CatalogRequest = z.infer<typeof ma2CatalogReadRequestSchema>;
 const ma2ReadProgressBaseSchema = z.object({
   id: z.string().uuid(),
   phase: z.enum(['selection', 'connecting', 'library', 'timecodes', 'verification', 'previews', 'raw']),
@@ -53,7 +58,25 @@ export const ma2ObjectDirectorySchema = z.object({
   entries: z.array(z.object({ target: z.number().int().min(1).max(99999), name: z.string().max(4096), internal: z.literal(true).optional() }).strict()).max(10000)
 }).strict().refine(value => new Set(value.entries.map(entry => entry.target)).size === value.entries.length, '控台目录包含重复 Timecode');
 export type Ma2ObjectDirectory = z.infer<typeof ma2ObjectDirectorySchema>;
+const nativeFields = z.record(z.string(), z.string());
+const nativeIndex = z.number().int().nonnegative();
+export const ma2NativeTimelineSchema = z.object({
+  index: nativeIndex, attributes: nativeFields,
+  tracks: z.array(z.object({
+    index: nativeIndex, attributes: nativeFields, executorName: z.string().nullable(), executorAddress: z.array(z.string()),
+    subtracks: z.array(z.object({
+      index: nativeIndex, attributes: nativeFields,
+      events: z.array(z.object({ path: z.string(), attributes: nativeFields, cueName: z.string().nullable(), cueAddress: z.array(z.string()) }).strict())
+    }).strict())
+  }).strict())
+}).strict();
+export type Ma2NativeTimeline = z.infer<typeof ma2NativeTimelineSchema>;
 export const ma2CatalogEntrySchema = z.object({
+  nativeTimeline: ma2NativeTimelineSchema.optional(),
+  inventory: z.object({
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/), tracks: z.number().int().nonnegative(),
+    executors: z.array(z.string()), sequences: z.array(z.number().int().positive()), actions: z.array(z.string())
+  }).strict().optional(),
   sourceXml: z.string().max(32 * 1024 * 1024).optional(),
   preview: ma2TimecodePreviewSchema.optional(),
   conversionError: z.string().optional(),

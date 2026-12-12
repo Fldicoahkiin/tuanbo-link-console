@@ -45,7 +45,7 @@ import { obsSourceCreateSchema, obsSourceNameSchema, obsSourceApplySchema, ma2Br
 import { createMa2Timecode } from './link/ma2-create';
 import { renameMa2Object } from './link/ma2-rename-service';
 import { ma2RenameRequestSchema } from '@tb/schema';
-import { ma2PoolRouteRequestSchema, ma2PlaybackPrepareSchema, ma2CatalogRequestSchema, ma2ReadProgressSchema, linkP1ProjectImportProgressSchema, type Ma2ReadProgressUpdate, type LinkP1ProjectImportProgress } from '@tb/schema';
+import { ma2PoolRouteRequestSchema, ma2PlaybackPrepareSchema, ma2CatalogRequestSchema, ma2CatalogReadRequestSchema, ma2ReadProgressSchema, linkP1ProjectImportProgressSchema, type Ma2ReadProgressUpdate, type LinkP1ProjectImportProgress } from '@tb/schema';
 import { readMa2Catalog } from './link/ma2-catalog';
 import { Ma2ReadRecovery } from './link/ma2-read-recovery';
 import { Ma2MaterialRecovery } from './link/ma2-material-recovery';
@@ -1421,7 +1421,7 @@ function registerIpc(
     ? { level: 'info', category: 'device', device: 'MA2', ...(itemId ? { itemId } : {}), message: `${what}在等节目：${error instanceof Error ? error.message : String(error)}`, result: 'queued' }
     : { level: 'error', category: 'device', device: 'MA2', ...(itemId ? { itemId } : {}), message: failure, result: 'failed' });
   handle('link:ma2-catalog', async (event, value: unknown) => {
-    const request = ma2CatalogRequestSchema.parse(value);
+    const request = ma2CatalogReadRequestSchema.parse(value);
     if (request.projectPath) projectAccess.requireShown(request.projectPath);
     holdForShow(showGateNow, 'ma2.sync.read');
     const task = beginMa2Read(event, request.progressId);
@@ -1429,15 +1429,16 @@ function registerIpc(
       await ma2NetworkReady;
       if (task.signal.aborted) throw new Error('扫描已取消');
       if (request.projectPath && (!request.projectId || (await projectService.open(request.projectPath)).projectId !== request.projectId)) throw new Error('读取进度记录和当前工程对不上');
-      if (request.network && request.progressId && request.projectPath) {
+      if (request.network && request.progressId && (request.projectPath || request.inventory)) {
         await ma2Network.startReading(request.network);
         task.signal.throwIfAborted();
       }
       const recovery = request.projectPath && request.projectId ? new Ma2ReadRecovery(request.projectPath, request.projectId, request.network ? `${request.network.host}:${request.network.port}` : '本机 onPC') : undefined;
       const checkpoint = recovery?.checkpoint.bind(recovery);
-      const catalog = request.network ? await ma2Network.readCatalog(request.network, task.report, task.signal, request.targets, checkpoint, request.expectedSource, request.checkMtcFor, request.otherClockBindings, request.songPlayback) : await readMa2Catalog((await getMa2Connection(request)).bridge, showGateNow, undefined, task.report, task.signal, { targets: request.targets, checkpoint, expectedSource: request.expectedSource });
+      const catalog = request.network ? await ma2Network.readCatalog(request.network, task.report, task.signal, request.targets, checkpoint, request.expectedSource, request.checkMtcFor, request.otherClockBindings, request.songPlayback, request.inventory) : await readMa2Catalog((await getMa2Connection(request)).bridge, showGateNow, undefined, task.report, task.signal, { targets: request.targets, checkpoint, expectedSource: request.expectedSource, inventory: request.inventory });
       for (const entry of catalog.entries) if (entry.error) await logger.record({ level: 'error', category: 'device', device: 'MA2', message: `Timecode ${entry.target} 扫描失败：${entry.error}`, result: 'failed' });
-      await logger.record({ level: 'info', category: 'device', device: 'MA2', message: `已扫描 ${catalog.entries.length} 条 Timecode，其中 ${catalog.entries.filter(entry => entry.error).length} 条读取出错`, result: catalog.entries.some(entry => entry.error) ? 'failed' : 'succeeded' });
+      if (catalog.incomplete) await logger.record({ level: 'warning', category: 'device', device: 'MA2', message: catalog.incomplete, result: 'skipped' });
+      else await logger.record({ level: 'info', category: 'device', device: 'MA2', message: `已扫描 ${catalog.entries.length} 条 Timecode，其中 ${catalog.entries.filter(entry => entry.error).length} 条读取出错`, result: catalog.entries.some(entry => entry.error) ? 'failed' : 'succeeded' });
       return catalog;
     } catch (error) {
       await recordMa2Failure('扫描控台', `控台扫描没有完成：${error instanceof Error ? error.message : String(error)}`, error);
