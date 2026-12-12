@@ -359,7 +359,7 @@ export class Ma2NetworkManager {
     if (errors.length) throw new Error(errors.join('；'));
   }
   private credentialId(settings: Ma2NetworkSettings): string { return `ma2-${createHash('sha256').update(`${settings.host}:${settings.port}:${settings.username}`).digest('hex')}`; }
-  async readCatalog(target: Ma2NetworkTarget, onProgress?: (progress: Ma2ReadProgressUpdate) => void, signal?: AbortSignal, targets?: readonly number[], checkpoint?: (catalog: Ma2Catalog, entry?: Ma2Catalog['entries'][number]) => Promise<void>, expectedSource?: Ma2CatalogRequest['expectedSource'], checkMtcFor?: readonly number[], otherClockBindings?: Ma2CatalogRequest['otherClockBindings'], songPlayback?: Ma2CatalogRequest['songPlayback']): Promise<Ma2Catalog> {
+  async readCatalog(target: Ma2NetworkTarget, onProgress?: (progress: Ma2ReadProgressUpdate) => void, signal?: AbortSignal, targets?: readonly number[], checkpoint?: (catalog: Ma2Catalog, entry?: Ma2Catalog['entries'][number]) => Promise<void>, expectedSource?: Ma2CatalogRequest['expectedSource'], checkMtcFor?: readonly number[], otherClockBindings?: Ma2CatalogRequest['otherClockBindings'], songPlayback?: Ma2CatalogRequest['songPlayback'], inventory?: Ma2CatalogRequest['inventory']): Promise<Ma2Catalog> {
     const started = performance.now();
     signal?.throwIfAborted();
     holdForShow(this.show, 'ma2.sync.read');
@@ -501,8 +501,8 @@ export class Ma2NetworkManager {
       holdForShow(this.show, 'ma2.sync.read');
       if (connection !== this.connection || bridge !== this.get(target).bridge) throw new Error('控台连接已变化');
     };
-    const catalog = await readMa2Catalog(bridge, this.show, undefined, onProgress, signal, { targets, metrics, checkpoint, expectedSource, metadata,
-      ...(this.bundledBridge ? { readPage: (numbers: number[]) => readMa2CatalogPage(connection, numbers, gate, async refs => { await metadata(refs, true); }, measure) } : {})
+    const catalog = await readMa2Catalog(bridge, this.show, undefined, onProgress, signal, { targets, metrics, checkpoint, expectedSource, metadata, inventory,
+      ...(this.bundledBridge ? { readPage: (numbers: number[]) => readMa2CatalogPage(connection, numbers, gate, inventory ? null : async refs => { await metadata(refs, true); }, measure) } : {})
     });
     // The program started before the directory was checked again: what was read stays, marked not yet confirmed.
     const held = sequenceDirectory ? this.show('ma2.sync.read') : null;

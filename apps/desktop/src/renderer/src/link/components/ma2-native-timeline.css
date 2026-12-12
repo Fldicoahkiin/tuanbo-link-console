@@ -1,0 +1,75 @@
+@layer components {
+  .ma2-inventory-selected { display: flex; justify-content: space-between; gap: var(--space-2); align-items: center; }
+  .ma2-native-frame {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: min(1440px, 96vw);
+    height: 92vh;
+    gap: var(--space-1);
+    overflow: auto;
+    padding: var(--space-2);
+    font: 400 var(--type-control)/1.5 var(--font-ui);
+    font-variant-numeric: tabular-nums;
+    --track-label: 25ch;
+  }
+  .ma2-native-frame .ui-dialog-header { padding: 0; overflow-wrap: anywhere; }
+  .ma2-native-frame p { margin: 0; color: var(--color-text-secondary); }
+  .ma2-native-frame [role=alert] { color: var(--color-danger); }
+  .ma2-native-frame pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ma2-native-tools { display: flex; gap: var(--space-1); align-items: center; flex-wrap: wrap; }
+  .ma2-native-tools > span:not(.ui-select) { margin-inline-end: auto; color: var(--color-text-secondary); }
+  .ma2-native-tools .ui-input { min-width: 32ch; }
+  .ma2-native-chart, .ma2-native-events {
+    overflow: auto;
+    flex: 1 1 0;
+    min-height: 16vh;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-raised);
+    overscroll-behavior: contain;
+  }
+  .ma2-native-chart { scroll-padding-block-start: var(--space-4); }
+  .ma2-native-ruler, .ma2-native-lane {
+    display: grid;
+    grid-template-columns: var(--track-label) minmax(0, 1fr);
+    border-bottom: 1px solid var(--color-hairline);
+  }
+  .ma2-native-ruler, .ma2-native-events > div { position: sticky; top: 0; z-index: var(--z-raised); background: var(--color-surface-strong); color: var(--color-text-secondary); }
+  .ma2-native-ruler > div { display: flex; justify-content: space-between; padding-block: var(--space-1); }
+  .ma2-native-ruler > div span { width: 0; display: flex; justify-content: center; white-space: nowrap; }
+  .ma2-native-ruler > div span:first-child { justify-content: start; }
+  .ma2-native-ruler > div span:last-child { justify-content: end; }
+  .ma2-native-ruler > span, .ma2-native-lane > div {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--color-surface-strong);
+    padding: var(--space-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ma2-native-lane small { display: block; font-size: var(--type-caption); color: var(--color-text-secondary); text-overflow: ellipsis; overflow: hidden; }
+  .ma2-native-lane button, .ma2-native-events button { padding: 0; border: 0; background: transparent; cursor: pointer; color: inherit; font: inherit; }
+  .ma2-native-lane button { position: relative; color: var(--color-accent); cursor: crosshair; }
+  .ma2-native-lane svg { display: block; width: 100%; height: var(--space-4); overflow: visible; }
+  .ma2-native-lane button > span { position: absolute; top: 50%; transform: translateY(-50%); box-sizing: border-box; padding-inline: var(--space-1); white-space: nowrap; text-align: start; overflow: hidden; text-overflow: ellipsis; color: var(--color-text); }
+  .ma2-native-lane i { position: absolute; inset-block: 0; border-left: 1px solid var(--color-text); }
+  .ma2-native-lane i.ma2-native-end { border-left: 2px dashed var(--color-danger); }
+  .ma2-native-events { scroll-padding-block-start: var(--space-4); }
+  .ma2-native-events > :is(div,button) {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: 15ch 15ch 8ch 12ch 1fr 1.4fr;
+    width: 100%;
+    min-width: 720px;
+    padding: var(--space-1);
+    border-bottom: 1px solid var(--color-hairline);
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+  .ma2-native-lane button:hover, .ma2-native-events button:hover { background: var(--color-input-hover); }
+  .ma2-native-events button[aria-pressed=true] { background: var(--color-selection); }
+  .ma2-native-fields { overflow-wrap: anywhere; overflow: auto; max-height: 10vh; }
+}

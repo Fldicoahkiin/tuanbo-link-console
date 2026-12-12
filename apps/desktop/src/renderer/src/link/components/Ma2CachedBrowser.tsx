@@ -9,6 +9,8 @@ import { selectMa2Timeline, unlinkMa2Timeline } from '../runtime/ma2-timeline-ac
 import { ma2TimelineRows, timelineSequenceReferences, type Ma2TimelineRow } from '../view-models/ma2-timeline-list';
 import { ownKeys } from '../keys/key-owner';
 import { Button, Dialog, Menu, MenuItem } from '../ui';
+import { Ma2NativeTimeline } from './Ma2NativeTimeline';
+import { Ma2TimelineInventory } from './Ma2TimelineInventory';
 import { Ma2TimelineProperties } from './Ma2TimelineProperties';
 import { Ma2SequenceTimeline } from './Ma2SequenceTimeline';
 import { scanMa2, useMa2ReadStore } from '../stores/ma2-read-store';
@@ -165,7 +167,7 @@ function Ma2TimelineWorkspace({ sequenceLibrary, onOpenMulti, playhead, itemId, 
     </div>
     <div className="ma2-timeline-pool-body">
       <div className="ma2-timeline-main">
-          <div className="ma2-timeline-list-heading"><h2>控台时间线</h2><span>{visible.length} 条</span><small><ArrowDownWideNarrow aria-hidden="true" size={16} strokeWidth={1.5} />MTC 升序</small></div>
+          <div className="ma2-timeline-list-heading"><h2>控台时间线</h2><span>{visible.length} 条</span><Ma2TimelineInventory project={project} documentId={documentId} disabled={disabled || busy} /><small><ArrowDownWideNarrow aria-hidden="true" size={16} strokeWidth={1.5} />MTC 升序</small></div>
           <div className="ma2-timeline-list-scroll">
             <div className="ma2-timeline-headers" aria-hidden="true"><TimelineColumnLabels /><TimelineColumnLabels /></div>
             <div className="ma2-timeline-list" role="listbox" {...ownKeys('ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End')} aria-label="控台所有时间线">
@@ -195,6 +197,8 @@ function Ma2TimelineWorkspace({ sequenceLibrary, onOpenMulti, playhead, itemId, 
           <div><dt>Cue 数量</dt><dd>{row.loaded ? row.count : '尚未读取 Cue'}</dd></div>
         </dl>
         <div className="ma2-timeline-status" role="status" aria-label="时间线状态"><span data-tone={current && status?.state === 'matched' ? 'success' : 'neutral'}>{current ? row.pending ? '已关联 · 等待创建' : status?.state === 'matched' ? '已匹配当前节目' : '起始码未匹配' : usedElsewhere ? '已关联其他节目' : '未关联当前节目'}</span>{current ? <span data-tone={syncText === '已同步' ? 'success' : confirmed.tone === 'error' ? 'error' : 'waiting'}>{syncText}</span> : null}</div>
+        {project.ma2ReadState?.catalog.directory.entries.some(entry => entry.target === row.target) &&
+          <Ma2NativeTimeline key={row.target} target={row.target} rate={project.timebase.frameRate} directory={project.ma2ReadState.catalog.directory} />}
         <TimelineSequenceLinks key={row.target} project={project} row={row} sequenceLibrary={sequenceLibrary} onOpenMulti={onOpenMulti} />
         {row.count === 0 && row.loaded && <p>可以进入编辑添加第一个 Cue。</p>}
         {row.error ? <p role="alert">{row.error}</p> : null}

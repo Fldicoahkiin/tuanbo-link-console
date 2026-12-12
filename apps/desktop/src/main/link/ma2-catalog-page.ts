@@ -6,7 +6,7 @@ import { inspectMa2TimecodeXml, referencedMa2Sequences, type Ma2XmlReport } from
 export type Ma2CatalogPage = Map<number, { xml: string; verified?: string; report?: Ma2XmlReport; referenceError?: Error } | Error>;
 
 /** Resolve the union of referenced sequences between the two live Timecode reads. */
-export async function readMa2CatalogPage(connection: Pick<Ma2Telnet, 'command'>, numbers: readonly number[], gate: () => void, prefetch: (refs: number[]) => Promise<void>, measure: (bytes: number, elapsedMs: number) => void): Promise<Ma2CatalogPage> {
+export async function readMa2CatalogPage(connection: Pick<Ma2Telnet, 'command'>, numbers: readonly number[], gate: () => void, prefetch: ((refs: number[]) => Promise<void>) | null, measure: (bytes: number, elapsedMs: number) => void): Promise<Ma2CatalogPage> {
   const firstPrefix = `TBLINK_CUES_${randomBytes(16).toString('hex')}:`;
   const read = async (targets: readonly number[], first?: Ma2CatalogPage) => {
     gate();
@@ -34,6 +34,7 @@ export async function readMa2CatalogPage(connection: Pick<Ma2Telnet, 'command'>,
     return page;
   };
   const page = await read(numbers);
+  if (!prefetch) return page;
   const references = new Set<number>();
   const toVerify: number[] = [];
   for (const [target, entry] of page) {

@@ -14,6 +14,56 @@ if (!seq) throw new Error('测试 Sequence 缺失');
 const snapshot = tc.replace('</MA>', `${seq}</MA>`);
 const directory = { show: '现场', generation: 'session', version: '3.3.4.3', entries: [{ target: 9902, name: '小数 Cue' }] };
 
+it('整理扫描保留稀疏编号、选曲辅助线和失败项，不读取序列或返回可导入的编排', async () => {
+  const pool = JSON.stringify({ ...directory, entries: [{ target: 2, name: '故障' }, ...directory.entries,
+    { target: 99999, name: '选曲', internal: true }] });
+  const request = vi.fn<Ma2OnpcBridge['request']>().mockResolvedValueOnce(pool)
+    .mockRejectedValueOnce(new Error('无法读取')).mockResolvedValueOnce(tc)
+    .mockResolvedValueOnce(tc.replace('index="9901"', 'index="99998"')).mockResolvedValueOnce(pool);
+  const result = await readMa2Catalog({ request }, showStopped, undefined, undefined, undefined, { inventory: true });
+  expect(result.directory.entries[2]?.internal).toBe(true);
+  expect(result.entries.map(entry => entry.target)).toEqual([2, 9902, 99999]);
+  expect(result.entries[0]).toMatchObject({ error: '无法读取', eventCount: null });
+  expect(result.entries[1]).toMatchObject({ eventCount: 2, inventory: { tracks: 1, actions: ['Goto'], executors: ['99.219'], sequences: [9901] } });
+  expect(result.entries[2]?.inventory?.fingerprint).toHaveLength(64);
+  expect(result.entries.every(entry => !entry.preview && !entry.sourceXml && !entry.events.length)).toBe(true);
+  expect(request.mock.calls.map(call => call[0])).toEqual(['LIST', 'READ', 'READ', 'READ', 'LIST']);
+  request.mockReset().mockResolvedValue(pool);
+  const songs = await readMa2Catalog({ request }, showStopped, undefined, undefined, undefined, { targets: [] });
+  expect(songs.directory.entries.map(entry => entry.target)).toEqual([2, 9902]);
+});
+
+it('整理时分批读取完整目录，换 Show 后标明结果没有确认', async () => {
+  const entries = Array.from({ length: 69 }, (_, index) => ({ target: 1000 + index * 100, name: '测试' }));
+  const request = vi.fn<Ma2OnpcBridge['request']>().mockResolvedValueOnce(JSON.stringify({ ...directory, entries }))
+    .mockResolvedValueOnce(JSON.stringify({ ...directory, entries, generation: 'other' }));
+  const readPage = vi.fn((numbers: number[]) => Promise.resolve(new Map(numbers.map(n => [n, { xml: tc.replace('index="9901"', `index="${n - 1}"`) }]))));
+  const result = await readMa2Catalog({ request }, showStopped, undefined, undefined, undefined, { inventory: true, readPage });
+  expect(result.entries.filter(row => row.inventory)).toHaveLength(69);
+  expect(readPage.mock.calls.flatMap(([numbers]) => numbers)).toEqual(entries.map(row => row.target));
+  expect(result.sourceUnverified).toBe(true);
+  expect(result.incomplete).toContain('目录');
+});
+
+it('查看单条原始时间线保留静音、推杆、控台设定时长之外的事件和小数 Cue，不走节目导入', async () => {
+  const xml = readFileSync(new URL('./fixtures/ma2-timecode-master-3.3.xml', import.meta.url), 'utf8');
+  const pool = JSON.stringify({ ...directory, entries: [{ target: 1, name: '别的节目' }, ...directory.entries] });
+  const request = vi.fn<Ma2OnpcBridge['request']>().mockResolvedValueOnce(pool).mockResolvedValueOnce(xml)
+    .mockResolvedValueOnce(xml.replace('</MA>', `${seq}</MA>`)).mockResolvedValueOnce(pool);
+  const result = await readMa2Catalog({ request }, showStopped, undefined, undefined, undefined, { inventory: 9902 });
+  expect(result.entries).toHaveLength(1);
+  const row = result.entries[0]!;
+  expect(row.preview).toBeUndefined();
+  expect(row.sourceXml).toBe(xml);
+  expect(row.length).toBe('17');
+  expect(row.events.map(e => e.cue)).toEqual(['9901 / 1.250', '9901 / 7.500', null, null]);
+  const track = row.nativeTimeline?.tracks[0];
+  expect(track?.attributes.muted).toBe('true');
+  expect(track?.subtracks[0]?.events[1]?.attributes.time).toBe('45');
+  expect(track?.subtracks[1]?.events[1]?.attributes.fader_level).toBe('0.755');
+  expect(request.mock.calls.map(([op, target]) => [op, target])).toEqual([['LIST', 1], ['READ', 9902], ['SNAPSHOT', 9902], ['LIST', 1]]);
+});
+
 it('补读前校验来源，换 Show 不覆盖已有检查点；落盘失败不报告已保存', async () => {
   const checkpoint = vi.fn().mockRejectedValue(new Error('磁盘已满'));
   const request = vi.fn<Ma2OnpcBridge['request']>().mockResolvedValue(JSON.stringify(directory));
