@@ -14,7 +14,7 @@ import type { LinkMediaAsset, LinkMediaFolder, LinkMediaKind } from '@tb/schema'
 import type { LinkObsInventory, LinkObsSnapshot } from '@tb/core/link';
 import {
   FolderOpen, GalleryHorizontalEnd, Sparkles, X,
-  FolderPlus,
+  FolderPlus, LayoutGrid, List,
   Import,
   MonitorPlay,
   RefreshCw,
@@ -84,6 +84,15 @@ function EditorTools({ section, show }: { section: Section; show: (next: Section
   );
 }
 
+function AssetSearch({ local, query, setQuery }: { local: boolean; query: string; setQuery: (value: string) => void }) {
+  return <div className="asset-query">
+    <Search aria-hidden="true" />
+    <TextInput aria-label="搜索素材" value={query} onChange={event => setQuery(event.currentTarget.value)}
+      placeholder={local ? '搜索' : '搜索机位'} onKeyDown={event => { if (event.key === 'Escape') setQuery(''); }} />
+    {query && <IconButton size="sm" label="清空搜索" icon={X} onClick={() => setQuery('')} />}
+  </div>;
+}
+
 export function ResourceLibrary(props: Props): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const importFolderId = useRef<string | null>(null);
@@ -93,6 +102,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
   const [query, setQuery] = useState('');
   const [section, setSection] = useState<Section>('local');
   const [filter, setFilter] = useState<MediaFilter>('all');
+  const [grid, setGrid] = useState(false);
   const [sort, setSort] = useState<MediaSort>('name');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => new Set(props.folders.map((folder) => folder.id)));
@@ -168,12 +178,8 @@ export function ResourceLibrary(props: Props): JSX.Element {
       </div>}
       <div className="asset-actions">
         {local && <Button variant="primary" size="sm" icon={Import} onClick={() => requestImport(filter === 'folder' ? 'all' : filter, selectedFolderId)}>导入</Button>}
-        <div className="asset-query">
-          <Search aria-hidden="true" />
-          <TextInput aria-label="搜索素材" value={query} onChange={event => setQuery(event.currentTarget.value)}
-            placeholder={local ? '搜索' : '搜索机位'} onKeyDown={event => { if (event.key === 'Escape') setQuery(''); }} />
-          {query && <IconButton size="sm" label="清空搜索" icon={X} onClick={() => setQuery('')} />}
-        </div>
+        <AssetSearch local={local} query={query} setQuery={setQuery} />
+        {local && <IconButton size="sm" label={grid ? '切换到列表' : '切换到缩略图'} icon={grid ? List : LayoutGrid} onClick={() => setGrid(value => !value)} />}
         {local ? <IconButton size="sm" label="新建文件夹" icon={FolderPlus} onClick={() => setNewFolderParentId(selectedFolderId)} />
           : <IconButton size="sm" label="刷新场景" icon={RefreshCw} disabled={props.obsStatus !== 'connected'} onClick={props.onRefreshObs} />}
       </div>
@@ -191,10 +197,10 @@ export function ResourceLibrary(props: Props): JSX.Element {
     {fileDropActive ? <div className="resource-drop-overlay"><Import /><strong>释放以导入素材</strong><span>{selectedFolderId ? '导入当前文件夹' : '导入资源库根目录'}</span></div> : null}
     <MediaResourceTable
       key={section}
-      rowHeight={section === 'obs' ? 32 : 78}
+      rowHeight={section === 'obs' ? 32 : grid ? 104 : 56}
       folders={local ? props.folders : noFolders}
       assets={local ? props.assets : noAssets}
-      view="list"
+      view={local && grid ? 'grid' : 'list'}
       emptyMessage={query ? '没有找到匹配的素材，试试其他名称' : section === 'obs' ? props.obsStatus === 'connected' ? 'OBS 中暂无场景' : '连接 OBS 后，可在这里选择场景' : filter === 'audio' ? '点导入或拖入音频文件' : filter === 'folder' ? '点新建文件夹来整理素材' : '点导入，或把素材拖到这里'}
       availability={props.assetAvailability}
       projectPath={props.projectPath}

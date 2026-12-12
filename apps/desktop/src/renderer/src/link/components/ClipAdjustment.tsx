@@ -3,7 +3,7 @@ import { RotateCcw } from 'lucide-react';
 import { NEUTRAL_ADJUSTMENT, type PictureAdjustment } from '@tb/core/link';
 import type { ReferenceCanvasTransform } from '@tb/schema';
 import { referenceCanvasTransformSchema } from '@tb/schema';
-import { IconButton, WithUnit, Button } from '../ui';
+import { Disclosure, IconButton, WithUnit, Button } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
 
 export type LookControls = {
@@ -115,11 +115,10 @@ export function ColorAdjustments(props: LookControls & {
   };
   return <>
     <Adjustment {...props} label="强度" unit="%" value={values.strength} min={0} max={100} reset={100} make={v => make('strength', v)} />
-    {groups.map(([heading, fields]) => <section className="look-section" key={heading}>
-      <h3>{heading}</h3>
+    {groups.map(([heading, fields]) => <Disclosure className="look-section" key={heading} title={heading} open>
       {fields.map(([key, label]) => <Adjustment {...props} key={key} label={label} unit={key === 'hue' ? '°' : ''}
         value={values[key]} min={key === 'hue' ? -180 : -100} max={key === 'hue' ? 180 : 100} reset={0} make={v => make(key, v)} />)}
-    </section>)}
+    </Disclosure>)}
     <div className="layout-preset-row color-actions">
       <IconButton label="重置调整" size="sm" icon={RotateCcw} disabled={props.locked || !transform.adjustment}
         onClick={() => { const result = { ...transform }; delete result.adjustment; props.onTransform(result); }} />

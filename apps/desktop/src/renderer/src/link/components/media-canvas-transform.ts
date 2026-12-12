@@ -1,7 +1,7 @@
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, type ReferenceCanvasTransform } from '@tb/schema';
+import { stagePlacement } from '@tb/core/link';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, type OutputCanvas, type ReferenceCanvasTransform } from '@tb/schema';
 
-export const REFERENCE_CANVAS_WIDTH = 1080;
-export const REFERENCE_CANVAS_HEIGHT = 1920;
+const REFERENCE_CANVAS = { width: 1080, height: 1920 };
 
 export function originalMediaCanvasTransform(): ReferenceCanvasTransform {
   return { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM };
@@ -11,7 +11,19 @@ export function centerMediaCanvasTransform(current: ReferenceCanvasTransform): R
   return { ...current, x: 0.5, y: 0.5 };
 }
 
-export function fitMediaCanvasTransform(sourceWidth: number, sourceHeight: number): ReferenceCanvasTransform {
-  const scale = Math.min(REFERENCE_CANVAS_WIDTH / sourceWidth, REFERENCE_CANVAS_HEIGHT / sourceHeight);
-  return { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, scale };
+export function fitMediaCanvasTransform(sourceWidth: number, sourceHeight: number, canvas = REFERENCE_CANVAS): ReferenceCanvasTransform {
+  const scale = Math.min(canvas.width / sourceWidth, canvas.height / sourceHeight);
+  return { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, scale: Math.min(8, Math.max(0.05, scale)) };
+}
+
+/** The axis-aligned half extents of the visible, cropped image. Rotate in pixels before normalising. */
+export function canvasHalfExtents(transform: ReferenceCanvasTransform, source: OutputCanvas, canvas: OutputCanvas) {
+  const placed = stagePlacement(transform, source, canvas);
+  const radians = placed.rotation * Math.PI / 180;
+  const sin = Math.abs(Math.sin(radians)), cos = Math.abs(Math.cos(radians));
+  const width = placed.width * canvas.width, height = placed.height * canvas.height;
+  return {
+    x: (width * cos + height * sin) / (2 * canvas.width),
+    y: (height * cos + width * sin) / (2 * canvas.height)
+  };
 }

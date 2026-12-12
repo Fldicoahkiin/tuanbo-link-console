@@ -148,25 +148,27 @@ input:disabled, textarea:disabled, select:disabled { opacity: .5; cursor: not-al
   .cue-studio:not(.lighting-workbench) {
     gap: 0; height: 100%;
     & :is(.reference-stage, .cue-inspector, .reference-timeline, .studio-empty) {
-      border: 0; border-radius: 0;
+      border: 0; border-radius: var(--radius-md);
     }
     & .timeline-workbench[data-editor-picture='true'] {
-      grid-template-rows: minmax(100px, 1fr) 1px minmax(140px, min(var(--timeline-height), calc(100% - 108px)));
+      --panel-gap: calc(var(--space-half) * 1.5);
+      margin: var(--panel-gap);
+      grid-template-rows: minmax(100px, 1fr) var(--panel-gap) minmax(140px, min(var(--timeline-height), calc(100% - 108px)));
     }
     @media (min-width: 981px) {
       &[data-inspector='true']:not(.low-power-workspace) .editor-preview-row {
-        grid-template-columns: minmax(160px, 1fr) 1px minmax(180px, min(var(--preview-inspector-width), calc(100% - 168px)));
+        grid-template-columns: minmax(160px, 1fr) var(--panel-gap) minmax(180px, min(var(--preview-inspector-width), calc(100% - 168px)));
       }
     }
     &.low-power-workspace .timeline-workbench { gap: 0; }
     &.low-power-workspace .cue-inspector { border-inline-start: 1px solid var(--color-separator); }
 
-    /* The grid reserves just the rule. The button straddles it so the whole edge is draggable. */
+    /* The whole gutter stays draggable. */
     & .workspace-splitter {
       --grip-color: var(--color-text-tertiary);
       display: grid; place-items: center; z-index: var(--z-sticky);
       &::after, &::before { content: ''; grid-area: 1 / 1; pointer-events: none; }
-      &::after { background: var(--color-separator); }
+      &::after { background: transparent; }
       &::before { position: static; z-index: 1; border-radius: var(--radius-pill); background: var(--grip-color); }
       &.vertical { width: calc(var(--space-1) + 1px); justify-self: center; }
       &.horizontal { height: calc(var(--space-1) + 1px); align-self: center; }
@@ -186,7 +188,7 @@ input:disabled, textarea:disabled, select:disabled { opacity: .5; cursor: not-al
 
 @layer pages {
   .editor-resource-sidebar {
-    display: flex; flex-direction: column; gap: var(--space-1);
+    display: flex; flex-direction: column; gap: var(--space-half);
     flex: 1; min-width: 0; min-height: 0;
   }
   .editor-resource-sidebar > .lighting-workbench-nav { flex: none; }

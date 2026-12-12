@@ -197,7 +197,7 @@ export function ReferenceStage(props: Props): JSX.Element {
       <strong className={obsCanvasMatches ? 'is-matched' : 'is-mismatched'}>{canvas.width}×{canvas.height}{props.obsInventory?.videoSettings ? obsCanvasMatches ? ' · OBS 一致' : ' · OBS 不一致' : ''}</strong>
     </footer>}
     {mediaContext ? <StageMediaContextMenu
-      context={mediaContext}
+      context={mediaContext} canvas={canvas}
       topLayerId={props.timelineState?.layers[0]?.layer.id ?? null}
       onClose={() => setMediaContext(null)}
       onTransform={(transform) => props.onTransformClip(mediaContext.clip.id, transform)}

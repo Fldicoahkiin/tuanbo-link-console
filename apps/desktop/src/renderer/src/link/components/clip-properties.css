@@ -1,33 +1,66 @@
 @import '../../styles/layers.css';
 
 @layer pages {
+  .cue-studio:not(.lighting-workbench) .editor-preview-row > .cue-inspector {
+    background: var(--color-surface-raised);
+  }
+  .cue-studio:not(.lighting-workbench) .editor-preview-row > .cue-inspector > .panel-title {
+    background: var(--color-surface); font-size: var(--type-caption); border: none;
+    padding-inline: calc(var(--space-1) + var(--space-half)) var(--space-1);
+  }
   .editor-preview-row .cue-inspector .clip-inspector {
     padding: var(--space-1) calc(var(--space-1) + var(--space-half)) var(--space-2);
-    background: var(--color-surface-raised);
+    background: var(--color-surface-raised); gap: var(--space-1);
+    scroll-padding-block: calc(var(--space-4) + var(--space-1)) var(--space-1);
     font: 400 var(--type-caption)/1.4 var(--font-ui);
   }
   .cue-inspector .clip-inspector .media-layout-editor {
     display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1);
     padding: 0; background: transparent; border: none; border-radius: 0;
   }
-  .clip-inspector .media-layout-editor :is(.look-section, h3) {
-    margin: 0; padding-block-start: var(--space-1);
-  }
-  .clip-inspector .media-layout-editor .look-section {
-    display: grid; gap: var(--space-half); border-top: 1px solid var(--color-separator);
-  }
-  .clip-inspector .media-layout-editor h3 {
-    padding-block: var(--space-half); color: var(--color-text-secondary); font: 500 var(--type-caption)/1.4 var(--font-ui);
-  }
+  .clip-inspector .media-layout-editor h3 { margin: 0; padding-block: var(--space-half); }
   .cue-inspector .clip-inspector .clip-tabs {
+    display: flex; position: sticky; top: 0; z-index: var(--z-raised);
     padding: 0; background: var(--color-surface); border-radius: var(--radius-sm);
+    box-shadow: 0 0 0 var(--space-1) var(--color-surface-raised);
+  }
+  .cue-inspector .clip-inspector .clip-tabs .ui-button[aria-pressed=true] {
+    color: var(--color-text); background: var(--color-surface-strong); font-weight: 500;
+  }
+  .cue-inspector .clip-inspector .ui-disclosure > summary {
+    min-height: var(--space-4); gap: var(--space-half); font-size: var(--type-caption);
+  }
+  .cue-inspector .clip-inspector .look-section > .ui-disclosure-body {
+    gap: var(--space-half); padding: 0;
+  }
+  .cue-inspector .clip-inspector .look-section .visual-layout-grid {
+    margin-block: var(--space-half); row-gap: var(--space-1);
+  }
+  .cue-inspector .clip-inspector .clip-place, .cue-inspector .clip-inspector .color-actions {
+    align-items: center; gap: var(--space-half);
+  }
+  .cue-inspector .clip-inspector .color-actions { justify-content: end; }
+  .clip-inspector .color-actions .ui-icon-button { margin-inline-end: auto; }
+  .cue-inspector .clip-inspector .clip-file { margin-inline-end: auto; border: 0; }
+  .cue-inspector .clip-inspector .clip-file[open] { flex-basis: 100%; }
+  .clip-inspector .clip-file > .ui-disclosure-body { padding: 0; }
+  .clip-inspector .clip-alignment {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: var(--color-surface-strong);
+    border-radius: var(--radius-sm); width: min(100%, calc(6 * var(--space-6)));
+  }
+  .clip-inspector .clip-alignment .ui-icon-button {
+    width: 100%; min-width: 0; height: var(--space-3); border-radius: var(--radius-sm); color: var(--color-text);
+  }
+  .clip-inspector .clip-alignment .ui-icon-button:nth-child(4) { border-left: 1px solid var(--color-separator); }
+  .clip-inspector .clip-alignment .ui-icon-button:enabled:hover {
+    background: var(--color-surface); color: var(--color-accent);
   }
   .cue-inspector .clip-inspector .media-layout-editor .ui-button {
     min-height: var(--space-3); height: auto; padding: var(--space-half);
     font: 400 var(--type-caption)/1.35 var(--font-ui); gap: var(--space-half);
   }
   .cue-inspector .clip-inspector .media-layout-editor .clip-tabs .ui-button {
-    flex: 1; height: var(--space-3); min-width: 0; white-space: nowrap;
+    flex: 1; height: var(--space-3); min-width: 0; white-space: nowrap; border-radius: var(--radius-sm);
   }
   .cue-inspector .clip-inspector .media-layout-editor .ui-unit { min-width: 0; }
   .cue-inspector .clip-inspector .media-layout-editor .ui-unit > .ui-input {
@@ -40,7 +73,7 @@
   .cue-inspector .clip-inspector .layout-number { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
   .cue-inspector .clip-inspector .clip-adjust {
     grid-template-columns: calc(var(--space-6) + var(--space-half)) minmax(0, 1fr) calc(var(--space-6) + var(--space-4)) var(--space-3);
-    min-height: var(--space-4); gap: var(--space-half); color: var(--color-text);
+    min-height: var(--space-4); gap: var(--space-1); color: var(--color-text);
   }
   .cue-inspector .clip-inspector .clip-adjust input[type=range] {
     appearance: none; padding: 0; border: 0; background: transparent; grid-area: auto; cursor: pointer;
@@ -62,5 +95,7 @@
     .cue-inspector .clip-inspector .clip-adjust input[type=range] { grid-column: 1 / -1; grid-row: 2; }
     .cue-inspector .clip-inspector .visual-layout-grid { grid-template-columns: 1fr; }
     .cue-inspector .clip-inspector .clip-tabs { flex-wrap: wrap; }
+    .cue-inspector .clip-inspector .media-layout-editor .clip-tabs .ui-button { flex: 1 0 40%; }
+    .cue-inspector .clip-inspector .clip-alignment { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 }

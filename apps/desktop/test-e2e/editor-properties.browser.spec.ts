@@ -46,7 +46,7 @@ test.beforeAll(async () => {
       const [mode, setMode] = useState('common');
       const audio = useAudioEditor(null, null, false, noop);
       useEffect(() => { const changeMode = event => setMode(event.detail); window.addEventListener('properties-mode', changeMode); return () => window.removeEventListener('properties-mode', changeMode); }, []);
-      const contents = mode === 'media' ? <ClipInspector itemId={item.id} clip={clip} asset={asset} notify={noop} onTransform={noop} onSendLookToObs={noop} onUseObsLook={noop} onEmbeddedAudioEnabled={noop} onRemove={noop} />
+      const contents = mode === 'media' ? <ClipInspector canvas={project.outputCanvas} itemId={item.id} clip={clip} asset={asset} notify={noop} onTransform={noop} onSendLookToObs={noop} onUseObsLook={noop} onEmbeddedAudioEnabled={noop} onRemove={noop} />
         : mode === 'cue' ? <CueInspector itemId={item.id} cue={cue} frameRate="30" inventory={null} execute={noop} testAction={async () => {}} />
         : mode === 'analysis' ? <div className="music-analysis-host"><MusicBeatPanel beats={{ points: [point], selected: point, simple: { offer: 'none' }, data: { state: 'ready', beatsPerBar: 4 } }} analysis={{ status: { available: true } }} playhead={new EditorPlayhead()} source={{}} projectPath="test.tblink" onSeek={noop} onClose={noop} /></div>
         : mode === 'audio' ? <AudioInspector editor={{ ...audio, title: '很长的音乐名称_ABCDEFGHIJKLMNOPQRSTUVWXYZ_混音版本', selected: { id: 'segment', startMs: 0, durationMs: 10000, sourceOffsetMs: 0 } }} playhead={new EditorPlayhead()} onRecognise={noop} />

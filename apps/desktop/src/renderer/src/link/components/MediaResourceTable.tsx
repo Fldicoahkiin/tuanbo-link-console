@@ -63,7 +63,8 @@ export function MediaResourceTable(props: Props): JSX.Element {
   const rows = useMemo(() => library(searchQuery, filter, expandedFolderIds), [library, searchQuery, filter, expandedFolderIds]);
   const keys = useMemo(() => [...rows.map(row => row.kind === 'folder' ? `folder:${row.folder.id}` : `asset:${row.asset.id}`),
     ...props.obsVisuals.map(resource => `obs:${resource.id}`)], [rows, props.obsVisuals]);
-  if (props.view === 'list' && rows.length + props.obsVisuals.length > 0) return <VirtualResourceList
+  if (keys.length > 0) return <VirtualResourceList
+    grid={props.view === 'grid'}
     rowHeight={props.rowHeight}
     keys={keys}
     onContextMenu={(x, y) => props.onContextMenu({ kind: 'blank' }, x, y)}
@@ -81,11 +82,7 @@ export function MediaResourceTable(props: Props): JSX.Element {
     }}
   >
     <div className="media-table-body">
-      {rows.map((row) => row.kind === 'folder'
-        ? <FolderRow key={row.folder.id} row={row} props={props} />
-        : <AssetRow key={row.asset.id} row={row} props={props} />)}
-      {props.obsVisuals.map((resource) => <ObsVisualRow key={resource.id} resource={resource} selected={resource.id === props.selectedObsResourceId} onSelect={props.onSelectObsResource} onAdd={props.onAddObsResource} />)}
-      {rows.length === 0 && props.obsVisuals.length === 0 ? <div className="resource-empty"><FolderOpen /><strong>{props.emptyMessage}</strong></div> : null}
+      <div className="resource-empty"><FolderOpen /><strong>{props.emptyMessage}</strong></div>
     </div>
   </div>;
 }
@@ -130,7 +127,7 @@ function FolderRow({ row, props }: { row: Extract<MediaRow, { kind: 'folder' }>;
     }}
   >
     <span className="media-thumbnail icon folder-thumbnail"><Folder /></span>
-    <span className="media-row-copy" style={{ paddingLeft: `${row.depth * 12}px` }}>
+    <span className="media-row-copy" style={{ paddingLeft: props.view === 'grid' ? 0 : `${row.depth * 12}px` }}>
       <span className="media-name-cell">
       <button className="tree-toggle" aria-label={`${expanded ? '收起' : '展开'}文件夹 ${row.folder.name}`} aria-expanded={expanded} onClick={(event) => { event.stopPropagation(); props.onToggleFolder(row.folder.id); }}>
         {expanded ? <ChevronDown /> : <ChevronRight />}
@@ -140,7 +137,7 @@ function FolderRow({ row, props }: { row: Extract<MediaRow, { kind: 'folder' }>;
         initialValue={row.folder.name}
         onCommit={(name) => props.onRenameFolder(row.folder.id, name)}
         onCancel={props.onCancelRename}
-      /> : <strong>{row.folder.name}</strong>}
+      /> : <strong title={row.folder.name}>{row.folder.name}</strong>}
       </span>
       <small>文件夹</small>
     </span>
@@ -179,7 +176,7 @@ function AssetRow({ row, props }: { row: Extract<MediaRow, { kind: 'asset' }>; p
     {lowPower || row.asset.kind === 'audio' || !props.projectPath
       ? <span className="media-thumbnail icon"><Icon /></span>
       : <AssetThumbnail asset={row.asset} projectPath={props.projectPath} />}
-    <span className="media-row-copy" style={{ paddingLeft: `${row.depth * 12}px` }}>
+    <span className="media-row-copy" style={{ paddingLeft: props.view === 'grid' ? 0 : `${row.depth * 12}px` }}>
       <span className="media-name-cell">
         <Icon className={`media-kind-icon ${row.asset.kind}`} />
         {editing ? <InlineNameEditor

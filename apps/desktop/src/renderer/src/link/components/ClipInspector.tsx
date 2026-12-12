@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import { Adjustment, ColorAdjustments } from './ClipAdjustment';
 import './clip-properties.css';
-import { Button, Notice, Switch } from '../ui';
+import { ClipAlignment } from './ClipAlignment';
+import { Button, Disclosure, IconButton, Notice, Switch } from '../ui';
 import { LayoutNumber } from './LayoutNumber';
 import { clipLookOnlyInPreview, lookPartsOf, quarterTurn, withLookParts } from '@tb/core/link';
-import type { LinkMediaAsset, ReferenceCanvasCrop, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
+import type { OutputCanvas, LinkMediaAsset, ReferenceCanvasCrop, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
 import type { ClipGroup } from './clip-selection';
 import type { EditorPlayhead } from './editor-playhead';
 import { Scissors, Paintbrush, ChevronsLeft, ChevronsRight, Crosshair, FlipHorizontal2, FlipVertical2, Maximize, MonitorUp, RotateCcw, RotateCcwSquare, RotateCwSquare, Trash2, Undo2 } from 'lucide-react';
 import { formatBytes, formatMilliseconds, formatTimecode } from './media-utils';
 import { VideoAudioSource } from './VideoAudioSource';
 import { useDocumentStore } from '../stores/document-store';
-import { centerMediaCanvasTransform, fitMediaCanvasTransform, originalMediaCanvasTransform, REFERENCE_CANVAS_HEIGHT, REFERENCE_CANVAS_WIDTH } from './media-canvas-transform';
+import { centerMediaCanvasTransform, fitMediaCanvasTransform, originalMediaCanvasTransform } from './media-canvas-transform';
 
 export function ClipGroupInspector({ group, anchor, playhead }: { group: ClipGroup; anchor: ReferenceMediaClip; playhead: EditorPlayhead }): JSX.Element {
   return <div className="inspector-body clip-inspector">
@@ -36,6 +37,7 @@ export function ClipGroupInspector({ group, anchor, playhead }: { group: ClipGro
 
 export function ClipInspector(props: {
   group: ClipGroup;
+  canvas: OutputCanvas;
   live: boolean;
   onPreview: (transform: ReferenceCanvasTransform | null) => void;
   itemId: string;
@@ -59,8 +61,9 @@ export function ClipInspector(props: {
   const videoSoundAvailable = !master && (!internal || project?.internalVideoAudio === true);
   const transform = props.clip.canvasTransform;
   const isVisual = props.asset.kind === 'video' || props.asset.kind === 'image';
-  const sourceWidth = props.asset.width ?? REFERENCE_CANVAS_WIDTH;
-  const sourceHeight = props.asset.height ?? REFERENCE_CANVAS_HEIGHT;
+  const { canvas } = props;
+  const sourceWidth = props.asset.width ?? canvas.width;
+  const sourceHeight = props.asset.height ?? canvas.height;
   const patch = (values: Partial<ReferenceCanvasTransform>): void => props.onTransform({ ...transform, ...values });
   // A preset only places the picture: its mirror, crop and opacity stay (E17).
   const place = (placed: ReferenceCanvasTransform): void => props.onTransform({ ...placed, ...lookPartsOf(transform) });
@@ -98,31 +101,30 @@ export function ClipInspector(props: {
           props.group.editPicture(ids, { adjustment });
         }} />}
       {tab === 'basic' && <>
-        <h3>位置大小</h3>
-        <div className="layout-preset-row">
-          <Button variant="secondary" size="sm" icon={RotateCcw} disabled={locked} onClick={() => place(originalMediaCanvasTransform())}>原始大小</Button>
-          <Button variant="secondary" size="sm" icon={Crosshair} disabled={locked} onClick={() => props.onTransform(centerMediaCanvasTransform(transform))}>居中</Button>
-          <Button variant="secondary" size="sm" icon={Maximize} disabled={locked} onClick={() => place(fitMediaCanvasTransform(sourceWidth, sourceHeight))}>适应画布</Button>
-        </div>
-        <Adjustment {...controls} label="缩放" unit="%" value={transform.scale * 100} min={5} max={800} reset={100}
-          make={value => ({ ...transform, scale: value / 100 })} />
-        <div className="visual-layout-grid">
-          <LayoutNumber label="位置 X" unit="px" disabled={locked} value={transform.x * REFERENCE_CANVAS_WIDTH} onCommit={(value) => patch({ x: clamp(value / REFERENCE_CANVAS_WIDTH, -1, 2) })} />
-          <LayoutNumber label="位置 Y" unit="px" disabled={locked} value={transform.y * REFERENCE_CANVAS_HEIGHT} onCommit={(value) => patch({ y: clamp(value / REFERENCE_CANVAS_HEIGHT, -1, 2) })} />
-          <LayoutNumber label="宽度" unit="%" disabled={locked} value={transform.scale * transform.scaleX * 100} onCommit={(value) => patch({ scaleX: clamp(value / 100 / transform.scale, 0.05, 8) })} />
-          <LayoutNumber label="高度" unit="%" disabled={locked} value={transform.scale * transform.scaleY * 100} onCommit={(value) => patch({ scaleY: clamp(value / 100 / transform.scale, 0.05, 8) })} />
-        </div>
-        <Adjustment {...controls} label="旋转" unit="°" value={transform.rotation} min={-180} max={180} reset={0}
-          make={value => ({ ...transform, rotation: value })} />
-        <div className="layout-preset-row">
-          <Button variant="secondary" size="sm" icon={RotateCcwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, -1))}>向左转 90°</Button>
-          <Button variant="secondary" size="sm" icon={RotateCwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, 1))}>向右转 90°</Button>
-        </div>
-        <section className="look-section">
-          <h3>混合</h3>
+        <Disclosure className="look-section" title="位置大小" open>
+          <div className="layout-preset-row clip-place">
+            <Button variant="secondary" size="sm" icon={RotateCcw} disabled={locked} onClick={() => place(originalMediaCanvasTransform())}>原始大小</Button>
+            <Button variant="secondary" size="sm" icon={Crosshair} disabled={locked} onClick={() => props.onTransform(centerMediaCanvasTransform(transform))}>居中</Button>
+            <Button variant="secondary" size="sm" icon={Maximize} disabled={locked} onClick={() => place(fitMediaCanvasTransform(sourceWidth, sourceHeight, canvas))}>适应画布</Button>
+            <IconButton size="sm" label="向左转 90°" icon={RotateCcwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, -1))} />
+            <IconButton size="sm" label="向右转 90°" icon={RotateCwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, 1))} />
+          </div>
+          <Adjustment {...controls} label="缩放" unit="%" value={transform.scale * 100} min={5} max={800} reset={100}
+            make={value => ({ ...transform, scale: value / 100 })} />
+          <div className="visual-layout-grid">
+            <LayoutNumber label="位置 X" unit="px" disabled={locked} value={transform.x * canvas.width} onCommit={(value) => patch({ x: clamp(value / canvas.width, -1, 2) })} />
+            <LayoutNumber label="位置 Y" unit="px" disabled={locked} value={transform.y * canvas.height} onCommit={(value) => patch({ y: clamp(value / canvas.height, -1, 2) })} />
+            <LayoutNumber label="宽度" unit="%" disabled={locked} value={transform.scale * transform.scaleX * 100} onCommit={(value) => patch({ scaleX: clamp(value / 100 / transform.scale, 0.05, 8) })} />
+            <LayoutNumber label="高度" unit="%" disabled={locked} value={transform.scale * transform.scaleY * 100} onCommit={(value) => patch({ scaleY: clamp(value / 100 / transform.scale, 0.05, 8) })} />
+          </div>
+          <Adjustment {...controls} label="旋转" unit="°" value={transform.rotation} min={-180} max={180} reset={0}
+            make={value => ({ ...transform, rotation: value })} />
+          <ClipAlignment transform={transform} source={{ width: sourceWidth, height: sourceHeight }} canvas={canvas} locked={locked} onTransform={props.onTransform} />
+        </Disclosure>
+        <Disclosure className="look-section" title="混合" open>
           <Adjustment {...controls} label="不透明度" unit="%" value={(transform.opacity ?? 1) * 100} min={0} max={100} reset={100}
             make={value => withLookParts(transform, { opacity: value / 100 })} />
-        </section>
+        </Disclosure>
         {props.clip.obsTransform === 'project' ? <Button variant="ghost" size="sm" icon={Undo2} disabled={locked} onClick={props.onUseObsLook}>用 OBS 里的样子</Button> : null}
       </>}
       {tab === 'crop' && <>
@@ -145,10 +147,10 @@ export function ClipInspector(props: {
       help={master ? '这段视频的声音已经作为歌曲音轨播放，这里不再重复混入' : videoSoundAvailable ? '通过 OBS 媒体源混入直播声音' : '要先在「播放习惯」里打开“视频素材原声”'}
       disabled={locked || !videoSoundAvailable} checked={videoSoundAvailable && props.clip.embeddedAudioEnabled !== false} onChange={(event) => props.onEmbeddedAudioEnabled(event.currentTarget.checked)} />
     </section> : null}
-    <footer className="inspector-footer"><small className="inspector-file-info">
+    <footer className="inspector-footer"><Disclosure className="clip-file" title="素材信息"><small className="inspector-file-info">
       <span>{props.clip.label}</span>
       <span>开始 {formatTimecode(props.clip.startTimecode)} · 时长 {formatMilliseconds(props.clip.durationMs)}</span>
-      <span>{isVisual && props.asset.width && props.asset.height ? `${props.asset.width} × ${props.asset.height} · ` : ''}{formatBytes(props.asset.byteLength)}</span></small>
+      <span>{isVisual && props.asset.width && props.asset.height ? `${props.asset.width} × ${props.asset.height} · ` : ''}{formatBytes(props.asset.byteLength)}</span></small></Disclosure>
       <Button variant="ghost" size="sm" icon={Trash2} disabled={locked} onClick={props.onRemove}>从时间线移除</Button>
     </footer>
   </div>;
