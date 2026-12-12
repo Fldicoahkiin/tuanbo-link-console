@@ -62,7 +62,35 @@ jobs:
         run: |
           pnpm --filter @tb/desktop exec electron-vite build --mode release
           node scripts/verify-release-bundle.mjs
+      # Linux is a test host only. Use Ubuntu's FFmpeg on that host, and
+      # keep the shipped Windows binary in both Windows test and release jobs.
+      - name: Check MPEG-TS decoding on the Linux runner
+        run: |
+          if [ ! -x /usr/bin/ffmpeg ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          /usr/bin/ffmpeg -version
+          # Compare the npm Linux build on the same fixture for diagnosis.
+          # A signal here identifies a toolchain problem independently of the importer.
+          node --input-type=module <<'NODE'
+          import { spawnSync, execFileSync } from 'node:child_process';
+          import { createRequire } from 'node:module';
+          import { resolve } from 'node:path';
+          const bundled = createRequire(resolve('apps/desktop/package.json'))('ffmpeg-static');
+          const file = resolve(process.env.RUNNER_TEMP, 'decode-test.ts');
+          execFileSync(bundled, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=96x54:d=0.5:r=25', '-c:v', 'mpeg2video', file]);
+          const args = ['-hide_banner', '-xerror', '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'file',
+            '-format_whitelist', 'mpegts', '-i', file, '-map', '0:V:0?', '-frames:v', '1', '-frames:a', '1',
+            '-abort_on', 'empty_output_stream', '-f', 'null', '-'];
+          const sample = spawnSync(bundled, args, { encoding: 'utf8' });
+          if (sample.error) throw sample.error;
+          console.log('npm Linux MPEG-TS', sample.status, sample.signal, sample.stderr.slice(-400));
+          execFileSync('/usr/bin/ffmpeg', args, { stdio: 'inherit' });
+          NODE
       - name: Unit tests
+        env:
+          FFMPEG_BIN: /usr/bin/ffmpeg
         # `pnpm test` without tools/ibt/build.mjs, which only builds on Windows.
         run: |
           pnpm test:release
