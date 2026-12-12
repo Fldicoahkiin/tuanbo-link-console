@@ -211,6 +211,8 @@ export const KEYMAP: readonly KeyEntry[] = [
     area: 'timeline', buttons: 'items', jianying: { name: '时间线缩小', keys: ['Ctrl+Minus'] }, rebindable: true },
   { id: 'view.zoomFit', scope: 'timeline', keys: [key('Shift+KeyZ')], label: '缩放到合适（适合节目时长）', group: '视图', kind: 'view', repeat: 'once',
     area: 'timeline', buttons: 'items', jianying: { name: '缩放到合适', keys: ['Shift+KeyZ'] }, rebindable: true },
+  { id: 'edit.selectAll', scope: 'timeline', keys: [key('Ctrl+KeyA')], label: '全选未锁定的素材片段', group: '剪辑', kind: 'edit', repeat: 'once',
+    area: 'timeline', buttons: 'items', jianying: { name: '全选', keys: ['Ctrl+KeyA'] }, rebindable: false },
   { id: 'edit.copy', scope: 'timeline', keys: [key('Ctrl+KeyC')], label: '复制片段或 Cue', group: '剪辑', kind: 'edit', repeat: 'once',
     area: 'timeline', buttons: 'items', jianying: { name: '复制', keys: ['Ctrl+KeyC'] }, rebindable: false },
   // K10: cut the selected picture clip (the editor's); with a lighting clip selected the lighting points' cut below.

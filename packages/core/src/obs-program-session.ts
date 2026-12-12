@@ -389,6 +389,7 @@ export class ObsProgramSession {
     if (positionMs > 0) {
       // The picture at the start position, as after a position gap: camera first,
       // then the shown sources, then the clips on air located at the music.
+      if (this.timeline.hasEffects) this.updateLooks(this.timeline.pictureAt(sample.totalFrames), sample.totalFrames, false);
       const frame = sample.totalFrames, allowed = (): boolean => generation === this.generation && !this.closed;
       const entries = this.layout(this.translate(this.plan(frame, 'running', true), frame, true), [], frame, true);
       // Live: a failed camera or seek is shown in red and the rest of the picture
@@ -531,6 +532,7 @@ export class ObsProgramSession {
     try {
       const taken = this.ticks.slice(), only = taken.length === 1 && !this.partial && !taken[0]!.rebuild ? taken[0]! : null;
       const frame = this.frame, planned = this.plan(frame, 'running', !only);
+      const changed = this.updateLooks(planned.picture, frame, true);
       this.review(planned.plan);
       // The clips play again with the music first, measured from the resume.
       const since = this.resumedAt ?? this.dependencies.now(); this.resumedAt = null;
@@ -543,6 +545,8 @@ export class ObsProgramSession {
       // when it goes out, and reported once; its own answer time is not counted.
       const earliest = Math.min(...taken.map(tick => tick.earliestDueMs + tick.shift));
       const sent = await this.send(entries, current, only ? at => only.dueAt(at) + only.shift : taken.length ? () => earliest : null, Boolean(only));
+      // Apply a change of look after switching cameras, without stopping or seeking the source.
+      if (changed && sent.complete && current() && losses === this.losses && !await this.retouch(frame, 'running', current)) return;
       // A reconnect meanwhile: what OBS shows is lost, whatever this send did.
       if (losses !== this.losses) return;
       // A pause came between two steps. The rest goes out on resume as part of the picture then.
@@ -865,6 +869,7 @@ export class ObsProgramSession {
     if (!current()) { again(); return; }
     // Where the music is now: the outputs may have waited a round trip or two for OBS.
     const frame = Math.max(0, this.frame);
+    if (this.timeline.hasEffects) this.updateLooks(this.timeline.pictureAt(frame), frame, true);
     if (!await this.retouch(frame, state, current)) { again(); return; }
     // Paused, a clip on air is compared by its place too (the planner locates one the new plan moved).
     const planned = this.plan(frame, state === 'paused' ? 'paused' : 'running', true, 'retarget');
@@ -919,6 +924,22 @@ export class ObsProgramSession {
    * look changed gets its new look on its decoder. Neither is a recovery: nothing is counted. Each entry leaves once its
    * move went out; one a pause or resume cut short stays for the pass after it. False when the song changed state
    * first. */
+  private updateLooks(picture: OnAirPicture, frame: number, remember: boolean): boolean {
+    if (!this.timeline.hasEffects) return false;
+    let changed = false;
+    for (const clip of [...picture.clips, ...picture.covered]) {
+      const old = this.starts.get(clip.clipId), next = this.timeline.mediaAt(clip.clipId, frame);
+      if (!old || old.transform === next.transform) continue;
+      this.starts.set(clip.clipId, next);
+      const known = this.ledger.state().decoders.get(next.sourceName);
+      if (remember && known?.state === 'confirmed' && known.value.clipId === clip.clipId && known.value.mode !== 'stopped') {
+        if (!this.moved.has(clip.clipId)) this.moved.set(clip.clipId, old);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   private async retouch(frame: number, state: 'running' | 'paused' | 'armed', current: () => boolean): Promise<boolean> {
     const picture = this.timeline.pictureAt(frame), frameMs = 1000 / this.fps;
     const wanted = new Map([...picture.clips, ...picture.covered, ...picture.sounds].map(clip => [clip.clipId, clip]));
@@ -1080,7 +1101,9 @@ export class ObsProgramSession {
     const cancelled = (): null => { this.ledger.invalidate(reason + '后恢复画面被打断'); return null; };
     this.refusedStarts.clear(); this.lateReady.clear(); this.preloadFrame = -Infinity; this.limitsShown.clear();
     this.ledger.invalidate(reason);
-    const frame = this.frame, entries = this.layout(this.translate(this.plan(frame, 'running', true), frame, true), [], frame, true);
+    const frame = this.frame;
+    if (this.timeline.hasEffects) this.updateLooks(this.timeline.pictureAt(frame), frame, false);
+    const entries = this.layout(this.translate(this.plan(frame, 'running', true), frame, true), [], frame, true);
     const targets = entries.filter((entry): entry is MediaEntry => entry.kind === 'media' && entry.event.phase === 'start');
     const parts = entries.filter(entry => !targets.includes(entry as MediaEntry));
     this.locate(targets, parts, frame, paused);

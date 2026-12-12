@@ -1,7 +1,7 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { VirtualResourceList } from './VirtualResourceList';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
-import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
+import { AssetThumbnail } from './AssetThumbnail';
 import type { LinkMediaAsset, LinkMediaFolder } from '@tb/schema';
 import {
   ChevronDown,
@@ -45,7 +45,7 @@ type Props = {
   selectedObsResourceId: string | null;
   onToggleFolder: (folderId: string) => void;
   onSelectFolder: (folderId: string | null) => void;
-  onSelectAsset: (assetId: string) => void;
+  onSelectAsset: (assetId: string, keepClips?: boolean) => void;
   onAddAssetToTimeline: (assetId: string) => void;
   onRenameAsset: (assetId: string, name: string) => void;
   onRenameFolder: (folderId: string, name: string) => void;
@@ -156,6 +156,7 @@ function AssetRow({ row, props }: { row: Extract<MediaRow, { kind: 'asset' }>; p
   const Icon = row.asset.kind === 'video' ? Film : row.asset.kind === 'audio' ? FileAudio : FileImage;
   return <div
     className={`media-table-row asset-row ${props.selectedAssetId === row.asset.id ? 'is-selected' : ''}`}
+    title={row.asset.kind === 'audio' ? undefined : '按住 Alt 拖到已有片段上，只替换画面，保留时长和位置'}
     draggable={!editing && available !== false}
     tabIndex={0}
     {...ownKeys('Enter')}
@@ -167,7 +168,7 @@ function AssetRow({ row, props }: { row: Extract<MediaRow, { kind: 'asset' }>; p
     onContextMenu={(event) => {
       event.preventDefault();
       event.stopPropagation();
-      props.onSelectAsset(row.asset.id);
+      props.onSelectAsset(row.asset.id, true);
       props.onContextMenu({ kind: 'asset', asset: row.asset }, event.clientX, event.clientY);
     }}
     onDragStart={(event) => {
@@ -190,30 +191,12 @@ function AssetRow({ row, props }: { row: Extract<MediaRow, { kind: 'asset' }>; p
       <small className={available === false ? 'media-file-missing' : undefined}>{available === false ? '文件缺失' : props.view === 'grid' ? row.asset.kind === 'audio' ? '音频' : assetInfo(row.asset) : `${mediaKindLabel(row.asset.kind)} · ${assetInfo(row.asset)}`}</small>
     </span>
     {row.asset.durationMs !== undefined ? <span className="media-duration">{formatDuration(row.asset.durationMs)}</span> : null}
-    <button className="media-manage" aria-label={`管理素材 ${row.asset.name}`} onClick={(event) => { event.stopPropagation(); props.onSelectAsset(row.asset.id); const rect = event.currentTarget.getBoundingClientRect(); props.onContextMenu({ kind: 'asset', asset: row.asset }, rect.left, rect.bottom); }} onDoubleClick={(event) => event.stopPropagation()}><MoreHorizontal /></button>
+    <button className="media-manage" aria-label={`管理素材 ${row.asset.name}`} onClick={(event) => { event.stopPropagation(); props.onSelectAsset(row.asset.id, true); const rect = event.currentTarget.getBoundingClientRect(); props.onContextMenu({ kind: 'asset', asset: row.asset }, rect.left, rect.bottom); }} onDoubleClick={(event) => event.stopPropagation()}><MoreHorizontal /></button>
     <button className="media-quick-add" aria-label={`添加素材 ${row.asset.name} 到时间线`} disabled={available === false} onClick={(event) => { event.stopPropagation(); props.onAddAssetToTimeline(row.asset.id); }} onDoubleClick={(event) => event.stopPropagation()}><Plus /></button>
     <span className={`media-status ${available === true ? 'ready' : available === false ? 'missing' : 'checking'}`}>
       {available === true ? '文件存在' : available === false ? '缺失' : '检查中'}
     </span>
   </div>;
-}
-
-function AssetThumbnail({ asset, projectPath }: { asset: LinkMediaAsset; projectPath: string }): JSX.Element {
-  const [url, setUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    setUrl(null); setError(null);
-    void linkDesktopViewModel.ensureMediaThumbnailUrl({ projectPath, relativePath: asset.relativePath, sha256: asset.sha256, kind: asset.kind })
-      .then((value) => { if (!cancelled) setUrl(value); })
-      .catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason)); });
-    return () => { cancelled = true; };
-  }, [asset.kind, asset.relativePath, asset.sha256, projectPath]);
-  if (error) return <span className="media-thumbnail failed" aria-label={`缩略图生成失败：${error}`} title={error}><FileImage /><small>失败</small></span>;
-  if (!url) return <span className="media-thumbnail icon" title="正在生成缩略图"><Film /></span>;
-  return <span className="media-thumbnail">
-    <img src={url} alt={asset.name} onError={() => setError(`无法显示素材缩略图：${asset.name}`)} />
-  </span>;
 }
 
 function InlineNameEditor(props: { initialValue: string; onCommit: (name: string) => void; onCancel: () => void }): JSX.Element {

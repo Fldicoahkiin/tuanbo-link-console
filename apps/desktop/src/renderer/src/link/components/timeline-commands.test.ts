@@ -21,6 +21,7 @@ function props(calls: string[], overrides: Partial<TimelineKeyProps> = {}): Time
     onPlayingChange: () => undefined,
     onDuplicateClip: (id, at) => { calls.push(`复制 ${id} 到 ${at}`); }, onDuplicateCue: (id, at) => { calls.push(`复制 ${id} 到 ${at}`); },
     onPasteClip: (clip, at) => { calls.push(`粘贴剪切的 ${clip.id} 到 ${at}`); },
+    group: { editPicture: () => undefined, selected: new Set(), select: () => undefined, remove: () => false, place: () => null, cutAt: (ids, at) => { calls.push('分割 ' + ids.join('、') + ' 在 ' + at); } },
     onSplitClip: (id, at) => { calls.push(`分割 ${id} 在 ${at}`); },
     onTrim: (ref, startMs, durationMs) => { calls.push(`修剪 ${ref.id} 为 ${startMs}+${durationMs}`); },
     onDeleteClip: id => { calls.push(`删除片段 ${id}`); }, onDeleteCue: id => { calls.push(`删除触发点 ${id}`); },
@@ -96,7 +97,7 @@ describe('剪贴板和编辑键（04 设计 3.3 b）', () => {
     const withLighting = timelineEditKeys(props(calls, { selectedClipId: '片段', lighting }), { kind: 'clip', id: '片段' }, () => undefined);
     expect([withLighting['edit.copy'], withLighting['edit.paste']]).toEqual([undefined, undefined]);
     const copied: string[] = [];
-    const content = timelineEditKeys(props(calls, { selectedClipId: '片段' }), { kind: 'cue', id: '触发点' }, target => { copied.push(`${target.kind} ${target.id}`); });
+    const content = timelineEditKeys(props(calls, { selectedClipId: '片段' }), { kind: 'cue', id: '触发点' }, target => { copied.push(`${target.kind} ${target.kind === 'bundle' ? '整组' : target.id}`); });
     content['edit.copy']?.({ target: null, global: () => undefined });
     content['edit.paste']?.({ target: null, global: () => undefined });
     expect([copied, calls]).toEqual([['clip 片段'], ['复制 触发点 到 1000']]);
@@ -134,6 +135,32 @@ describe('剪映的键（K7）', () => {
   const at = (seconds: number) => ({ hours: 0, minutes: 0, seconds, frames: 0 });
   const clip = (id: string, layerId: string, start: number) => referenceMediaClipSchema.parse({ id, assetId: '素材', startTimecode: at(start), durationMs: 2_000, label: id, layerId });
 
+  it('Ctrl+A 跳过锁轨，选中灯光或音频时不抢键，整组剪切后在播放头粘贴，粘贴仍选中整组', () => {
+    const clips = [clip('甲', '上', 0), clip('乙', '下', 1), clip('丙', '锁定', 0)];
+    const calls: string[] = [];
+    const input = props(calls, { clips, layers: [{ id: '上', locked: false }, { id: '下', locked: false }, { id: '锁定', locked: true }] });
+    const group = input.group;
+    group.select = ids => { calls.push('选中' + ids.join('')); };
+    group.remove = ids => { calls.push('移除' + ids.join('')); return true; };
+    group.place = (bundle, at) => { calls.push('放置' + bundle.clips.map(entry => entry.id).join('') + at); return ['新甲', '新乙']; };
+    let clipboard: TimelineClipboard | null = null;
+    const keys = () => timelineEditKeys(input, clipboard, value => { clipboard = value; });
+    keys()['edit.selectAll']?.(press);
+    input.selectedClipId = '甲'; input.group.selected = new Set(['甲', '乙']);
+    keys()['edit.cut']?.(press);
+    input.selectedClipId = null; input.group.selected = new Set(); input.clips = [];
+    keys()['edit.paste']?.(press);
+    expect(calls).toEqual(['选中甲乙', '移除甲乙', '选中', '放置甲乙1000', '选中新甲新乙']);
+    input.clips = clips;
+    input.audioEditor = audioEditor(calls);
+    expect(keys()['edit.selectAll']).toBeUndefined();
+    input.audioEditor = undefined;
+    input.lighting = { document: lightingDocument(), selectedClipId: '灯光片段', selectedEventId: null,
+      selectedEventIds: [], onChange: () => undefined, onSelect: () => undefined };
+    expect(keys()['edit.selectAll']).toBeUndefined();
+    expect(keys()['edit.paste']).toBeUndefined();
+  });
+
   it('Q、W 把选中的音频片段的开头、结尾修剪到播放头；没选音频就修剪选中的片段；播放头不在里面、轨道锁着时不动', () => {
     const calls: string[] = [];
     editorEditKeys(props(calls, { audioEditor: audioEditor(calls), selectedClipId: '片段' }))['edit.trimLeft']?.(press);
@@ -155,20 +182,13 @@ describe('剪映的键（K7）', () => {
     expect(calls).toEqual(['分割 片段 在 1000', '分割音频 在 1000']);
   });
 
-  it('Ctrl+Shift+B 分的几个片段算同一次：给它们同一个撤销组，下一次按键换一个；单独分割不带组', () => {
-    const groups: Array<string | undefined> = [];
+  it('Ctrl+Shift+B 跨轨只提交一次，单独分割仍只处理选中的片段', () => {
     const clips = [clip('上面的', '轨道 1', 0), clip('下面的', '轨道 2', 0)];
-    const keyProps = props([], { clips, selectedClipId: '上面的', onSplitClip: (_id, _at, group) => { groups.push(group); } });
+    const calls: string[] = [];
+    const keyProps = props(calls, { clips, selectedClipId: '上面的' });
     editorEditKeys(keyProps)['edit.splitAll']?.(press);
-    editorEditKeys(keyProps)['edit.splitAll']?.(press);
-    expect(groups).toHaveLength(4);
-    expect(groups[0]).toMatch(/^split-all:/);
-    expect(groups[1]).toBe(groups[0]);
-    expect(groups[3]).toBe(groups[2]);
-    expect(groups[2]).not.toBe(groups[0]);
     timelineEditKeys(keyProps, null, () => undefined)['edit.split']?.(press);
-    expect(groups).toHaveLength(5);
-    expect(groups[4]).toBeUndefined();
+    expect(calls).toEqual(['分割 上面的、下面的 在 1000', '分割 上面的 在 1000']);
   });
 
   it('K 暂停、L 播放；Shift+←/→ 走 5 帧，↑↓ 到上一个、下一个剪辑点，先暂停，不出开头和结尾', () => {

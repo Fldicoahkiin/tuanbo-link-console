@@ -5,13 +5,15 @@ import { spawn } from 'node:child_process';
 import { constants as osConstants, setPriority } from 'node:os';
 import ffmpegPath from 'ffmpeg-static';
 import { LinkProjectService } from './link-project-service';
-import { inspectObsSeekPixelFormat, obsSeekEncoding } from './obs-seek-encoding';
+import { inspectObsSeekPixelFormat, obsSeekEncoding, hasAlpha } from './obs-seek-encoding';
 import { ffmpegDeadline } from './ffmpeg-deadline';
 
 /** 'background' work (the next song's caches while a song plays) yields the CPU to OBS and audio. */
 export type EncodePriority = 'normal' | 'background';
 /** What a run produces and how long it may take before it counts as stuck. */
 type FfmpegWork = { name: string; timeoutMs: number };
+
+const mayHaveWebmAlpha = (source: string) => /\.(webm|mkv)$/i.test(source);
 
 export class MediaPreviewService {
   private readonly pending = new Map<string, Promise<string>>();
@@ -24,7 +26,7 @@ export class MediaPreviewService {
     private readonly projects: LinkProjectService,
     private readonly executeFfmpeg: (executable: string, arguments_: string[], work: FfmpegWork, priority?: EncodePriority) => Promise<void> = runFfmpeg,
     private readonly resolveExecutable: () => string = resolveFfmpegExecutable,
-    private readonly inspectPixelFormat: (executable: string, source: string) => Promise<string> = inspectObsSeekPixelFormat
+    private readonly inspectPixelFormat: typeof inspectObsSeekPixelFormat = inspectObsSeekPixelFormat
   ) {}
 
   ensureThumbnail(projectPath: string, relativePath: string, sha256: string): Promise<string> {
@@ -36,14 +38,15 @@ export class MediaPreviewService {
     const operation = this.thumbnailSlot(async () => {
       const source = this.projects.resolveMediaAsset(projectPath, relativePath);
       const directory = join(dirname(resolve(projectPath)), 'cache', 'media-thumbnails');
-      const destination = join(directory, `${sha256}.jpg`);
+      const destination = join(directory, `${sha256}.png`);
       if (await pathExists(destination)) return destination;
       if (!await this.projects.verifiedMedia.verify(source, sha256)) throw new Error('原素材校验失败，请重新导入');
       await mkdir(directory, { recursive: true });
-      const temporary = join(directory, `.${sha256}.${crypto.randomUUID()}.tmp.jpg`);
+      const temporary = join(directory, `.${sha256}.${crypto.randomUUID()}.tmp.png`);
+      const input = mayHaveWebmAlpha(source) ? (await this.inspectPixelFormat(this.resolveExecutable(), source)).input : [];
       await generateTemporaryOutput(temporary, destination, () => this.executeFfmpeg(this.resolveExecutable(), [
-        '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1', '-i', source,
-        '-map', '0:V:0', '-an', '-frames:v', '1', '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', '-q:v', '3', '-threads', '1', temporary
+        '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1', ...input, '-i', source,
+        '-map', '0:V:0', '-an', '-frames:v', '1', '-vf', 'scale=320:320:force_original_aspect_ratio=decrease,format=rgba', '-compression_level', '3', '-threads', '1', temporary
       ], { name: '生成素材缩略图', timeoutMs: 2 * 60_000 }));
       return destination;
     }).finally(() => this.pending.delete(key));
@@ -95,7 +98,7 @@ export class MediaPreviewService {
   private async createObsSeekVideo(projectPath: string, relativePath: string, sha256: string, decode: 'hardware' | 'software', onGenerate: (() => void) | undefined, priority: EncodePriority): Promise<string> {
     const source = this.projects.resolveMediaAsset(projectPath, relativePath);
     const directory = join(dirname(resolve(projectPath)), 'cache', 'obs-seek-jpeg2000');
-    const destination = join(directory, `${sha256}.${decode === 'hardware' ? 'seek-intra' : 'seek-ready'}.mkv`);
+    const destination = join(directory, `${sha256}.${mayHaveWebmAlpha(source) ? 'vpx.' : ''}${decode === 'hardware' ? 'seek-intra' : 'seek-ready'}.mkv`);
     const checksumPath = `${destination}.sha256`;
     if (await pathExists(destination) && await pathExists(checksumPath)) {
       const digest = (await readFile(checksumPath, 'utf8')).trim();
@@ -107,9 +110,10 @@ export class MediaPreviewService {
     await mkdir(directory, { recursive: true });
     const temporaryPath = join(directory, `.${sha256}.${crypto.randomUUID()}.tmp.mkv`);
     await this.videoSlot(() => generateTemporaryOutput(temporaryPath, destination, async () => {
-      const encoding = obsSeekEncoding(await this.inspectPixelFormat(this.resolveExecutable(), source), decode);
+      const pixels = await this.inspectPixelFormat(this.resolveExecutable(), source);
+      const encoding = obsSeekEncoding(pixels.format, decode);
       await this.executeFfmpeg(this.resolveExecutable(), [
-        '-hide_banner', '-loglevel', 'error', '-y', '-threads', '2', '-filter_threads', '1', '-i', source,
+        '-hide_banner', '-loglevel', 'error', '-y', '-threads', '2', '-filter_threads', '1', ...pixels.input, '-i', source,
         '-map', '0:V:0', '-map', '0:a:0?', ...encoding,
         '-c:a', 'copy', '-avoid_negative_ts', 'disabled', temporaryPath
       ], { name: '准备 OBS 画面', timeoutMs: 120 * 60_000 }, priority);
@@ -136,20 +140,31 @@ export class MediaPreviewService {
     const source = this.projects.resolveMediaAsset(projectPath, relativePath);
     const projectDirectory = dirname(resolve(projectPath));
     const proxyDirectory = join(projectDirectory, 'cache', 'media-proxies');
-    const destination = join(proxyDirectory, `${sha256}.mp4`);
-    if (await pathExists(destination)) return destination;
+    const opaquePath = join(proxyDirectory, `${sha256}.editor.mp4`);
+    const alphaPath = join(proxyDirectory, `${sha256}.editor.webm`);
+    if (await pathExists(opaquePath)) return opaquePath;
+    if (await pathExists(alphaPath)) return alphaPath;
     await mkdir(proxyDirectory, { recursive: true });
-    const temporaryPath = join(proxyDirectory, `.${sha256}.${crypto.randomUUID()}.tmp.mp4`);
-    await this.videoSlot(() => generateTemporaryOutput(temporaryPath, destination, async () => {
-      await this.executeFfmpeg(this.resolveExecutable(), [
-        '-hide_banner', '-loglevel', 'error', '-y', '-threads', '2', '-filter_threads', '1', '-i', source,
-        '-map', '0:V:0', '-map', '0:a:0?',
+    return this.videoSlot(async () => {
+      const executable = this.resolveExecutable();
+      const pixels = await this.inspectPixelFormat(executable, source);
+      const alpha = hasAlpha(pixels.format);
+      const destination = alpha ? alphaPath : opaquePath;
+      const temporary = join(proxyDirectory, `.${sha256}.${crypto.randomUUID()}.tmp.${alpha ? 'webm' : 'mp4'}`);
+      // The editor's fallback preview is independent of the original and of the OBS seek file.
+      const encoding = alpha ? [
+        '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-auto-alt-ref', '0', '-deadline', 'realtime', '-cpu-used', '5',
+        '-row-mt', '1', '-crf', '18', '-b:v', '0', '-g', '15', '-c:a', 'libopus', '-b:a', '160k'
+      ] : [
         '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-pix_fmt', 'yuv420p',
-        '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-threads', '2',
-        temporaryPath
-      ], { name: '生成编辑预览', timeoutMs: 60 * 60_000 });
-    }));
-    return destination;
+        '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'
+      ];
+      await generateTemporaryOutput(temporary, destination, () => this.executeFfmpeg(executable, [
+        '-hide_banner', '-loglevel', 'error', '-y', '-threads', '2', '-filter_threads', '1', ...pixels.input, '-i', source,
+        '-map', '0:V:0', '-map', '0:a:0?', ...encoding, '-threads', '2', temporary
+      ], { name: '生成编辑预览', timeoutMs: 60 * 60_000 }, 'background'));
+      return destination;
+    });
   }
 
   private async createAudioPreview(projectPath: string, relativePath: string, sha256: string): Promise<string> {

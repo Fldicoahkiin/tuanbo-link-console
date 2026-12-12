@@ -1,3 +1,4 @@
+import { extendClipSelection, type ClipGroup } from './clip-selection';
 import { useCallback, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type MouseEvent, type PointerEvent } from 'react';
 import { TrackWindow } from './track-window';
 import { placementProbe, contentTrimBounds, millisecondsToFrameNumber, playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds, type ContentRef, type ResolvedTimelineState, type TimelineSpan } from '@tb/core/link';
@@ -76,6 +77,8 @@ export type ContentTracksProps = {
   pending: ReadonlySet<string>;
   /** What those parts say (view-models/picture-on-air, R9). */
   pendingMark: PendingMark;
+  group: ClipGroup;
+  projectPath?: string | null;
   selectedClipId: string | null;
   selectedCueId: string | null;
   /** The song's beat points snapping adds (`songBeatSnapPoints`, from `songBeats`); none for a song without beats. */
@@ -115,6 +118,18 @@ function partAt(event: { target: EventTarget | null; currentTarget: Element }): 
   const handle = event.target.closest<HTMLElement>('[data-edge]');
   const edge = handle && part.contains(handle) ? handle.dataset.edge : undefined;
   return { ref: { kind, id }, part, handle: edge === 'start' || edge === 'end' ? handle : null, edge: edge === 'start' || edge === 'end' ? edge : null };
+}
+
+function selectMultiple(event: PointerEvent<HTMLElement>, id: string, layer: VisualLayer, props: ContentTracksProps): void {
+  event.preventDefault();
+  event.stopPropagation();
+  props.focusTimeline();
+  if (!layer.locked) extendClipSelection(props, id, event.shiftKey, event.ctrlKey);
+}
+
+function replaceDroppedPicture(event: DragEvent<HTMLElement>, group: ClipGroup, assetId: string): void {
+  const hit = partAt(event);
+  if (hit?.ref.kind === 'clip') group.editPicture([hit.ref.id], { assetId });
 }
 
 /** The editor's clip and camera tracks: placing, moving and trimming, and which
@@ -198,12 +213,13 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
   const drop = (event: DragEvent<HTMLElement>, layer?: VisualLayer): void => {
     event.preventDefault();
     event.stopPropagation();
+    const assetId = event.dataTransfer.getData(MEDIA_DRAG_TYPE);
+    if (assetId && event.altKey) return replaceDroppedPicture(event, props.group, assetId);
     const startMs = timelineInteractionTime(viewport.timeAtClientX(event.clientX), props.durationMs, props.frameRate, snap.enabled, snapPoints(), snap.thresholdMs);
     if (event.dataTransfer.files.length) {
       props.onDropFiles(Array.from(event.dataTransfer.files), startMs, layer?.id ?? null, event.shiftKey);
       return;
     }
-    const assetId = event.dataTransfer.getData(MEDIA_DRAG_TYPE);
     if (assetId) { props.onDropAsset(assetId, startMs, layer?.id ?? null, event.shiftKey); return; }
     const value = event.dataTransfer.getData(OBS_DRAG_TYPE);
     if (value) props.onDropObsResource(parseObsResource(value), startMs, layer?.id ?? null);
@@ -213,6 +229,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     if (event.button !== 0) return;
     const hit = partAt(event);
     if (!hit) { props.lanePointer.onPointerDown?.(event); return; }
+    if (hit.ref.kind === 'clip' && (event.ctrlKey || event.shiftKey) && !hit.handle) return selectMultiple(event, hit.ref.id, layer, props);
     if (hit.handle && hit.edge) {
       if (layer.locked) { event.stopPropagation(); return; }
       const span = hit.ref.kind === 'clip' ? partSpan(hit.ref, props) : timedCueSpan(hit.ref.id, props);
@@ -228,12 +245,12 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     onPointerMove: (event) => { itemDrag.move(event); trim.move(event); props.lanePointer.onPointerMove?.(event); },
     onPointerUp: (event) => { itemDrag.end(event); trim.end(event); props.lanePointer.onPointerUp?.(event); },
     onPointerCancel: (event) => { itemDrag.cancel(event); trim.cancel(event); props.lanePointer.onPointerCancel?.(event); },
-    onClick: (event) => { const hit = partAt(event); if (hit) { select(hit.ref); if (event.detail === 0 && !hit.handle) activate(hit.ref); } },
+    onClick: (event) => { const hit = partAt(event); if (hit) { if (hit.ref.kind === 'clip' && (event.ctrlKey || event.shiftKey)) return; select(hit.ref); if (event.detail === 0 && !hit.handle) activate(hit.ref); } },
     onContextMenu: (event: MouseEvent<HTMLElement>) => {
       const hit = partAt(event);
       if (!hit) return;
       event.preventDefault();
-      select(hit.ref);
+      if (hit.ref.kind !== 'clip' || !props.group.selected.has(hit.ref.id)) select(hit.ref);
       props.onOpenMenu(hit.ref, event.clientX, event.clientY);
     }
   });
@@ -271,8 +288,8 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
         </span>
         {clipsByLayer.visible(layer.id, rowInView, leftMs, rightMs, pinnedClips).map(clip => {
           const ref = { kind: 'clip', id: clip.id } as const;
-          return <TimelineClip key={clip.id} clip={clip} asset={props.assets.get(clip.assetId)} frameRate={props.frameRate}
-            pixelsPerSecond={viewport.pixelsPerSecond} selected={props.selectedClipId === clip.id} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
+          return <TimelineClip key={clip.id} projectPath={props.projectPath} clip={clip} asset={props.assets.get(clip.assetId)} frameRate={props.frameRate}
+            pixelsPerSecond={viewport.pixelsPerSecond} selected={props.group.selected.has(clip.id)} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
             locked={layer.locked} onAir={props.airtime.get(`media:${clip.id}`)} held={heldAs(ref)} />;
         })}
         {cuesByLayer.visible(layer.id, rowInView, leftMs, rightMs, pinnedCues).map(cue => {

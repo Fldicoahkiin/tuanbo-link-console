@@ -221,7 +221,8 @@ export class TimelineStateIndex {
     return state;
   }
   private resolve(playheadMs: number): ResolvedTimelineState {
-    const picture = this.output.pictureAt(frameAtMilliseconds(playheadMs, this.frameRate));
+    const frame = frameAtMilliseconds(playheadMs, this.frameRate);
+    const picture = this.output.pictureAt(frame);
     const seen = new Set(picture.clips.map(clip => clip.clipId));
     const covered = new Set(picture.covered.map(clip => clip.clipId));
     const shown = new Set(picture.shows.map(show => show.cueId));
@@ -243,7 +244,9 @@ export class TimelineStateIndex {
       const entry = this.clips[index]!;
       const active = isTimelineSpanActive(entry, playheadMs);
       const visual = entry.visual && (this.outsideOutput.has(entry.clip.id) ? active : seen.has(entry.clip.id));
-      return clips[index] = { ...entry, active, visible: entry.visual ? visual : active && entry.visible, visual,
+      const transform = visual && seen.has(entry.clip.id) && entry.clip.effects?.length ? this.output.mediaAt(entry.clip.id, frame).transform : undefined;
+      const clip = transform && transform !== entry.clip.canvasTransform ? { ...entry.clip, canvasTransform: transform } : entry.clip;
+      return clips[index] = { ...entry, clip, active, visible: entry.visual ? visual : active && entry.visible, visual,
         covered: covered.has(entry.clip.id), audible: active && entry.audible };
     });
     const resolvedCues = [...cueIndices].sort((a, b) => a - b).map(index => {

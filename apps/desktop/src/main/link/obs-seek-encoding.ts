@@ -26,12 +26,37 @@ const packedRgbLayouts: Readonly<Record<string, 'bgra' | 'gbrp'>> = {
   rgb24: 'gbrp', bgr24: 'gbrp', '0rgb': 'gbrp', rgb0: 'gbrp', '0bgr': 'gbrp'
 };
 
-/** Decode one frame with the same bundled FFmpeg used by the encoder. Reading
- * the filter's format avoids guessing from file extensions or codec names. */
-export function inspectObsSeekPixelFormat(executable: string, source: string): Promise<string> {
+export type VideoPixels = { format: string; input: string[] };
+
+export function hasAlpha(format: string): boolean {
+  return /^(?:yuva|gbrap|rgba|argb|bgra|abgr|ya\d|ayuv|vuya|pal8)/.test(format);
+}
+
+/** Native VP8/9 ignores WebM's additional alpha plane. Only override the selected input stream
+ * when its own Matroska metadata requests alpha. Never force a decoder on a cover or second video. */
+function alphaInput(output: string): string[] {
+  const [header, mapping] = output.split('Stream mapping:');
+  const stream = /Stream #0:(\d+)\s*->\s*#0:0\s+\(vp[89]\b/i.exec(mapping ?? '')?.[1];
+  if (!stream) return [];
+  const entry = header?.split(/\r?\n\s*Stream #0:/).slice(1).find(line => line.startsWith(stream + ':') || line.startsWith(stream + '(') || line.startsWith(stream + '['));
+  if (!entry || !/^\s*alpha_mode\s*:\s*1\s*$/im.test(entry)) return [];
+  return ['-c:' + stream, /Video:\s*vp9\b/i.test(entry) ? 'libvpx-vp9' : 'libvpx'];
+}
+
+/** Decode the first real frame with the bundled FFmpeg, using the same input options for all derived files. */
+export async function inspectObsSeekPixelFormat(executable: string, source: string): Promise<VideoPixels> {
+  const first = await inspectFrame(executable, source, []);
+  const input = alphaInput(first.output);
+  if (!input.length) return { format: first.format, input };
+  const { format } = await inspectFrame(executable, source, input);
+  if (!hasAlpha(format)) throw new Error('读不到素材的透明度，请检查原文件是否正确导出了透明背景');
+  return { format, input };
+}
+
+function inspectFrame(executable: string, source: string, input: string[]): Promise<{ format: string; output: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, ['-hide_banner', '-loglevel', 'info', '-threads', '2', '-filter_threads', '1',
-      '-i', source, '-map', '0:V:0', '-vf', 'showinfo', '-frames:v', '1', '-an', '-sn', '-dn', '-f', 'null', '-'],
+      ...input, '-i', source, '-map', '0:V:0', '-vf', 'showinfo', '-frames:v', '1', '-an', '-sn', '-dn', '-f', 'null', '-'],
     { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
     ffmpegDeadline(child, '读取素材像素格式', 60_000, reject);
     let output = '';
@@ -41,7 +66,7 @@ export function inspectObsSeekPixelFormat(executable: string, source: string): P
     child.once('close', code => {
       const format = /\[Parsed_showinfo_[^\]]+\]\s+n:\s*0\s+.*?\bfmt:([a-z0-9]+)\b/.exec(output)?.[1];
       if (code !== 0 || !format) reject(new Error(`读取素材像素格式失败（${code}）：${output.slice(-2000)}`));
-      else resolve(format);
+      else resolve({ format, output });
     });
   });
 }

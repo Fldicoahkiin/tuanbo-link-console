@@ -18,6 +18,8 @@
 
 ## 本地媒体导入
 
+2026-12-12 更新。左侧主菜单沿用节目单的单列布局。编辑器的素材页包括视频、音频、图片和文件夹。转场、特效和机位与素材并列。视频和图片在有足够空间的片段里显示一张素材缩略图，和素材库合并相同文件的在途请求。正在显示的画面与声音仍由原播放链路处理。见 `editor-resource-sidebar.browser.spec.ts`。
+
 2026-12-12 选择文件、拖入、读取媒体、提取原声和工程迁移共用 `packages/core/src/project-asset-files.ts` 的本地文件类型。范围以 OBS 自带的 [媒体源](https://github.com/obsproject/obs-studio/blob/master/plugins/obs-ffmpeg/obs-ffmpeg-source.c) 和 [图片源](https://github.com/obsproject/obs-studio/blob/master/plugins/image-source/image-source.c) 的文件筛选项为起点，另含常用封装。直播流、播放列表、依赖 VLC 或其他插件的来源不走本地文件导入。
 
 主进程 `editor-media-import.ts` 调用 `media-metadata-probe.ts` 检查真实流和首帧。视频检查首个非封面画面，原声走独立提取路径。纯音频 MP4 归入音频。部分缺少时长的录屏只扫描数据包时间戳，仍读不到有效时长就不进工程。TGA、PSD、JXR、TIFF、JFIF、AVIF 用单张 PNG 副本进入工程，保留原文件。PSD 使用合成画面，JXR 需要 Windows 图像组件。GIF 走图片源。检测不能证明整段媒体无坏帧或现场显卡能实时解码。
@@ -26,11 +28,17 @@
 
 ## 内容时间线的放置、移动、修剪
 
+2026-12-12 更新。点击添加画面或机位默认新建轨道，明确拖到已有轨道时仍按该轨道的放置规则。批量移动、复制和粘贴用 `placeClipBundleCommand` 保留时间间隔及上下关系，分割和修剪用 `cutClipsAtCommand`。批量替换从新文件开头取画面，保留片段长度和已有独立音频。新文件太短或有锁定片段时整组拒绝。
+
+特效以所属片段为起点记录偏移和时长。添加时播放头在片段内就从播放头开始，否则从片头开始，默认 3 秒，到片尾为止。移动素材带着特效移动，修剪、分割保留两者重合的部分。机位转场沿用机位的切换动作，开始位置跟随机位，时长可调。特效和转场显示在专用行。点色块后右侧属性栏和删除键只改这个色块。见 `content-timeline.test.ts` 和 `editor-effects.browser.spec.ts`。
+
 2026-12-12 文件可直接拖入现有轨道和新轨道。多个文件按系统提供的顺序首尾相接，整组占用同一轨，碰到已有内容时整组放到上方新轨。视频原声按每个片段的起点添加到独立音轨，整组只混音一次。按住 Shift 拖视频或在素材菜单选“只添加视频画面”不添加原声。素材菜单的“追加到内容末尾”取 `contentTimeRange` 的结束位置，不移动已有节目动作。回归见 `workspace-actions.test.ts`、`editor-picture.browser.spec.ts`、`editor-resource-sidebar.browser.spec.ts`。
 
 `packages/core/src/content-timeline.ts`
 
 ## 拖动、修剪时落在哪
+
+2026-12-12 更新。特效色块使用同一时间线吸附和拖动会话。拖动时最多一帧更新一次本地预览，松手执行一次工程命令，取消时清除预览。转场的右端调整时长。所属轨道锁定时均不能改。
 
 2026-12-12 拖动预览按当前节目版本建立轨道占用索引，松手仍由内容命令检查最终位置。吸附只查询首尾附近的候选，距离一样时保持原有的优先顺序。回归见 `content-timeline.test.ts`、`drag-preview.test.ts`。
 
@@ -42,11 +50,15 @@
 
 ## 时间线滚动到哪
 
+2026-12-12 更新。新增特效或转场行在可见范围下方时，由 `useTimelineViewport` 显示这一行。时间线刻度与各行仍使用同一个时间比例。
+
 2026-12-12 机位、素材、灯光片段和波形标记根据窗口范围取出，保留窗口边缘和正在拖动的对象。灯光点保留文档顺序，重叠标签仍放到最靠上的空行。素材库按文件夹建立索引，搜索保留命中项的上级目录。回归见 `track-window.test.ts`、`lighting-event-index.test.ts`、`cue-marker-layout.test.ts` 和 `editor-picture.browser.spec.ts`。
 
 `apps/desktop/src/renderer/src/link/components/timeline-scroll.ts`（2026-11-11）：滚动位置在 React 外（`TimelineScroll`），只由 `useTimelineViewport` 写；React 只在滚过 512 px 时知道，按那一格的窗口（`view`）决定画哪些。要精确跟着滚动的东西（播放头上的时间、贴在左边的名字、拖着的片段）用 `useScrollPaint` 直接写到页面上；页面上的部件都按 `timeline-geometry.ts` 的 `timeToX` 定位，标尺上的节拍刻度只画窗口里的、相邻至少 8 px（`beatMarksInView`）。不再把滚动位置放进 React 状态
 
 ## 按键谁来处理
+
+2026-12-12 更新。编辑器内容轨的多选、分割、复制、剪切和删除沿用 `timeline-commands.ts`、`keymap.ts`。工具栏调用相同处理。选中特效或转场时删除仅针对所选色块。编辑框中的 Ctrl+A 仍选择文字。
 
 `apps/desktop/src/renderer/src/link/keys/`（2026-11-11）：窗口上只有 `key-router.ts` 一个按键监听，一次按键归谁由 `key-route.ts` 的 `routeKey` 按“输入框、弹窗、拖动、页面、全局”的顺序定，键位在 `keymap.ts` 一张表。组件自己用的键用 `ownKeys` 声明；Esc 能关的面板、菜单和列表用 `useKeyOverlay` 登记，由路由关最上面那一个，自己不听 Esc；拖动用 `useDragSession`（Esc 能取消）或 `useCapturedDrag`（边拖边写、取消不了）登记，拖动中的 Esc 和会改工程的键由路由拦，拖动自己不听按键（都由 `key-routing-scan.test.ts` 守着）。键位和规则见 `docs/KEYBOARD_SHORTCUTS.md`：Esc 照旧停止，Shift+Esc 在哪儿都能停，按住 Enter 只算一次，编辑器和灯光工作台照剪映（`key-routing-rules.test.ts` 守着这几条）。不再往 window 或 document 上新加 keydown 监听：`eslint.config.mjs` 的 `KEY_LISTENER_RESTRICTIONS` 在 `link/keys/` 以外拦 `addEventListener('keydown'|'keyup')`、`onkeydown =` 和 `onKeyDownCapture`，`key-routing-scan.test.ts` 用同一份规则扫源码，并要求有 `onKeyDown`、`onKeyUp` 的文件用 `ownKeys` 声明自己的键；组件的按键处理里不用 `stopPropagation`，只有祖先元素也处理同一个键时才留（比如菜单经 portal 冒泡）。时间线的按键也在路由上（2026-11-11）：编辑器和灯光工作台的时间线键用 `useKeyCommands` 登记到各自的范围；编辑键作用在哪一样东西、剪辑点和修剪到播放头在 `components/timeline-commands.ts`；用户改的键见下一行
 

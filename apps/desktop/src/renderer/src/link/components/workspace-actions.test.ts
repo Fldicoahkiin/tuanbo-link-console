@@ -158,9 +158,8 @@ describe('拖入 OBS 场景', () => {
     const { actions, setSelectedClipId } = fixture(false, false, true);
     const before = useDocumentStore.getState().project;
     const clips = () => useDocumentStore.getState().project!.rundown[0]!.referenceMediaClips;
-    actions.splitClip('clip', 2000, 'split-all:一次按键');
-    actions.splitClip('clip', 1500, 'split-all:一次按键');
-    expect(clips()).toHaveLength(3);
+    actions.clipGroup.cutAt(['clip'], 2000, 'split');
+    expect(clips()).toHaveLength(2);
     expect(setSelectedClipId).not.toHaveBeenCalled();
     useDocumentStore.getState().undo();
     expect(useDocumentStore.getState().project).toEqual(before);

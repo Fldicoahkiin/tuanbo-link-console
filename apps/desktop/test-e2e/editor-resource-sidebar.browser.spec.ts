@@ -14,6 +14,7 @@ test.beforeAll(async () => {
       import { ResourceLibrary } from './src/renderer/src/link/components/ResourceLibrary';
       import './src/renderer/src/styles/layers.css';
       import './src/renderer/src/styles/tokens.css';
+      import './src/renderer/src/link/ui/ui.css';
       import './src/renderer/src/link/link.css';
       import './src/renderer/src/link/home-layout.css';
       import './src/renderer/src/link/lighting.css';
@@ -23,8 +24,10 @@ test.beforeAll(async () => {
         const [selected, select] = useState(null), [added, add] = useState('');
         return <><div className="sidebar-editor" style={{width: 192, height: 500, display: 'flex'}}>
           <ResourceLibrary folders={[{ id: 'f', name: '开场素材', parentId: null }]} assets={[{ id: 'test', kind: 'video', name: '舞台.mxf', folderId: null, byteLength: 256 }]} assetAvailability={{}}
-            onSelectAsset={() => {}} onAddAssetToTimeline={(id, mode) => add(id + '-' + mode)}
-            projectPath={null} inventory={{scenes}} obsStatus="connected" selectedAssetId={null}
+            replaceCount={2} onSelectAsset={() => {}} onAddAssetToTimeline={(id, mode) => add(id + '-' + mode)}
+            projectPath={null} pictureTools={{scene:{kind:'obs.setProgramScene',id:'switch',sceneName:'机位二'}, locked:false, clipName:'舞台.mxf', clipCount:1,
+              applyEffect: effect=>add('effect-'+effect), applyTransition: action=>add('transition-'+action.transition.name+'-'+action.transition.durationMs)}}
+            inventory={{scenes, transitions:['淡入淡出','滑动']}} obsStatus="connected" selectedAssetId={null}
             selectedObsResourceId={selected} onSelectObsResource={resource => select(resource.id)}
             onAddObsResource={resource => { add(resource.name); return true; }} />
           </div><output aria-label="已添加场景">{added}</output></>;
@@ -44,14 +47,25 @@ test('素材导航切换后内容在菜单下方，OBS 长场景名可悬停、�
   await page.addStyleTag({ content: styles });
   await page.addScriptTag({ type: 'module', content: script });
   const menu = page.getByRole('navigation', { name: '编辑器素材菜单' });
-  await expect(menu.getByRole('button')).toHaveText(['本地素材', 'OBS 场景']);
+  await expect(menu.getByRole('button')).toHaveText(['素材', '转场', '特效', '机位']);
   const local = page.getByRole('complementary', { name: '本地素材库' });
   await expect(local.getByText('开场素材')).toBeVisible();
-  for (const [label, mode] of [['只添加视频画面', 'picture'], ['追加到内容末尾', 'append'], ['添加到播放头', 'cursor']]) {
+  for (const [label, mode] of [['替换选中的 2 段画面（保留时长）', 'replace'], ['只添加视频画面', 'picture'], ['追加到内容末尾', 'append'], ['添加到播放头', 'cursor']]) {
     await local.locator('.asset-row').click({ button: 'right' });
     await page.getByText(label!, { exact: true }).click();
     await expect(page.getByLabel('已添加场景')).toHaveText('test-' + mode);
   }
+  await local.getByRole('button', { name: '音频', exact: true }).click();
+  await expect(local.locator('.asset-row')).toHaveCount(0);
+  await local.getByRole('button', { name: '全部', exact: true }).click();
+  await menu.getByRole('button', { name: '转场', exact: true }).click();
+  await page.getByLabel('转场时长').fill('450');
+  await page.getByLabel('转场时长').press('Enter');
+  await page.getByRole('button', { name: '淡入淡出' }).click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('transition-淡入淡出-450');
+  await menu.getByRole('button', { name: '特效', exact: true }).click();
+  await page.getByRole('button', { name: '画中画' }).click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('effect-inset');
   await menu.getByRole('button', { name: 'OBS 场景' }).click();
   await expect(menu.getByRole('button', { name: 'OBS 场景' })).toHaveAttribute('aria-pressed', 'true');
   const list = page.getByRole('complementary', { name: 'OBS 场景列表' });
@@ -72,4 +86,28 @@ test('素材导航切换后内容在菜单下方，OBS 长场景名可悬停、�
   await list.getByRole('textbox', { name: '搜索素材' }).fill('');
   await menu.getByRole('button', { name: '本地素材' }).click();
   await expect(local.getByText('开场素材')).toBeVisible();
+});
+
+test('切到编辑器时，左侧四个主菜单的顺序、位置、宽度和高度保持不变', async ({ page }) => {
+  await page.setContent(`<div class="app-shell" data-workspace="project"><aside class="app-sidebar">
+    <nav class="main-nav workspace-navigation">${['节目单', '编辑器', '灯光工作台', '设置'].map(name =>
+      '<button><span><strong>' + name + '</strong></span></button>').join('')}</nav>
+    <div class="sidebar-context"><div class="sidebar-editor" id="root"></div></div>
+  </aside></div>`);
+  await page.addStyleTag({ content: styles });
+  const app = page.locator('.app-shell');
+  const layout = () => page.locator('.workspace-navigation button').evaluateAll(buttons => buttons.map(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return { x, y, width, height };
+  }));
+  for (const width of [960, 1280, 1540, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await app.evaluate(el => el.setAttribute('data-workspace', 'project'));
+    const before = await layout();
+    await app.evaluate(el => el.setAttribute('data-workspace', 'cues'));
+    const after = await layout();
+    expect(after).toEqual(before);
+    expect(new Set(after.map(button => button.x)).size).toBe(1);
+    expect(new Set(after.map(button => button.y)).size).toBe(4);
+  }
 });

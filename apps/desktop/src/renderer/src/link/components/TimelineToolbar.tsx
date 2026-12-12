@@ -47,6 +47,7 @@ type Props = {
   onStop?: (() => void) | undefined;
   lightingControls?: ReactNode;
   tools?: ReactNode;
+  edits?: ReactNode;
   stampControls?: ReactNode;
   outputControl?: ReactNode;
   displayControl?: ReactNode;
@@ -154,6 +155,7 @@ export function TimelineToolbar(props: Props): JSX.Element {
     <div className="timeline-edit-controls" role="group" aria-label="时间线剪辑工具">
       {props.stampControls}
       {props.lightingControls}
+      {props.edits}
       {props.tools ?? <>
         <MenuButton label="定位" menuLabel="跳到剪辑点" title="跳到上一个或下一个剪辑点">{(close) => <>
           <MenuItem icon={ArrowLeftToLine} shortcut={commandKeyLabel('transport.prevEditPoint', 'timeline')} onSelect={() => { close(); seekTo(previousEditPoint(props.editPoints, playhead.read(), props.frameRate)); }}>上一剪辑点</MenuItem>

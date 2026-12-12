@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import {
+  editClipPicturesCommand, type ClipPictureEdit, cutClipsAtCommand, placeClipBundleCommand, type ClipBundle, type ClipCut,
   frameNumberToTimecode,
   lockedLayerMessage,
   millisecondsToFrameNumber,
@@ -68,6 +69,32 @@ export function createWorkspaceActions(input: WorkspaceActionsInput) {
   const mediaActions = createMediaActions(input);
   return {
     ...mediaActions,
+    clipGroup: {
+      editPicture: (ids: readonly string[], edit: ClipPictureEdit) => {
+        const item = input.item;
+        if (item && runMutation(input, () => input.execute(editClipPicturesCommand(item.id, ids, edit)))) {
+          if ('assetId' in edit || 'transform' in edit) input.notify('assetId' in edit ? '已替换 ' + ids.length + ' 段画面，独立音轨未变。' : '已粘贴画面属性。');
+        }
+      },
+      place: (bundle: ClipBundle, at: number | 'after', operation: 'move' | 'copy') => {
+        const item = input.item;
+        let ids: string[] | null = null;
+        if (item) runMutation(input, () => {
+          const placed = placeClipBundleCommand(item.id, bundle, at, operation);
+          input.execute(placed.command);
+          ids = placed.ids;
+        });
+        return ids;
+      },
+      remove: (ids: readonly string[]) => {
+        const item = input.item;
+        return Boolean(item && runMutation(input, () => input.execute(removeContentCommand(item.id, ids.map(id => ({ kind: 'clip', id }))))));
+      },
+      cutAt: (ids: readonly string[], ms: number, mode: ClipCut) => {
+        const item = input.item;
+        if (item && ids.length) runMutation(input, () => input.execute(cutClipsAtCommand(item.id, ids, ms, mode)));
+      }
+    },
     ...createClipActions(input),
     ...createCueActions(input, mediaActions.addAssetClip),
     ...createIntegrationActions(input)
@@ -80,9 +107,10 @@ function createMediaActions(input: WorkspaceActionsInput) {
       input.notify('请先保存工程，再导入本地素材。', 'error');
       return;
     }
+    const target: ContentTrackTarget = trackTarget(drop?.layer, 'top');
     if (drop && !runMutation(input, () => {
       if (!input.item) throw new Error('请先选择当前节目');
-      placementTrack(input.item, trackTarget(drop.layer, 'top'));
+      placementTrack(input.item, target);
     })) return;
     await importWorkspaceMedia({
       projectPath: input.projectPath, files, folderId, documentId: input.documentId,
@@ -92,7 +120,7 @@ function createMediaActions(input: WorkspaceActionsInput) {
         pictureOnly: drop.pictureOnly,
         place: async (entries, library) => {
           if (useDocumentStore.getState().project !== input.project) throw new Error('工程已修改，请重新拖入');
-          const placement = mediaPlacement(input, entries, drop.start, trackTarget(drop.layer, 'top'), library);
+          const placement = mediaPlacement(input, entries, drop.start, target, library);
           if (!drop.pictureOnly && entries.some(entry => entry.asset.kind === 'video')) {
             await importVideoAudio(input, placement);
           } else {
@@ -145,16 +173,14 @@ function createClipActions(input: WorkspaceActionsInput) {
     const item = input.item;
     runMutation(input, () => input.execute(trimContentCommand(item.id, ref, startMs, startMs + durationMs)));
   };
-  /** `group`: one of several splits made by one key press (Ctrl+Shift+B): undone together, and the selection stays. */
-  const splitClip = (clipId: string, milliseconds: number, group?: string): void => split({ kind: 'clip', id: clipId }, milliseconds, group);
-  const split = (ref: ContentRef, milliseconds: number, group?: string): void => {
+  const splitClip = (clipId: string, milliseconds: number): void => split({ kind: 'clip', id: clipId }, milliseconds);
+  const split = (ref: ContentRef, milliseconds: number): void => {
     if (!input.item) return;
     const item = input.item;
     runMutation(input, () => {
       const rightId = crypto.randomUUID();
       const command = splitContentCommand(item.id, ref, milliseconds, rightId);
-      input.execute(group === undefined ? command : { ...command, historyGroup: group });
-      if (group !== undefined) return;
+      input.execute(command);
       input.setSelectedClipId(ref.kind === 'clip' ? rightId : null);
       input.setSelectedCueId(ref.kind === 'cue' ? rightId : null);
     });
@@ -324,7 +350,7 @@ function createCue(input: WorkspaceActionsInput, milliseconds: number, actions: 
 function trackTarget(layerId: string | null | undefined, fallback: { track: string | undefined } | 'top'): ContentTrackTarget {
   if (layerId === null) return { newTrack: 'bottom' };
   const track = layerId ?? (fallback === 'top' ? undefined : fallback.track);
-  return track === undefined ? 'top' : { track };
+  return track === undefined ? { newTrack: 'top' } : { track };
 }
 
 function runMutation(input: WorkspaceActionsInput, operation: () => void): boolean {

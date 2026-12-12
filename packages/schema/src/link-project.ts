@@ -345,7 +345,16 @@ export const visualLayerSchema = z.object({
   locked: z.boolean().default(false)
 });
 
+const pictureEffectSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset']),
+  offsetMs: z.number().int().nonnegative(),
+  durationMs: z.number().int().positive(),
+  disabled: z.boolean().optional()
+});
+
 export const referenceMediaClipSchema = z.object({
+  effects: z.array(pictureEffectSchema).optional(),
   id: z.string().min(1),
   assetId: z.string().min(1),
   startTimecode: smpteTimecodeSchema,
@@ -393,7 +402,7 @@ export const rundownItemSchema = z.object({
 export const rundownItemContentSchema = rundownItemSchema.pick({ visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)], { error: issue => newerProjectMessage(issue.input) }),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(20)], { error: issue => newerProjectMessage(issue.input) }),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -518,12 +527,13 @@ function isSafeProjectPath(value: string): boolean {
   return !value.split(/[\\/]/).some((segment) => segment === '..');
 }
 
-export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4;
+export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4 | 20;
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
-export const latestSchemaVersion: LinkProjectSchemaVersion = 4;
+export const latestSchemaVersion: LinkProjectSchemaVersion = 20;
+// Versions 5–19 belong to the separate VJ / light-box project line. This editor cannot round-trip them.
 function newerProjectMessage(version: unknown): string | undefined {
-  if (typeof version === 'number' && version > latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
+  if (typeof version === 'number' && version > 4 && version !== latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
   return undefined;
 }
 
@@ -573,6 +583,7 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 2: lighting, a console read state or a console material library, which releases before lighting would drop.
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
+  if (project.rundown.some(item => item.referenceMediaClips.some(clip => clip.effects?.length))) return 20;
   if (!packedProjectSequences(project).next().done) return 4;
   if (schemaVersion3Reasons(project).length) return 3;
   if (project.ma2ReadState || project.ma2MaterialLibrary || project.rundown.some((item) => item.lighting !== undefined)) return 2;
@@ -720,6 +731,10 @@ function validateItemContent(frameRate: MtcFrameRate, assetById: MediaAssetsById
   const visualIntervalsByLayer = new Map<string, TimelineValidationInterval[]>();
   const obsIntervalsBySource = new Map<string, TimelineValidationInterval[]>();
   for (const [clipIndex, clip] of item.referenceMediaClips.entries()) {
+    if (clip.effects?.length && (new Set(clip.effects.map(effect => effect.id)).size !== clip.effects.length ||
+        clip.effects.some(effect => effect.offsetMs + effect.durationMs > clip.durationMs))) {
+      ctx.addIssue({ code: 'custom', message: '特效重复或超出所属片段', path: ['rundown', itemIndex, 'referenceMediaClips', clipIndex, 'effects'] });
+    }
     if (!assetById.has(clip.assetId)) {
       ctx.addIssue({
         code: 'custom',

@@ -9,6 +9,7 @@ type LayoutInput = {
   lighting?: { document: { markers: readonly { id: string }[]; tracks: readonly unknown[]; laneIndex?: number | undefined } };
   audioEditor?: { tracks: readonly unknown[] };
   audioRowHeight?: number;
+  pictureRows?: { rows: readonly unknown[] } | undefined;
   layers: readonly unknown[];
   referenceAudio: { durationMs: number } | null;
 };
@@ -30,6 +31,7 @@ export function timelineLayout(props: LayoutInput, contentWidth: number, pixelsP
   const lightingIndex = Math.min(props.layers.length, props.lighting?.document.laneIndex ?? 0);
   const lightingHeight = props.lighting && !props.lightingWorkspace ? TRACK_HEIGHT : 0;
   if (lightingHeight) rows.splice(1 + audioRows + lightingIndex, 0, `${lightingHeight}px`);
+  if (!props.lightingWorkspace && props.pictureRows) rows.push(...props.pictureRows.rows.map(() => '32px'));
   rows.push(props.lightingWorkspace ? 'minmax(0, 1fr)' : 'minmax(90px, 1fr)');
   const contentStyle: TimelineStyle = { width: contentWidth, gridTemplateRows: rows.join(' '), '--timeline-grid-size': `${gridSize}px` };
   return {

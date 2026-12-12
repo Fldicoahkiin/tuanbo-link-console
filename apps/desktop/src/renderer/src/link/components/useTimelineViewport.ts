@@ -35,6 +35,7 @@ export type TimelineViewport = {
   zoomIn: () => void;
   zoomOut: () => void;
   fit: () => void;
+  revealRow: (row: number) => void;
   revealTime: (milliseconds: number) => void;
   /** Scrolls to `left`, held to the timeline's two ends; the only way besides the user's own scroll (0.5.9 E12, the edge scroll of a drag). */
   scrollLeftTo: (left: number) => void;
@@ -223,8 +224,16 @@ export function useTimelineViewport(durationMs: number, initialPixelsPerSecond =
     },
     zoomIn: () => zoomAt(pixelsPerSecond * 1.25),
     zoomOut: () => zoomAt(pixelsPerSecond / 1.25),
+    revealRow: row => revealPictureRow(viewportRef.current, row),
     fit, revealTime, scrollLeftTo: setViewportScrollLeft, maxScrollLeft: () => Math.max(0, viewportMetrics.current.contentWidth - viewportMetrics.current.viewportWidth)
   };
+}
+
+function revealPictureRow(area: HTMLDivElement | null, row: number): void {
+  const lane = area?.querySelectorAll<HTMLElement>('.picture-lane')[row];
+  if (!area || !lane) return;
+  const bottom = lane.getBoundingClientRect().bottom - area.getBoundingClientRect().bottom;
+  if (bottom > 0) area.scrollTop += bottom + 16;
 }
 
 function useTimelineHeadings(viewportRef: RefObject<HTMLDivElement>): RefObject<HTMLDivElement> {

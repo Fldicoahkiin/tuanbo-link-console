@@ -1,3 +1,4 @@
+import { compileClipLooks } from './clip-effects';
 import { firstAfter, IntervalIndex } from './interval-index';
 export { IntervalIndex } from './interval-index';
 import { compileManagedMediaTimeline, type ManagedMediaEvent } from './managed-media-timeline';
@@ -52,6 +53,7 @@ type SceneIndex = {
 export class SceneOutputTimeline {
   private readonly index: SceneIndex;
   private readonly fps: number;
+  private readonly looks = new Map<string, ReturnType<typeof compileClipLooks>>();
   constructor(project: LinkProject, itemId: string, events = compileManagedMediaTimeline(project, itemId).events) {
     const frameRate = project.timebase.frameRate;
     this.fps = playbackFramesPerSecond(frameRate);
@@ -67,6 +69,18 @@ export class SceneOutputTimeline {
       .sort((a, b) => a.start - b.start);
     const stops = new Map(events.filter(event => event.phase === 'stop').map(event => [event.clipId, event.frameNumber]));
     const starts = events.filter(event => event.phase === 'start');
+    const effectCuts: number[] = [];
+    if (item.referenceMediaClips.some(clip => clip.effects?.length)) {
+      const clips = new Map(item.referenceMediaClips.map(clip => [clip.id, clip]));
+      const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
+      for (const event of starts) {
+        const clip = clips.get(event.clipId), asset = assets.get(event.assetId);
+        if (!clip?.effects?.length || !asset || asset.kind === 'audio') continue;
+        const looks = compileClipLooks(clip, asset, event.frameNumber, frameRate);
+        this.looks.set(clip.id, looks);
+        for (const frame of looks.frames) if (frame < (stops.get(clip.id) ?? 0)) effectCuts.push(frame);
+      }
+    }
     const media = starts.map(event => ({ event, end: stops.get(event.clipId) ?? -1 }));
     // A show cue is a span on a track; one that is off, or on a hidden track, never opens.
     // One without a length has no span (opening a project refuses it; the playback session still plays its point).
@@ -86,7 +100,7 @@ export class SceneOutputTimeline {
       continues: continuations(media, this.fps),
       byEnd: [...scenes].sort((a, b) => a.end - b.end || order(b.cue) - order(a.cue) || a.start - b.start),
       ends: scenes.map(scene => scene.end).sort((a, b) => a - b),
-      cuts: [...new Set([...media.flatMap(entry => [entry.event.frameNumber, entry.end]),
+      cuts: [...new Set([...effectCuts, ...media.flatMap(entry => [entry.event.frameNumber, entry.end]),
         ...scenes.flatMap(entry => [entry.start, entry.end]), ...shows.flatMap(entry => [entry.start, entry.end])])]
         .filter(frame => frame >= 0).sort((a, b) => a - b),
       activeScenes: new IntervalIndex(scenes.map(scene => ({ start: scene.start, end: scene.end, value: scene }))),
@@ -122,18 +136,27 @@ export class SceneOutputTimeline {
   /** The "show source" Cues that are spans of the picture: their shows and hides are picture state, not point actions. */
   showCueIds(): ReadonlySet<string> { return this.index.showCues; }
 
+  get hasEffects(): boolean { return this.looks.size > 0; }
+
+  /** Original event outside an effect restores the project's (or OBS's) existing look. */
+  mediaAt(clipId: string, frame: number): ManagedMediaEvent {
+    const event = this.event(clipId), looks = this.looks.get(clipId);
+    const transform = looks?.at(frame);
+    return transform ? { ...event, transform, sourceSize: transform.crop ? looks?.size : undefined } : event;
+  }
+
   /** The output work that puts the picture at `frame` on program, from `pictureAt`. */
   at(frame: number): SceneWork {
     const { target, clips, sounds } = this.pictureAt(frame);
     switch (target.kind) {
       case 'composition': return {
-        media: this.inStackOrder([...clips, ...sounds]).map(event => ({ ...event, deferSceneSwitch: true })),
+        media: this.inStackOrder([...clips, ...sounds]).map(event => ({ ...this.mediaAt(event.clipId, frame), deferSceneSwitch: true })),
         cues: [{ scheduledFrame: frame, executionId: crypto.randomUUID(), cue: {
           id: `timeline-composition:${this.index.itemId}`, name: '更新时间线叠加', enabled: true, notes: '',
           timecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 },
           actions: [{ id: `timeline-composition:${this.index.itemId}:scene`, label: '按轨道顺序叠加', kind: 'obs.setProgramScene', sceneName: target.sceneName, sceneLayers: target.layers.map(layer => layer.sceneName) }]
         } }] };
-      case 'clip': return { media: [this.event(target.clipId)], cues: [] };
+      case 'clip': return { media: [this.mediaAt(target.clipId, frame)], cues: [] };
       case 'scene':
       case 'hold': {
         // With no underlying clip, retain the last scene, without replaying its nonvisual actions.

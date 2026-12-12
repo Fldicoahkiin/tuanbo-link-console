@@ -1,3 +1,4 @@
+import { AssetThumbnail } from './AssetThumbnail';
 import { memo } from 'react';
 import { cueTakesTime, resolveTimelineClipSpan, resolveTimelineCueSpan, timecodeToMilliseconds, type FrameRange, type TimelineSpan } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, MtcFrameRate, ReferenceMediaClip } from '@tb/schema';
@@ -34,10 +35,11 @@ type ItemProps = {
 
 /** A clip's small line: its kind and start. */
 export function clipLabel(asset: LinkMediaAsset | undefined, startMs: number, frameRate: MtcFrameRate): string {
-  return `${asset?.kind ?? '缺失'} · ${formatTimelineTimecode(startMs, frameRate)}`;
+  const kind = !asset ? '缺失' : asset.kind === 'video' ? '视频' : asset.kind === 'audio' ? '音频' : '图片';
+  return kind + ' · ' + formatTimelineTimecode(startMs, frameRate);
 }
 
-export const TimelineClip = memo(function TimelineClip(props: ItemProps & { clip: ReferenceMediaClip; asset: LinkMediaAsset | undefined }): JSX.Element {
+export const TimelineClip = memo(function TimelineClip(props: ItemProps & { clip: ReferenceMediaClip; projectPath?: string | null | undefined; asset: LinkMediaAsset | undefined }): JSX.Element {
   const span = resolveTimelineClipSpan(props.clip, props.frameRate);
   const startMs = span.startMs;
   const settled = props.held === null;
@@ -51,10 +53,12 @@ export const TimelineClip = memo(function TimelineClip(props: ItemProps & { clip
       left: startMs / 1_000 * props.pixelsPerSecond,
       width: timelineSpanWidth(span.durationMs, props.pixelsPerSecond)
     }}
-    title={[props.clip.label, props.pending?.title ?? null, '左右拖动时间，上下拖动图层层级', formatTimelineTimecode(startMs, props.frameRate), offAirTitle(offAir)].filter(Boolean).join(' · ')}
+    title={[props.clip.label, props.pending?.title ?? null, 'Ctrl 点选多个片段，Shift 连选同轨片段，Alt 拖入素材替换画面', '左右拖动时间，上下拖动图层层级', formatTimelineTimecode(startMs, props.frameRate), offAirTitle(offAir)].filter(Boolean).join(' · ')}
   >
     <OffAirParts parts={offAir} />
     <TrimHandle edge="start" title={props.locked ? '图层已锁定' : '拖动修剪片段入点'} />
+    {props.projectPath && props.asset && props.asset.kind !== 'audio' && span.durationMs * props.pixelsPerSecond >= 140000 &&
+      <AssetThumbnail asset={props.asset} projectPath={props.projectPath} />}
     <span>{props.clip.label}</span>{props.pending && settled ? <small className="timeline-pending-label">{props.pending.text}</small> : <small>{clipLabel(props.asset, startMs, props.frameRate)}</small>}
     <TrimHandle edge="end" title={props.locked ? '图层已锁定' : '拖动修剪片段出点'} />
   </button>;
@@ -75,7 +79,8 @@ export function cueLabel(cue: LinkCue, timed: boolean, startMs: number, duration
 export const TimelineCue = memo(function TimelineCue(props: ItemProps & { cue: LinkCue }): JSX.Element {
   const { cue } = props;
   const span = timelineCueSpan(cue, props.frameRate);
-  const sceneName = cue.actions.find((action) => action.kind === 'obs.setProgramScene')?.sceneName;
+  const camera = cue.actions.find(action => action.kind === 'obs.setProgramScene');
+  const sceneName = camera?.sceneName;
   const startMs = span?.startMs ?? timecodeToMilliseconds(cue.timecode, props.frameRate);
   const durationMs = span?.durationMs ?? 0;
   const settled = props.held === null;
@@ -87,10 +92,10 @@ export const TimelineCue = memo(function TimelineCue(props: ItemProps & { cue: L
     className={`timeline-cue cue-kind-${cueActionKind(cue)} ${span ? 'visual-obs-clip' : ''} ${props.selected ? 'is-selected' : ''} ${props.active ? 'is-active' : ''} ${props.pending ? 'is-pending' : ''} ${props.pending === PENDING_REPLAY ? 'is-pending-replay' : ''} ${props.locked ? 'is-locked' : ''} ${props.held === 'drag' ? 'is-dragging' : ''}`}
     data-off-air={offAirState(offAir)}
     style={{ left: startMs / 1000 * props.pixelsPerSecond, top: 2, ...(span ? { width: timelineSpanWidth(durationMs, props.pixelsPerSecond) } : {}) }}
-    title={[props.locked ? '图层已锁定' : summary, props.pending?.title ?? null, ...(props.locked ? [] : [formatTimelineTimecode(startMs, props.frameRate), '左右拖动时间，上下拖动图层层级', offAirTitle(offAir)])].filter(Boolean).join(' · ')}>
+    title={[props.locked ? '图层已锁定' : summary, camera?.transition?.name, props.pending?.title ?? null, ...(props.locked ? [] : [formatTimelineTimecode(startMs, props.frameRate), '左右拖动时间，上下拖动图层层级', offAirTitle(offAir)])].filter(Boolean).join(' · ')}>
     <OffAirParts parts={offAir} />
     {trimmable ? <TrimHandle edge="start" title="拖动修改开始时间" /> : null}
-    <span>{sceneName ?? cue.name}</span>{props.pending && settled ? <small className="timeline-pending-label">{props.pending.text}</small> : label !== null ? <small>{label}</small> : null}
+    <span>{sceneName ?? cue.name}{camera?.transition ? ' · ' + camera.transition.name : ''}</span>{props.pending && settled ? <small className="timeline-pending-label">{props.pending.text}</small> : label !== null ? <small>{label}</small> : null}
     {trimmable ? <TrimHandle edge="end" title="拖动修改结束时间" /> : null}
   </button>;
 });

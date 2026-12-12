@@ -2,7 +2,7 @@ import { obsSourceKinds, type ObsSourceKind } from '@tb/schema';
 import type { LinkMediaFolder, LinkMediaKind } from '@tb/schema';
 import {
   Camera,
-  ListEnd,
+  Replace, ListEnd,
   VolumeX,
   Plus,
   AppWindow,
@@ -36,7 +36,8 @@ type Props = {
   onImport: (kind: LinkMediaKind, folderId: string | null) => void;
   onCreateFolder: (parentId: string | null) => void;
   missing: boolean;
-  onInsert: (assetId: string, mode: 'cursor' | 'append' | 'picture') => void;
+  replaceCount: number;
+  onInsert: (assetId: string, mode: 'cursor' | 'append' | 'picture' | 'replace') => void;
   onPreviewAsset: (assetId: string) => void;
   onPublishAsset: (assetId: string) => void;
   onRename: (target: Exclude<MediaContextTarget, { kind: 'blank' }>) => void;
@@ -80,6 +81,7 @@ export function ResourceContextMenu(props: Props): JSX.Element {
     {asset ? <>
       <MenuItem icon={Plus} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'cursor')}>添加到播放头</MenuItem>
       <MenuItem icon={ListEnd} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'append')}>追加到内容末尾</MenuItem>
+      {asset.kind !== 'audio' && props.replaceCount > 0 ? <MenuItem icon={Replace} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'replace')}>替换选中的 {props.replaceCount} 段画面（保留时长）</MenuItem> : null}
       {asset.kind === 'video' ? <MenuItem icon={VolumeX} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'picture')}>只添加视频画面</MenuItem> : null}
       <MenuSeparator />
       <MenuItem icon={Search} onSelect={() => props.onPreviewAsset(asset.id)}>参考预览</MenuItem>

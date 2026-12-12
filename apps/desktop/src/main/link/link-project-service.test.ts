@@ -44,6 +44,30 @@ describe('LinkProjectService', () => {
     expect(await readdir(directory)).toEqual(['现场.tblink']);
   });
 
+  it('第一次将含特效轨的工程存到旧文件时先确认并逐字备份，重新打开仍有特效', async () => {
+    const directory = await createTestDirectory(), path = join(directory, '特效.tblink');
+    const service = new LinkProjectService(), old = { ...createEmptyLinkProject('舞台'), schemaVersion: 4 as const };
+    const original = serializeLinkProject(old);
+    const backup = join(directory, '特效（旧版本可打开的备份）.tblink');
+    cleanupFiles.push(path);
+    await writeFile(path, original);
+    const effects = [{ id: 'e', kind: 'wide', offsetMs: 100, durationMs: 800 }];
+    const project = parseLinkProject({ ...old, schemaVersion: 20,
+      mediaAssets: [{id: 'image', name: '舞台', kind: 'image', folderId: null, relativePath: 'assets/stage.png',
+        width: 1080, height: 1920, sha256: 'b'.repeat(64), byteLength: 1}],
+      rundown: [{ id: 'song', title: '节目', visualLayers: [{ id: 'v', name: '视频' }],
+        referenceMediaClips: [{ id: 'p', assetId: 'image', layerId: 'v', label: '舞台',
+          startTimecode: {hours: 0, minutes: 0, seconds: 0, frames: 0}, durationMs: 3000, effects }] }] });
+    await expect(service.olderFormatFile(path, 20)).resolves.toMatchObject({ pictureEffects: true });
+    await expect(service.save(path, project)).rejects.toThrow('需要确认');
+    expect(await readFile(path, 'utf8')).toBe(original);
+    await service.save(path, project, { replaceOlderFormat: true });
+    cleanupFiles.push(backup);
+    expect(await readFile(backup, 'utf8')).toBe(original);
+    expect((await service.open(path)).rundown[0]!.referenceMediaClips[0]!.effects).toEqual(effects);
+    await expect(service.olderFormatFile(path, 20)).resolves.toBeNull();
+  });
+
   it('目标在版本检查后被其他程序换成新版工程，最终原子提交不能覆盖它', async () => {
     const directory = await createTestDirectory(), path = join(directory, '旧版.tblink');
     cleanupFiles.push(path);

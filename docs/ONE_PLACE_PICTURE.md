@@ -18,6 +18,8 @@
 
 ## 某一帧该显示什么
 
+2026-12-12 更新。`SceneOutputTimeline` 编译片段特效的起止帧，停用的特效不参与。按添加顺序叠加，在边界之间复用计算结果。定位、预览和播放都从同一处取这一帧的变换。边界只更新仍在播放的原素材外观，不重启解码、不重发机位或 MIDI。见 `content-timeline.test.ts`、`obs-program-session.test.ts`。
+
 2026-12-12 编辑器在同一版节目中复用未激活的片段记录。跨段跳转时同时查询片段有效区间和 `pictureAt` 的显示、遮挡结果，保留旧帧快照。`IntervalIndex.at` 的播放区间含起点、不含终点，`between` 用于编辑窗口，包含两端。离线预览只预读接下来两秒的画面。回归见 `timeline-state.test.ts`、`scene-output-timeline.test.ts` 和 `picture-on-air.test.ts`。
 
 播放中拖到片尾附近时，声卡可能在 OBS 交付目标帧前就走到下一个片段。画面会话按最新的声卡帧查询 `pictureAt`。视频已离开时间线时，撤回旧定位，随后处理到期的机位和素材动作。视频仍在机位下方时继续对准音乐。已发生的设备故障照常记录。回归见 `obs-program-session.test.ts`。
@@ -37,6 +39,8 @@
 `packages/core/src/scene-output-timeline.ts` 的 `pictureAt`（2026-11-11）：上层盖住下层，机位是整个画面，音效不算画面，没有画面时留着最后结束的机位；显示来源按自己的区间开着。正式播出（`at`）、离线预览（`picture`）、时间线变暗（`airtime`）、预载和编辑器舞台（`TimelineStateIndex`）都从它读，类型在 `on-air-picture.ts`。别处不再自己判断哪段素材在画面里（`output-rules.test.ts` 规则 1 守着）。输出放不了的片段（没分轨道、素材不存在）由 `collectManagedMediaTimeline` 列出原因：编辑器照常打开，开播前检查和正式播放照旧挡住
 
 ## 素材在 OBS 里的样子
+
+2026-12-12 更新。特效仅在有效时段内提供变换。区间结束时沿用片段或 OBS 原来的设置。仍由 `obsMaterialPresentation` 换算。OBS 机位转场在实际切换场景时使用，固定时长听 OBS。同一输出场景内的素材显隐不构成场景切换。
 
 换算只在 `packages/core/src/media-obs-transform.ts` 的 `obsMaterialPresentation`（2026-11-12）：编辑器舞台、开播前检查的放大提醒和主进程准备素材都用它。只有带 `obsTransform: 'project'` 的片段才把工程里的位置、大小和旋转送到 OBS：在编辑器里改样子就带上，要 schema 3；旧工程里调过、没送过的片段不自动改，检查面板一段一段问「送到 OBS」还是「用 OBS 里的样子」。没设的片段显示联动台第一次改这个素材之前它在 OBS 里的样子，记在这台电脑（`apps/desktop/src/main/link/obs-material-own-looks.ts`）：第一次写变换之前读一次，存好了才写，素材场景由联动台新建时作废。样子在素材准备时设好，来不及的和显示放在同一批（`obs-media-scenes.ts` 的 `prime`、`lookFor`）。样子设不成不挡画面：片段照常显示，开始那一步标红写明原因，定位时记一行运行日志（`native-obs-outputs.ts` 的 `pictureSeekStep`）；本机记录读写出错时，这个素材这次运行不再写联动台的样子。实时画布上拖联动台自己的素材先认是哪一段（`managed-media-timeline.ts` 的 `clipOfMaterialSource`），轨道锁着不让拖，松手记成一条工程命令。只写联动台自己素材场景里的那一个场景项，别处不自己给素材发 `SetSceneItemTransform`。镜像、转 90°、裁剪和不透明度（2026-11-12）也在 `obsMaterialPresentation` 换算：镜像是缩放取负，转 90° 用原来的旋转，裁剪按素材原始像素写进同一个场景项，不透明度是解码器自己来源上的联动台滤镜「联动台·画面调节」（`color_filter_v2`），用到才建、不用就关、从不删。这个滤镜现在什么样只问 OBS，不记在本机：每次连接每个解码器准备时读一次（`obs-media-scenes.ts` 的 `readFilter`），联动台的写入失败以后下一次算样子时再读一次，只发要的；同名但不是联动台建的滤镜从不改、不删，片段要不透明度时标红。滤镜单独一批、在显示前发，设不成照常显示、开始那一步标红；没设不透明度的片段不为读滤镜等；不碰用户的来源和滤镜，不写停着上一首画面的解码器。播放中改样子：在画面上的那一段按同一条路再写一次，见 `docs/ONE_PLACE_PLAYBACK.md`「拿着歌时改工程」（0.5.9 R9）。见 `docs/OBS_SCENE_WORKFLOW.md`（`media-obs-transform.test.ts` 和 `obs-media-preload.test.ts` 的「E16 规则」「E17 规则」守着）
 

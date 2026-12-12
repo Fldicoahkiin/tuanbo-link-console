@@ -241,6 +241,23 @@ function videoFixture(): LinkProject {
     rundown: [{ id: 'song', title: '歌曲', visualLayers: [{ id: 'video-layer', name: '视频' }], referenceMediaClips: [{ id: 'clip', assetId: 'video', layerId: 'video-layer', label: '视频', startTimecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 }, durationMs: 10000 }], cues: [] }] });
 }
 
+it('特效边界只更新一次画面，不重启、不定位媒体，直接定位到特效内部也显示对应画面', async () => {
+  const project = videoFixture();
+  const clip = project.rundown[0]!.referenceMediaClips[0]!;
+  clip.effects = [{ kind: 'mirror', offsetMs: 300, durationMs: 400, id: 'mirror' }];
+  const test = setup(project);
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  for (let t = 0; t <= 1000; t += 100) { test.time(t); session.clock(t); await session.settled(); }
+  expect(relookMedia.mock.calls.map(([event]) => event.transform?.flipX)).toEqual([true, undefined]);
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledTimes(1);
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+  const seek = setup(project);
+  await seek.session.prepare(450);
+  expect(seek.dependencies.seekMedia.mock.calls[0]?.[0].transform?.flipX).toBe(true);
+});
+
 it('素材预备晚于播放边界：补播成功清除该项报错，保留日志，同一片段不再重复', async () => {
   const project = videoFixture(); project.rundown[0]!.referenceMediaClips[0]!.startTimecode.seconds = 1;
   const test = setup(project), calls = test.dependencies.executeManagedMediaEvent.mock.calls;

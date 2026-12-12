@@ -44,9 +44,21 @@
   .cue-inspector .layout-preset-row { display: flex; flex-wrap: wrap; gap: var(--space-1); }
   .cue-inspector .visual-layout-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-2); }
   .cue-inspector .layout-number { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--space-half); min-width: 0; color: var(--color-text-secondary); font: 400 var(--type-caption)/1.4 var(--font-ui); }
-  .cue-inspector .layout-opacity { display: grid; grid-template-columns: 52px minmax(0, 1fr) 40px; align-items: center; gap: var(--space-1); color: var(--color-text-secondary); font: 400 var(--type-caption)/1.4 var(--font-ui); }
-  .cue-inspector .layout-opacity input { width: 100%; min-height: var(--space-4); margin: 0; padding: 0; border: 0; background: transparent; accent-color: var(--color-accent); }
-  .cue-inspector .layout-opacity output { text-align: right; font-family: var(--font-numeric); }
+  .cue-inspector .clip-adjust {
+    display: grid; align-items: center; gap: var(--space-1); min-width: 0;
+    grid-template-columns: calc(var(--space-6) + var(--space-1)) minmax(0, 1fr) calc(var(--space-6) + var(--space-6)) var(--space-3);
+    color: var(--color-text-secondary); font: 400 var(--type-caption)/1.4 var(--font-ui);
+  }
+  .cue-inspector .clip-adjust input[type=range] { min-width: 0; width: 100%; padding: 0; margin: 0; min-height: var(--space-3); accent-color: var(--color-accent); }
+  .cue-inspector .clip-adjust input[type=number] { min-width: 0; width: 100%; font-variant-numeric: tabular-nums; }
+  @container editor-properties (max-width: 300px) {
+    .cue-inspector .clip-adjust {
+      grid-template-columns: minmax(0, 1fr) calc(var(--space-6) + var(--space-6)) var(--space-3);
+      gap: var(--space-half);
+    }
+    .cue-inspector .clip-adjust input[type=range] { grid-column: 1 / -1; grid-row: 2; }
+  }
+
   .cue-inspector .visual-toggle { min-width: 0; font-size: var(--type-caption); }
 
   .cue-inspector .cue-detail-header { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
@@ -162,7 +174,5 @@
   @container editor-properties (max-width: 260px) {
     .cue-inspector :is(.visual-layout-grid, .tempo-primary-fields, .tempo-point-fields, .loop-range-fields) { grid-template-columns: minmax(0, 1fr); }
     .cue-inspector .timecode-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .cue-inspector .layout-opacity { grid-template-columns: 1fr auto; }
-    .cue-inspector .layout-opacity input { grid-column: 1 / -1; grid-row: 2; }
   }
 }

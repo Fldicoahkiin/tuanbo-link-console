@@ -10,6 +10,8 @@ test.beforeAll(async () => {
     import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
     import { SceneOutputTimeline, TimelineStateIndex, emptyInternalPlayerState, frameNumberToTimecode } from '@tb/core/link';
     import { ContentTracks, contentEditRules } from './src/renderer/src/link/components/ContentTracks';
+    import { TimelineContextMenu } from './src/renderer/src/link/components/TimelineContextMenu';
+    import { createWorkspaceActions } from './src/renderer/src/link/components/workspace-actions';
     import { TimelineScroll } from './src/renderer/src/link/components/timeline-scroll';
     import { useEditorTransport } from './src/renderer/src/link/components/useEditorTransport';
     import { useDocumentStore } from './src/renderer/src/link/stores/document-store';
@@ -31,14 +33,21 @@ test.beforeAll(async () => {
         durationMs: 1000, timecode: frameNumberToTimecode(i * 30, '30'),
         actions: [{ ...template.actions[0], id: 'action-' + i, sceneName: 'Camera ' + i }] }));
     }
-    useDocumentStore.setState({ project, path: null });
+    if (location.search === '?clips') {
+      const song = project.rundown[0];
+      song.visualLayers.unshift(...['top','back'].map(id => ({ id, name: id, visible: true, locked: false })));
+      project.mediaAssets = ['original','replacement'].map((id,i) => ({ id, name: i ? '新画面' : '原画面', kind: 'image', folderId: null,
+        relativePath: 'assets/reference-media/' + id + '.png', sha256: (i ? 'b' : 'c').repeat(64), byteLength: 1, width: 640, height: 480 }));
+      song.referenceMediaClips = [0,1,2,3].map(i => ({ id: 'clip-' + i, label: '原画面', assetId: 'original', layerId: i === 3 ? 'back' : 'top',
+        durationMs: 1000, startTimecode: frameNumberToTimecode(30 * (i % 3), '30') }));
+    }
+    useDocumentStore.setState({ project: location.search === '?clips' ? parseLinkProject(project) : project, path: null });
     useIntegrationStore.setState(state => ({ obs: { ...state.obs, status: 'connected' } }));
     const calls = [], edits = [];
     linkDesktopViewModel.executeObsAction = async action => { calls.push({ kind: 'scene', scene: action.sceneName }); };
     linkDesktopViewModel.recordLog = async () => {};
     const coordinator = new LinkRuntimeCoordinator(project, null);
     const scroll = new TimelineScroll();
-    const item = project.rundown[0];
     let clock = 0;
     const listeners = new Set();
     const view = { readClock: () => ({ positionMs: clock }), subscribeClock: listener => { listeners.add(listener); return () => listeners.delete(listener); } };
@@ -47,23 +56,31 @@ test.beforeAll(async () => {
     window.pictureCalls = () => calls;
     window.pictureEdits = () => edits;
     function Harness() {
+      const project = useDocumentStore(state => state.project), item = project.rundown[0];
+      const [ids, choose] = useState([]), [context, menu] = useState(null), [look, setLook] = useState(null);
+      window.clipCount = () => item.referenceMediaClips.length;
       const [selected, select] = useState(null), [error, report] = useState(''), [status, setStatus] = useState('stopped');
       const [locked, lock] = useState(false);
       const [internal, setInternal] = useState(true);
       const transport = useEditorTransport({ state: { ...emptyInternalPlayerState, status, itemId: status === 'stopped' ? null : 'song' }, view, controller }, 'song', internal, report, coordinator);
       window.picturePosition = () => transport.playhead.read();
       window.rulerPosition = transport.setPlayheadMs;
-      return <><button onClick={() => setStatus('paused')}>暂停状态</button><button onClick={() => setStatus('playing')}>播放状态</button><button onClick={() => lock(true)}>锁定轨道</button>
+      const actions = createWorkspaceActions({ item, project, playheadMs: 0, execute: useDocumentStore.getState().execute, notify: report });
+      const group = { ...actions.clipGroup, selected: new Set(ids), select: choose };
+      return <><button onClick={() => { useDocumentStore.getState().undo(); choose([]); }}>撤销画面编辑</button>
+        {context ? <TimelineContextMenu context={context} clips={item.referenceMediaClips} cues={item.cues} layers={item.visualLayers} frameRate="30" playhead={transport.playhead}
+          actions={{ group }} clipboard={null} look={look} onCopyLook={setLook} onClose={() => menu(null)} /> : null}
+        <button onClick={() => setStatus('paused')}>暂停状态</button><button onClick={() => setStatus('playing')}>播放状态</button><button onClick={() => lock(true)}>锁定轨道</button>
         <button onClick={() => setInternal(false)}>P1 工程</button>
         <button onClick={() => useShowStateStore.setState({ show: { phase: 'running', source: 'p1', itemId: 'song', program: null } })}>P1 正在跟随</button>
         <div role="alert">{error}</div><div className="tracks">
-        <ContentTracks layers={item.visualLayers.map(layer => ({ ...layer, locked }))} clips={[]} cues={item.cues} assets={new Map()} frameRate="30" durationMs={10000}
+        <ContentTracks group={group} layers={item.visualLayers.map(layer => ({ ...layer, locked }))} clips={item.referenceMediaClips} cues={item.cues} assets={new Map(project.mediaAssets.map(a => [a.id, a]))} frameRate="30" durationMs={10000}
           playhead={transport.playhead} timelineState={new TimelineStateIndex(project, item).at(0)} airtime={new SceneOutputTimeline(project, 'song').airtime()}
-          onAirtime={null} pending={new Set()} pendingMark={{ text: '', title: '' }} selectedClipId={null} selectedCueId={selected} beatSnapPoints={[]} markerSnapPoints={[]}
+          onAirtime={null} pending={new Set()} pendingMark={{ text: '', title: '' }} selectedClipId={ids[0] ?? null} selectedCueId={selected} beatSnapPoints={[]} markerSnapPoints={[]}
           playing={transport.playing} rules={contentEditRules(project, 'song')} viewport={{ viewportRef: { current: document.querySelector('.tracks') }, pixelsPerSecond: 100, scroll,
             view: { left: 0, top: 0, width: 1000, height: 100 }, timeAtClientX: x => (x - document.querySelector('.tracks').getBoundingClientRect().left) * 10,
             scrollLeftTo: () => {}, maxScrollLeft: () => 0 }} tracks={{ start: 0, lightingIndex: 1, lightingHeight: 0, coveredTop: 0 }} snap={{ enabled: false, thresholdMs: 0 }}
-          lanePointer={{}} focusTimeline={() => {}} onOpenMenu={() => {}} onSelectCue={select} onSelectClip={() => {}} onSeek={transport.setPlayheadMs}
+          lanePointer={{}} focusTimeline={() => {}} onOpenMenu={(target, x, y) => menu({ target, x, y })} onSelectCue={select} onSelectClip={id => choose([id])} onSeek={transport.setPlayheadMs}
           onMoveClip={() => {}} onMoveCue={(...args) => edits.push(['move', ...args])} onTrim={(...args) => edits.push(['trim', ...args])} onDropFiles={(files, ...args) => edits.push(['files', files.map(f => f.name), ...args])} onDropAsset={() => {}} onDropObsResource={() => {}} />
         </div></>;
     }
@@ -83,8 +100,14 @@ test.beforeEach(async ({ page }) => {
     await client.send('Emulation.setCPUThrottlingRate', { rate: 4 });
     await page.route('http://127.0.0.1/picture-test?large', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
   }
-  await page.goto('http://127.0.0.1/picture-test' + (stress ? '?large' : ''));
-  await page.addStyleTag({ content: '.tracks { position:relative; width:1000px; height:100px; } .timeline-lane { position:relative; height:64px; } .timeline-cue { position:absolute; top:0; height:60px; border:0; padding:0; } [data-edge] { position:absolute; top:0; bottom:0; width:8px; } [data-edge="start"] { left:0; } [data-edge="end"] { right:0; }' });
+  const selection = test.info().title.includes('多选素材');
+  if (selection) await page.route('http://127.0.0.1/picture-test?clips', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
+  await page.goto('http://127.0.0.1/picture-test' + (stress ? '?large' : selection ? '?clips' : ''));
+  await page.addStyleTag({ content: '.tracks { position:relative; width:1000px; height:100px; } .timeline-lane { position:relative; height:64px; } .timeline-clip, .timeline-cue { position:absolute; top:0; height:60px; border:0; padding:0; } [data-edge] { position:absolute; top:0; bottom:0; width:8px; } [data-edge="start"] { left:0; } [data-edge="end"] { right:0; }' });
+  if (selection) {
+    await page.addStyleTag({ path: resolve('src/renderer/src/styles/tokens.css') });
+    await page.addStyleTag({ path: resolve('src/renderer/src/link/ui/ui.css') });
+  }
   await page.evaluate(() => performance.mark('mount-start'));
   await page.addScriptTag({ content: script });
 });
@@ -181,4 +204,39 @@ test('200 条轨道、20000 个机位片段在四倍 CPU 降速下打开并切�
   await first.click({ position: { x: 40, y: 25 } });
   await expect.poll(() => page.evaluate('window.pictureCalls()')).toEqual([{ kind: 'scene', scene: 'Camera 0' }]);
   console.log('20000 个机位片段，4 倍 CPU 降速，首次可见耗时', elapsedMs, 'ms');
+});
+
+test('多选素材不定位、不切机位，整组右键复制、撤销和 Alt 替换', async ({ page }) => {
+  const clip = (id: number) => page.locator('[data-id="clip-' + id + '"]');
+  const chosen = page.locator('[data-kind=clip][aria-pressed=true]');
+  await clip(0).click({ modifiers: ['Control'] });
+  await clip(2).click({ modifiers: ['Shift'] });
+  await expect(chosen).toHaveCount(3);
+  await clip(1).click({ modifiers: ['Control'] });
+  await expect(chosen).toHaveCount(2);
+  await clip(3).click({ modifiers: ['Control'] });
+  await expect(chosen).toHaveCount(3);
+  await clip(0).click({ button: 'right' });
+  await page.getByText('在后方创建整组副本', { exact: true }).click();
+  await expect.poll(() => page.evaluate('window.clipCount()')).toEqual(7);
+  await expect(chosen).toHaveCount(3);
+  await page.getByText('撤销画面编辑').click();
+  await expect.poll(() => page.evaluate('window.clipCount()')).toEqual(4);
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.setData('application/x-tblink-media-asset', 'replacement');
+    return data;
+  });
+  await clip(1).dispatchEvent('drop', { dataTransfer: transfer, altKey: true });
+  await expect(clip(1)).toContainText('新画面');
+  await expect(clip(2)).toContainText('原画面');
+  await clip(0).click({ modifiers: ['Control'] });
+  await clip(0).click({ button: 'right' });
+  await page.getByText('复制画面属性', { exact: true }).click();
+  await clip(1).click({ modifiers: ['Control'] });
+  await clip(1).click({ button: 'right' });
+  await page.getByText('粘贴画面属性到选中片段', { exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('已粘贴画面属性');
+  expect(await page.evaluate('window.pictureCalls()')).toEqual([]);
+  expect(await page.evaluate('window.picturePosition()')).toBe(0);
 });

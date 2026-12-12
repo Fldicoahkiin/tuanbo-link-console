@@ -1,3 +1,4 @@
+import { sceneTransition } from './scene-transition';
 import { Button, Field, IconButton, Select, Switch, TextInput, WithUnit } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { ArrowDown, ArrowUp, Play, Trash2 } from 'lucide-react';
@@ -125,11 +126,9 @@ function SceneTransitionFields({ action, replace }: { action: Extract<LinkAction
   const selected = action.transition;
   return <>
     <Field stacked label="OBS 转场">{(field) => <Select {...field} aria-label="Cue OBS 转场" value={selected?.name ?? ''} onChange={(event) => {
-      const name = event.currentTarget.value;
-      if (name) replace({ ...action, transition: { name, durationMs: selected?.durationMs ?? 300 } });
-      else { const remaining = { ...action }; delete remaining.transition; replace(remaining); }
+      replace(sceneTransition(action, event.currentTarget.value));
     }}><option value="">沿用 OBS 当前转场</option>{[...new Set([...transitions, ...(selected ? [selected.name] : [])])].map((name) => <option key={name} value={name}>{name}{transitions.includes(name) ? '' : '（OBS 中找不到）'}</option>)}</Select>}</Field>
-    {selected ? <Field stacked label="过渡时长" help="“切换”和固定时长的转场按 OBS 里设定的时长执行。">{(field) => <WithUnit unit="毫秒"><PropertyNumberInput {...field} className="ui-input" label="Cue 过渡时长（毫秒）" min={50} max={20000} value={selected.durationMs} onCommit={(durationMs) => replace({ ...action, transition: { ...selected, durationMs } })} /></WithUnit>}</Field> : null}
+    {selected ? <Field stacked label="过渡时长" help="“切换”和固定时长的转场按 OBS 里设定的时长执行。">{(field) => <WithUnit unit="毫秒"><PropertyNumberInput {...field} className="ui-input" label="Cue 过渡时长（毫秒）" min={50} max={20000} value={selected.durationMs} onCommit={(durationMs) => replace(sceneTransition(action, selected.name, durationMs))} /></WithUnit>}</Field> : null}
   </>;
 }
 

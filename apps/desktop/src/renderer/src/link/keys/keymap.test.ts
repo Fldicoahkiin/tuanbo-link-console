@@ -23,13 +23,13 @@ describe('快捷键表的自检', () => {
     }
   });
 
-  it('页面自己的键（编辑器、灯光工作台）和两页共用的时间线不重复，只有灯光工作台 Cue 点上的 Delete、Backspace、Esc（只在 Cue 点里、比时间线先问）；灯光点和时间线重复的只有复制、剪切、粘贴、删除（04 设计 3.3 b、d，K6、K10 由 timeline-commands 定归谁）', () => {
+  it('页面自己的键（编辑器、灯光工作台）和两页共用的时间线不重复，只有灯光工作台 Cue 点上的 Delete、Backspace、Esc（只在 Cue 点里、比时间线先问）；灯光点和时间线重复的只有全选、复制、剪切、粘贴、删除（04 设计 3.3 b、d，K6、K10 由 timeline-commands 定归谁）', () => {
     const timeline = new Set(chordsOf('timeline'));
     expect(chordsOf('editor').filter(chord => timeline.has(chord))).toEqual([]);
     // The Cue points' Delete, Backspace and Escape (WaveformCuePoints, K6), asked before the timeline's and only with the focus in them.
     expect(chordsOf('lighting').filter(chord => timeline.has(chord)).sort()).toEqual(['Backspace', 'Delete', 'Escape']);
     expect(KEYMAP.filter(entry => entry.scope === 'lighting' && entry.keys.some(binding => timeline.has(binding.chord))).map(entry => entry.id)).toEqual(['edit.delete', 'edit.deselect']);
-    expect(chordsOf('lighting-points').filter(chord => timeline.has(chord)).sort()).toEqual(['Backspace', 'Ctrl+KeyC', 'Ctrl+KeyV', 'Ctrl+KeyX', 'Delete']);
+    expect(chordsOf('lighting-points').filter(chord => timeline.has(chord)).sort()).toEqual(['Backspace', 'Ctrl+KeyA', 'Ctrl+KeyC', 'Ctrl+KeyV', 'Ctrl+KeyX', 'Delete']);
   });
 
   it('每一项都有名字，每个键都按一种拼法写（chordOf）；没有键的只有剪映没有默认键、自己可以设的操作（K10：上一个、下一个节拍）', () => {
@@ -65,7 +65,7 @@ describe('快捷键表的自检', () => {
     const fixed = KEYMAP.filter(entry => !entry.rebindable).map(entry => `${entry.scope} ${entry.id}`);
     expect(fixed).toEqual(['global transport.playPause', 'global transport.stop', 'global home.prevSong', 'global home.nextSong', 'global document.save', 'global document.saveAs',
       'global document.undo', 'global document.redo', 'editor transport.playPause', 'lighting edit.delete', 'lighting edit.deselect', 'timeline transport.stop', 'timeline edit.deselect',
-      'timeline edit.copy', 'timeline edit.cut', 'timeline edit.paste', 'timeline edit.delete', 'timeline edit.splitMoved', 'lighting-points edit.selectAll', 'lighting-points edit.copy',
+      'timeline edit.selectAll', 'timeline edit.copy', 'timeline edit.cut', 'timeline edit.paste', 'timeline edit.delete', 'timeline edit.splitMoved', 'lighting-points edit.selectAll', 'lighting-points edit.copy',
       'lighting-points edit.cut', 'lighting-points edit.paste', 'lighting-points edit.delete']);
     // No key that can be changed is Escape (the stop's, the panels', the drags').
     expect(rebindable.flatMap(entry => entry.keys).filter(binding => binding.chord.endsWith('Escape'))).toEqual([]);

@@ -14,11 +14,11 @@ const reasonSentences: Record<SchemaVersion3Reason, string> = {
  * `reasons` says why (`schemaVersion3Reasons`); a project that already is schema 3 for something it no longer holds
  * says so in general words.
  */
-export function olderFormatSavePrompt(backupName: string, reasons: readonly SchemaVersion3Reason[]): { type: 'warning'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: true } {
-  const why = reasons.length ? reasons.map((reason) => reasonSentences[reason]).join('') : '这个工程用到了新版本才有的存法。';
+export function olderFormatSavePrompt(backupName: string, reasons: readonly SchemaVersion3Reason[], pictureEffects = false): { type: 'warning'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: true } {
+  const why = pictureEffects ? '工程使用了独立的画面特效轨道。' : reasons.length ? reasons.map((reason) => reasonSentences[reason]).join('') : '这个工程用到了新版本才有的存法。';
   return {
     type: 'warning', title: '保存工程', noLink: true,
-    message: '保存后，0.5.8 和更早的版本打不开这个工程',
+    message: pictureEffects ? '保存后，0.5.27 和更早的版本打不开这个工程' : '保存后，0.5.8 和更早的版本打不开这个工程',
     detail: `${why}保存前会先把原来的文件另存一份，放在工程文件旁边：「${backupName}」。要退回旧版本时，打开那一份。`,
     buttons: ['保存', '取消'], defaultId: 0, cancelId: 1
   };

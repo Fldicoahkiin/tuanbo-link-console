@@ -89,7 +89,7 @@ describe('规则 6：工程格式版本只按用到的内容决定，只升不�
     const newer = latestSchemaVersion + 1;
     expect(() => parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: newer })).toThrow();
     // Large native Sequence snapshots use v4. The existing v1/v2/v3 files keep their formats.
-    expect(latestSchemaVersion).toBe(4);
+    expect(latestSchemaVersion).toBe(20);
     expect(legacyReadableSchemaVersion).toBe(2);
     for (const project of [versioned(1, false), versioned(2, true), versioned(2, false), withBeats(versioned(2, true))]) expect(requiredSchemaVersion(project)).toBeLessThanOrEqual(latestSchemaVersion);
   });

@@ -1,0 +1,114 @@
+@import '../../styles/layers.css';
+
+/* Content editor only. The lighting workbench has its own scale and cue handles. */
+@layer pages {
+  .reference-timeline[data-lighting-timeline=false] {
+    --edit-edge: var(--color-text);
+    --edit-line: color-mix(in srgb, var(--color-text-secondary) 12%, transparent);
+    --edit-gutter: calc(var(--space-half) / 2);
+    --edit-block: color-mix(in srgb, var(--color-accent) 26%, var(--color-surface-raised));
+    --edit-font: 400 var(--type-caption)/1.35 var(--font-ui);
+    container: timeline-editor / inline-size;
+    background: var(--color-surface);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-toolbar {
+    padding: var(--space-half) var(--space-1); min-height: var(--space-6);
+    gap: var(--space-half); border-radius: 0; border-color: var(--edit-line);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-transport > .timeline-play-button {
+    height: var(--space-4); width: var(--space-4);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-transport > code {
+    min-width: 8ch; font: 600 var(--type-body)/1.4 var(--font-numeric);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-toolbar svg {
+    width: var(--space-2); height: var(--space-2); stroke-width: 1.5;
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-shell {
+    grid-template-columns: calc(var(--space-6) * 3 + var(--space-4)) minmax(0, 1fr);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-track-headings .track-heading:not(.is-drop-target, .is-locked) {
+    gap: var(--space-half); align-items: center; padding-inline: var(--space-1);
+    border-block-end: 1px solid var(--edit-line); background-color: var(--color-surface-raised);
+    color: var(--color-text); font: var(--edit-font); min-width: 0;
+  }
+  .reference-timeline[data-lighting-timeline=false] .track-heading > :is(.lighting-grip, .layer-drag-handle) {
+    flex: none; width: var(--space-2); padding: 0; display: grid; place-items: center;
+  }
+  .reference-timeline[data-lighting-timeline=false] .track-heading > :is(.layer-name, button.audio-track-edit, button.lighting-track-name) {
+    flex: 1; font: inherit; min-width: 0; color: inherit; padding-inline: 0; text-align: start;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .reference-timeline[data-lighting-timeline=false] .track-heading > button:not(.audio-track-edit, .lighting-track-name, .ui-button, .lighting-grip, .lighting-add-track) {
+    padding: 0; display: grid; place-items: center; flex: none; width: var(--space-3); height: var(--space-3);
+    border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary);
+  }
+  .reference-timeline[data-lighting-timeline=false] .track-heading > button:not(:disabled):hover { background: var(--color-input-hover); }
+  .reference-timeline[data-lighting-timeline=false] .track-heading svg {
+    width: var(--space-2); height: var(--space-2); stroke-width: 1.5;
+  }
+  .reference-timeline[data-lighting-timeline=false] .track-heading.picture-heading svg { color: var(--block-color); }
+  .reference-timeline[data-lighting-timeline=false] .timeline-lane:not(.is-drop-target, .is-locked) {
+    border-color: var(--edit-line); background-color: var(--color-surface);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-content .timeline-ruler {
+    background: var(--color-surface-raised); border-color: var(--edit-line);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-ruler > span {
+    font: 400 var(--type-caption)/1.3 var(--font-numeric); color: var(--color-text-secondary);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-playhead {
+    width: 1px; background: var(--edit-edge);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-playhead::before {
+    border: 0; left: calc(0px - var(--space-half)); top: calc(0px - var(--space-1)); width: var(--space-1);
+    height: calc(var(--space-1) + var(--space-half)); border-radius: var(--radius-sm);
+    background: var(--edit-edge); clip-path: polygon(0 0,100% 0,100% 66%,50% 100%,0 66%);
+  }
+  .reference-timeline[data-lighting-timeline=false] :is(.timeline-clip, .timeline-cue, .audio-timeline-segment, .picture-block) {
+    top: var(--edit-gutter); bottom: var(--edit-gutter); height: auto; min-height: 0;
+    border-radius: var(--radius-sm); border: 1px solid transparent; box-sizing: border-box; font: var(--edit-font);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-clip:not(.missing) {
+    background: var(--edit-block); color: var(--color-text);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-clip.video {
+    --edit-block: color-mix(in srgb, var(--color-success) 24%, var(--color-surface-raised));
+  }
+  .reference-timeline[data-lighting-timeline=false] .audio-timeline-segment { background: var(--edit-block); }
+  .reference-timeline[data-lighting-timeline=false] :is(.timeline-clip, .timeline-cue) {
+    padding: 0 calc(var(--space-1) + var(--space-half)); gap: var(--edit-gutter);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-clip:has(.media-thumbnail) { padding-left: calc(var(--space-6) + var(--space-2)); }
+  .reference-timeline[data-lighting-timeline=false] .timeline-clip > .media-thumbnail {
+    position: absolute; display: grid; place-items: center; inset-inline-start: var(--space-1);
+    top: var(--space-half); bottom: var(--space-half); width: var(--space-6); height: auto;
+    border-radius: var(--radius-sm); pointer-events: none; overflow: hidden; background: var(--color-surface);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-clip > .media-thumbnail img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+  .reference-timeline[data-lighting-timeline=false] .timeline-clip:not(.missing) > :is(span, small:not(.timeline-pending-label)),
+  .reference-timeline[data-lighting-timeline=false] .audio-segment-name {
+    color: var(--color-text); font: 500 var(--type-caption)/1.35 var(--font-ui);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-clip:not(.missing) > small:not(.timeline-pending-label) {
+    opacity: .84; margin: 0; font-weight: 400; font-variant-numeric: tabular-nums;
+  }
+  .reference-timeline[data-lighting-timeline=false] :is(.timeline-clip, .timeline-cue, .audio-timeline-segment, .picture-block):hover { border-color: var(--color-text-secondary); }
+  .reference-timeline[data-lighting-timeline=false] :is(.timeline-clip.is-selected, .timeline-cue.is-selected, .audio-timeline-segment.selected, .picture-block[aria-pressed=true]) {
+    border-color: var(--edit-edge); outline: 0; box-shadow: inset 0 0 0 1px var(--edit-edge);
+  }
+  .reference-timeline[data-lighting-timeline=false] :is(.timeline-clip, .timeline-cue, .audio-timeline-segment, .picture-block):is(.is-selected, .selected, [aria-pressed=true], :hover):not(.is-locked) > :is(.timeline-trim-handle, .audio-trim-handle, i[data-edge]) {
+    background: transparent; opacity: 1; width: min(var(--space-1), 33%); z-index: 1;
+  }
+  .reference-timeline[data-lighting-timeline=false] :is(.timeline-clip, .timeline-cue, .audio-timeline-segment, .picture-block):is(.is-selected, .selected, [aria-pressed=true], :hover):not(.is-locked) > :is(.timeline-trim-handle, .audio-trim-handle, i[data-edge])::after {
+    content: ''; position: absolute; width: calc(var(--space-half) / 2); top: 22%; bottom: 22%; height: auto; left: 40%;
+    border-radius: var(--radius-sm); background: var(--edit-edge);
+  }
+  .reference-timeline[data-lighting-timeline=false] .timeline-new-layer-drop {
+    padding: var(--space-1); color: var(--color-text-secondary); font: var(--edit-font);
+  }
+  @container timeline-editor (max-width: 1040px) {
+    .reference-timeline[data-lighting-timeline=false] .timeline-toolbar .picture-edit-buttons .ui-icon-button { width: var(--space-3); }
+    .reference-timeline[data-lighting-timeline=false] .timeline-transport { padding-inline: 0; }
+  }
+}
