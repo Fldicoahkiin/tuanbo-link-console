@@ -69,7 +69,7 @@ describe('无损定位缓存编码选择', () => {
       expect(obsSeekEncoding(format, decode)).toEqual(['-c:v', 'utvideo', '-pix_fmt', 'gbrp', '-vf', 'tpad=stop_mode=clone:stop=32', '-fps_mode', 'passthrough', '-threads', '2']);
     }
   });
-  it.each([['argb', 'ffv1 .*bgra'], ['rgb24', 'utvideo .*gbrp']])('真实 FFmpeg：QuickTime Animation 的 %s 素材生成定位缓存，原帧像素逐帧一致', async (format, codec) => {
+  it.each([['argb', 'ffv1', 'bgra'], ['rgb24', 'utvideo', 'gbrp']])('真实 FFmpeg：QuickTime Animation 的 %s 素材生成定位缓存，原帧像素逐帧一致', async (format, codec, pixelFormat) => {
     // 2026-10-16 现场：扑克牌特效.mov（qtrle/argb）让 FFV1 拒绝编码，整条 OBS 画面链路未启动。
     if (!ffmpegPath) throw new Error('测试缺少 FFmpeg');
     const root = await mkdtemp(join(tmpdir(), 'tblink-argb-seek-'));
@@ -92,7 +92,9 @@ describe('无损定位缓存编码选择', () => {
         await service.ensureObsSeekVideo(join(root, 'show.tblink'), 'assets/reference-media/overlay.mov', sha256, decode, () => { generated++; });
         expect(generated).toBe(1);
         const probe = (await promisify(execFile)(ffmpegPath, ['-hide_banner', '-i', cache]).catch((error: { stderr: string }) => error)).stderr;
-        expect(probe).toMatch(new RegExp(`Video: ${codec}`));
+        // FFmpeg may omit the optional FourCC between the codec name and the comma.
+        const video = /Video: (\w+)(?: \([^\r\n)]*\))?, (\w+)\b/.exec(probe);
+        expect(video?.slice(1)).toEqual([codec, pixelFormat]);
         // tpad appends clone frames after the original duration; the original frames must match exactly.
         expect((await frames(cache)).slice(0, original.length)).toEqual(original);
       }
