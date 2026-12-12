@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { pageReadsPaused, startMa2ExecutorPagePolling, startMa2ExecutorWarmup } from './use-ma2-executor-pages';
 import { SHOW_WAIT_CLOCK_MOVING } from '@tb/core/link';
 import { loadMa2ExecutorPage, useMa2ExecutorPageStore } from '../stores/ma2-executor-page-store';
+import { useMa2ReadStore } from '../stores/ma2-read-store';
 import { useMa2SyncStore } from '../stores/ma2-sync-store';
 import { useShowStateStore } from '../stores/show-state-store';
 import { useMa2MaterialReadStore } from '../stores/ma2-material-read-store';
@@ -89,4 +90,11 @@ it('预读已经开始才播放时，等停下再读，真实错误仍然提示'
     expect(loadMa2ExecutorPage).toHaveBeenCalledTimes(2);
     expect(report).toHaveBeenCalledExactlyOnceWith('控台连接中断');
   } finally { stop(); vi.unstubAllGlobals(); vi.useRealTimers(); }
+});
+
+it('扫描时间线和读取单条详情时，执行器后台读取让出控台', () => {
+  useMa2ReadStore.setState({ busy: true });
+  try { expect(pageReadsPaused()).toBe(true); }
+  finally { useMa2ReadStore.setState({ busy: false }); }
+  expect(pageReadsPaused()).toBe(false);
 });

@@ -20,6 +20,7 @@ test.beforeAll(async () => {
       import { useEditorTransport } from './src/renderer/src/link/components/useEditorTransport';
       import { useLightingDocument } from './src/renderer/src/link/components/useCueWorkspaceSetup';
       import { LightingLanes } from './src/renderer/src/link/components/LightingTimeline';
+      import { Ma2SequencePreview } from './src/renderer/src/link/components/Ma2SequencePreview';
       import { Ma2CachedBrowser } from './src/renderer/src/link/components/Ma2CachedBrowser';
       import { useSelectedProgram } from './src/renderer/src/link/useSelectedProgram';
       import { Ma2PendingChanges } from './src/renderer/src/link/components/Ma2PendingChanges';
@@ -76,6 +77,34 @@ test.beforeAll(async () => {
       window.consoleTimeline = preview;
       window.tbLink = { getMa2NetworkStatus: async () => ({ state: 'disconnected' }) };
       window.syncSettings = () => ma2SongSyncSettings(useDocumentStore.getState().project, 'song');
+      const login = { state: 'connected', settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, passwordSaved: false, version: '3.3.4.3', error: null };
+      window.pageReads = [];
+      let mount;
+      window.mountConsole = () => {
+        const next = structuredClone(useDocumentStore.getState().project);
+        next.ma2MaterialLibrary = { version: 1, source: next.ma2ReadState.source, library: {
+          directory: catalog.directory, readAt: catalog.readAt, sequences: [], errors: []
+        } };
+        useDocumentStore.setState({ project: next });
+        const status = { ...login, awaitingRead: true };
+        useMa2NetworkStatusStore.setState({ status });
+        window.tbLink.getMa2NetworkStatus = async () => status;
+        window.tbLink.onMa2AuditionState = () => () => {};
+        window.tbLink.controlMa2Audition = async () => ({ version: 1, revision: 0, phase: 'idle', targets: [] });
+        window.tbLink.releaseMa2Live = async () => {};
+        window.tbLink.chooseMa2ExecutorChannel = async () => {};
+        window.tbLink.listMa2ExecutorPages = async () => { window.pageReads.push('目录'); throw new Error('执行器目录读取失败'); };
+        window.tbLink.readMa2ExecutorChannel = async () => { window.pageReads.push('通道'); throw new Error('按键通道读取失败'); };
+        window.tbLink.readMa2Catalog = async request => {
+          if (!request.inventory || request.projectPath) throw new Error('错误的读取方式');
+          return { ...catalog, readAt: new Date().toISOString(), entries: [] };
+        };
+        window.readyForPages = () => {
+          window.tbLink.getMa2NetworkStatus = async () => login;
+          useMa2NetworkStatusStore.setState({ status: login });
+        };
+        mount(true);
+      };
       const calls = [];
       const call = (kind, position) => { calls.push({ kind, position }); return Promise.resolve(); };
       const player = { state: { ...emptyInternalPlayerState }, view: { readClock: () => ({ positionMs: 0 }), subscribeClock: () => () => {} },
@@ -85,11 +114,15 @@ test.beforeAll(async () => {
       function Harness() {
         const [error, setError] = useState('');
         const [browserOpen, setBrowserOpen] = useState(false);
+        const [material, showMaterial] = useState(false);
+        mount = showMaterial;
         const requestedBrowser = useMa2ReadStore(state => state.browserOpen);
         const [selected] = useSelectedProgram(setError);
         const item = useDocumentStore(state => state.project.rundown.find(item => item.id === selected) ?? state.project.rundown[0]);
         const lights = useLightingDocument(item);
         const transport = useEditorTransport(player, 'song', true, (message, tone) => { if (tone === 'error') setError(message); }, coordinator);
+        if (material) return <div style={{height:'480px'}}><Ma2SequencePreview document={lighting} onUse={() => {}} onClose={() => {}}
+          onBrowseLayout={() => {}} timelineOpen={browserOpen} onBrowseTimelines={() => setBrowserOpen(true)} onCloseTimelines={() => setBrowserOpen(false)} /></div>;
         return <><button onClick={() => transport.setPlayheadMs(2500)}>定位</button>
           <button onClick={() => transport.setPlaying(true)}>播放</button><button onClick={() => transport.setPlaying(false)}>暂停</button>
           <button onClick={transport.stop}>停止</button><button onClick={() => failPreview(new Error('OBS 没有连接'))}>画面失败</button>
@@ -174,6 +207,38 @@ for (const action of ['暂停', '停止']) test(`定位期间按${action}：OBS 
   await page.getByRole('button', { name: '画面失败', exact: true }).click();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
   expect(await page.evaluate('window.transportCalls()')).toEqual(action === '停止' ? [{ kind: 'stop' }] : []);
+});
+
+test('仅登录时不预读执行器，时间线可以独立扫描，执行器错误只留在对应视图', async ({ page }) => {
+  await page.evaluate('window.mountConsole()');
+  const pool = page.getByLabel('MA2 序列预览');
+  await pool.getByRole('button', { name: '控台页面', exact: true }).click();
+  await expect(pool.getByText(/控台已登录。点右上角/)).toBeVisible();
+  await pool.getByRole('button', { name: '控台时间线', exact: true }).click();
+  await pool.getByText('总时间轴', { exact: true }).click();
+  await pool.getByText('扫描全部', { exact: true }).click();
+  await expect(pool.getByText('重新扫描', { exact: true })).toBeVisible();
+  expect(await page.evaluate('window.pageReads')).toEqual([]);
+  await expect(pool.getByRole('alert')).toHaveCount(0);
+  await page.evaluate('window.readyForPages()');
+  await pool.getByRole('button', { name: '单步', exact: true }).click();
+  await expect(pool.getByRole('alert')).toContainText('执行器目录读取失败');
+  await pool.getByRole('button', { name: '控台时间线', exact: true }).click();
+  await expect(pool.getByRole('alert')).toHaveCount(0);
+});
+
+test('时间线视图的选中按钮在悬停时仍能看清文字', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: '控台时间线', exact: true }).click();
+  for (const name of ['时间线列表', '总时间轴', '扫描与整理']) {
+    const tab = page.getByRole('button', { name, exact: true });
+    await tab.click();
+    await tab.hover();
+    await expect(tab).toHaveAttribute('aria-pressed', 'true');
+    await tab.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)).then(() => undefined));
+    const colors = await tab.evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
+    expect(colors[0]).not.toBe(colors[1]);
+  }
 });
 
 test('整理控台时间线只读扫描，按工程引用筛选，批量标记后能恢复', async ({ page }, info) => {

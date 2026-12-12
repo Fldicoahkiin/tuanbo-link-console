@@ -34,7 +34,6 @@ import { Button } from '../ui';
 import { Ma2CueLocations } from './Ma2CueLocations';
 import { useMa2ExecutorPageStore, selectMa2ExecutorPageKind } from '../stores/ma2-executor-page-store';
 import { useMa2ExecutorWarmup } from '../runtime/use-ma2-executor-pages';
-import { useMa2NetworkStatusStore } from '../stores/ma2-network-status-store';
 export function Ma2SequencePreview({ composer, onShowConsole, playhead, document, itemId, onDragMaterial, currentPoint, currentIngredients, initialSequence, initialExecutor, onUse, composing = false, onBrowseLayout, onBrowseTimelines, notify, timelineOpen = false, onCloseTimelines, onLayoutSettings }: { composer?: ReactNode; onShowConsole?: () => void; playhead?: import('./editor-playhead').EditorPlayhead; onDragMaterial?: (material: FolderMaterial) => void; itemId?: string; currentPoint?: string | undefined; currentIngredients?: import('./LightingCueComposer').CueIngredient[]; notify?: (message: string, tone?: 'info' | 'error') => void; composing?: boolean; initialSequence?: number; initialExecutor?: string; onBrowseLayout?: () => void; onBrowseTimelines?: () => void; timelineOpen?: boolean; onCloseTimelines?: () => void; onLayoutSettings?: () => void; onClassify?: (value: import('./LightingUserLibrary').LibraryDraft) => void; document: LightingDocument; onUse: UseConsoleCue; onClose: () => void }): JSX.Element {
   const project = useDocumentStore(state => state.project);
   const material = project ? loadMa2MaterialCache(project.projectId) : null;
@@ -51,8 +50,8 @@ export function Ma2SequencePreview({ composer, onShowConsole, playhead, document
   const [route, setRoute] = useState<string | null>(initialExecutor ?? null);
   const [selectedCue, setSelectedCue] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const connected = useMa2NetworkStatusStore(state => state.status?.state === 'connected');
-  useMa2ExecutorWarmup(layoutPage.scope, Boolean(onBrowseLayout && connected && material && !material.library.sourceUnverified), setError);
+  const pageError = useMa2ExecutorWarmup(layoutPage.scope, Boolean(!timelineOpen && onBrowseLayout && material && !material.library.sourceUnverified));
+  const materialError = error || pageError;
   const executorInput = useMa2ExecutorInput(setError);
   const classification=useConsoleCueClassification(setError);
   const attributesBusy = useMa2AttributeStore(state => state.busy);
@@ -159,7 +158,7 @@ export function Ma2SequencePreview({ composer, onShowConsole, playhead, document
       <button className="ma2-refresh-directory" aria-label={timelineOpen ? "刷新控台时间线" : "刷新素材目录"} data-busy={materialReading || refreshing} title={timelineOpen ? (timelinesReading ? '正在刷新控台时间线…' : '刷新控台时间线') : materialReading || refreshing ? '正在刷新素材目录…' : '刷新素材目录：重新读取控台上的序列和 Cue 名称'} disabled={attributesBusy || materialReading || timelinesReading || refreshing} onClick={() => void refreshMaterials()}><RefreshCw/></button></div>}
     </div>
     {emptyVisible ? <Ma2EmptyCuePanel composer={composer}/> : <>
-    {error || classification.message ? <p className="ma2-material-message" role={error ? 'alert' : 'status'}>{error || classification.message}</p> : null}
+    {materialError || classification.message ? <p className="ma2-material-message" role={materialError ? 'alert' : 'status'}>{materialError || classification.message}</p> : null}
 
     {timelineOpen ? <Ma2CachedBrowser sequenceLibrary={libraryById} onOpenMulti={openMultiSequence} playhead={playhead} embedded query={timelineQuery} onClearSearch={clearTimelineSearch} disabled={refreshing} notify={notify ?? ((text, tone) => { if (tone === 'error') setError(text); })} onClose={() => onCloseTimelines?.()} /> : <div className="ma2-material-body"><div className="ma2-material-results">
     {category === 'layout' && pageKind !== 'layout' ? <Ma2ExecutorPageView toolbarHost={pageToolbarHost} typeControl={pageTypeControl} timecodeSong={document} selected={selected !== null} onBack={resetSelection} onNavigate={resetSelection} onSettings={onLayoutSettings} renderItem={(item, page, band, direct, faderName) => <ConsoleExecutorMaterial faderName={faderName} direct={direct} onOpen={() => openExecutorItem(item, page)} item={item} owner={item.sequence ? libraryById.get(item.sequence) : undefined} page={page} band={band} query={query} executorInput={executorInput}/>} onEditItem={openExecutorItem}>{selectedGrid}</Ma2ExecutorPageView> : category === 'layout' ? <Ma2LayoutView toolbarHost={pageToolbarHost} typeControl={pageTypeControl} selected={selected !== null} onBack={resetSelection} onNavigate={resetSelection} onSettings={onLayoutSettings} renderItem={renderLayoutItem}>{selectedGrid}</Ma2LayoutView> : selectedGrid}

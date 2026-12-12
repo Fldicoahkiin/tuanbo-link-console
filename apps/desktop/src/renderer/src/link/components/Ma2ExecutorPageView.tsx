@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, RefreshCw, List, ArrowLeft, Plus, MoreHorizo
 import { ma2ExecutorPageItemSchema, type LightingDocument, type Ma2ExecutorPage, type Ma2ExecutorUpdateRequest } from '@tb/schema';
 import { currentMa2LayoutScope } from '../stores/ma2-layout-store';
 import { useMa2ExecutorPageStore, prepareMa2ExecutorPages, loadMa2ExecutorDirectory, loadMa2ExecutorPage, scanMa2ExecutorLocations, selectMa2ExecutorBandPage, updateMa2ExecutorPageItem, type Ma2ExecutorBand } from '../stores/ma2-executor-page-store';
-import { useMa2ExecutorPages } from '../runtime/use-ma2-executor-pages';
+import { useMa2ExecutorPages, useMa2ExecutorReadWait } from '../runtime/use-ma2-executor-pages';
 import { Ma2MaterialMenu } from './Ma2MaterialMenu';
 import { Ma2ConsoleName } from './Ma2ConsoleName';
 import { Button, Dialog, Field, Menu, MenuItem, MenuNote, MenuSeparator, Switch, TextInput } from '../ui';
@@ -68,8 +68,10 @@ export function Ma2ExecutorPageView({ typeControl, toolbarHost, selected, onBack
     prepareMa2ExecutorPages(); clearMa2KeyFeedback(); setClipboard(null); setMenu(null); setEditing(null); setNotice('');
     directoryNextRead.current = 0;
   }, [scope]);
-  useMa2ExecutorPages(scope, pageKey, live, selected, setNotice, directoryNextRead);
-  const keyChannel = useMa2ExecutorChannel(scope, !selected);
+  const readWait = useMa2ExecutorReadWait();
+  const pauseReads = selected || !!readWait;
+  useMa2ExecutorPages(scope, pageKey, live, pauseReads, setNotice, directoryNextRead);
+  const keyChannel = useMa2ExecutorChannel(scope, !pauseReads);
   const shownBands = bandsShown(ranges, state.bandPages, state.scope === scope ? state.pages : {});
   const consoleLive = useMa2ConsoleLive({ scope, shown: !selected, fader: { page: state.bandPages.fader, start: ranges.fader },
     buttonRows: ma2ButtonRowsToRead(shownBands.filter(({ band }) => band.id !== 'fader').map(({ start, end, page, snapshot }) => ({ start, end, page, structure: snapshot }))),
@@ -100,10 +102,10 @@ export function Ma2ExecutorPageView({ typeControl, toolbarHost, selected, onBack
     {toolbarHost ? createPortal(<div className="ma2-layout-titlebar">
       {typeControl}
       <Ma2MaterialMenu label="页面选项" trigger={<MoreHorizontal/>} open={optionsOpen} onOpenChange={setOptionsOpen}>
-        <Button variant="ghost" size="sm" icon={RefreshCw} disabled={refreshGate.kind === 'wait'} onClick={() => { setOptionsOpen(false); refresh(); }}>刷新控台页面</Button>
+        <Button variant="ghost" size="sm" icon={RefreshCw} disabled={!!readWait || refreshGate.kind === 'wait'} onClick={() => { setOptionsOpen(false); refresh(); }}>刷新控台页面</Button>
         {refreshGate.kind === 'wait' ? <p className="ma2-console-wait">{refreshGate.message}</p> : null}
         {/* The scan's progress shows in the sidebar's task list while it runs. */}
-        <Button variant="ghost" size="sm" icon={List} disabled={state.scanning || refreshGate.kind === 'wait'} onClick={() => { setOptionsOpen(false); setNotice(''); void scanMa2ExecutorLocations().catch(report); }}>{state.scanning ? '正在读取 Cue 位置' : '读取全部 Cue 位置'}</Button>
+        <Button variant="ghost" size="sm" icon={List} disabled={state.scanning || !!readWait || refreshGate.kind === 'wait'} onClick={() => { setOptionsOpen(false); setNotice(''); void scanMa2ExecutorLocations().catch(report); }}>{state.scanning ? '正在读取 Cue 位置' : '读取全部 Cue 位置'}</Button>
         {state.complete ? <p className="ma2-page-index-done">全部 {state.completed} 页的位置已读取</p> : null}
         <Switch className="ma2-page-live-option" label="跟随控台页面" aria-label="跟随控台执行器页面" checked={live} onChange={event => setLive(event.currentTarget.checked)}/>
         <Ma2ConsoleConnection footer={consoleLive.footer} connecting={consoleLive.connecting} onConnect={consoleLive.connect}/>
@@ -123,7 +125,7 @@ export function Ma2ExecutorPageView({ typeControl, toolbarHost, selected, onBack
             {band.id !== 'fader' && keyChannel.state ? <Ma2KeyChannelMenu state={keyChannel.state} start={start} onChoose={keyChannel.choose} onError={setNotice}/> : null}
             {band.id === 'upper' ? <Ma2ConsoleBanner banner={consoleLive.banner}/> : null}
             {band.id === 'upper' ? <button className="ma2-direct-action" aria-label="Direct Action" aria-pressed={direct} onClick={() => setDirect(value => !value)}>Direct<br/>Action</button> : null}
-            <BandStatus missing={snapshot?.exists === false} error={error ?? ''} read={Boolean(snapshot)} note={model.note} refreshWaits={refreshGate.kind === 'wait'} onRefresh={refresh}/>
+            {!readWait && <BandStatus missing={snapshot?.exists === false} error={error ?? ''} read={Boolean(snapshot)} note={model.note} refreshWaits={refreshGate.kind === 'wait'} onRefresh={refresh}/>}
           </header>
           <div className="ma2-executor-grid" aria-label={`${band.input} ${page ?? ''}`} data-stale={Boolean(error)}>
             {model.cells.map(cell => {
@@ -186,6 +188,7 @@ export function Ma2ExecutorPageView({ typeControl, toolbarHost, selected, onBack
     </Menu> : null}
     {editing ? <ExecutorEditDialog editing={editing} mutating={state.mutating} wait={mutateGate.kind === 'wait' ? mutateGate.message : null} notice={notice}
       onSubmit={action => void change(editing.selection, action)} onClose={() => setEditing(null)}/> : null}
+    {readWait && !selected && <p className="ma2-executor-status" role="status">{readWait}</p>}
     {state.mutating ? <p className="ma2-executor-status" role="status">已写入，正在向控台确认…</p> : notice && !editing ? <NoticeLine text={notice}/> : null}
   </section>;
 }

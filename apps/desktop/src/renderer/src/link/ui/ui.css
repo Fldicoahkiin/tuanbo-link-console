@@ -56,7 +56,7 @@
   .ui-button[data-variant='ghost'] { color: var(--color-text-secondary); }
 
   @media (hover: hover) and (pointer: fine) {
-    :is(.ui-button, .ui-icon-button)[data-variant='primary']:hover:not(:disabled) { background: var(--color-accent); }
+    :is(.ui-button, .ui-icon-button)[data-variant='primary']:hover:not(:disabled, [aria-pressed='true']) { background: var(--color-accent); }
     :is(.ui-button, .ui-icon-button)[data-variant='secondary']:hover:not(:disabled) { background: var(--color-surface-hover); border-color: var(--color-border-strong); }
     :is(.ui-button, .ui-icon-button)[data-variant='ghost']:hover:not(:disabled) { color: var(--color-text-strong); background: var(--color-input-hover); }
     :is(.ui-button, .ui-icon-button)[data-variant='danger']:hover:not(:disabled) { background: var(--color-danger-soft); }
