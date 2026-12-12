@@ -203,13 +203,28 @@ export class SceneOutputTimeline {
   /** Visible entries, including a camera's end revealing a clip midway. Built
    * once per playback snapshot; no hidden clip starts merely to be preloaded. */
   preloadEntries(): ManagedMediaEvent[] {
-    const boundaries = [...new Set([0, ...this.index.cuts])].sort((a, b) => a - b);
-    const entries: ManagedMediaEvent[] = []; let previous = new Set<string>();
-    for (const frame of boundaries) {
-      const visible = this.at(frame).media;
-      for (const event of visible) if (event.assetKind !== 'image' && !previous.has(event.clipId)) entries.push({ ...event, frameNumber: frame,
-        sourceOffsetMs: event.sourceOffsetMs + Math.round((frame - event.frameNumber) * 1000 / this.fps) });
-      previous = new Set(visible.map(event => event.clipId));
+    const cuts = this.index.cuts;
+    const entries: ManagedMediaEvent[] = [];
+    let previous = new Set<string>(), current = new Set<string>();
+    // Reuse pictureAt without building scene commands or resolving the same look at every cut.
+    for (const frame of cuts[0] === 0 ? cuts : [0, ...cuts]) {
+      const { target, clips, sounds } = this.pictureAt(frame);
+      const entering: PictureClip[] = [];
+      for (const clip of [...clips, ...sounds]) {
+        current.add(clip.clipId);
+        if (!previous.has(clip.clipId)) entering.push(clip);
+      }
+      for (const start of this.inStackOrder(entering)) {
+        if (start.assetKind === 'image') continue;
+        const event = this.mediaAt(start.clipId, frame);
+        entries.push({ ...event, frameNumber: frame,
+          ...(target.kind === 'composition' ? { deferSceneSwitch: true } : {}),
+          sourceOffsetMs: event.sourceOffsetMs + Math.round((frame - event.frameNumber) * 1000 / this.fps) });
+      }
+      const reusable = previous;
+      previous = current;
+      current = reusable;
+      current.clear();
     }
     return entries;
   }

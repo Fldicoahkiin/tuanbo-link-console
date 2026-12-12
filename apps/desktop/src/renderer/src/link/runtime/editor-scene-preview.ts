@@ -78,7 +78,7 @@ export async function previewEditorScene(project: LinkProject, projectPath: stri
   }
   for (const entry of work.cues) for (const action of entry.cue.actions) {
     if (!current()) return;
-    await executeObsCueAction(desktop, action);
+    await executeObsCueAction(desktop, action, 'editor');
   }
   for (const event of media) {
     if (!current()) return;

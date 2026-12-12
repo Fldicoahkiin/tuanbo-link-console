@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
+import { constants } from 'node:fs';
+import { hashFile } from './media-digest';
+export { hashFile } from './media-digest';
 import { access, copyFile, mkdir, readFile, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
@@ -64,14 +66,18 @@ export type ImportedReferenceAudio = {
 export class LinkProjectService {
   private readonly fileAccess = new Map<string, Promise<void>>();
   private readonly pendingSaves = new ProjectWriteQueue((path, project, options) => this.withProjectFile(path, () => this.writeSavedProject(path, project, options)));
-  readonly verifiedMedia = new VerifiedMediaFiles(hashFile);
-  private readonly referenceAudioCache = new ReferenceAudioCache(hashFile);
+  readonly verifiedMedia: VerifiedMediaFiles;
+  private readonly referenceAudioCache: ReferenceAudioCache;
 
   constructor(
     private readonly extractAudioTrack: ReferenceAudioExtractor = extractReferenceAudioTrack,
     private readonly writeProject: typeof writeFileAtomically = writeFileAtomically,
-    private readonly copyBackup: (source: string, destination: string, mode: number) => Promise<void> = copyFile
-  ) {}
+    private readonly copyBackup: (source: string, destination: string, mode: number) => Promise<void> = copyFile,
+    private readonly digest: typeof hashFile = hashFile
+  ) {
+    this.verifiedMedia = new VerifiedMediaFiles(digest);
+    this.referenceAudioCache = new ReferenceAudioCache(digest);
+  }
 
   async open(projectPath: string): Promise<LinkProject> {
     return (await this.openDocument(projectPath)).project;
@@ -314,7 +320,7 @@ export class LinkProjectService {
       return this.importContainerAudio(assetsDirectory, projectDirectory, sourcePath, durationMs, startMs, preserveP1Duration);
     }
 
-    const digest = await hashFile(sourcePath);
+    const digest = await this.digest(sourcePath);
     const destination = join(assetsDirectory, `${digest}${extension}`);
 
     if (!(await pathExists(destination))) {
@@ -350,7 +356,7 @@ export class LinkProjectService {
       const extractedStat = await stat(temporaryPath);
       if (!extractedStat.isFile() || extractedStat.size <= 0) throw new Error('提取结果为空');
       const decodedDurationMs = await readExtractedAudioDuration(temporaryPath);
-      const digest = await hashFile(temporaryPath);
+      const digest = await this.digest(temporaryPath);
       const destination = join(assetsDirectory, `${digest}.wav`);
       if (await pathExists(destination)) await unlink(temporaryPath);
       else await rename(temporaryPath, destination);
@@ -390,12 +396,12 @@ export class LinkProjectService {
     const sourceStat = await stat(sourcePath);
     if (!sourceStat.isFile() || sourceStat.size <= 0) throw new Error('媒体素材必须是非空文件');
 
-    const digest = await hashFile(sourcePath);
+    const digest = await this.digest(sourcePath);
     const projectDirectory = dirname(resolve(projectPath));
     const assetsDirectory = join(projectDirectory, 'assets', 'reference-media');
     const destination = join(assetsDirectory, `${digest}${extension}`);
     await mkdir(assetsDirectory, { recursive: true });
-    await copyIntoProject(sourcePath, destination, assetsDirectory, '导入媒体素材', digest);
+    await copyIntoProject(sourcePath, destination, assetsDirectory, '导入媒体素材', digest, this.digest);
 
     return linkMediaAssetSchema.parse({
       id: crypto.randomUUID(),
@@ -447,7 +453,7 @@ export class LinkProjectService {
       if (await pathExists(destination)) { result.push({ relativePath, status: 'present' }); continue; }
       if (!await pathExists(source)) { result.push({ relativePath, status: 'not-found' }); continue; }
       await assertRealPathInside(sourceFolder, source, `找回素材已拒绝：所选文件夹中的 ${relativePath} 经符号链接或目录联接指向该文件夹之外`);
-      if (await hashFile(source) !== sha256) { result.push({ relativePath, status: 'mismatch' }); continue; }
+      if (await this.digest(source) !== sha256) { result.push({ relativePath, status: 'mismatch' }); continue; }
       // Checked before mkdir, so a linked assets folder does not get folders created through it either.
       await assertRealPathInside(projectDirectory, dirname(destination), `找回素材已拒绝：工程文件夹中 ${relativePath} 所在的文件夹经符号链接或目录联接指向工程文件夹之外`);
       // P1 follow preflight blocks on a missing waveform, so it moves with its audio.
@@ -468,7 +474,7 @@ export class LinkProjectService {
         cache = { bytes, source: sourceBytes };
       }
       await mkdir(dirname(destination), { recursive: true });
-      await copyIntoProject(source, destination, dirname(destination), '找回素材', sha256);
+      await copyIntoProject(source, destination, dirname(destination), '找回素材', sha256, this.digest);
       // Copied byte for byte, the cache before its record, as saveWaveformCache writes them.
       if (cache) {
         await writeFileAtomically(waveformDestination, cache.bytes);
@@ -493,16 +499,17 @@ async function copyIntoProject(
   destination: string,
   assetsDirectory: string,
   operation: string,
-  expectedSha256: string
+  expectedSha256: string,
+  digest: typeof hashFile
 ): Promise<void> {
   if (await pathExists(destination)) {
-    if (await hashFile(destination) !== expectedSha256) throw new Error(`${operation}失败：工程里已有的素材和原文件不一致，请恢复原文件`);
+    if (await digest(destination) !== expectedSha256) throw new Error(`${operation}失败：工程里已有的素材和原文件不一致，请恢复原文件`);
     return;
   }
   const temporaryPath = join(assetsDirectory, `.${crypto.randomUUID()}.tmp`);
   await copyFile(sourcePath, temporaryPath, constants.COPYFILE_EXCL);
   try {
-    if (await hashFile(temporaryPath) !== expectedSha256) throw new Error('复制出来的文件和原文件不一致，原文件可能正在被修改');
+    if (await digest(temporaryPath) !== expectedSha256) throw new Error('复制出来的文件和原文件不一致，原文件可能正在被修改');
     await rename(temporaryPath, destination);
   } catch (error) {
     throw new Error(`${operation}失败；临时文件：${temporaryPath}`, { cause: error });
@@ -565,18 +572,6 @@ async function realpathOfNearestExisting(path: string): Promise<string> {
     if (!isErrorWithCode(error, 'ENOENT') || dirname(path) === path) throw error;
     return realpathOfNearestExisting(dirname(path));
   }
-}
-
-export async function hashFile(filePath: string): Promise<string> {
-  const hash = createHash('sha256');
-  // Keep integrity checks streaming, with fewer filesystem round trips for 4K
-  // media and rendered PCM. One-MiB blocks keep memory bounded.
-  for await (const chunk of createReadStream(filePath, { highWaterMark: 1024 * 1024 })) {
-    const bytes: unknown = chunk;
-    if (!Buffer.isBuffer(bytes)) throw new Error('素材读取未返回二进制数据');
-    hash.update(bytes);
-  }
-  return hash.digest('hex');
 }
 
 async function pathExists(filePath: string): Promise<boolean> {

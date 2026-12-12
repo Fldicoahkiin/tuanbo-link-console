@@ -4,6 +4,22 @@ import { CueRuntime, isMtcSampleContinuous } from './cue-runtime';
 import { frameNumberToTimecode, type MtcSample } from './mtc-timecode';
 
 describe('CueRuntime', () => {
+  it('独显轨道时排除其他画面的开关动作和结束点，重选节目后重建索引', () => {
+    const value = project(), song = value.rundown[0]!;
+    const cue = song.cues[0]!;
+    cue.layerId = 'layer';
+    cue.durationMs = 1000;
+    cue.actions = [{ kind: 'obs.setSceneItemEnabled', id: 'show', label: '显示', enabled: true, sceneName: '台', sourceName: '素材' }];
+    const runtime = new CueRuntime(value);
+    runtime.selectItem('item');
+    expect(runtime.durationEnd(cue.id)?.actions[0]).toMatchObject({ enabled: false });
+    song.visualLayers.push({ id: 'solo', name: '独显', visible: true, solo: true, locked: false });
+    runtime.selectItem('item');
+    expect(runtime.durationEnd(cue.id)).toBeNull();
+    runtime.beginPreflight('live'); runtime.arm();
+    expect(runtime.ingest(sample(30, 1000)).dueCues).toEqual([]);
+    expect(runtime.ingest(sample(60, 2000)).dueCues.map(entry => entry.cue.id)).toEqual(['cue-2']);
+  });
   it('后台观察模式不派发或认领执行结果，不能被通用 MIDI 绕过断流保护', () => {
     const value = { ...project(), playbackSource: 'internal' as const };
     const runtime = new CueRuntime(value); runtime.selectItem('item'); runtime.beginPreflight('live');

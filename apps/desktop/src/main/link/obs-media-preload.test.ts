@@ -2788,3 +2788,25 @@ it('E17 规则：这次运行不信任本机记录的素材，联动台的滤镜
   expect(other.decoder(event.sourceName).enabled).toBe(true);
   expect(filterRequests(other)).toEqual([]);
 });
+
+it('编辑器定位还在等待 OBS 回执，旧准备清理和下一次预热都不能抢这一路', async () => {
+  const project = song([[0, 12000]]), obs = fakeObs(), asset = project.mediaAssets[0]!;
+  const event = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, asset, path);
+  const first = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  first.register(project.projectId, asset, path);
+  await first.prime(event, current);
+  const release = obs.holdNextBatch();
+  const preview = scenes.seek({ ...event, sourceOffsetMs: 4000 }, path, obs.native.seek, undefined, undefined, 'editor');
+  await untilHeld(obs);
+  const closing = first.close().then(() => scenes.releasePrimed([event.sourceName]));
+  const next = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  next.register(project.projectId, asset, path);
+  const preparing = next.prime(event, current);
+  release();
+  await Promise.all([closing, preview, preparing]);
+  expect(obs.decoder(event.sourceName)).toMatchObject({ base: 4000, enabled: true, state: 'OBS_MEDIA_STATE_PAUSED' });
+  expect(obs.decoder(event.sourceName + '·预备')).toMatchObject({ enabled: false, state: 'OBS_MEDIA_STATE_PAUSED' });
+  await next.close();
+});

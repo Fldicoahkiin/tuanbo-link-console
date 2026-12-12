@@ -60,10 +60,12 @@ export class ManagedOutputRuntime {
     private readonly dependencies: ManagedOutputRuntimeDependencies
   ) {}
 
-  selectItem(itemId: string): void {
+  selectItem(itemId: string): readonly ManagedMediaEvent[] {
     this.selectedItem = this.project.rundown.find((item) => item.id === itemId) ?? null;
-    this.preparedScenes = new SceneOutputTimeline(this.project, itemId, compileManagedMediaTimeline(this.project, itemId).events);
+    const events = compileManagedMediaTimeline(this.project, itemId).events;
+    this.preparedScenes = new SceneOutputTimeline(this.project, itemId, events);
     this.resetExecution();
+    return events;
   }
 
   /** A newer version of the song's plan while it plays (0.5.9 R9): what is derived from the project is replaced, the

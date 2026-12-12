@@ -20,6 +20,8 @@
 
 ## 某一帧该显示什么
 
+2026-12-12 机位动作与画面共用独显规则。切换和预热按时间及来源查找，定位开始即为编辑器保留解码器，避免旧节目清理或预热抢走画面。见 cue-runtime.test.ts、managed-media-timeline.test.ts 和 obs-media-preload.test.ts。
+
 2026-12-12 编辑器和正式画面使用相同的图层独显、特效轨隐藏和转场停用状态。隐藏特效保留单个效果原来的启用状态。编辑器定位成功接管的素材不再由过期预热停止，新准备优先使用预备来源。见 editor-track-layout.test.ts 和 obs-media-preload.test.ts。
 
 2026-12-12 更新。`SceneOutputTimeline` 编译片段特效的起止帧，停用的特效不参与。按添加顺序叠加，在边界之间复用计算结果。定位、预览和播放都从同一处取这一帧的变换。边界只更新仍在播放的原素材外观，不重启解码、不重发机位或 MIDI。见 `content-timeline.test.ts`、`obs-program-session.test.ts`。

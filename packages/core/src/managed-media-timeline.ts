@@ -70,8 +70,8 @@ export function compileManagedMediaTimeline(project: LinkProject, itemId: string
 export function collectManagedMediaTimeline(project: LinkProject, itemId: string): ManagedMediaTimeline & { refused: RefusedMediaClip[] } {
   const item = requireItem(project, itemId);
   const assets = new Map(project.mediaAssets.map((asset) => [asset.id, asset]));
-  const scenes = materialSceneTargets(project, itemId);
-  const sceneByLayer = new Map(scenes.filter(target => target.layerId).map(target => [`${target.asset.id}:${target.layerId}`, target]));
+  const sceneByLayer = additionalTargets(project.projectId, item, assets);
+  const baseScenes = new Map<string, ReturnType<typeof materialSceneNames>>();
   const layers = outputLayers(item.visualLayers);
   const layerIndices = new Map(layers.map((layer, index) => [layer.id, index]));
   const refused: RefusedMediaClip[] = [];
@@ -80,11 +80,12 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
     const asset = assets.get(clip.assetId);
     if (!asset) return refuse(clip.id, `媒体素材不存在：${clip.assetId}`);
     if (asset.kind === 'audio' && audioContainsMediaSource(item.referenceAudio, asset.id)) return [];
-    const scene = sceneByLayer.get(`${asset.id}:${clip.layerId}`) ?? materialSceneNames(project.projectId, asset);
     if (!clip.layerId) return refuse(clip.id, `素材片段“${clip.label}”还没分配视觉图层`);
     const layerIndex = layerIndices.get(clip.layerId);
     if (layerIndex === undefined) return refuse(clip.id, `素材片段“${clip.label}”引用不存在的视觉图层`);
     if (!layers[layerIndex]?.visible) return [];
+    let scene: ReturnType<typeof materialSceneNames> | undefined = sceneByLayer.get(JSON.stringify([asset.id, clip.layerId])) ?? baseScenes.get(asset.id);
+    if (!scene) { scene = materialSceneNames(project.projectId, asset); baseScenes.set(asset.id, scene); }
     const span = resolveTimelineClipSpan(clip, project.timebase.frameRate);
     const look = asset.kind === 'audio' ? undefined : clipObsTransform(clip);
     const base = {
@@ -127,21 +128,26 @@ export function materialSceneTargets(project: ObsMediaScenePlan, itemId?: string
   const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
   for (const item of project.rundown) {
     if (itemId && item.id !== itemId) continue;
-    const firstLayer = new Map<string, string>();
-    const seen = new Set<string>();
-    for (const clip of item.referenceMediaClips) {
-      if (!clip.layerId) continue;
-      const asset = assets.get(clip.assetId);
-      if (!asset) continue;
-      if (!firstLayer.has(asset.id)) firstLayer.set(asset.id, clip.layerId);
-      if (firstLayer.get(asset.id) === clip.layerId) continue;
-      const key = `${asset.id}:${clip.layerId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const base = materialSceneNames(project.projectId, asset);
-      const sceneName = `${base.sceneName}·轨道·${stableHash(`${item.id}:${clip.layerId}`)}`;
-      result.push({ asset, layerId: clip.layerId, sceneName, sourceName: `${sceneName}·来源` });
-    }
+    for (const target of additionalTargets(project.projectId, item, assets).values()) result.push(target);
+  }
+  return result;
+}
+
+/** Same first-layer assignment for preflight and playback. Compilation only names this song's sources. */
+function additionalTargets(projectId: string, item: ObsMediaScenePlan['rundown'][number], assets: ReadonlyMap<string, LinkMediaAsset>) {
+  const firstLayer = new Map<string, string>();
+  const result = new Map<string, ReturnType<typeof materialSceneTargets>[number]>();
+  for (const clip of item.referenceMediaClips) {
+    if (!clip.layerId) continue;
+    const asset = assets.get(clip.assetId);
+    if (!asset) continue;
+    if (!firstLayer.has(asset.id)) firstLayer.set(asset.id, clip.layerId);
+    if (firstLayer.get(asset.id) === clip.layerId) continue;
+    const key = JSON.stringify([asset.id, clip.layerId]);
+    if (result.has(key)) continue;
+    const base = materialSceneNames(projectId, asset);
+    const sceneName = `${base.sceneName}·轨道·${stableHash(`${item.id}:${clip.layerId}`)}`;
+    result.set(key, { asset, layerId: clip.layerId, sceneName, sourceName: `${sceneName}·来源` });
   }
   return result;
 }

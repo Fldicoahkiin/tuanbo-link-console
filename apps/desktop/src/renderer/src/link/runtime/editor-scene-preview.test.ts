@@ -25,7 +25,7 @@ describe('停止状态时间线画面定位', () => {
   it('未保存工程也能直接切已有场景；需要本地素材时才要求保存', async () => {
     const { project, desktop } = fixture();
     await previewEditorScene(project, null, 'song', 7000, false, desktop, () => true);
-    expect(desktop.executeObsAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sceneName: 'Camera' }));
+    expect(desktop.executeObsAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sceneName: 'Camera' }), 'editor');
     await expect(previewEditorScene(project, null, 'song', 3000, false, desktop, () => true)).rejects.toThrow('请先保存工程');
     expect(desktop.prepareObsMediaScenes).not.toHaveBeenCalled();
     expect(desktop.seekManagedMedia).not.toHaveBeenCalled();
@@ -65,7 +65,7 @@ describe('停止状态时间线画面定位', () => {
   it('机位区间只切对应场景，不补发灯光；离开机位恢复视频当前位置', async () => {
     const { desktop, preview } = fixture();
     await preview(7000);
-    expect(desktop.executeObsAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'obs.setProgramScene', sceneName: 'Camera' }));
+    expect(desktop.executeObsAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'obs.setProgramScene', sceneName: 'Camera' }), 'editor');
     expect(desktop.prepareObsMediaScenes).not.toHaveBeenCalled();
     await preview(9000);
     expect(desktop.seekManagedMedia).toHaveBeenCalledOnce();

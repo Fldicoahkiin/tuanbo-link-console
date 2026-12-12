@@ -34,11 +34,12 @@ export class ObsNativeSeek {
     this.pending = { address, promise: operation };
     try { await operation; } finally { if (this.pending?.promise === operation) this.pending = null; }
   }
-  async seek(address: string, inputName: string, positionMs: number): Promise<void> {
+  async seek(address: string, inputName: string, positionMs: number, canSend?: () => boolean): Promise<void> {
     const packet = encodeNativeSeek(inputName, positionMs);
     await this.prepare(address);
+    if (canSend && !canSend()) throw new Error('节目已切换，已取消这次预览定位');
     if (this.location?.address === address && this.location.websocket && this.webSocket) return this.webSocket.position(inputName, positionMs, false);
-    return this.send(address, packet);
+    return this.send(address, packet, canSend);
   }
   async prime(address: string, inputName: string, restartRetained = false, kind: 'audio' | 'video' = 'video'): Promise<void> {
     const packet = encodeNativePrime(inputName, restartRetained, kind);
@@ -46,7 +47,7 @@ export class ObsNativeSeek {
     if (this.location?.address === address && this.location.websocket && this.webSocket) return this.webSocket.position(inputName, 0, true);
     return this.send(address, packet);
   }
-  private async send(address: string, packet: Buffer): Promise<void> {
+  private async send(address: string, packet: Buffer, canSend?: () => boolean): Promise<void> {
     const location = this.location, epoch = this.epoch;
     if (!location || location.address !== address) throw new Error('OBS 连接已更换');
     await new Promise<void>((resolve, reject) => {
@@ -55,7 +56,10 @@ export class ObsNativeSeek {
       const finish = (error?: Error): void => { clearTimeout(timer); socket.destroy(); if (error) reject(error); else resolve(); };
       const timer = setTimeout(() => finish(new Error('OBS 画面定位超时')), 2000);
       socket.on('error', (error) => finish(new Error(isPipeAccessDenied(error) ? `OBS 画面定位不可用：${obsPipeAccessDeniedMessage}` : `OBS 画面定位不可用，请确认已加载新版组件：${error.message}`)));
-      socket.once('connect', () => { if (epoch !== this.epoch) finish(new Error('OBS 请求已取消，还没发送')); else socket.write(packet); });
+      socket.once('connect', () => {
+        if (epoch !== this.epoch || canSend && !canSend()) finish(new Error('OBS 请求已取消，还没发送'));
+        else socket.write(packet);
+      });
       socket.on('data', (chunk: Buffer) => {
         if (epoch !== this.epoch) { finish(new Error('OBS 请求过程中连接变了，请检查 OBS 画面')); return; }
         const size = Math.min(4 - offset, chunk.length); chunk.copy(response, offset, 0, size); offset += size;

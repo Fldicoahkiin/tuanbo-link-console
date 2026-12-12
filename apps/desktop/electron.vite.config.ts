@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => {
         rollupOptions: {
           input: {
             index: resolve(__dirname, 'src/main/link-main.ts'),
+            'media-digest-worker': resolve(__dirname, 'src/main/link/media-digest-worker.ts'),
             'waveform-worker': resolve(__dirname, 'src/main/link/waveform-worker.ts'),
             'project-document-worker': resolve(__dirname, 'src/main/link/project-document-worker.ts')
           },

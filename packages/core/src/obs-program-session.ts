@@ -12,6 +12,7 @@ import { driftedDecoders, isHandSwitch, materialPositionMs, musicMissingText, ne
   type PictureFollow, type PictureFollowTarget, type PictureReading } from './picture-follow';
 import { COMPOSITION_GROUP_STARTS, DECODER_GROUP_STARTS, decoderTarget, pictureOpWrites, pictureProgram, planPictureReconcile, programSignature, whilePaused, type PictureOp,
   type ReconcilePlan } from './picture-reconcile';
+import { firstAfter } from './interval-index';
 import { SceneOutputTimeline } from './scene-output-timeline';
 
 /** A single video rejoining music that is already playing. The decoder confirms
@@ -274,7 +275,7 @@ export class ObsProgramSession {
   private readonly starts = new Map<string, ManagedMediaEvent>();
   private readonly stops = new Map<string, ManagedMediaEvent>();
   /** Every clip event of the song, for the boundaries a clock step crossed. */
-  private mediaEvents: readonly ManagedMediaEvent[];
+  private mediaBoundaries: readonly number[];
   /** Clip starts of earlier plans whose decoder may still hold them (0.5.9 R9): its stop, pause, labels and cleanup. */
   private readonly former = new Map<string, ManagedMediaEvent>();
   /** Clips a newer plan brought or moved to another material: they wait for their decoder (`clipReady`). */
@@ -348,12 +349,12 @@ export class ObsProgramSession {
       }
     });
     this.requireUpdate(this.runtime.selectItem(itemId));
-    this.managed.selectItem(itemId);
+    const events = this.managed.selectItem(itemId);
     this.timeline = this.managed.sceneTimeline!;
     this.cueById = new Map(item.cues.map(cue => [cue.id, cue]));
     for (const cue of item.cues) for (const action of cue.actions) if (action.kind === 'obs.setSceneItemEnabled') this.spanCue.set(action.id, cue.id);
-    this.mediaEvents = compileManagedMediaTimeline(project, itemId).events;
-    for (const event of this.mediaEvents) (event.phase === 'start' ? this.starts : this.stops).set(event.clipId, event);
+    this.mediaBoundaries = events.map(event => event.frameNumber);
+    for (const event of events) (event.phase === 'start' ? this.starts : this.stops).set(event.clipId, event);
     this.fps = playbackFramesPerSecond(project.timebase.frameRate);
   }
 
@@ -472,14 +473,13 @@ export class ObsProgramSession {
   /** Whether a clip starts or ends in (from, to]. The position only moves forward here: a
    * step back freezes the channel (`CueRuntime`), so no boundary is crossed twice. */
   private crossedMedia(from: number, to: number): boolean {
-    return this.mediaEvents.some(event => from < event.frameNumber && event.frameNumber <= to);
+    return to > from && (this.mediaBoundaries[firstAfter(this.mediaBoundaries, from)] ?? Infinity) <= to;
   }
   /** The first cut point in (from, to], or null. */
   private cutIn(from: number, to: number): number | null {
     const cuts = this.timeline.cutPoints();
-    let low = 0, high = cuts.length;
-    while (low < high) { const middle = (low + high) >>> 1; if (cuts[middle]! <= from) low = middle + 1; else high = middle; }
-    const cut = cuts[low];
+    if (to <= from) return null;
+    const cut = cuts[firstAfter(cuts, from)];
     return cut !== undefined && cut <= to ? cut : null;
   }
   /** The point actions of due Cues: what the picture does not cover. Camera switches
@@ -817,7 +817,7 @@ export class ObsProgramSession {
     // The swap.
     this.runtime = runtime; this.project = project; this.plans++;
     this.managed.retarget(project, this.itemId, timeline);
-    this.timeline = timeline; this.cueById = cueById; this.mediaEvents = events;
+    this.timeline = timeline; this.cueById = cueById; this.mediaBoundaries = events.map(event => event.frameNumber);
     this.spanCue.clear();
     for (const [actionId, cueId] of spans) this.spanCue.set(actionId, cueId);
     this.starts.clear(); this.stops.clear();

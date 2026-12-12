@@ -368,7 +368,7 @@ export function compileScheduledTimelineCues(cues: readonly LinkCue[], frameRate
 }
 
 export function compileRundownTimelineCues(item: RundownItem, frameRate: MtcFrameRate): ScheduledTimelineCue[] {
-  const layers = new Map(item.visualLayers.map((layer) => [layer.id, layer]));
+  const layers = new Map(outputLayers(item.visualLayers).map((layer) => [layer.id, layer]));
   const runnableCues = item.cues.flatMap((cue): LinkCue[] => {
     if (!cue.enabled || !cue.layerId) return cue.enabled ? [cue] : [];
     const layer = layers.get(cue.layerId);

@@ -80,6 +80,7 @@ import { readMa2PreviewInShow } from './link/ma2-network-preview';
 import { convertMa2Snapshot } from './link/ma2-timecode-conversion';
 import { readFile, stat, statfs, mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { assetResponse } from './link/asset-response';
+import { MediaDigestService } from './link/media-digest-service';
 import { ProjectDocumentService } from './link/project-document-service';
 import { olderFormatSavePrompt } from './link/project-format-prompt';
 import { ProjectArchiveSettingsStore, projectArchives } from './link/project-archives';
@@ -358,7 +359,9 @@ const midiProbe = new WindowsMidiProbe(midiProbeExecutable(app.isPackaged ? proc
 const midiHealth = new WindowsMidiHealth(recheck => midiProbe.check(recheck));
 app.once('will-quit', () => midiProbe.close());
 
-const projectService = new LinkProjectService();
+const mediaDigests = new MediaDigestService(join(__dirname, 'media-digest-worker.cjs'));
+app.once('will-quit', () => mediaDigests.close());
+const projectService = new LinkProjectService(undefined, undefined, undefined, mediaDigests.digest);
 const mediaImport = new EditorMediaImport(projectService);
 const projectDocuments = new ProjectDocumentService();
 const p1ProjectService = new P1ProjectService(projectService);
@@ -2317,6 +2320,7 @@ function registerIpc(
     return inventory;
   });
   handle('link:obs-media-scenes-prepare', async (_event, pathValue: unknown, projectValue: unknown, preciseSeekingValue: unknown) => {
+    const canSend = showState!.beginPictureEdit('obs.standalonePrepare');
     const path = linkFilePathSchema.parse(pathValue); const plan = obsMediaScenePlanSchema.parse(projectValue);
     const preciseSeeking = z.boolean().parse(preciseSeekingValue);
     if (obs.getSnapshot().status !== 'connected') throw new Error('请先连接 OBS，再同步素材场景');
@@ -2324,6 +2328,7 @@ function registerIpc(
     const inspected = await projectService.inspectMediaAssets(path, plan.mediaAssets);
     const targets = materialSceneTargets(plan);
     for (const [index, target] of targets.entries()) {
+      if (!canSend()) throw new Error('节目已切换，已取消这次素材准备');
       const { asset } = target;
       const absolutePath = projectService.resolveMediaAsset(path, asset.relativePath);
       if (!inspected[asset.id]?.fileAvailable) throw new Error(`素材文件读不了：${asset.name}`);
@@ -2337,7 +2342,8 @@ function registerIpc(
         }) : absolutePath;
       if (generation.startedAt) await logger.record({ level: 'info', category: 'device', device: 'obs', message: `OBS 画面已准备好：${asset.name}`,
         result: 'succeeded', details: { elapsedMs: Math.round(performance.now() - generation.startedAt) } });
-      await obs.mediaScenes.prepare(plan.projectId, asset, absolutePath, playbackPath, obsMediaCachePaths(path, asset.sha256), target);
+      await obs.guardPlaybackOperation(canSend, () => obs.preparePlaybackMedia(() =>
+        obs.mediaScenes.prepare(plan.projectId, asset, absolutePath, playbackPath, obsMediaCachePaths(path, asset.sha256), target)));
     }
   });
   handle('link:obs-source-create', (_event, value: unknown) => obs.sources.create(obsSourceCreateSchema.parse(value)));
@@ -2365,14 +2371,15 @@ function registerIpc(
   });
   obs.subscribe((state) => { if (state.status !== 'connected') nativeSeek.reset(); });
   handle('link:obs-preview-managed-look', async (_event, value: unknown) => {
-    const allowed = () => holdForShow(showGateNow, 'editor.preview');
+    const canSend = showState!.beginPictureEdit('editor.preview');
+    const allowed = () => { if (!canSend()) throw new Error('节目已切换，已取消这次预览调整'); };
     try {
       allowed();
       if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 未连接');
       const { projectPath, event } = linkManagedMediaExecutionPayloadSchema.strict().parse(value);
       await projectAccess.assetFiles(projectPath, [event.relativePath]);
       const path = projectService.resolveMediaAsset(projectPath, event.relativePath);
-      const failure = await obs.mediaScenes.relook(event, { path, allowed });
+      const failure = await obs.guardPlaybackOperation(canSend, () => obs.mediaScenes.relook(event, { path, allowed }));
       if (failure === false) return 'inactive';
       if (failure) throw new Error(failure);
       return 'applied';
@@ -2382,6 +2389,7 @@ function registerIpc(
     }
   });
   handle('link:obs-seek-managed-media', async (_event, value: unknown) => {
+    const canSend = showState!.beginPictureEdit('editor.preview');
     if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 未连接');
     const payload = linkManagedMediaExecutionPayloadSchema.parse(value);
     await projectAccess.assetFiles(payload.projectPath, [payload.event.relativePath]);
@@ -2390,7 +2398,8 @@ function registerIpc(
     try {
       // Resolve the transport before starting a short video: process discovery can outlast the clip.
       await nativeSeek.prepare(address);
-      await obs.mediaScenes.seek(payload.event, absolutePath, (name, position) => nativeSeek.seek(address, name, position), undefined, undefined, 'editor');
+      await obs.guardPlaybackOperation(canSend, () => obs.mediaScenes.seek(payload.event, absolutePath,
+        (name, position) => nativeSeek.seek(address, name, position, canSend), undefined, undefined, 'editor'));
     }
     catch (error) { await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) }); throw error; }
   });
@@ -2600,7 +2609,12 @@ function registerIpc(
     if (!obs.editorPreview) throw new Error('本机 OBS 预览服务不可用');
     return obs.editorPreview.getStatus();
   });
-  handle('link:obs-execute', (_event, actionValue: unknown) => obs.execute(linkActionSchema.parse(actionValue)));
+  handle('link:obs-execute', (_event, actionValue: unknown, origin: unknown) => {
+    const action = linkActionSchema.parse(actionValue);
+    return z.literal('editor').optional().parse(origin) === 'editor'
+      ? obs.guardPlaybackOperation(showState!.beginPictureEdit('editor.preview'), () => obs.execute(action))
+      : obs.execute(action);
+  });
   handle('link:obs-program-source-enabled', (_event, value: unknown) => {
     const request = z.object({ sourceName: z.string().min(1), enabled: z.boolean() }).strict().parse(value);
     return obs.setSourceEnabledInProgramScene(request.sourceName, request.enabled);

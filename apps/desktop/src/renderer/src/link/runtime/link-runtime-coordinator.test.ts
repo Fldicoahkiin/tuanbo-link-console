@@ -65,7 +65,7 @@ describe('LinkRuntimeCoordinator', () => {
       queue.push(3000); queue.push(7000); ready();
       await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
       expect(mocks.seekManagedMedia).not.toHaveBeenCalled();
-      expect(mocks.executeObsAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sceneName: 'Camera' }));
+      expect(mocks.executeObsAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sceneName: 'Camera' }), 'editor');
       expect(failed).not.toHaveBeenCalled();
     } finally { coordinator.dispose(); }
   });
@@ -138,7 +138,7 @@ describe('LinkRuntimeCoordinator', () => {
     const coordinator = new LinkRuntimeCoordinator(project, 'C:\\show\\show.tblink');
     try {
       await coordinator.previewEditor('song', 3000, false);
-      expect(mocks.executeObsAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sceneName: 'Camera' }));
+      expect(mocks.executeObsAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sceneName: 'Camera' }), 'editor');
       expect(useRuntimeStore.getState().state).toBe('idle');
       mocks.executeObsAction.mockClear();
       const pending = coordinator.previewEditor('song', 4000, false);
@@ -173,7 +173,7 @@ describe('LinkRuntimeCoordinator', () => {
       await expect(coordinator.previewEditor('song', 500, false)).rejects.toThrow('机位已删除');
       await coordinator.previewEditor('song', 1500, false);
       expect(mocks.executeObsAction).toHaveBeenCalledTimes(2);
-      expect(mocks.executeObsAction).toHaveBeenLastCalledWith(expect.objectContaining({ sceneName: 'B' }));
+      expect(mocks.executeObsAction).toHaveBeenLastCalledWith(expect.objectContaining({ sceneName: 'B' }), 'editor');
     } finally { coordinator.dispose(); }
   });
   it('显式停止将界面状态同步到已待机的控制器，不遗留暂停锁', async () => {

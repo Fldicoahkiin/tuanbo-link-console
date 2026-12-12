@@ -33,6 +33,7 @@ export class CueRuntime {
   private mode: LinkRunMode = 'rehearsal';
   private selectedItem: RundownItem | null = null;
   private scheduledCues: readonly ScheduledTimelineCue[] = [];
+  private readonly ends = new Map<string, ScheduledTimelineCue>();
   private authoredCueIds: ReadonlySet<string> = new Set();
   private editSessionId = crypto.randomUUID();
   private executionRevision = 0;
@@ -96,7 +97,7 @@ export class CueRuntime {
       const confirmation = request.channels.find(entry => entry.channel === channel);
       if (confirmation?.state !== 'ready') return { status: 'not-applied', reason: confirmation?.reason ?? `${channel} 还没准备好这次修改` };
     }
-    this.selectedItem = plan.item; this.scheduledCues = plan.events;
+    this.selectedItem = plan.item; this.schedule(plan.events);
     this.authoredCueIds = new Set(plan.item.cues.map(cue => cue.id)); this.executionRevision++;
     return { status: 'applied', revision: this.executionRevision };
   }
@@ -123,7 +124,7 @@ export class CueRuntime {
     if (!item.enabled) return this.fail(`节目已停用：${item.title}`);
     this.selectedItem = item;
     this.pendingEdit = null; this.editSessionId = crypto.randomUUID(); this.executionRevision = 0;
-    this.scheduledCues = compileRundownTimelineCues(item, this.project.timebase.frameRate);
+    this.schedule(compileRundownTimelineCues(item, this.project.timebase.frameRate));
     this.authoredCueIds = new Set(item.cues.map(cue => cue.id));
     this.executedCueIds.clear();
     this.missedCueIds.clear();
@@ -321,9 +322,19 @@ export class CueRuntime {
     return this.mode;
   }
 
+  /** A long clock gap may cross thousands of spans. Resolve each ending once per plan. */
+  private schedule(events: readonly ScheduledTimelineCue[]): void {
+    this.scheduledCues = events;
+    this.ends.clear();
+    for (const event of events) {
+      const id = event.cue.id;
+      if (id.endsWith(':duration-end')) this.ends.set(id.slice(0, -':duration-end'.length), event);
+    }
+  }
+
   /** The hide that ends a show-source Cue's span; null for any other Cue. */
   durationEnd(cueId: string): LinkCue | null {
-    return cueId.endsWith(':duration-end') ? null : this.scheduledCues.find(entry => entry.cue.id === `${cueId}:duration-end`)?.cue ?? null;
+    return cueId.endsWith(':duration-end') ? null : this.ends.get(cueId)?.cue ?? null;
   }
 
   /** Recovery rule B: shown sources are state, so a show still within its span
@@ -338,7 +349,7 @@ export class CueRuntime {
     if (this.selectedItem) for (const { cue } of eventsBetween(this.scheduledCues, this.previousFrame, frame)) {
       if (this.executedCueIds.has(cue.id) || this.missedCueIds.has(cue.id)) continue;
       if (cue.id.endsWith(':duration-end')) { if (this.executedCueIds.has(cue.id.slice(0, -':duration-end'.length))) now(cue); continue; }
-      const end = this.scheduledCues.find(entry => entry.cue.id === `${cue.id}:duration-end`)?.scheduledFrame;
+      const end = this.ends.get(cue.id)?.scheduledFrame;
       if (end !== undefined && end > frame) { now(cue); continue; }
       if (end !== undefined) { this.executedCueIds.add(cue.id); this.executedCueIds.add(`${cue.id}:duration-end`); continue; }
       // The scene timeline rebuilds camera switches itself.

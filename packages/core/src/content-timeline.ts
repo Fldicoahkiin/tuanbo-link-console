@@ -1,5 +1,6 @@
 import { cropEffects, editEffect, type ClipEffect, type EffectEdit } from './clip-effects';
 export type { ClipEffect, EffectEdit } from './clip-effects';
+import { outputLayers } from './editor-track-layout';
 import { IntervalIndex } from './interval-index';
 import { linkCueSchema, referenceMediaClipSchema, validateItemRelations, type LinkCue, type LinkProject, type MtcFrameRate, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
 import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, timecodeToFrameNumber } from './mtc-timecode';
@@ -67,7 +68,7 @@ export function impliedSceneEnds(project: Pick<LinkProject, 'mediaAssets' | 'tim
   const frameRate = project.timebase.frameRate;
   const open = item.cues.filter(cue => cue.durationMs === undefined && cueTakesTime(cue));
   if (!open.length) return new Map();
-  const shown = new Set(item.visualLayers.filter(layer => layer.visible).map(layer => layer.id));
+  const shown = new Set(outputLayers(item.visualLayers).filter(layer => layer.visible).map(layer => layer.id));
   const onShownTrack = (layerId: string | undefined): boolean => !layerId || !item.visualLayers.length || shown.has(layerId);
   const kinds = new Map(project.mediaAssets.map(asset => [asset.id, asset.kind]));
   const pictures = item.referenceMediaClips.filter(clip => kinds.get(clip.assetId) !== 'audio' && onShownTrack(clip.layerId))

@@ -64,11 +64,15 @@
 
 ## 节目现在在哪一步、这时能做什么
 
+2026-12-12 停播时的编辑器定位、画面调整、机位预览和单独准备只在发起时的节目状态下有效。主进程在异步等待后和实际发出请求前核对状态，期间即使起播又停播也放弃旧请求。见 show-state-service.test.ts 和 obs-native-seek.test.ts。
+
 2026-11-28 用户确认，联动台播放时可以在首页直接拖动左侧分组和右侧节目。台上的歌继续从当前位置播放，顺序连播按最新节目顺序找下一首。左侧默认只列「全部节目」，另列工程已有的播放列表。没有分组的歌也在「全部节目」里。
 
 规则在 `packages/core/src/show-state.ts` 的 `showGate`，状态由主进程 `apps/desktop/src/main/link/show-state-service.ts` 算（2026-11-11），界面只照着显示（`stores/show-state-store.ts`）。新的“播放时不能做”都问它，不再各处自己判断“在不在播放”
 
 ## 后台节目会话和工程版本
+
+2026-12-12 导入、重连素材和播放准备共用后台线程校验文件，最多同时读两个文件。仍按完整 SHA-256 核对，读文件或工作线程出错时明确返回失败。见 media-digest-service.test.ts。
 
 2026-12-12 选中节目后，工程修订仍照常送到后台。只改编辑行序或控台读回且画面内容、工程路径、定位方式和开始位置相同时，preloadNow 和 NativeObsPreloadPool 共用 nextPictureIdentity，复用当前准备。改起点会重新准备，准备失败或 OBS 重连使原标识失效。见 native-program-player.test.ts。
 

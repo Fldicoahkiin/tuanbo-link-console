@@ -184,14 +184,14 @@ export class ObsMediaScenes {
     if (epoch === this.outputEpoch) this.outputItems = items;
     return items;
   }
-  private async rememberMaterial(name: string, id: number): Promise<void> {
-    const items = await this.readOutputItems();
-    const uuid = items.find(item => item.sceneItemId === id && item.sourceName === name)?.sourceUuid;
+  private async rememberMaterial(name: string, id: number, knownUuid?: string): Promise<void> {
+    const uuid = knownUuid ?? (await this.readOutputItems()).find(item => item.sceneItemId === id && item.sourceName === name)?.sourceUuid;
     if (!this.outputUuid || !uuid || this.savedMaterials.get(name) === id) return;
     await this.request(() => this.client.call('SetPersistentData', { ...this.ownershipKey(uuid, 'media'), slotValue: id }), '记住联动台放入的素材');
     this.savedMaterials.set(name, id);
   }
   private readonly primed = new Map<string, 'preparing' | 'ready'>();
+  private readonly editorSeeks = new Map<string, symbol>();
   private readonly positioning = new Map<string, Promise<unknown>>();
 
   /** A program preparation and an editor seek share the same physical decoder, including its readback. */
@@ -228,7 +228,7 @@ export class ObsMediaScenes {
   constructor(private readonly client: OBSWebSocket, private readonly request: Request, private readonly run: ObsOperationRunner,
     private readonly ownLooks: MaterialOwnLooks = new MemoryMaterialOwnLooks(), private readonly legacyVideo?: () => void) {}
   /** OBS disconnected or reconnected: this session's book goes; the material's own looks kept on the machine stay. */
-  clear(): void { this.prepared.clear(); this.active.clear(); this.openingDecoders.clear(); this.startedClips.clear(); this.cameraItems.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false; this.invalidateLayout(); this.layoutLayers = []; this.primed.clear(); this.looks.clear(); this.liveItems.clear(); this.untrusted.clear(); this.filterStates.clear(); this.filterProblems.clear(); this.canvas = null; }
+  clear(): void { this.editorSeeks.clear(); this.prepared.clear(); this.active.clear(); this.openingDecoders.clear(); this.startedClips.clear(); this.cameraItems.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false; this.invalidateLayout(); this.layoutLayers = []; this.primed.clear(); this.looks.clear(); this.liveItems.clear(); this.untrusted.clear(); this.filterStates.clear(); this.filterProblems.clear(); this.canvas = null; }
 
   /** Before the live canvas writes a transform to a scene item (0.5.9 E16): when it is one of our material decoders, its
    * own look is kept on this machine first (if none is kept yet), and this session no longer knows what it shows. Found
@@ -277,7 +277,9 @@ export class ObsMediaScenes {
         const existingPath = existing.inputSettings.local_file;
         if (existing.inputKind !== inputKind || typeof existingPath !== 'string'
           || !includesObsMediaPath(primary.playbackPaths, existingPath) && !await verifyRelocatedObsMediaPath(existingPath, primary.path, primary.sha256, primary.playbackPaths)) throw new Error('准备用的素材名称已被其他来源占用');
-        if (!sameObsMediaPath(existingPath, playbackPath) || existing.inputSettings.hw_decode !== hardwareDecode) {
+        if (!sameObsMediaPath(existingPath, playbackPath) || existing.inputSettings.hw_decode !== hardwareDecode
+          || existing.inputSettings.restart_on_activate !== false || existing.inputSettings.close_when_inactive !== false
+          || existing.inputSettings.looping !== false) {
           await this.request(() => this.client.call('SetInputSettings', { inputName: sourceName,
             inputSettings: { local_file: playbackPath, hw_decode: hardwareDecode,
               restart_on_activate: false, close_when_inactive: false, looping: false }, overlay: true }), '更新自有预备素材缓存');
@@ -301,7 +303,7 @@ export class ObsMediaScenes {
         { requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId, sceneItemEnabled: false } }
       ]);
       await this.copyPresentation(primaryName, sourceName);
-      await this.rememberMaterial(sourceName, sceneItemId);
+      await this.rememberMaterial(sourceName, sceneItemId, typeof found?.sourceUuid === 'string' ? found.sourceUuid : undefined);
       return sourceName;
     });
   }
@@ -455,7 +457,8 @@ export class ObsMediaScenes {
       // does not stop the preparation: the state stays unread, and the clip's look reads it again and tells it when
       // it matters (`filterFor`).
       if (asset.kind !== 'audio' && !this.filterStates.has(sourceName)) await this.readFilter(sourceName);
-      this.invalidateLayout(); await this.rememberMaterial(sourceName, sceneItemId);
+      this.invalidateLayout();
+      await this.rememberMaterial(sourceName, sceneItemId, typeof item?.sourceUuid === 'string' ? item.sourceUuid : undefined);
     });
   }
 
@@ -499,11 +502,14 @@ export class ObsMediaScenes {
     return this.run(async () => {
       for (const inputName of new Set(inputNames)) {
         if (!this.primed.has(inputName)) continue;
-        await this.batch([
-          { requestType: 'TriggerMediaInputAction', requestData: { inputName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP' } },
-          { requestType: 'SetInputMute', requestData: { inputName, inputMuted: true } }
-        ]);
-        this.primed.delete(inputName);
+        await this.positionDecoder(inputName, async () => {
+          if (!this.primed.has(inputName) || this.isEditorPreview(inputName)) return;
+          await this.batch([
+            { requestType: 'TriggerMediaInputAction', requestData: { inputName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP' } },
+            { requestType: 'SetInputMute', requestData: { inputName, inputMuted: true } }
+          ]);
+          this.primed.delete(inputName);
+        });
       }
     });
   }
@@ -513,7 +519,7 @@ export class ObsMediaScenes {
       const requests: Parameters<OBSWebSocket['callBatch']>[0] = [];
       for (const inputName of inputNames) {
         const target = this.prepared.get(inputName);
-        if (!target) continue;
+        if (!target || this.isEditorPreview(inputName)) continue;
         if (target.kind !== 'image') throw new Error(`释放目标不是已准备的自有图片：${inputName}`);
         requests.push(
           { requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: target.sceneItemId, sceneItemEnabled: false } },
@@ -521,7 +527,7 @@ export class ObsMediaScenes {
         );
       }
       if (requests.length) await this.batch(requests);
-      for (const inputName of inputNames) this.active.delete(inputName);
+      for (const inputName of inputNames) if (!this.isEditorPreview(inputName)) this.active.delete(inputName);
     });
   }
 
@@ -680,7 +686,9 @@ export class ObsMediaScenes {
   }
 
   /** Whether this decoder may still be on air, as far as OBS executed our requests. */
-  isEditorPreview(inputName: string): boolean { return this.active.has(inputName) && this.startedClips.get(inputName)?.editor === true; }
+  isEditorPreview(inputName: string): boolean {
+    return this.editorSeeks.has(inputName) || this.active.has(inputName) && this.startedClips.get(inputName)?.editor === true;
+  }
   isActive(inputName: string): boolean { return this.active.has(inputName); }
 
   /** The material's next clip goes on in the file where the clip on this decoder
@@ -835,6 +843,10 @@ export class ObsMediaScenes {
    * (the clip is shown and located as OBS has it), or null: the caller logs it, since a located clip's failure would
    * read as not located (E16). */
   async seek(event: ManagedMediaEvent, path: string, native: (name: string, position: number) => Promise<void>, held?: ReadonlyMap<string, string>, running?: RunningPictureSeek, origin: 'program' | 'editor' = 'program'): Promise<string | null> {
+    // Reserve before waiting for OBS. A replacement preload must not restart a decoder
+    // while the editor's batch is in flight, including a second seek queued on this one.
+    const ticket = origin === 'editor' ? Symbol() : null;
+    if (ticket) this.editorSeeks.set(event.sourceName, ticket);
     return this.positionDecoder(event.sourceName, async () => {
       const target = this.prepared.get(event.sourceName);
       if (event.phase !== 'start' || !target || target.path !== path || target.sceneName !== event.sceneName) throw new Error('要定位的素材还没准备好，或和工程对不上');
@@ -876,6 +888,8 @@ export class ObsMediaScenes {
         }), '恢复片段原声');
       }
       return look.problem !== undefined ? lookFailure(event, look.problem) : filterProblem !== null ? opacityFailure(event, filterProblem) : null;
+    }).finally(() => {
+      if (ticket && this.editorSeeks.get(event.sourceName) === ticket) this.editorSeeks.delete(event.sourceName);
     });
   }
 
