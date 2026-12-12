@@ -60,6 +60,7 @@ import type { LinkRuntimeCoordinator } from '../runtime/link-runtime-coordinator
 import { PictureInspector } from './PictureTracks';
 import { pictureRowActions } from './picture-tracks';
 import { usePictureSelection } from './usePictureSelection';
+import { useLookPreview } from './useLookPreview';
 import { ClipGroupInspector, ClipInspector } from './ClipInspector';
 import { CommonProperties, type SongSettingsPage } from './CommonProperties';
 
@@ -79,7 +80,7 @@ import { useWorkspaceActions } from './workspace-actions';
 import type { DocumentActionProps } from './DocumentActions';
 import { PendingPictureNotice } from './PendingPictureNotice';
 import { useSceneOutput } from './useSceneOutput';
-import { PENDING_THIS_PASS } from '../view-models/picture-on-air';
+import { PENDING_THIS_PASS, songInPlayer } from '../view-models/picture-on-air';
 import { ownKeys } from '../keys/key-owner';
 import { useTimelineSegment, type EditorPlayhead } from './editor-playhead';
 
@@ -157,17 +158,31 @@ function usePicturePanel(lighting: boolean, coordinator: Props['coordinator']) {
   const pictureRef = useCallback((node: HTMLDivElement | null) => setPictureOpen(node !== null), []);
   const pictureVisible = !lighting || pictureOpen;
   const previewCoordinator = !lighting || (pictureOpen && obs.status === 'connected') ? coordinator : null;
-  return { obs, inventory, pictureRef, pictureVisible, previewCoordinator };
+  const [transportHost, setTransportHost] = useState<HTMLDivElement | null>(null);
+  return { obs, inventory, pictureRef, pictureVisible, previewCoordinator, transportHost, setTransportHost };
 }
 
 function useWorkspacePicture(project: LinkProject | null, item: LinkProject['rundown'][number] | null,
-  playhead: EditorPlayhead, pictureVisible: boolean,
-  obsConnected: boolean, player: ProjectPlayer, playbackProject: LinkProject | null) {
+  playhead: EditorPlayhead, pictureVisible: boolean, obsConnected: boolean, player: ProjectPlayer, playbackProject: LinkProject | null,
+  selection: ReturnType<typeof selectedWorkspaceContent>, playing: boolean, projectPath: string | null, notify: Props['notify'], editor: boolean, lowPower: boolean) {
   const timelineIndex = useMemo(() => project && item ? new TimelineStateIndex(project, item) : null, [item, project]);
-  // Worked out again only when the playhead crosses a clip's or camera's start or end, not every frame (0.5.9 E2).
   const timelineState = useTimelineSegment(playhead, timelineIndex);
-  const sceneOutput = useSceneOutput(project, pictureVisible ? item?.id ?? null : null, playhead, obsConnected, player, playbackProject, timelineIndex?.output);
-  return { timelineIndex, timelineState, sceneOutput };
+  const held = songInPlayer(player.state, project?.playbackSource === 'internal') !== null;
+  const gate = useShowGate('editor.preview');
+  const { clip, selectedAsset: asset } = selection;
+  const canEdit = Boolean(editor && !playing && !held && gate.kind === 'allow' && projectPath && clip && asset && asset.kind !== 'audio');
+  const sceneOutput = useSceneOutput(project, pictureVisible ? item?.id ?? null : null, playhead, obsConnected && !canEdit, player, playbackProject, timelineIndex?.output);
+  const preview = sceneOutput.preview;
+  const single = canEdit && obsConnected && !preview?.scene && preview?.mediaClipIds.size === 1 && clip && preview.mediaClipIds.has(clip.id);
+  const [showObs, setShowObs] = useState(false);
+  const local = Boolean(single && !showObs);
+  const liveLook = obsConnected && (playing || (held && player.state.itemId === item?.id && player.state.pictureTakesEdits === true));
+  const previewLook = useLookPreview({ project, projectPath, clip, asset, output: timelineIndex?.output, playhead,
+    connected: obsConnected, playerOwns: playing || held, local, notify });
+  const source = single && <Button className="preview-source" size="sm" variant="ghost" aria-pressed={local}
+    title={local ? '当前是素材预览，点击查看 OBS 实际画面' : '当前是 OBS 画面，点击直接预览这段素材'}
+    onClick={() => setShowObs(value => !value)}>{local ? '素材预览' : 'OBS 画面'}</Button>;
+  return { timelineIndex, timelineState, sceneOutput, local, liveLook, previewLook, source, pictureLayout: pictureVisible && !lowPower };
 }
 
 function TimelineHeightSplitter({ layout }: { layout: ReturnType<typeof useWorkspaceLayout> }) {
@@ -189,7 +204,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   const currentItemId = useEditorProgram(player, project?.playbackSource === 'internal', notify);
   const item = project?.rundown.find((candidate) => candidate.id === currentItemId) ?? null;
   const audioUrl = useReferenceAudioUrl({ item, projectPath, notify });
-  const { obs, inventory, pictureRef, pictureVisible, previewCoordinator } = usePicturePanel(lightingWorkspace, coordinator);
+  const { obs, inventory, pictureRef, pictureVisible, previewCoordinator, transportHost, setTransportHost } = usePicturePanel(lightingWorkspace, coordinator);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [selectedObsResource, setSelectedObsResource] = useState<ObsResource | null>(null);
   const { externalTransport, previewProps, setAudioStatus, sidebarPlayback, transport } = useWorkspaceTransport(
@@ -220,19 +235,19 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   const changeLighting = lightingEditHandler({ itemId: item?.id ?? null, project, notify });
   const selectCreatedCue = (document: LightingDocument, id: string): void => { const selection = cueSelection(document, id); if (!selection) return; showCommonProperties(); setLightingSelection(selection); setPointDetails(true); };
   useEffect(() => { setSongSettingsPage('playback'); setAnalysisOpen(false); reset(); setAudioStatus('stopped'); setSelectedCueId(null); setSelectedClipId(null); setLightingSelection(null); setLightingPreview(false); setLightingTool(null); }, [currentItemId, documentId, item?.referenceAudio?.relativePath, item?.referenceAudio?.sha256, reset, setAnalysisOpen, setAudioStatus, setSelectedClipId, setSelectedCueId]);
-  const { cue, clip, selectedAsset, pictureTarget } = useMemo(() => selectedWorkspaceContent(item, project, selectedCueId, selectedClipId, selectedAssetId),
+  const selection = useMemo(() => selectedWorkspaceContent(item, project, selectedCueId, selectedClipId, selectedAssetId),
     [item, project, selectedCueId, selectedClipId, selectedAssetId]);
   useTimelinePlaybackClock({ playing: playing && !item?.referenceAudio && !externalTransport, playhead, durationMs, frameRate: project?.timebase.frameRate ?? '30', itemId: item?.id ?? null, onPlayheadChange: setPlayheadMs, onPlayingChange: setPlaying });
   const timelineReferenceAudio = useSongWaveformSource(item?.referenceAudio, projectPath, audioUrl);
-  const { timelineIndex, timelineState, sceneOutput } = useWorkspacePicture(project, item, playhead, pictureVisible, obs.status === 'connected', player, playbackProject);
+  const { timelineIndex, timelineState, sceneOutput, liveLook, previewLook, local, source, pictureLayout } = useWorkspacePicture(project, item, playhead, pictureVisible, obs.status === 'connected', player, playbackProject, selection, playing, projectPath, notify, !lightingWorkspace && !lowPower, lowPower);
+  const { cue, clip, selectedAsset, pictureTarget } = selection;
   const workspaceActions = useWorkspaceActions({ project, projectPath, documentId, item, cue, playhead, coordinator, execute, notify, setSelectedCueId, setSelectedClipId, setSelectedAssetId, setSelectedObsResource }), editRules = useContentEditRules(project, item);
   if (!project || !workspaceActions || (lightingWorkspace && !item)) return lightingWorkspace ? <LightingProjectEntry project={project} onIndependent={onIndependent} onOpenProject={onOpenProject} onShowProject={onShowProject} /> : <div className="empty-panel full"><Clock3 /><h3>还没打开工程</h3><p>新建或打开工程后，就可以添加素材和 OBS 场景、来源。</p></div>;
   const { importMedia, addAssetClip, addObsResource, moveClip, moveClipToTop, trim, splitClip, duplicateClip, pasteClip, duplicateCue, transformClip, sendClipLookToObs, keepObsClipLook, moveCue, removeClip, removeCue, setClipEmbeddedAudioEnabled, refreshObs, testAction } = workspaceActions;
 
   const clipGroup = { ...workspaceActions.clipGroup, selected, select: selectClips };
   const blocks = pictureRowActions(rows, selectedBlock, selectBlock, clipGroup, (id, scene) => { if (item) runCommand(replaceActionCommand(item.id, id, scene)); });
-  const pictureLayout = !lowPower && pictureVisible;
-  const stage = <ReferenceStage
+  const stage = <ReferenceStage localMaterial={local}
     scenePreview={sceneOutput.preview?.scene ?? null}
     activeMediaClipIds={sceneOutput.preview?.mediaClipIds ?? null}
     itemTitle={item?.title ?? null} timelineIndex={timelineIndex} timelineState={timelineState} outputCanvas={inventory?.videoSettings
@@ -240,7 +255,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
     selectedAsset={selectedAsset} selectedClipId={selectedClipId} selectedCueId={selectedCueId}
     projectPath={projectPath} obsStatus={obs.status} obsSceneCount={inventory?.scenes.length ?? 0}
     obsInputCount={inventory?.inputs.length ?? 0} obsInventory={inventory}
-    playhead={playhead} playing={playing} mutePreviewAudio={lightingWorkspace || externalTransport}
+    playhead={playhead} playing={playing} mutePreviewAudio={local || lightingWorkspace || externalTransport}
     onSelectClip={setSelectedClipId} onSelectCue={setSelectedCueId}
     onSelectObsResource={setSelectedObsResource} onTransformClip={transformClip}
     materialClipOf={item ? (sourceName, at) => clipOfMaterialSource(project, item.id, sourceName, selectedClipId, at) : undefined} onMoveClipToTop={moveClipToTop}
@@ -252,7 +267,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   const inspector = <InspectorPanel title={inspectorTitle} key={lightingSelection ? `track:${lightingSelection.trackId}` : cue?.id ?? clip?.id ?? currentItemId}
     backLabel={lightingWorkspace ? '常用设置' : '返回歌曲设置'} onBack={lightingSelection || cue || clip || analysisOpen || audioEditor.selected ? showCommonProperties : undefined}>
     {blocks.selected ? <PictureInspector panel={blocks} block={blocks.selected} /> : lightingSelection ? <div className="lighting-inspector-host"><LightingTimelineInspector onOpenTools={openLightingTool} onError={(message) => notify(message, 'error')} preview={lightingPreview} onPreviewChange={setLightingPreview} document={lightingDocument} trackId={lightingSelection.trackId} selectedClipId={lightingSelection.clipId} selectedEventId={lightingSelection.eventId ?? null} selectedEventIds={lightingSelection.eventIds ?? []} onSelect={(trackId, clipId) => setLightingSelection({ trackId, clipId })} onChange={changeLighting} /></div> : cue && item ? <CueInspector itemId={item.id} cue={cue} frameRate={project.timebase.frameRate} inventory={inventory} execute={execute} testAction={testAction} /> : clip && selected.size > 1 ? <ClipGroupInspector group={clipGroup} anchor={clip} playhead={playhead} /> : clip && item && selectedAsset ? <ClipInspector
-          clip={clip} asset={selectedAsset} locked={item.visualLayers.some(layer => layer.id === clip.layerId && layer.locked)}
+          clip={clip} group={clipGroup} asset={selectedAsset} onPreview={previewLook} live={liveLook} locked={item.visualLayers.some(layer => layer.id === clip.layerId && layer.locked)}
           itemId={item.id} notify={notify}
           onTransform={(transform, group) => transformClip(clip.id, transform, group)} onSendLookToObs={() => sendClipLookToObs(clip.id)} onUseObsLook={() => keepObsClipLook(clip.id)}
           onEmbeddedAudioEnabled={(embeddedAudioEnabled) => setClipEmbeddedAudioEnabled(clip.id, embeddedAudioEnabled)}
@@ -296,7 +311,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
       />, sidebarHost) : null}
       <main className="timeline-workbench" data-editor-picture={pictureLayout} style={lightingWorkspace && !pictureLayout ? librarySplit.style : undefined}>
         {lightingWorkspace && !pictureLayout ? librarySplit.separator : null}
-        {!lightingWorkspace ? <div className="editor-preview-row">{!lowPower && stage}{!lowPower && inspectorSplitter}{inspector}</div> : null}
+        {!lightingWorkspace ? <div className="editor-preview-row">{!lowPower && stage}{!lowPower && inspectorSplitter}{inspector}{!lowPower && <div className="preview-transport" ref={setTransportHost}>{source}</div>}</div> : null}
         {pictureLayout ? <TimelineHeightSplitter layout={workspaceLayout} /> : null}
         {item && timelineIndex && timelineState && editRules ? <ReferenceTimeline geometry={timelineIndex.geometry} analysisPanel={{ host: analysisHost, open: analysisOpen, onOpen: openMusic, onClose: () => setAnalysisOpen(false) }} outputControl={lightingWorkspace ? <>{project ? <LightingOutputControl project={project} item={item} midiTrigger={sidebarPlayback.midiTrigger} /> : null}{externalTransport && (player.state.notice || player.state.error || player.state.fault) ? <PlayerStatusDetails error={player.state.error} errorTitle={player.state.errorTitle} notice={player.state.notice} fault={player.state.fault ?? null} engine={player.engine} /> : null}</> : undefined} transportStatus={lightingWorkspace ? undefined : <PendingPictureNotice notice={sceneOutput.marks.notice} />} onPresetDrop={lightingWorkspace ? (draft, ms) => void effectStamp.stampPreset(draft, ms) : undefined} onEffectDrop={lightingWorkspace ? effectStamp.stamp : undefined} onConsoleCueDrop={lightingWorkspace ? effectStamp.stampConsoleCue : undefined} lightingWorkspace={lightingWorkspace}
           audioEditor={audioEditor} onSelectAudio={selectAudio} externalTransport={externalTransport} transportClock={clock} onStop={()=>{stop();setAudioStatus('stopped');void stopMa2Audition(lightingWorkspace ? 'stop-console' : 'stop').catch((error:unknown)=>notify(error instanceof Error?error.message:String(error),'error'));}} onDeselect={() => { audioEditor.select(null); setLightingSelection(null); setSelectedCueId(null); setSelectedClipId(null); setPointDetails(false); }} onHint={(message, tone = 'info') => notify(message, tone)}
@@ -313,7 +328,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
           durationMs={lightingWorkspace && !item.referenceAudio ? cueDuration : durationMs}
           playhead={playhead}
           playing={playing} preparing={preparing}
-          {...previewProps} previewPicture={pictureVisible && obs.status === 'connected'}
+          {...previewProps} transportHost={lightingWorkspace || lowPower ? null : transportHost} previewPicture={pictureVisible && obs.status === 'connected'}
           referenceAudio={timelineReferenceAudio} musicItem={item} onAddAudio={() => chooseSongAudio(item.id, notify)}
           selectedClipId={selectedClipId} selectedCueId={selectedCueId} group={clipGroup} pictureRows={blocks}
           onPlayheadChange={setPlayheadMs}

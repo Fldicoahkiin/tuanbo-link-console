@@ -15,7 +15,7 @@ const reasonSentences: Record<SchemaVersion3Reason, string> = {
  * says so in general words.
  */
 export function olderFormatSavePrompt(backupName: string, reasons: readonly SchemaVersion3Reason[], pictureEffects = false): { type: 'warning'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: true } {
-  const why = pictureEffects ? '工程使用了独立的画面特效轨道。' : reasons.length ? reasons.map((reason) => reasonSentences[reason]).join('') : '这个工程用到了新版本才有的存法。';
+  const why = pictureEffects ? '这个工程用到了调色或独立特效轨，旧版本无法保留这些内容。' : reasons.length ? reasons.map((reason) => reasonSentences[reason]).join('') : '这个工程用到了新版本才有的存法。';
   return {
     type: 'warning', title: '保存工程', noLink: true,
     message: pictureEffects ? '保存后，0.5.27 和更早的版本打不开这个工程' : '保存后，0.5.8 和更早的版本打不开这个工程',

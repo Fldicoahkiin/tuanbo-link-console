@@ -413,6 +413,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   getObsSourceScreenshot: (payload) => invoke('link:obs-source-screenshot', payload),
   executeObsAction: (action) => invoke('link:obs-execute', action),
   executeManagedMediaEvent: (payload) => invoke('link:obs-execute-managed-media', payload),
+  previewManagedLook: (payload) => invoke('link:obs-preview-managed-look', payload),
   seekManagedMedia: (payload) => invoke('link:obs-seek-managed-media', payload),
   startExternalApplication: (id) => invoke('link:process-start', id),
   refreshExternalApplication: (id) => invoke('link:process-refresh', id),

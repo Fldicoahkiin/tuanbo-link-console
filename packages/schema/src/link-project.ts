@@ -317,6 +317,13 @@ const cropShare = z.number().finite().min(0).lt(1);
 export const referenceCanvasCropSchema = z.object({ top: cropShare, right: cropShare, bottom: cropShare, left: cropShare }).strict()
   .refine(crop => crop.left + crop.right < 1 && crop.top + crop.bottom < 1, { message: '裁剪掉的部分不能比整个画面还多' });
 
+const adjustment = z.number().finite().min(-100).max(100);
+const pictureAdjustmentSchema = z.object({
+  temperature: adjustment, tint: adjustment, saturation: adjustment,
+  hue: z.number().finite().min(-180).max(180), brightness: adjustment, contrast: adjustment, gamma: adjustment,
+  strength: z.number().finite().min(0).max(100)
+}).strict();
+
 export const referenceCanvasTransformSchema = z.object({
   x: z.number().finite().min(-1).max(2),
   y: z.number().finite().min(-1).max(2),
@@ -330,12 +337,13 @@ export const referenceCanvasTransformSchema = z.object({
   /** Absent: not cropped. */
   crop: referenceCanvasCropSchema.optional(),
   /** 0 (not seen) to 1. Absent: fully opaque. */
-  opacity: z.number().finite().min(0).max(1).optional()
+  opacity: z.number().finite().min(0).max(1).optional(),
+  adjustment: pictureAdjustmentSchema.optional()
 });
 
 /** Whether a clip's look carries any part only releases after 0.5.8 keep (0.5.9 E17): mirror, crop or opacity. */
-export function canvasTransformHasLookParts(transform: Pick<z.infer<typeof referenceCanvasTransformSchema>, 'flipX' | 'flipY' | 'crop' | 'opacity'>): boolean {
-  return transform.flipX !== undefined || transform.flipY !== undefined || transform.crop !== undefined || transform.opacity !== undefined;
+export function canvasTransformHasLookParts(transform: Pick<z.infer<typeof referenceCanvasTransformSchema>, 'flipX' | 'flipY' | 'crop' | 'opacity' | 'adjustment'>): boolean {
+  return transform.flipX !== undefined || transform.flipY !== undefined || transform.crop !== undefined || transform.opacity !== undefined || transform.adjustment !== undefined;
 }
 
 export const visualLayerSchema = z.object({
@@ -583,7 +591,7 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 2: lighting, a console read state or a console material library, which releases before lighting would drop.
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
-  if (project.rundown.some(item => item.referenceMediaClips.some(clip => clip.effects?.length))) return 20;
+  if (project.rundown.some(item => item.referenceMediaClips.some(clip => clip.effects?.length || clip.canvasTransform.adjustment !== undefined))) return 20;
   if (!packedProjectSequences(project).next().done) return 4;
   if (schemaVersion3Reasons(project).length) return 3;
   if (project.ma2ReadState || project.ma2MaterialLibrary || project.rundown.some((item) => item.lighting !== undefined)) return 2;

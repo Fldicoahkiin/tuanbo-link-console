@@ -29,11 +29,14 @@ describe('无损定位缓存编码选择', () => {
       const service = new MediaPreviewService(new LinkProjectService());
       const args = [join(root, 'show.tblink'), 'assets/reference-media/' + name, sha] as const;
       const thumbnail = await service.ensureThumbnail(...args);
+      const strip = await service.ensureThumbnail(...args, { startMs: 0, intervalMs: 500 });
+      const sheet = await readFile(strip);
+      expect([sheet.readUInt32BE(16), sheet.readUInt32BE(20)]).toEqual([768, 54]);
       const preview = await service.ensureVideoPreview(...args);
       const seek = await service.ensureObsSeekVideo(...args);
       expect(thumbnail).toMatch(/\.png$/);
       expect(preview).toMatch(/\.webm$/);
-      for (const file of [thumbnail, preview, seek]) {
+      for (const file of [thumbnail, strip, preview, seek]) {
         const pixels = await promisify(execFile)(ffmpeg, ['-hide_banner', '-loglevel', 'error',
           ...(file === preview ? ['-c:v', 'libvpx-vp9'] : []), '-i', file, '-vf', 'alphaextract,scale=1:1,format=gray',
           '-frames:v', '1', '-f', 'rawvideo', '-'], { encoding: 'buffer' });

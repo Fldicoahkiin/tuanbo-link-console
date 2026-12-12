@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import type { MtcFrameRate } from '@tb/schema';
 import { playbackFramesPerSecond } from '@tb/core/link';
-import { clampTimelineTime, formatTimelineTimecode, snapTimelineTime } from './timeline-geometry';
+import { createPortal } from 'react-dom';
+import { MIN_TIMELINE_PIXELS_PER_SECOND, MAX_TIMELINE_PIXELS_PER_SECOND, clampTimelineTime, formatTimelineTimecode, snapTimelineTime } from './timeline-geometry';
 import type { ReferenceWaveformSource } from './ReferenceWaveform';
 import { usePreviewMediaLifecycle } from './usePreviewMediaLifecycle';
 import { keysBackToTimeline, nextEditPoint, previousEditPoint } from './timeline-commands';
@@ -77,6 +78,8 @@ type Props = {
   onZoomOut: () => void;
   onFit: () => void;
   onZoomIn: () => void;
+  transportHost?: HTMLElement | null | undefined;
+  zoom?: { scale: number; change: (value: number) => void } | undefined;
 };
 
 export function TimelineToolbar(props: Props): JSX.Element {
@@ -128,7 +131,7 @@ export function TimelineToolbar(props: Props): JSX.Element {
   const readout = useRef<HTMLElement>(null);
   const frameRate = props.frameRate;
   usePlayheadPaint(playhead, useCallback((playheadMs: number) => {
-    if (readout.current) readout.current.textContent = formatTimelineTimecode(playheadMs, frameRate);
+    if (readout.current) readout.current.textContent = formatTimelineTimecode(playheadMs, frameRate, Boolean(callbacks.current.transportHost));
   }, [frameRate]));
 
   const seekTo = (milliseconds: number): void => {
@@ -151,6 +154,19 @@ export function TimelineToolbar(props: Props): JSX.Element {
   const snapLabel = props.snapEnabled ? '关闭吸附' : '开启吸附';
   const snapTitle = withKey(snapLabel, 'view.snap', 'timeline');
 
+  const controls = (
+    <div className="timeline-transport" role="group" aria-label="时间线播放控制">
+      <IconButton label="回到时间线开头" title={withKey('回到开头', 'transport.start', transport)} icon={SkipBack} onClick={() => seekTo(0)} />
+      <IconButton label="上一帧" title={withKey('上一帧', 'transport.prevFrame', transport)} icon={StepBack} onClick={() => seekTo(playhead.read() - frameDurationMs)} />
+      <IconButton className="timeline-play-button" variant="primary" label={props.playing ? '暂停时间线' : '播放时间线'} title={withKey(props.playing ? '暂停' : '播放', 'transport.playPause', transport)} icon={props.playing ? Pause : Play} onClick={() => props.onPlayPause()} />
+      <IconButton label="下一帧" title={withKey('下一帧', 'transport.nextFrame', transport)} icon={StepForward} onClick={() => seekTo(playhead.read() + frameDurationMs)} />
+      <IconButton label="跳到时间线结尾" title={withKey('跳到结尾', 'transport.end', transport)} icon={SkipForward} onClick={() => seekTo(props.durationMs)} />
+      {props.onStop ? <IconButton label="停止时间线" title={withKey('停止播放', 'transport.stop', 'global')} icon={Square} onClick={() => props.onStop?.()} /> : null}
+      <code ref={readout} title="当前播放头时间码">{formatTimelineTimecode(playhead.read(), props.frameRate, Boolean(props.transportHost))}</code>
+      {props.transportHost && <small>/ {formatTimelineTimecode(props.durationMs, props.frameRate, true)}</small>}
+      {props.outputControl}
+    </div>
+  );
   return <div className="timeline-toolbar" onClick={giveKeysBack}>
     <div className="timeline-edit-controls" role="group" aria-label="时间线剪辑工具">
       {props.stampControls}
@@ -164,16 +180,7 @@ export function TimelineToolbar(props: Props): JSX.Element {
         </>}</MenuButton></>}
     </div>
 
-    <div className="timeline-transport" role="group" aria-label="时间线播放控制">
-      <IconButton label="回到时间线开头" title={withKey('回到开头', 'transport.start', transport)} icon={SkipBack} onClick={() => seekTo(0)} />
-      <IconButton label="上一帧" title={withKey('上一帧', 'transport.prevFrame', transport)} icon={StepBack} onClick={() => seekTo(playhead.read() - frameDurationMs)} />
-      <IconButton className="timeline-play-button" variant="primary" label={props.playing ? '暂停时间线' : '播放时间线'} title={withKey(props.playing ? '暂停' : '播放', 'transport.playPause', transport)} icon={props.playing ? Pause : Play} onClick={() => props.onPlayPause()} />
-      <IconButton label="下一帧" title={withKey('下一帧', 'transport.nextFrame', transport)} icon={StepForward} onClick={() => seekTo(playhead.read() + frameDurationMs)} />
-      <IconButton label="跳到时间线结尾" title={withKey('跳到结尾', 'transport.end', transport)} icon={SkipForward} onClick={() => seekTo(props.durationMs)} />
-      {props.onStop ? <IconButton label="停止时间线" title={withKey('停止播放', 'transport.stop', 'global')} icon={Square} onClick={() => props.onStop?.()} /> : null}
-      <code ref={readout} title="当前播放头时间码">{formatTimelineTimecode(playhead.read(), props.frameRate)}</code>
-      {props.outputControl}
-    </div>
+    {props.transportHost ? createPortal(controls, props.transportHost) : controls}
 
     <div className="timeline-view-controls" role="group" aria-label="时间线视图">
       {props.displayControl}
@@ -185,6 +192,9 @@ export function TimelineToolbar(props: Props): JSX.Element {
       <IconButton className="timeline-snap-state" label={snapLabel} title={snapTitle} icon={Magnet} aria-pressed={props.snapEnabled} onClick={() => props.onSnapEnabledChange(!props.snapEnabled)} />
       {!props.compact ? <Select width="auto" className="timeline-snap-distance" aria-label="吸附强度" title="片段两端、机位边缘和播放头之间的吸附距离" value={props.snapDistance} disabled={!props.snapEnabled} onChange={(event) => props.onSnapDistanceChange(Number(event.currentTarget.value))}><option value={8}>轻 · 8 px</option><option value={14}>标准 · 14 px</option><option value={22}>强 · 22 px</option></Select> : null}
       <IconButton label="缩小时间线" title={withKey('缩小时间线', 'view.zoomOut', 'timeline')} icon={ZoomOut} onClick={() => props.onZoomOut()} />
+      {props.zoom && <input type="range" className="timeline-zoom" aria-label="时间线缩放" min={Math.log2(MIN_TIMELINE_PIXELS_PER_SECOND)}
+        max={Math.log2(MAX_TIMELINE_PIXELS_PER_SECOND)} step="any" value={Math.log2(Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, props.zoom.scale))}
+        onChange={event => props.zoom?.change(2 ** event.currentTarget.valueAsNumber)} />}
       <IconButton className="timeline-fit-button" label="适合节目时长" title={withKey('缩放至全部节目内容', 'view.zoomFit', 'timeline')} icon={Maximize2} onClick={() => props.onFit()} />
       <IconButton label="放大时间线" title={withKey('放大时间线', 'view.zoomIn', 'timeline')} icon={ZoomIn} onClick={() => props.onZoomIn()} />
     </div>

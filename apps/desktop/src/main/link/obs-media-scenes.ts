@@ -2,7 +2,7 @@ import type { ObsOperationRunner } from './obs-request-scheduler';
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { EXACT_OBS_VIDEO } from './obs-media-collection';
 import type { LinkMediaAsset } from '@tb/schema';
-import { MANAGED_OBS_SCENE_NAME, materialSceneNames, obsOutputSceneName, OBS_PICTURE_FILTER_KIND, obsMaterialPresentation, PICTURE_DRIFT_TOLERANCE_MS, type ManagedMediaEvent, type RunningPictureSeek } from '@tb/core/link';
+import { MANAGED_OBS_SCENE_NAME, materialSceneNames, obsOutputSceneName, OBS_PICTURE_FILTER_KIND, obsMaterialPresentation, PICTURE_DRIFT_TOLERANCE_MS, type ManagedMediaEvent, type ObsMaterialFilterSettings, type RunningPictureSeek } from '@tb/core/link';
 import { z } from 'zod';
 import { includesObsMediaPath, sameObsMediaPath, verifyRelocatedObsMediaPath } from './obs-media-paths';
 import { MemoryMaterialOwnLooks, ownLookOf, type MaterialOwnLooks } from './obs-material-own-looks';
@@ -50,7 +50,7 @@ type Look = { requests: Requests; after: string | null; edits: number; problem?:
  * filter, on or off, with the opacity it has (none in its settings: OBS's default, fully opaque); a filter of that
  * name the console did not make (another kind), which is never changed; or `doubt`: a write of ours failed or got no
  * answer, so what it is now is not known. No entry: not read on this connection yet. */
-type FilterState = { kind: 'absent' } | { kind: 'ours'; enabled: boolean; opacity: number } | { kind: 'foreign' } | { kind: 'doubt' };
+type FilterState = { kind: 'absent' } | { kind: 'ours'; enabled: boolean; settings: ObsMaterialFilterSettings } | { kind: 'foreign' } | { kind: 'doubt' };
 /** Why a clip's opacity is not as the project has it: OBS did not take our write, the filter could not be read, or a
  * filter of our name is not ours. */
 export type FilterProblem = { kind: 'set' | 'read'; reason: string } | { kind: 'foreign' };
@@ -65,7 +65,17 @@ const KEEP_LOOK: Look = { requests: [], after: null, edits: 0, ...NO_FILTER };
  * without it. */
 export const PICTURE_FILTER_NAME = '联动台·画面调节';
 /** OBS's opacity of a `color_filter_v2` with no opacity in its settings. */
-const FULLY_OPAQUE = 1;
+const FILTER_DEFAULTS = { opacity: 1, brightness: 0, contrast: 0, saturation: 0, gamma: 0, hue_shift: 0, color_multiply: 0xffffff };
+const filterKeys = Object.keys(FILTER_DEFAULTS) as (keyof ObsMaterialFilterSettings)[];
+/** Overlay only the changed keys, including neutral values when the next cut removes the color correction. */
+function filterDelta(before: ObsMaterialFilterSettings, next: ObsMaterialFilterSettings) {
+  const update: Record<string, number> = {};
+  for (const key of filterKeys) {
+    const wanted = next[key] ?? FILTER_DEFAULTS[key];
+    if (wanted !== (before[key] ?? FILTER_DEFAULTS[key])) update[key] = wanted;
+  }
+  return Object.keys(update).length ? update : null;
+}
 /** Where a clip's look is worked out: off air while the decoder is primed, or on the way to showing it (a start or a
  * seek), where reading the filter must not hold up a clip that has no opacity. */
 type LookPoint = 'prime' | 'late';
@@ -74,8 +84,12 @@ function filterStateOf(filters: z.infer<typeof filtersSchema>): FilterState {
   const ours = filters.find(filter => filter.filterName === PICTURE_FILTER_NAME);
   if (!ours) return { kind: 'absent' };
   if (ours.filterKind !== OBS_PICTURE_FILTER_KIND) return { kind: 'foreign' };
-  const opacity = ours.filterSettings.opacity;
-  return { kind: 'ours', enabled: ours.filterEnabled, opacity: typeof opacity === 'number' ? opacity : FULLY_OPAQUE };
+  const settings = { ...FILTER_DEFAULTS };
+  for (const key of filterKeys) {
+    const value = ours.filterSettings[key];
+    if (typeof value === 'number') settings[key] = value;
+  }
+  return { kind: 'ours', enabled: ours.filterEnabled, settings };
 }
 /** The crop a material's scene item has in OBS, from its kept own look: a clip with no crop of its own keeps it. */
 const CROP_FIELDS = ['cropTop', 'cropRight', 'cropBottom', 'cropLeft'] as const;
@@ -1065,7 +1079,7 @@ export class ObsMediaScenes {
       const kept = own;
       const keptCrop = Object.fromEntries(CROP_FIELDS.flatMap(field => typeof kept[field] === 'number' ? [[field, kept[field]]] : []));
       const look: Record<string, JsonValue> = { ...presentation.sceneItemTransform, ...(transform.crop ? {} : keptCrop) }, after = JSON.stringify(look);
-      const filter = await this.filterFor(decoder, presentation.filterSettings?.opacity, point);
+      const filter = await this.filterFor(decoder, presentation.filterSettings, point);
       return current === after ? { ...KEEP_LOOK, edits, ...filter } : { requests: set(look), after, edits, ...filter };
     } catch (error) {
       return { ...KEEP_LOOK, edits, problem: failureReason(error) };
@@ -1077,42 +1091,43 @@ export class ObsMediaScenes {
    * read here first; on the way to showing a clip with no opacity it is read only after the show (`filterLater`), so a
    * read never holds such a clip up. An opacity the decoder's priming could not set is told by the clip's start or seek
    * that follows it, and not worked out again there. */
-  private async filterFor(decoder: string, opacity: number | undefined, point: LookPoint): Promise<FilterLook> {
+  private async filterFor(decoder: string, settings: ObsMaterialFilterSettings | undefined, point: LookPoint): Promise<FilterLook> {
     const primed = point === 'late' ? this.filterProblems.get(decoder) : undefined;
     if (primed !== undefined) { this.filterProblems.delete(decoder); return { ...NO_FILTER, filterProblem: primed }; }
     let state = this.filterStates.get(decoder);
     if (state === undefined || state.kind === 'doubt') {
-      if (point === 'late' && opacity === undefined) return { ...NO_FILTER, filterLater: true };
+      if (point === 'late' && settings === undefined) return { ...NO_FILTER, filterLater: true };
       const doubt = state?.kind === 'doubt', unread = await this.readFilter(decoder);
       // Not red for a clip with no opacity on a decoder that was simply not read yet.
-      if (unread !== null) return { ...NO_FILTER, filterProblem: opacity !== undefined || doubt ? unread : null };
+      if (unread !== null) return { ...NO_FILTER, filterProblem: settings !== undefined || doubt ? unread : null };
       state = this.filterStates.get(decoder);
       if (state === undefined || state.kind === 'doubt') return NO_FILTER;
     }
-    return this.filterPlan(decoder, state, opacity);
+    return this.filterPlan(decoder, state, settings);
   }
 
   /** Only what it takes from what OBS has to the opacity the clip wants: our filter made when it is not there, switched
    * off (never removed) when the clip needs none, its settings written only when the opacity differs, switched on only
    * when it is off. A filter of that name the console did not make is never changed. */
-  private filterPlan(decoder: string, state: Exclude<FilterState, { kind: 'doubt' }>, opacity: number | undefined): FilterLook {
+  private filterPlan(decoder: string, state: Exclude<FilterState, { kind: 'doubt' }>, settings: ObsMaterialFilterSettings | undefined): FilterLook {
     const sourceName = decoder, filterName = PICTURE_FILTER_NAME;
     switch (state.kind) {
       case 'absent':
-        return opacity === undefined ? NO_FILTER : { ...NO_FILTER,
-          filter: [{ requestType: 'CreateSourceFilter', requestData: { sourceName, filterName, filterKind: OBS_PICTURE_FILTER_KIND, filterSettings: { opacity } } }],
-          filterAfter: { kind: 'ours', enabled: true, opacity } };
+        return settings === undefined ? NO_FILTER : { ...NO_FILTER,
+          filter: [{ requestType: 'CreateSourceFilter', requestData: { sourceName, filterName, filterKind: OBS_PICTURE_FILTER_KIND, filterSettings: settings } }],
+          filterAfter: { kind: 'ours', enabled: true, settings } };
       case 'foreign':
-        return opacity === undefined ? NO_FILTER : { ...NO_FILTER, filterProblem: { kind: 'foreign' } };
+        return settings === undefined ? NO_FILTER : { ...NO_FILTER, filterProblem: { kind: 'foreign' } };
       case 'ours': {
-        if (opacity === undefined) return state.enabled ? { ...NO_FILTER,
+        if (settings === undefined) return state.enabled ? { ...NO_FILTER,
           filter: [{ requestType: 'SetSourceFilterEnabled', requestData: { sourceName, filterName, filterEnabled: false } }],
           filterAfter: { ...state, enabled: false } } : NO_FILTER;
+        const update = filterDelta(state.settings, settings);
         const filter: Requests = [
-          ...(state.opacity !== opacity ? [{ requestType: 'SetSourceFilterSettings' as const, requestData: { sourceName, filterName, filterSettings: { opacity }, overlay: true } }] : []),
+          ...(update ? [{ requestType: 'SetSourceFilterSettings' as const, requestData: { sourceName, filterName, filterSettings: update, overlay: true } }] : []),
           ...(!state.enabled ? [{ requestType: 'SetSourceFilterEnabled' as const, requestData: { sourceName, filterName, filterEnabled: true } }] : [])
         ];
-        return filter.length ? { ...NO_FILTER, filter, filterAfter: { kind: 'ours', enabled: true, opacity } } : NO_FILTER;
+        return filter.length ? { ...NO_FILTER, filter, filterAfter: { kind: 'ours', enabled: true, settings } } : NO_FILTER;
       }
     }
   }
@@ -1281,9 +1296,22 @@ export class ObsMediaScenes {
    * write, as when the decoder is primed. Only what differs from what the session knows goes out; the rules of
    * `lookFor` and `filterFor` hold (an untrusted material, a filter of that name that is not ours). Resolves with why it
    * could not be set, or null. */
-  async relook(event: ManagedMediaEvent): Promise<string | null> {
+  async relook(event: ManagedMediaEvent): Promise<string | null>;
+  async relook(event: ManagedMediaEvent, preview: { path: string; allowed: () => void }): Promise<string | null | false>;
+  async relook(event: ManagedMediaEvent, preview?: { path: string; allowed: () => void }): Promise<string | null | false> {
     return this.run(async () => {
+      if (preview) {
+        preview.allowed();
+        const target = this.prepared.get(event.sourceName);
+        if (event.phase !== 'start' || !target || target.kind === 'audio' || target.path !== preview.path ||
+            target.sceneName !== event.sceneName || !this.active.has(event.sourceName) ||
+            this.startedClips.get(event.sourceName)?.clipId !== event.clipId) {
+          // The cursor may be over a material that is only preloaded, or has already left the picture.
+          return false;
+        }
+      }
       const look = await this.lookFor(event.sourceName, event.transform, event.sourceSize, 'prime');
+      preview?.allowed();
       const filterProblem = await this.sendFilter(event.sourceName, look);
       await this.sendLook(event.sourceName, look);
       return look.problem !== undefined ? lookFailure(event, look.problem) : filterProblem !== null ? opacityFailure(event, filterProblem) : null;

@@ -419,7 +419,7 @@ export type LinkDesktopApi = {
   findMissingAssetFiles(payload: import('@tb/schema').LinkProjectAssetFilesPayload): Promise<string[]>;
   pickAssetSourceDirectory(projectPath: string): Promise<string | null>;
   relinkAssetFiles(payload: import('@tb/schema').LinkProjectAssetRelinkPayload): Promise<import('@tb/schema').LinkProjectAssetRelinkResult>;
-  ensureMediaThumbnailUrl(payload: { projectPath: string; relativePath: string; sha256: string; kind: LinkMediaKind }): Promise<string>;
+  ensureMediaThumbnailUrl(payload: { projectPath: string; relativePath: string; sha256: string; kind: LinkMediaKind; strip?: { startMs: number; intervalMs: number } }): Promise<string>;
   detectCurrentP1Project(): Promise<string>;
   pickP1Project(): Promise<string | null>;
   importP1Project(payload: { p1ProjectPath: string; linkProjectPath: string; progressId?: string }, onProgress?: (progress: import('@tb/schema').LinkP1ProjectImportProgress) => void): Promise<LinkP1ProjectImportResult>;
@@ -463,6 +463,7 @@ export type LinkDesktopApi = {
   /** Full-scene mode: show or hide a source in the scene currently on program. */
   setObsProgramSourceEnabled(sourceName: string, enabled: boolean): Promise<void>;
   executeManagedMediaEvent(payload: { projectPath: string; event: import('./managed-media-timeline').ManagedMediaEvent }): Promise<void>;
+  previewManagedLook(payload: { projectPath: string; event: import('./managed-media-timeline').ManagedMediaEvent }): Promise<'inactive' | 'applied'>;
   seekManagedMedia(payload: { projectPath: string; event: import('./managed-media-timeline').ManagedMediaEvent }): Promise<void>;
   startExternalApplication(id: LinkProcessSnapshot['id']): Promise<LinkProcessSnapshot>;
   refreshExternalApplication(id: LinkProcessSnapshot['id']): Promise<LinkProcessSnapshot>;

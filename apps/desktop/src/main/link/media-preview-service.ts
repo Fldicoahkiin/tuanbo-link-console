@@ -29,25 +29,30 @@ export class MediaPreviewService {
     private readonly inspectPixelFormat: typeof inspectObsSeekPixelFormat = inspectObsSeekPixelFormat
   ) {}
 
-  ensureThumbnail(projectPath: string, relativePath: string, sha256: string): Promise<string> {
+  ensureThumbnail(projectPath: string, relativePath: string, sha256: string, strip?: { startMs: number; intervalMs: number }): Promise<string> {
     assertSha256(sha256);
-    const key = `thumbnail:${resolve(projectPath)}:${sha256}`;
+    const name = strip ? [sha256, 'strip8', strip.startMs, strip.intervalMs].join('-') : sha256;
+    const key = `thumbnail:${resolve(projectPath)}:${name}`;
     const current = this.pending.get(key);
     if (current) return current;
     if (this.thumbnailQueue.length >= 32) return Promise.reject(new Error('缩略图排队太多，请停止滚动后重新打开素材列表'));
     const operation = this.thumbnailSlot(async () => {
       const source = this.projects.resolveMediaAsset(projectPath, relativePath);
       const directory = join(dirname(resolve(projectPath)), 'cache', 'media-thumbnails');
-      const destination = join(directory, `${sha256}.png`);
+      const destination = join(directory, `${name}.png`);
       if (await pathExists(destination)) return destination;
       if (!await this.projects.verifiedMedia.verify(source, sha256)) throw new Error('原素材校验失败，请重新导入');
       await mkdir(directory, { recursive: true });
       const temporary = join(directory, `.${sha256}.${crypto.randomUUID()}.tmp.png`);
       const input = mayHaveWebmAlpha(source) ? (await this.inspectPixelFormat(this.resolveExecutable(), source)).input : [];
+      const range = strip ? ['-ss', String(strip.startMs / 1000), '-t', String(strip.intervalMs * 8 / 1000)] : [];
+      const filter = strip
+        ? 'fps=1000/' + strip.intervalMs + ':start_time=0:round=up,scale=96:54:force_original_aspect_ratio=increase,crop=96:54,setsar=1,format=rgba,tpad=stop_mode=clone:stop=8,tile=8x1'
+        : 'scale=320:320:force_original_aspect_ratio=decrease,format=rgba';
       await generateTemporaryOutput(temporary, destination, () => this.executeFfmpeg(this.resolveExecutable(), [
-        '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1', ...input, '-i', source,
-        '-map', '0:V:0', '-an', '-frames:v', '1', '-vf', 'scale=320:320:force_original_aspect_ratio=decrease,format=rgba', '-compression_level', '3', '-threads', '1', temporary
-      ], { name: '生成素材缩略图', timeoutMs: 2 * 60_000 }));
+        '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1', ...input, ...range, '-i', source,
+        '-map', '0:V:0', '-an', '-frames:v', '1', '-vf', filter, '-compression_level', '3', '-threads', '1', temporary
+      ], { name: '生成素材缩略图', timeoutMs: strip ? 30_000 : 2 * 60_000 }, 'background'));
       return destination;
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, operation);

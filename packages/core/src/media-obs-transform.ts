@@ -30,9 +30,30 @@ export type ObsMaterialSceneItemTransform = {
   cropTop?: number; cropRight?: number; cropBottom?: number; cropLeft?: number;
 };
 
-/** OBS's kind of the filter that carries a clip's opacity, and the one setting of it the console writes. */
+/** The material decoder's own OBS color correction filter. */
 export const OBS_PICTURE_FILTER_KIND = 'color_filter_v2';
-export type ObsMaterialFilterSettings = { opacity: number };
+export type PictureAdjustment = NonNullable<ReferenceCanvasTransform['adjustment']>;
+export const NEUTRAL_ADJUSTMENT: PictureAdjustment = {
+  temperature: 0, tint: 0, saturation: 0, hue: 0, brightness: 0, contrast: 0, gamma: 0, strength: 100
+};
+export type ObsMaterialFilterSettings = {
+  opacity: number; brightness?: number; contrast?: number; saturation?: number;
+  hue_shift?: number; gamma?: number; color_multiply?: number;
+};
+
+/** OBS color_filter_v2 uses 0x00BBGGRR. White is neutral. Keep unity gain on the strongest channel. */
+function colorCorrection(value: PictureAdjustment): Omit<ObsMaterialFilterSettings, 'opacity'> {
+  const weight = value.strength / 100;
+  const warmth = value.temperature * weight / 100, tint = value.tint * weight / 100;
+  const channel = (balance: number) => Math.round(255 * Math.max(0, 1 + Math.min(0, balance) * 0.32));
+  const red = channel(Math.min(warmth, 0) + Math.min(tint, 0));
+  const green = channel(-tint), blue = channel(Math.min(-warmth, 0) + Math.min(tint, 0));
+  return {
+    color_multiply: red + green * 256 + blue * 65536,
+    saturation: value.saturation * weight / 100, hue_shift: value.hue * weight,
+    brightness: value.brightness * weight / 100, contrast: value.contrast * weight / 100, gamma: value.gamma * weight / 100
+  };
+}
 
 export function obsMaterialPresentation(transform: ReferenceCanvasTransform, canvas: ObsCanvasSize, sourceSize?: ObsCanvasSize): {
   sceneItemTransform: ObsMaterialSceneItemTransform; filterSettings?: ObsMaterialFilterSettings;
@@ -54,6 +75,9 @@ export function obsMaterialPresentation(transform: ReferenceCanvasTransform, can
     cropBottom: Math.round(crop.bottom * sourceSize.height), cropLeft: Math.round(crop.left * sourceSize.width)
   });
   const opacity = transform.opacity;
+  if (transform.adjustment?.strength) return { sceneItemTransform, filterSettings: {
+    opacity: opacity ?? 1, ...colorCorrection(transform.adjustment)
+  } };
   return opacity !== undefined && opacity < 1 ? { sceneItemTransform, filterSettings: { opacity } } : { sceneItemTransform };
 }
 
@@ -77,9 +101,9 @@ export function withLookParts(transform: ReferenceCanvasTransform, parts: { flip
 }
 
 /** The mirror, crop and opacity of a look, to carry over a preset that only places the picture. */
-export function lookPartsOf(transform: ReferenceCanvasTransform): Pick<ReferenceCanvasTransform, 'flipX' | 'flipY' | 'crop' | 'opacity'> {
-  const { flipX, flipY, crop, opacity } = transform;
-  return { ...(flipX !== undefined ? { flipX } : {}), ...(flipY !== undefined ? { flipY } : {}), ...(crop !== undefined ? { crop } : {}), ...(opacity !== undefined ? { opacity } : {}) };
+export function lookPartsOf(transform: ReferenceCanvasTransform): Pick<ReferenceCanvasTransform, 'flipX' | 'flipY' | 'crop' | 'opacity' | 'adjustment'> {
+  const { flipX, flipY, crop, opacity, adjustment } = transform;
+  return { ...(adjustment ? { adjustment } : {}), ...(flipX !== undefined ? { flipX } : {}), ...(flipY !== undefined ? { flipY } : {}), ...(crop !== undefined ? { crop } : {}), ...(opacity !== undefined ? { opacity } : {}) };
 }
 
 function wrapRotation(degrees: number): number {
@@ -107,7 +131,7 @@ export function clipLookOnlyInPreview(clip: Pick<ReferenceMediaClip, 'canvasTran
  * its opacity. `sourceSize` is the material's own pixels. */
 export type StagePlacement = {
   left: number; top: number; width: number; height: number; rotation: number;
-  flipX: boolean; flipY: boolean; crop: ReferenceCanvasCrop; opacity: number;
+  flipX: boolean; flipY: boolean; crop: ReferenceCanvasCrop; opacity: number; color?: ObsMaterialFilterSettings;
 };
 export function stagePlacement(transform: ReferenceCanvasTransform, sourceSize: ObsCanvasSize, canvas: ObsCanvasSize): StagePlacement {
   const { sceneItemTransform: obs, filterSettings } = obsMaterialPresentation(transform, canvas, sourceSize);
@@ -116,7 +140,7 @@ export function stagePlacement(transform: ReferenceCanvasTransform, sourceSize: 
   return { left: obs.positionX / canvas.width, top: obs.positionY / canvas.height,
     width: sourceSize.width * (1 - crop.left - crop.right) * Math.abs(obs.scaleX) / canvas.width,
     height: sourceSize.height * (1 - crop.top - crop.bottom) * Math.abs(obs.scaleY) / canvas.height,
-    rotation: obs.rotation, flipX: obs.scaleX < 0, flipY: obs.scaleY < 0, crop, opacity: filterSettings?.opacity ?? 1 };
+    ...(filterSettings?.color_multiply !== undefined ? { color: filterSettings } : {}), rotation: obs.rotation, flipX: obs.scaleX < 0, flipY: obs.scaleY < 0, crop, opacity: filterSettings?.opacity ?? 1 };
 }
 
 const clamp = (value: number, minimum: number, maximum: number): number => Math.min(maximum, Math.max(minimum, value));

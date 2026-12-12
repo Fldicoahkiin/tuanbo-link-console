@@ -2522,6 +2522,28 @@ async function earlier(project: LinkProject, obs: FakeObs, change: (primary: str
   return primary;
 }
 
+it('属性拖动只调整已显示的对应素材，换段清除残留调色，迟到和节目占用时不写入', async () => {
+  const project = song([[0, 12000, 100]]), obs = fakeObs();
+  const event = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const adjustment = { temperature: -30, tint: 15, saturation: 20, hue: 50, brightness: 60, contrast: -20, gamma: 10, strength: 50 };
+  const changed = { ...event, transform: { ...leftLook, adjustment } };
+  const options = { path, allowed: () => undefined };
+  expect(await scenes.relook(changed, options)).toBe(false);
+  await scenes.execute(event, path);
+  await expect(scenes.relook(changed, { path, allowed: () => { throw new Error('节目占用'); } })).rejects.toThrow('节目占用');
+  expect(await scenes.relook({ ...changed, clipId: '另一段' }, options)).toBe(false);
+  expect(await scenes.relook(changed, { ...options, path: 'D:/elsewhere.mp4' })).toBe(false);
+  expect(await scenes.relook(changed, options)).toBeNull();
+  const filter = () => obs.filters.get(event.sourceName)?.find(entry => entry.filterName === FILTER);
+  expect(filter()?.filterSettings).toMatchObject({ opacity: 1, saturation: 0.1, hue_shift: 25, brightness: 0.3, gamma: 0.05, contrast: -0.1 });
+  expect(await scenes.relook({ ...changed, transform: { ...leftLook, opacity: 0.5 } }, options)).toBeNull();
+  expect(filter()?.filterSettings).toMatchObject({ opacity: 0.5, brightness: 0, saturation: 0, color_multiply: 0xffffff, hue_shift: 0, gamma: 0, contrast: 0 });
+  await scenes.execute({ ...event, phase: 'stop' }, path);
+  expect(await scenes.relook(changed, options)).toBe(false);
+});
+
 it('E17 规则：联动台的滤镜被人在 OBS 里删了：下次连接读到没有，照常重建，不标红；这次连接里写失败只红一次，下一段读一次再按读到的建', async () => {
   const project = withLooks(song([[0, 12000, 100]]), { 'clip-0': { ...leftLook, opacity: 0.4 } }), obs = fakeObs();
   const primary = await earlier(project, obs, name => obs.client.call('CreateSourceFilter', { sourceName: name, filterName: FILTER, filterKind: 'color_filter_v2', filterSettings: { opacity: 0.4 } }));

@@ -33,6 +33,7 @@ export type TimelineViewport = {
   timeAtClientX: (clientX: number) => number;
   editTimeAtClientX: (clientX: number) => number;
   zoomIn: () => void;
+  zoomAt: (scale: number) => void;
   zoomOut: () => void;
   fit: () => void;
   revealRow: (row: number) => void;
@@ -222,7 +223,7 @@ export function useTimelineViewport(durationMs: number, initialPixelsPerSecond =
       const viewport = viewportRef.current;
       return viewport ? timelineEditTimeFromClientX({ clientX, viewportLeft: viewport.getBoundingClientRect().left, scrollLeft: viewport.scrollLeft, pixelsPerSecond }) : 0;
     },
-    zoomIn: () => zoomAt(pixelsPerSecond * 1.25),
+    zoomAt, zoomIn: () => zoomAt(pixelsPerSecond * 1.25),
     zoomOut: () => zoomAt(pixelsPerSecond / 1.25),
     revealRow: row => revealPictureRow(viewportRef.current, row),
     fit, revealTime, scrollLeftTo: setViewportScrollLeft, maxScrollLeft: () => Math.max(0, viewportMetrics.current.contentWidth - viewportMetrics.current.viewportWidth)

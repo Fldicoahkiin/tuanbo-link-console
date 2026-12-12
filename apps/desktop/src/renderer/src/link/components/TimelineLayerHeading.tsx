@@ -25,7 +25,7 @@ export function TimelineLayerHeading(props: {
     onPointerCancel={props.onDragCancel}
   >
     <i className="layer-drag-handle" aria-hidden="true"><GripVertical /></i>
-    <span className="layer-name" title={`时间线 ${props.index + 1} · ${props.index === 0 ? '最上层' : `自上而下第 ${props.index + 1} 层`}`}>{`时间线 ${props.index + 1}`}</span>
+    <span className="layer-name" title={`时间线 ${props.index + 1} · ${props.index === 0 ? '最上层' : `自上而下第 ${props.index + 1} 层`}`}>{`轨 ${props.index + 1}`}</span>
     <button type="button" title={props.layer.visible ? '隐藏图层' : '显示图层'} onPointerDown={(event) => event.stopPropagation()} onClick={() => props.onUpdateLayer({ ...props.layer, visible: !props.layer.visible })}>{props.layer.visible ? <Eye /> : <EyeOff />}</button>
     <button type="button" title={props.layer.locked ? '解锁图层' : '锁定图层'} onPointerDown={(event) => event.stopPropagation()} onClick={() => props.onUpdateLayer({ ...props.layer, locked: !props.layer.locked })}>{props.layer.locked ? <Lock /> : <LockOpen />}</button>
     <button type="button" title="删除空图层" onPointerDown={(event) => event.stopPropagation()} onClick={() => props.onDeleteLayer(props.layer.id)}><Trash2 /></button>

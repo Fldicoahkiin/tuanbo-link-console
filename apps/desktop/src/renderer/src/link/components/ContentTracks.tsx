@@ -288,7 +288,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
         </span>
         {clipsByLayer.visible(layer.id, rowInView, leftMs, rightMs, pinnedClips).map(clip => {
           const ref = { kind: 'clip', id: clip.id } as const;
-          return <TimelineClip key={clip.id} projectPath={props.projectPath} clip={clip} asset={props.assets.get(clip.assetId)} frameRate={props.frameRate}
+          return <TimelineClip key={clip.id} viewLeft={viewport.view.left} viewWidth={viewport.view.width} playing={props.playing} projectPath={props.projectPath} clip={clip} asset={props.assets.get(clip.assetId)} frameRate={props.frameRate}
             pixelsPerSecond={viewport.pixelsPerSecond} selected={props.group.selected.has(clip.id)} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
             locked={layer.locked} onAir={props.airtime.get(`media:${clip.id}`)} held={heldAs(ref)} />;
         })}
@@ -335,7 +335,10 @@ function partSpan(ref: ContentRef, props: Pick<ContentTracksProps, 'clips' | 'cu
 
 /** The small line a held part shows at this place (and, trimmed, this length), as TimelineItems draws it. */
 function partLabel(ref: ContentRef, startMs: number, durationMs: number | undefined, props: Pick<ContentTracksProps, 'clips' | 'cues' | 'assets' | 'frameRate'>): string | null {
-  if (ref.kind === 'clip') return clipLabel(props.assets.get(props.clips.find((clip) => clip.id === ref.id)?.assetId ?? ''), startMs, props.frameRate);
+  if (ref.kind === 'clip') {
+    const clip = props.clips.find(entry => entry.id === ref.id);
+    return clip ? clipLabel(props.assets.get(clip.assetId), durationMs ?? clip.durationMs, props.frameRate) : null;
+  }
   const cue = props.cues.find((entry) => entry.id === ref.id);
   if (!cue) return null;
   const span = timelineCueSpan(cue, props.frameRate);

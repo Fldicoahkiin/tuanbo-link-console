@@ -337,7 +337,7 @@ export function splitContentCommand(itemId: string, ref: ContentRef, atMs: numbe
   }, now);
 }
 
-export type ClipPictureEdit = { transform: ReferenceMediaClip['canvasTransform'] } | { assetId: string }
+export type ClipPictureEdit = { adjustment: NonNullable<ReferenceMediaClip['canvasTransform']['adjustment']> } | { transform: ReferenceMediaClip['canvasTransform'] } | { assetId: string }
   | { effect: ClipEffect; atMs?: number } | { effectEdit: EffectEdit };
 
 /** Picture edits never change the clip's identity, timing, independent sound, or cues. */
@@ -345,7 +345,7 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
   edit: ClipPictureEdit): LinkCommand {
   const selected = new Set(ids);
   const effectId = 'effect' in edit ? crypto.randomUUID() : '';
-  const title = 'assetId' in edit ? '替换片段画面' : 'effect' in edit ? '添加画面特效' : 'effectEdit' in edit ? '编辑特效片段' : '粘贴画面属性';
+  const title = 'adjustment' in edit ? '应用调色' : 'assetId' in edit ? '替换片段画面' : 'effect' in edit ? '添加画面特效' : 'effectEdit' in edit ? '编辑特效片段' : '粘贴画面属性';
   return createItemContentCommand(title, itemId, (item, project) => {
     const media = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
     const source = 'assetId' in edit ? media.get(edit.assetId) : undefined;
@@ -363,6 +363,11 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
         const delta = Math.round((edit.atMs ?? 0) - Math.round(timecodeToFrameNumber(clip.startTimecode, rate) * 1000 / playbackFramesPerSecond(rate)));
         const offsetMs = delta >= 0 && delta < clip.durationMs ? delta : 0;
         (clip.effects ??= []).push({ id: effectId, kind: edit.effect, offsetMs, durationMs: Math.min(3000, clip.durationMs - offsetMs) });
+        continue;
+      }
+      if ('adjustment' in edit) {
+        clip.canvasTransform = { ...clip.canvasTransform, adjustment: { ...edit.adjustment } };
+        clip.obsTransform = 'project';
         continue;
       }
       if ('transform' in edit) {

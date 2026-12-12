@@ -2029,10 +2029,13 @@ function registerIpc(
     return projectAccess.assetUrl(payload.projectPath, path);
   });
   handle('link:ensure-media-thumbnail-url', async (_event, payloadValue: unknown) => {
-    const payload = linkMediaPreviewPayloadSchema.strict().parse(payloadValue);
+    const payload = linkMediaPreviewPayloadSchema.extend({ strip: z.object({
+      startMs: z.number().int().min(0).max(86_400_000), intervalMs: z.number().int().min(100).max(4000)
+    }).strict().optional() }).strict().parse(payloadValue);
+    if (payload.strip && payload.kind !== 'video') throw new Error('只有视频可以生成连续缩略图');
     if (payload.kind === 'audio') throw new Error('音频素材使用类型图标');
     await projectAccess.assetFiles(payload.projectPath, [payload.relativePath]);
-    return projectAccess.assetUrl(payload.projectPath, await mediaPreviewService.ensureThumbnail(payload.projectPath, payload.relativePath, payload.sha256));
+    return projectAccess.assetUrl(payload.projectPath, await mediaPreviewService.ensureThumbnail(payload.projectPath, payload.relativePath, payload.sha256, payload.strip));
   });
   handle('link:ensure-media-audio-url', async (_event, payloadValue: unknown) => {
     const payload = linkMediaPreviewPayloadSchema.parse(payloadValue);
@@ -2360,6 +2363,23 @@ function registerIpc(
     return obs.editorPreview.connectedPid(address);
   });
   obs.subscribe((state) => { if (state.status !== 'connected') nativeSeek.reset(); });
+  handle('link:obs-preview-managed-look', async (_event, value: unknown) => {
+    const allowed = () => holdForShow(showGateNow, 'editor.preview');
+    try {
+      allowed();
+      if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 未连接');
+      const { projectPath, event } = linkManagedMediaExecutionPayloadSchema.strict().parse(value);
+      await projectAccess.assetFiles(projectPath, [event.relativePath]);
+      const path = projectService.resolveMediaAsset(projectPath, event.relativePath);
+      const failure = await obs.mediaScenes.relook(event, { path, allowed });
+      if (failure === false) return 'inactive';
+      if (failure) throw new Error(failure);
+      return 'applied';
+    } catch (error) {
+      await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
+      throw error;
+    }
+  });
   handle('link:obs-seek-managed-media', async (_event, value: unknown) => {
     if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 未连接');
     const payload = linkManagedMediaExecutionPayloadSchema.parse(value);

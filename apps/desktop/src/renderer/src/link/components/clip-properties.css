@@ -1,0 +1,66 @@
+@import '../../styles/layers.css';
+
+@layer pages {
+  .editor-preview-row .cue-inspector .clip-inspector {
+    padding: var(--space-1) calc(var(--space-1) + var(--space-half)) var(--space-2);
+    background: var(--color-surface-raised);
+    font: 400 var(--type-caption)/1.4 var(--font-ui);
+  }
+  .cue-inspector .clip-inspector .media-layout-editor {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1);
+    padding: 0; background: transparent; border: none; border-radius: 0;
+  }
+  .clip-inspector .media-layout-editor :is(.look-section, h3) {
+    margin: 0; padding-block-start: var(--space-1);
+  }
+  .clip-inspector .media-layout-editor .look-section {
+    display: grid; gap: var(--space-half); border-top: 1px solid var(--color-separator);
+  }
+  .clip-inspector .media-layout-editor h3 {
+    padding-block: var(--space-half); color: var(--color-text-secondary); font: 500 var(--type-caption)/1.4 var(--font-ui);
+  }
+  .cue-inspector .clip-inspector .clip-tabs {
+    padding: 0; background: var(--color-surface); border-radius: var(--radius-sm);
+  }
+  .cue-inspector .clip-inspector .media-layout-editor .ui-button {
+    min-height: var(--space-3); height: auto; padding: var(--space-half);
+    font: 400 var(--type-caption)/1.35 var(--font-ui); gap: var(--space-half);
+  }
+  .cue-inspector .clip-inspector .media-layout-editor .clip-tabs .ui-button {
+    flex: 1; height: var(--space-3); min-width: 0; white-space: nowrap;
+  }
+  .cue-inspector .clip-inspector .media-layout-editor .ui-unit { min-width: 0; }
+  .cue-inspector .clip-inspector .media-layout-editor .ui-unit > .ui-input {
+    min-width: 0; padding: 0 var(--space-3) 0 var(--space-half);
+    font: 400 var(--type-caption)/1.4 var(--font-numeric); min-height: var(--space-3); height: var(--space-3);
+    border-radius: var(--radius-sm); text-align: center; font-variant-numeric: tabular-nums;
+  }
+  .cue-inspector .clip-inspector .ui-unit:has(small:empty) > .ui-input { padding-inline: var(--space-half); }
+  .cue-inspector .clip-inspector .ui-unit > small { inset-inline-end: var(--space-half); font-size: var(--type-caption); }
+  .cue-inspector .clip-inspector .layout-number { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+  .cue-inspector .clip-inspector .clip-adjust {
+    grid-template-columns: calc(var(--space-6) + var(--space-half)) minmax(0, 1fr) calc(var(--space-6) + var(--space-4)) var(--space-3);
+    min-height: var(--space-4); gap: var(--space-half); color: var(--color-text);
+  }
+  .cue-inspector .clip-inspector .clip-adjust input[type=range] {
+    appearance: none; padding: 0; border: 0; background: transparent; grid-area: auto; cursor: pointer;
+    height: var(--space-3); min-width: 0;
+  }
+  .clip-adjust input[type=range]::-webkit-slider-runnable-track {
+    height: calc(var(--space-half) / 2); background: var(--color-text-tertiary);
+  }
+  .clip-adjust input[type=range]::-webkit-slider-thumb {
+    appearance: none; margin-top: calc(var(--space-half) * -1.25);
+    width: var(--space-1); height: calc(var(--space-1) + var(--space-half)); border-radius: var(--radius-sm); background: var(--color-text);
+  }
+  .clip-adjust input[type=range]:active::-webkit-slider-thumb { background: var(--color-accent); }
+  .clip-adjust input[aria-label="色温"]::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--color-accent), var(--color-warning)); }
+  .clip-adjust input[aria-label="色调"]::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--color-success), var(--color-danger)); }
+  .clip-adjust input[aria-label="饱和度"]::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--color-text-tertiary), var(--color-danger)); }
+  @container editor-properties (max-width: 267px) {
+    .cue-inspector .clip-inspector .clip-adjust { grid-template-columns: 1fr calc(var(--space-6) + var(--space-4)) var(--space-3); }
+    .cue-inspector .clip-inspector .clip-adjust input[type=range] { grid-column: 1 / -1; grid-row: 2; }
+    .cue-inspector .clip-inspector .visual-layout-grid { grid-template-columns: 1fr; }
+    .cue-inspector .clip-inspector .clip-tabs { flex-wrap: wrap; }
+  }
+}

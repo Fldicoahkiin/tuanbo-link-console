@@ -301,6 +301,20 @@ describe('成组剪辑', () => {
     expect(halves.find(c => c.id === 'two')?.effects?.[0]).toMatchObject({ offsetMs: 0, durationMs: 300 });
   });
 
+  it('调色保存后可读回，批量调整不改变位置、裁剪、原声或机位', () => {
+    const adjustment = { temperature: -25, tint: 8, saturation: 40, hue: -50, brightness: 22, contrast: 30, gamma: 5, strength: 75 };
+    const command = editClipPicturesCommand('song', ids, { adjustment });
+    const saved = parseLinkProject(JSON.parse(JSON.stringify(command.execute(original))));
+    expect(saved.schemaVersion).toBe(20);
+    expect(() => parseLinkProject({ ...saved, schemaVersion: 3 })).toThrow();
+    for (const clip of song(saved).referenceMediaClips.filter(clip => ids.includes(clip.id))) {
+      const originalClip = song(original).referenceMediaClips.find(c => c.id === clip.id)!;
+      expect(clip).toMatchObject({ ...originalClip, obsTransform: 'project', canvasTransform: { ...originalClip.canvasTransform, adjustment } });
+    }
+    expect(song(saved).cues).toEqual(song(original).cues);
+    expect(command.undo(original)).toEqual(original);
+  });
+
   it('粘贴画面属性及替换只改选中的画面，太短、锁轨或音频拒绝整组修改', () => {
     const transform = { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, opacity: 0.55 };
     const styled = editClipPicturesCommand('song', ids, { transform }).execute(original);

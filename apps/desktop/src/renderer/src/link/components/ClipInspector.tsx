@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
-import { PropertyNumberInput } from './PropertyNumberInput';
-import { Button, IconButton, WithUnit, Notice, Switch } from '../ui';
+import { useState } from 'react';
+import { Adjustment, ColorAdjustments } from './ClipAdjustment';
+import './clip-properties.css';
+import { Button, Notice, Switch } from '../ui';
 import { LayoutNumber } from './LayoutNumber';
 import { clipLookOnlyInPreview, lookPartsOf, quarterTurn, withLookParts } from '@tb/core/link';
 import type { LinkMediaAsset, ReferenceCanvasCrop, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
@@ -33,46 +34,10 @@ export function ClipGroupInspector({ group, anchor, playhead }: { group: ClipGro
   </div>;
 }
 
-/** Keep pointer movement local. A drag writes one project revision on release,
- * while keyboard steps on the same focused slider share one undo entry. */
-function Adjustment({ label, unit, value, min, max, reset, locked, onCommit }: {
-  label: string; unit: string; value: number; min: number; max: number; reset: number; locked: boolean;
-  onCommit: (next: number, group?: string) => void;
-}) {
-  const [draft, setDraft] = useState<number | null>(null);
-  const pointer = useRef<number | null>(null);
-  const gesture = useRef('');
-  const commit = (next: number, group?: string) => { if (!locked && value !== next) onCommit(clamp(next, min, max), group); };
-  const cancel = () => { pointer.current = null; setDraft(null); };
-  return <div className="clip-adjust">
-    <span>{label}</span>
-    <input type="range" aria-label={label} min={min} max={max} step={1} disabled={locked} value={draft ?? value}
-      onPointerDown={event => {
-        if (event.button !== 0) return;
-        pointer.current = event.pointerId;
-        event.currentTarget.setPointerCapture(event.pointerId);
-      }}
-      onPointerUp={event => {
-        if (event.pointerId !== pointer.current) return;
-        const next = event.currentTarget.valueAsNumber;
-        cancel();
-        gesture.current = crypto.randomUUID();
-        commit(next);
-      }}
-      onLostPointerCapture={cancel} onPointerCancel={cancel}
-      onFocus={() => { gesture.current = crypto.randomUUID(); }} onBlur={cancel}
-      onChange={event => {
-        const next = event.currentTarget.valueAsNumber;
-        if (pointer.current !== null) setDraft(next);
-        else commit(next, gesture.current);
-      }} />
-    <WithUnit unit={unit}><PropertyNumberInput className="ui-input" label={label + '数值'} value={draft ?? value}
-      precision={2} step={0.01} min={min} max={max} disabled={locked} onCommit={next => commit(next)} /></WithUnit>
-    <IconButton label={'重置' + label} size="sm" icon={RotateCcw} disabled={locked || value === reset} onClick={() => commit(reset)} />
-  </div>;
-}
-
 export function ClipInspector(props: {
+  group: ClipGroup;
+  live: boolean;
+  onPreview: (transform: ReferenceCanvasTransform | null) => void;
   itemId: string;
   notify: (message: string, tone?: 'info' | 'error') => void;
   clip: ReferenceMediaClip;
@@ -104,7 +69,8 @@ export function ClipInspector(props: {
   // Opposite sides leave at least 5% of the picture.
   const cropSide = (side: keyof ReferenceCanvasCrop, opposite: keyof ReferenceCanvasCrop, percent: number): void =>
     props.onTransform(withLookParts(transform, { crop: { ...crop, [side]: clamp(percent / 100, 0, 0.95 - crop[opposite]) } }));
-  const [active, setTab] = useState<'basic' | 'crop' | 'sound'>('basic');
+  const controls = { locked, onPreview: props.onPreview, live: props.live, onTransform: props.onTransform };
+  const [active, setTab] = useState<'basic' | 'adjust' | 'crop' | 'sound'>('basic');
   const tab = active === 'sound' && props.asset.kind !== 'video' ? 'basic' : active;
   return <div className="inspector-body clip-inspector">
     {locked && isVisual ? <p className="inspector-note">轨道已锁定，解锁后可调整画面。</p> : null}
@@ -119,30 +85,44 @@ export function ClipInspector(props: {
       <div className="clip-tabs" role="group" aria-label="画面属性">
         <Button variant="ghost" size="sm" aria-pressed={tab === 'basic'} onClick={() => setTab('basic')}>基础</Button>
         <Button variant="ghost" size="sm" aria-pressed={tab === 'crop'} onClick={() => setTab('crop')}>裁剪</Button>
+        <Button variant="ghost" size="sm" aria-pressed={tab === 'adjust'} onClick={() => setTab('adjust')}>调整</Button>
         {props.asset.kind === 'video' && <Button variant="ghost" size="sm" aria-pressed={tab === 'sound'} onClick={() => setTab('sound')}>声音</Button>}
       </div>
+      {tab === 'adjust' && <ColorAdjustments {...controls} transform={transform} notify={props.notify}
+        onApplyAll={adjustment => {
+          const item = project?.rundown.find(entry => entry.id === props.itemId);
+          if (!project || !item) return;
+          const visuals = new Set(project.mediaAssets.filter(entry => entry.kind !== 'audio').map(entry => entry.id));
+          const locks = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
+          const ids = item.referenceMediaClips.filter(clip => visuals.has(clip.assetId) && clip.layerId && !locks.has(clip.layerId)).map(clip => clip.id);
+          props.group.editPicture(ids, { adjustment });
+        }} />}
       {tab === 'basic' && <>
+        <h3>位置大小</h3>
         <div className="layout-preset-row">
           <Button variant="secondary" size="sm" icon={RotateCcw} disabled={locked} onClick={() => place(originalMediaCanvasTransform())}>原始大小</Button>
           <Button variant="secondary" size="sm" icon={Crosshair} disabled={locked} onClick={() => props.onTransform(centerMediaCanvasTransform(transform))}>居中</Button>
           <Button variant="secondary" size="sm" icon={Maximize} disabled={locked} onClick={() => place(fitMediaCanvasTransform(sourceWidth, sourceHeight))}>适应画布</Button>
         </div>
-        <Adjustment label="缩放" unit="%" value={transform.scale * 100} min={5} max={800} reset={100} locked={locked}
-          onCommit={(value, group) => props.onTransform({ ...transform, scale: value / 100 }, group)} />
-        <Adjustment label="旋转" unit="°" value={transform.rotation} min={-180} max={180} reset={0} locked={locked}
-          onCommit={(value, group) => props.onTransform({ ...transform, rotation: value }, group)} />
-        <Adjustment label="不透明度" unit="%" value={(transform.opacity ?? 1) * 100} min={0} max={100} reset={100} locked={locked}
-          onCommit={(value, group) => props.onTransform(withLookParts(transform, { opacity: value / 100 }), group)} />
+        <Adjustment {...controls} label="缩放" unit="%" value={transform.scale * 100} min={5} max={800} reset={100}
+          make={value => ({ ...transform, scale: value / 100 })} />
         <div className="visual-layout-grid">
           <LayoutNumber label="位置 X" unit="px" disabled={locked} value={transform.x * REFERENCE_CANVAS_WIDTH} onCommit={(value) => patch({ x: clamp(value / REFERENCE_CANVAS_WIDTH, -1, 2) })} />
           <LayoutNumber label="位置 Y" unit="px" disabled={locked} value={transform.y * REFERENCE_CANVAS_HEIGHT} onCommit={(value) => patch({ y: clamp(value / REFERENCE_CANVAS_HEIGHT, -1, 2) })} />
           <LayoutNumber label="宽度" unit="%" disabled={locked} value={transform.scale * transform.scaleX * 100} onCommit={(value) => patch({ scaleX: clamp(value / 100 / transform.scale, 0.05, 8) })} />
           <LayoutNumber label="高度" unit="%" disabled={locked} value={transform.scale * transform.scaleY * 100} onCommit={(value) => patch({ scaleY: clamp(value / 100 / transform.scale, 0.05, 8) })} />
         </div>
+        <Adjustment {...controls} label="旋转" unit="°" value={transform.rotation} min={-180} max={180} reset={0}
+          make={value => ({ ...transform, rotation: value })} />
         <div className="layout-preset-row">
           <Button variant="secondary" size="sm" icon={RotateCcwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, -1))}>向左转 90°</Button>
           <Button variant="secondary" size="sm" icon={RotateCwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, 1))}>向右转 90°</Button>
         </div>
+        <section className="look-section">
+          <h3>混合</h3>
+          <Adjustment {...controls} label="不透明度" unit="%" value={(transform.opacity ?? 1) * 100} min={0} max={100} reset={100}
+            make={value => withLookParts(transform, { opacity: value / 100 })} />
+        </section>
         {props.clip.obsTransform === 'project' ? <Button variant="ghost" size="sm" icon={Undo2} disabled={locked} onClick={props.onUseObsLook}>用 OBS 里的样子</Button> : null}
       </>}
       {tab === 'crop' && <>

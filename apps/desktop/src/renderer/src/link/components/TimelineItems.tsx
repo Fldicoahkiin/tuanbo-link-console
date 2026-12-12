@@ -1,4 +1,4 @@
-import { AssetThumbnail } from './AssetThumbnail';
+import { TimelineFilmstrip } from './TimelineFilmstrip';
 import { memo } from 'react';
 import { cueTakesTime, resolveTimelineClipSpan, resolveTimelineCueSpan, timecodeToMilliseconds, type FrameRange, type TimelineSpan } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, MtcFrameRate, ReferenceMediaClip } from '@tb/schema';
@@ -34,12 +34,11 @@ type ItemProps = {
 };
 
 /** A clip's small line: its kind and start. */
-export function clipLabel(asset: LinkMediaAsset | undefined, startMs: number, frameRate: MtcFrameRate): string {
-  const kind = !asset ? '缺失' : asset.kind === 'video' ? '视频' : asset.kind === 'audio' ? '音频' : '图片';
-  return kind + ' · ' + formatTimelineTimecode(startMs, frameRate);
+export function clipLabel(asset: LinkMediaAsset | undefined, durationMs: number, frameRate: MtcFrameRate): string {
+  return (asset ? '' : '素材缺失 · ') + formatTimelineTimecode(durationMs, frameRate, true);
 }
 
-export const TimelineClip = memo(function TimelineClip(props: ItemProps & { clip: ReferenceMediaClip; projectPath?: string | null | undefined; asset: LinkMediaAsset | undefined }): JSX.Element {
+export const TimelineClip = memo(function TimelineClip(props: ItemProps & { viewLeft: number; viewWidth: number; playing: boolean; clip: ReferenceMediaClip; projectPath?: string | null | undefined; asset: LinkMediaAsset | undefined }): JSX.Element {
   const span = resolveTimelineClipSpan(props.clip, props.frameRate);
   const startMs = span.startMs;
   const settled = props.held === null;
@@ -57,9 +56,10 @@ export const TimelineClip = memo(function TimelineClip(props: ItemProps & { clip
   >
     <OffAirParts parts={offAir} />
     <TrimHandle edge="start" title={props.locked ? '图层已锁定' : '拖动修剪片段入点'} />
-    {props.projectPath && props.asset && props.asset.kind !== 'audio' && span.durationMs * props.pixelsPerSecond >= 140000 &&
-      <AssetThumbnail asset={props.asset} projectPath={props.projectPath} />}
-    <span>{props.clip.label}</span>{props.pending && settled ? <small className="timeline-pending-label">{props.pending.text}</small> : <small>{clipLabel(props.asset, startMs, props.frameRate)}</small>}
+    {props.projectPath && props.asset && props.asset.kind !== 'audio' && span.durationMs * props.pixelsPerSecond >= 64000 &&
+      <TimelineFilmstrip asset={props.asset} projectPath={props.projectPath} playing={props.playing} start={startMs}
+        length={span.durationMs} offset={props.clip.sourceOffsetMs ?? 0} scale={props.pixelsPerSecond} left={props.viewLeft} width={props.viewWidth} />}
+    <span>{props.clip.label}</span>{props.pending && settled ? <small className="timeline-pending-label">{props.pending.text}</small> : <small>{clipLabel(props.asset, span.durationMs, props.frameRate)}</small>}
     <TrimHandle edge="end" title={props.locked ? '图层已锁定' : '拖动修剪片段出点'} />
   </button>;
 });
