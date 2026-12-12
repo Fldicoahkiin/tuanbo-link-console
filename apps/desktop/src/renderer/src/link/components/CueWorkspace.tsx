@@ -43,6 +43,7 @@ import { includesAiLighting,
   LightingTempoMap,
   lightingEventTime,
   programTimeOrigin,
+  contentTimeRange,
   timecodeToMilliseconds,
   updateVisualLayerCommand,
   type ContentRef,
@@ -285,7 +286,8 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
         onMoveFolder={(folderId, parentId) => { runCommand(moveMediaFolderCommand(folderId, parentId)); }}
         onRemoveFolder={(folderId) => { runCommand(removeMediaFolderCommand(folderId)); }}
         onSelectAsset={(assetId) => { setSelectedAssetId(assetId); setSelectedClipId(null); setSelectedObsResource(null); }}
-        onAddAssetToTimeline={(assetId) => addAssetClip(assetId, playhead.read())}
+        onAddAssetToTimeline={(assetId, mode) => addAssetClip(assetId,
+          mode === 'append' && item ? contentTimeRange(item, project.timebase.frameRate)?.endMs ?? 0 : playhead.read(), undefined, mode === 'picture')}
         onRenameAsset={(assetId, name) => runCommand(renameMediaAssetCommand(assetId, name))}
         onMoveAsset={(assetId, folderId) => runCommand(moveMediaAssetCommand(assetId, folderId))}
         onRemoveAsset={(assetId) => {
@@ -321,7 +323,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
           onPlayingChange={setPlaying}
           onPlaybackError={(message) => notify(`试听失败：${message}`, 'error')}
           onSelectClip={setSelectedClipId} onSelectCue={setSelectedCueId}
-          onDropAsset={addAssetClip}
+          onDropAsset={addAssetClip} onDropFiles={(files, start, layer, pictureOnly) => void importMedia(files, null, { start, layer, pictureOnly })}
           onDropObsResource={addObsResource}
           onMoveClip={moveClip}
           onTrim={trim}

@@ -31,7 +31,7 @@ const packedRgbLayouts: Readonly<Record<string, 'bgra' | 'gbrp'>> = {
 export function inspectObsSeekPixelFormat(executable: string, source: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, ['-hide_banner', '-loglevel', 'info', '-threads', '2', '-filter_threads', '1',
-      '-i', source, '-map', '0:v:0', '-vf', 'showinfo', '-frames:v', '1', '-an', '-sn', '-dn', '-f', 'null', '-'],
+      '-i', source, '-map', '0:V:0', '-vf', 'showinfo', '-frames:v', '1', '-an', '-sn', '-dn', '-f', 'null', '-'],
     { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
     ffmpegDeadline(child, '读取素材像素格式', 60_000, reject);
     let output = '';

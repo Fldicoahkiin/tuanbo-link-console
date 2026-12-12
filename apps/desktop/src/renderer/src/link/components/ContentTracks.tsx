@@ -98,7 +98,8 @@ export type ContentTracksProps = {
   onMoveClip: (clipId: string, startMs: number, layerId?: string | null) => void;
   onMoveCue: (cueId: string, startMs: number, layerId?: string | null) => void;
   onTrim: (ref: ContentRef, startMs: number, durationMs: number) => void;
-  onDropAsset: (assetId: string, startMs: number, layerId?: string | null) => void;
+  onDropAsset: (assetId: string, startMs: number, layerId?: string | null, pictureOnly?: boolean) => void;
+  onDropFiles: (files: File[], start: number, layer: string | null, pictureOnly: boolean) => void;
   onDropObsResource: (resource: ObsResource, startMs: number, layerId?: string | null) => void;
 };
 
@@ -198,8 +199,12 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     event.preventDefault();
     event.stopPropagation();
     const startMs = timelineInteractionTime(viewport.timeAtClientX(event.clientX), props.durationMs, props.frameRate, snap.enabled, snapPoints(), snap.thresholdMs);
+    if (event.dataTransfer.files.length) {
+      props.onDropFiles(Array.from(event.dataTransfer.files), startMs, layer?.id ?? null, event.shiftKey);
+      return;
+    }
     const assetId = event.dataTransfer.getData(MEDIA_DRAG_TYPE);
-    if (assetId) { props.onDropAsset(assetId, startMs, layer?.id ?? null); return; }
+    if (assetId) { props.onDropAsset(assetId, startMs, layer?.id ?? null, event.shiftKey); return; }
     const value = event.dataTransfer.getData(OBS_DRAG_TYPE);
     if (value) props.onDropObsResource(parseObsResource(value), startMs, layer?.id ?? null);
   };
@@ -260,7 +265,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
       return <div key={layer.id} style={{ order: 100 + index * 100 }}
         className={`timeline-lane cue-lane all-lane ${layer.locked ? 'is-locked' : ''} ${layer.visible ? '' : 'is-hidden'} ${dropTarget ? 'is-drop-target' : ''} ${dropAbove ? 'is-drop-above' : ''} ${moving?.originLayerId === layer.id ? 'has-item-drag' : ''}`}
         data-visual-layer-id={layer.id} data-layer-locked={String(layer.locked)} {...lanePointer(layer)}
-        onDragOver={(event) => event.preventDefault()} onDrop={(event) => drop(event, layer)}>
+        onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }} onDrop={(event) => drop(event, layer)}>
         <span className={`visual-layer-drop-state ${layer.locked ? 'is-locked' : ''}`}>
           {dropAbove ? <em ref={dropNote} style={{ left: (moving.target.startMs + timelineItemDuration(props, moving)) / 1000 * viewport.pixelsPerSecond + 8 }}>放到新轨道</em> : null}
         </span>

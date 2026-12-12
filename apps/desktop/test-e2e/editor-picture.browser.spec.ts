@@ -64,7 +64,7 @@ test.beforeAll(async () => {
             view: { left: 0, top: 0, width: 1000, height: 100 }, timeAtClientX: x => (x - document.querySelector('.tracks').getBoundingClientRect().left) * 10,
             scrollLeftTo: () => {}, maxScrollLeft: () => 0 }} tracks={{ start: 0, lightingIndex: 1, lightingHeight: 0, coveredTop: 0 }} snap={{ enabled: false, thresholdMs: 0 }}
           lanePointer={{}} focusTimeline={() => {}} onOpenMenu={() => {}} onSelectCue={select} onSelectClip={() => {}} onSeek={transport.setPlayheadMs}
-          onMoveClip={() => {}} onMoveCue={(...args) => edits.push(['move', ...args])} onTrim={(...args) => edits.push(['trim', ...args])} onDropAsset={() => {}} onDropObsResource={() => {}} />
+          onMoveClip={() => {}} onMoveCue={(...args) => edits.push(['move', ...args])} onTrim={(...args) => edits.push(['trim', ...args])} onDropFiles={(files, ...args) => edits.push(['files', files.map(f => f.name), ...args])} onDropAsset={() => {}} onDropObsResource={() => {}} />
         </div></>;
     }
     createRoot(document.getElementById('root')).render(<Harness />);
@@ -87,6 +87,22 @@ test.beforeEach(async ({ page }) => {
   await page.addStyleTag({ content: '.tracks { position:relative; width:1000px; height:100px; } .timeline-lane { position:relative; height:64px; } .timeline-cue { position:absolute; top:0; height:60px; border:0; padding:0; } [data-edge] { position:absolute; top:0; bottom:0; width:8px; } [data-edge="start"] { left:0; } [data-edge="end"] { right:0; }' });
   await page.evaluate(() => performance.mark('mount-start'));
   await page.addScriptTag({ content: script });
+});
+
+test('文件拖入当前轨和新轨，保留文件顺序、指针时间和 Shift，不触发切机位', async ({ page }) => {
+  const dataTransfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    for (const name of ['1.ts', '2.mxf', '3.tga']) data.items.add(new File(['sample'], name));
+    return data;
+  });
+  const x = await page.locator('.tracks').evaluate(el => el.getBoundingClientRect().left + 155);
+  for (const selector of ['.timeline-lane', '[data-new-visual-layer]']) {
+    const lane = page.locator(selector).first();
+    await lane.dispatchEvent('dragover', { dataTransfer });
+    await lane.dispatchEvent('drop', { dataTransfer, clientX: x, shiftKey: true });
+  }
+  expect(await page.evaluate('window.pictureEdits()')).toEqual(['cameras', null].map(layer => ['files', ['1.ts', '2.mxf', '3.tga'], 1550, layer, true]));
+  expect(await page.evaluate('window.pictureCalls()')).toEqual([]);
 });
 
 test('未播放、未保存：点击场景立即定位，连续点击同一位置仍能重新触发', async ({ page }) => {

@@ -1,13 +1,12 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import {
-  addMediaAssetCommand,
   frameNumberToTimecode,
   lockedLayerMessage,
   millisecondsToFrameNumber,
   materialSceneTargets,
   moveContentCommand,
   placeContentCommand,
-  quantizeTimelineRange,
+  placementTrack,
   removeContentCommand,
   replaceReferenceMediaClipCommand,
   splitContentCommand,
@@ -29,12 +28,13 @@ import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { formatMilliseconds } from './media-utils';
 import type { ObsResource } from './ResourceLibrary';
 import { actionsFromObsResource, importWorkspaceMedia } from './workspace-action-helpers';
-import { importVideoAudio } from './video-audio-import';
+import { importVideoAudio, mediaPlacement } from './video-audio-import';
 
 export type WorkspaceActionsInput = {
   project: LinkProject;
   projectPath: string | null;
   documentId: number;
+  isCurrent?: () => boolean;
   item: LinkProject['rundown'][number] | null;
   cue: LinkCue | null;
   playheadMs: number;
@@ -53,7 +53,13 @@ export type WorkspaceActionsInput = {
  */
 export function useWorkspaceActions(input: Omit<WorkspaceActionsInput, 'project' | 'playheadMs'> & { project: LinkProject | null; playhead: { read(): number } }): ReturnType<typeof createWorkspaceActions> | null {
   const { project, projectPath, documentId, item, cue, playhead, coordinator, execute, notify, setSelectedCueId, setSelectedClipId, setSelectedAssetId, setSelectedObsResource } = input;
-  return useMemo(() => project ? createWorkspaceActions({ project, projectPath, documentId, item, cue, get playheadMs() { return playhead.read(); },
+  const active = useRef<string | null>(null);
+  const itemId = item?.id;
+  useLayoutEffect(() => {
+    active.current = itemId ?? null;
+    return () => { active.current = null; };
+  }, [itemId]);
+  return useMemo(() => project ? createWorkspaceActions({ isCurrent: () => active.current === (item?.id ?? null), project, projectPath, documentId, item, cue, get playheadMs() { return playhead.read(); },
     coordinator, execute, notify, setSelectedCueId, setSelectedClipId, setSelectedAssetId, setSelectedObsResource }) : null,
   [project, projectPath, documentId, item, cue, playhead, coordinator, execute, notify, setSelectedCueId, setSelectedClipId, setSelectedAssetId, setSelectedObsResource]);
 }
@@ -69,59 +75,49 @@ export function createWorkspaceActions(input: WorkspaceActionsInput) {
 }
 
 function createMediaActions(input: WorkspaceActionsInput) {
-  const importMedia = async (files: File[], folderId: string | null): Promise<void> => {
+  const importMedia = async (files: File[], folderId: string | null, drop?: { start: number; layer: string | null; pictureOnly: boolean }): Promise<void> => {
     if (!input.projectPath) {
       input.notify('请先保存工程，再导入本地素材。', 'error');
       return;
     }
+    if (drop && !runMutation(input, () => {
+      if (!input.item) throw new Error('请先选择当前节目');
+      placementTrack(input.item, trackTarget(drop.layer, 'top'));
+    })) return;
     await importWorkspaceMedia({
-      projectPath: input.projectPath,
-      files,
-      folderId,
-      documentId: input.documentId,
-      execute: input.execute,
-      addAsset: addMediaAssetCommand,
-      onImported: (assetId, assetName) => {
-        input.setSelectedAssetId(assetId);
-        input.notify(`已导入参考素材：${assetName}`);
-      },
-      notify: input.notify
+      projectPath: input.projectPath, files, folderId, documentId: input.documentId,
+      execute: input.execute, onImported: input.setSelectedAssetId, notify: input.notify,
+      ...(drop ? {
+        isCurrent: () => input.isCurrent?.() !== false,
+        pictureOnly: drop.pictureOnly,
+        place: async (entries, library) => {
+          if (useDocumentStore.getState().project !== input.project) throw new Error('工程已修改，请重新拖入');
+          const placement = mediaPlacement(input, entries, drop.start, trackTarget(drop.layer, 'top'), library);
+          if (!drop.pictureOnly && entries.some(entry => entry.asset.kind === 'video')) {
+            await importVideoAudio(input, placement);
+          } else {
+            input.execute(placement.command);
+            placement.select();
+          }
+        }
+      } : {})
     });
   };
-  const addAssetClip = (assetId: string, startMs: number, layerId?: string | null): boolean => {
+  const addAssetClip = (assetId: string, startMs: number, layerId?: string | null, pictureOnly = false): boolean => {
     if (!input.item) {
       input.notify('请先选择当前节目。', 'error');
       return false;
     }
-    const item = input.item;
     return runMutation(input, () => {
       const asset = requireAsset(input, assetId);
-      const requestedDurationMs = asset.durationMs ?? 5_000;
-      const quantizedStartMs = timecodeToMilliseconds(timecodeAt(input, startMs), input.project.timebase.frameRate);
-      const maximumEndMs = asset.durationMs === undefined ? undefined : quantizedStartMs + asset.durationMs;
-      const range = quantizeTimelineRange(startMs, requestedDurationMs, input.project.timebase.frameRate, maximumEndMs);
-      const next: ReferenceMediaClip = {
-        id: crypto.randomUUID(),
-        assetId,
-        label: asset.name,
-        startTimecode: range.startTimecode,
-        sourceOffsetMs: 0,
-        durationMs: range.durationMs,
-        canvasTransform: DEFAULT_REFERENCE_CANVAS_TRANSFORM
-      };
-      const target = trackTarget(layerId, 'top');
-      if (asset.kind === 'video') {
-        const video = { ...next, embeddedAudioEnabled: false };
-        const command = placeContentCommand(item.id, { clip: video }, target, '添加视频');
-        // A locked or missing track is reported now, not after the sound is extracted.
-        command.execute(input.project);
-        void importVideoAudio(input, asset, video, range.startMs, command);
+      const placement = mediaPlacement(input, [{ asset }], startMs, trackTarget(layerId, 'top'));
+      if (asset.kind === 'video' && !pictureOnly) {
+        placementTrack(input.item!, trackTarget(layerId, 'top'));
+        void importVideoAudio(input, placement).catch((error: unknown) => input.notify('添加视频原声失败：' + toMessage(error), 'error'));
         return;
       }
-      input.execute(placeContentCommand(item.id, { clip: next }, target, '添加素材'));
-      input.setSelectedClipId(next.id);
-      input.setSelectedAssetId(asset.id);
-      input.setSelectedCueId(null);
+      input.execute(placement.command);
+      placement.select();
     });
   };
   return { importMedia, addAssetClip };

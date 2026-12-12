@@ -4,7 +4,7 @@ import { ma2LayoutDirectoryRequestSchema, ma2LayoutUpdateRequestSchema } from '@
 import { latestSchemaVersion, projectArchiveRequestSchema, projectArchiveSettingsActionSchema, recoveryCopyDiscardSchema, recoveryCopyQuerySchema, recoveryCopyWriteSchema, type NativeObsPrepare } from '@tb/schema';
 import { ma2ExecutorPageDirectoryRequestSchema, ma2ExecutorPageRequestSchema, ma2ExecutorUpdateRequestSchema, ma2ExecutorInputSchema, ma2ExecutorChannelChoiceRequestSchema } from '@tb/schema';
 import { ma2RangeSourceSchema, ma2SongCheckRequestSchema, ma2SongSyncRequestSchema, type LicenseStatus } from '@tb/schema';
-import { includesAiLighting, clockFromNativeStatus, firstTimeWarning, holdForShow, isShowWait, lightingReadBackLogs, MA2_BRIDGE_BUSY_BEFORE_REQUEST, MA2_READ_CANCELLED, materialSceneTargets, projectFileReferences, showGate, toUserErrorReason, type InternalPlayerState, type ShowGate, type ShowOperation } from '@tb/core/link';
+import { includesAiLighting, clockFromNativeStatus, firstTimeWarning, holdForShow, isShowWait, lightingReadBackLogs, MA2_BRIDGE_BUSY_BEFORE_REQUEST, MA2_READ_CANCELLED, materialSceneTargets, projectAssetMimeType, projectFileReferences, showGate, toUserErrorReason, type InternalPlayerState, type ShowGate, type ShowOperation } from '@tb/core/link';
 import { ibtExecutable } from './link/ibt-beat-service';
 import { Ma2AuditionService } from './link/ma2-audition-service';
 import { assertMa2ConnectionOwner, isLocalMa2Address, waitForMa2Listener } from './link/ma2-connection-owner';
@@ -155,7 +155,7 @@ import { AssetRelinkRequests } from './link/asset-relink-requests';
 import { ProjectAccess } from './link/project-access';
 import { WindowLogRate } from './link/window-log-rate';
 import { ChosenPaths, requireChosenPrograms } from './link/chosen-paths';
-import { MediaMetadataProbe } from './link/media-metadata-probe';
+import { EditorMediaImport } from './link/editor-media-import';
 import { MediaPreviewService } from './link/media-preview-service';
 import { obsMediaCachePaths } from './link/obs-media-paths';
 import { WaveformService } from './link/waveform-service';
@@ -359,9 +359,10 @@ const midiHealth = new WindowsMidiHealth(recheck => midiProbe.check(recheck));
 app.once('will-quit', () => midiProbe.close());
 
 const projectService = new LinkProjectService();
+const mediaImport = new EditorMediaImport(projectService);
 const projectDocuments = new ProjectDocumentService();
 const p1ProjectService = new P1ProjectService(projectService);
-const mediaMetadataProbe = new MediaMetadataProbe();
+
 const mediaPreviewService = new MediaPreviewService(projectService);
 const knownSecrets = new Set<string>();
 
@@ -1999,7 +2000,8 @@ function registerIpc(
   handle('link:import-reference-audio', async (_event, payloadValue: unknown) => {
     const payload = linkReferenceAudioImportPayloadSchema.parse(payloadValue);
     await projectAccess.requireImportSource(payload.projectPath, payload.sourcePath, chosenFiles);
-    return projectService.importReferenceAudio(payload.projectPath, payload.sourcePath, payload.durationMs);
+    holdForShow(showGateNow, 'media.import');
+    return mediaImport.importSong(payload.projectPath, payload.sourcePath, payload.durationMs);
   });
   handle('link:resolve-reference-audio-url', async (_event, payloadValue: unknown) => {
     const payload = linkReferenceAudioResolvePayloadSchema.parse(payloadValue);
@@ -2010,17 +2012,8 @@ function registerIpc(
   handle('link:import-media-asset', async (_event, payloadValue: unknown) => {
     const payload = linkMediaAssetImportPayloadSchema.parse(payloadValue);
     await projectAccess.requireImportSource(payload.projectPath, payload.sourcePath, chosenFiles);
-    const requiresProbe = (payload.kind !== 'image' && payload.durationMs === undefined)
-      || (payload.kind !== 'audio' && (payload.width === undefined || payload.height === undefined));
-    const probed = requiresProbe ? await mediaMetadataProbe.inspect(payload.sourcePath, payload.kind) : {};
-    const asset = await projectService.importMediaAsset(payload.projectPath, payload.sourcePath, {
-      name: payload.name,
-      kind: payload.kind,
-      ...(payload.durationMs ?? probed.durationMs ? { durationMs: payload.durationMs ?? probed.durationMs } : {}),
-      ...(payload.width ?? probed.width ? { width: payload.width ?? probed.width } : {}),
-      ...(payload.height ?? probed.height ? { height: payload.height ?? probed.height } : {})
-    });
-    return asset;
+    holdForShow(showGateNow, 'media.import');
+    return mediaImport.importAsset(payload);
   });
   handle('link:resolve-media-asset-url', async (_event, payloadValue: unknown) => {
     const payload = linkMediaAssetResolvePayloadSchema.parse(payloadValue);
@@ -2761,7 +2754,7 @@ function registerAssetProtocol(access: Pick<ProjectAccess, 'assetPath'>): void {
     const token = url.pathname.slice(1);
     const path = access.assetPath(token);
     if (!path) return new Response('Asset token not found', { status: 404 });
-    return assetResponse(path, request, mimeType(path));
+    return assetResponse(path, request, projectAssetMimeType(extname(path)));
   });
 }
 
@@ -3001,26 +2994,6 @@ function sendToRenderer(channel: string, payload: unknown): void {
 function safeFileName(value: string): string {
   const sanitized = value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
   return sanitized || '未命名工程';
-}
-
-function mimeType(path: string): string {
-  const extension = extname(path).toLowerCase();
-  if (extension === '.wav') return 'audio/wav';
-  if (extension === '.mp3') return 'audio/mpeg';
-  if (extension === '.flac') return 'audio/flac';
-  if (extension === '.ogg') return 'audio/ogg';
-  if (extension === '.m4a' || extension === '.aac') return 'audio/mp4';
-  if (extension === '.mp4' || extension === '.m4v') return 'video/mp4';
-  if (extension === '.mkv') return 'video/x-matroska';
-  if (extension === '.avi') return 'video/x-msvideo';
-  if (extension === '.webm') return 'video/webm';
-  if (extension === '.mov') return 'video/quicktime';
-  if (extension === '.png') return 'image/png';
-  if (extension === '.jpg' || extension === '.jpeg') return 'image/jpeg';
-  if (extension === '.webp') return 'image/webp';
-  if (extension === '.gif') return 'image/gif';
-  if (extension === '.bmp') return 'image/bmp';
-  return 'application/octet-stream';
 }
 
 function parseLogRecord(

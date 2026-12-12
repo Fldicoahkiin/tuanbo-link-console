@@ -97,7 +97,7 @@ export type ObsMediaScenePlan = z.infer<typeof obsMediaScenePlanSchema>;
 export const linkReferenceAudioImportPayloadSchema = z.object({
   projectPath: linkFilePathSchema,
   sourcePath: linkFilePathSchema,
-  durationMs: z.number().int().positive()
+  durationMs: z.number().int().positive().optional()
 });
 
 export const linkReferenceAudioResolvePayloadSchema = z.object({

@@ -2,6 +2,9 @@ import { obsSourceKinds, type ObsSourceKind } from '@tb/schema';
 import type { LinkMediaFolder, LinkMediaKind } from '@tb/schema';
 import {
   Camera,
+  ListEnd,
+  VolumeX,
+  Plus,
   AppWindow,
   Globe,
   Mic,
@@ -32,6 +35,8 @@ type Props = {
   folders: LinkMediaFolder[];
   onImport: (kind: LinkMediaKind, folderId: string | null) => void;
   onCreateFolder: (parentId: string | null) => void;
+  missing: boolean;
+  onInsert: (assetId: string, mode: 'cursor' | 'append' | 'picture') => void;
   onPreviewAsset: (assetId: string) => void;
   onPublishAsset: (assetId: string) => void;
   onRename: (target: Exclude<MediaContextTarget, { kind: 'blank' }>) => void;
@@ -73,6 +78,10 @@ export function ResourceContextMenu(props: Props): JSX.Element {
       <MenuItem icon={ChevronsDownUp} onSelect={props.onCollapseAll}>折叠全部文件夹</MenuItem>
     </> : null}
     {asset ? <>
+      <MenuItem icon={Plus} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'cursor')}>添加到播放头</MenuItem>
+      <MenuItem icon={ListEnd} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'append')}>追加到内容末尾</MenuItem>
+      {asset.kind === 'video' ? <MenuItem icon={VolumeX} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'picture')}>只添加视频画面</MenuItem> : null}
+      <MenuSeparator />
       <MenuItem icon={Search} onSelect={() => props.onPreviewAsset(asset.id)}>参考预览</MenuItem>
       <MenuItem icon={Monitor} onSelect={() => props.onPublishAsset(asset.id)}>同步素材到 OBS</MenuItem>
       <MenuItem icon={Pencil} onSelect={() => props.onRename({ kind: 'asset', asset })}>重命名</MenuItem>

@@ -43,7 +43,7 @@ export class MediaPreviewService {
       const temporary = join(directory, `.${sha256}.${crypto.randomUUID()}.tmp.jpg`);
       await generateTemporaryOutput(temporary, destination, () => this.executeFfmpeg(this.resolveExecutable(), [
         '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1', '-i', source,
-        '-map', '0:v:0', '-an', '-frames:v', '1', '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', '-q:v', '3', '-threads', '1', temporary
+        '-map', '0:V:0', '-an', '-frames:v', '1', '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', '-q:v', '3', '-threads', '1', temporary
       ], { name: '生成素材缩略图', timeoutMs: 2 * 60_000 }));
       return destination;
     }).finally(() => this.pending.delete(key));
@@ -110,7 +110,7 @@ export class MediaPreviewService {
       const encoding = obsSeekEncoding(await this.inspectPixelFormat(this.resolveExecutable(), source), decode);
       await this.executeFfmpeg(this.resolveExecutable(), [
         '-hide_banner', '-loglevel', 'error', '-y', '-threads', '2', '-filter_threads', '1', '-i', source,
-        '-map', '0:v:0', '-map', '0:a:0?', ...encoding,
+        '-map', '0:V:0', '-map', '0:a:0?', ...encoding,
         '-c:a', 'copy', '-avoid_negative_ts', 'disabled', temporaryPath
       ], { name: '准备 OBS 画面', timeoutMs: 120 * 60_000 }, priority);
       if (!await this.projects.verifiedMedia.verify(source, sha256)) throw new Error('准备 OBS 画面时原素材发生了变化');
@@ -143,8 +143,8 @@ export class MediaPreviewService {
     await this.videoSlot(() => generateTemporaryOutput(temporaryPath, destination, async () => {
       await this.executeFfmpeg(this.resolveExecutable(), [
         '-hide_banner', '-loglevel', 'error', '-y', '-threads', '2', '-filter_threads', '1', '-i', source,
-        '-map', '0:v:0', '-map', '0:a:0?',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-pix_fmt', 'yuv420p',
+        '-map', '0:V:0', '-map', '0:a:0?',
+        '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', '-pix_fmt', 'yuv420p',
         '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-threads', '2',
         temporaryPath
       ], { name: '生成编辑预览', timeoutMs: 60 * 60_000 });

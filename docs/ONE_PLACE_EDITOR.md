@@ -16,7 +16,17 @@
 
 `view-models/status-center.ts`
 
+## 本地媒体导入
+
+2026-12-12 选择文件、拖入、读取媒体、提取原声和工程迁移共用 `packages/core/src/project-asset-files.ts` 的本地文件类型。范围以 OBS 自带的 [媒体源](https://github.com/obsproject/obs-studio/blob/master/plugins/obs-ffmpeg/obs-ffmpeg-source.c) 和 [图片源](https://github.com/obsproject/obs-studio/blob/master/plugins/image-source/image-source.c) 的文件筛选项为起点，另含常用封装。直播流、播放列表、依赖 VLC 或其他插件的来源不走本地文件导入。
+
+主进程 `editor-media-import.ts` 调用 `media-metadata-probe.ts` 检查真实流和首帧。视频检查首个非封面画面，原声走独立提取路径。纯音频 MP4 归入音频。部分缺少时长的录屏只扫描数据包时间戳，仍读不到有效时长就不进工程。TGA、PSD、JXR、TIFF、JFIF、AVIF 用单张 PNG 副本进入工程，保留原文件。PSD 使用合成画面，JXR 需要 Windows 图像组件。GIF 走图片源。检测不能证明整段媒体无坏帧或现场显卡能实时解码。
+
+素材库批量导入保留成功项，报告失败项。直接拖到时间线先串行准备，任何一项失败就不提交这组片段，以免后面的动作错位。已复制的文件可以在下次导入时校验复用。播放、切换工程或节目、修改工程期间不提交过期的拖入结果。OBS 准备失败保留工程并显示原因。回归见 `project-asset-files.test.ts`、`editor-media-import.test.ts`、`media-metadata-probe.test.ts`、`workspace-action-helpers.test.ts` 和 `media-audio-preparation.test.ts`。
+
 ## 内容时间线的放置、移动、修剪
+
+2026-12-12 文件可直接拖入现有轨道和新轨道。多个文件按系统提供的顺序首尾相接，整组占用同一轨，碰到已有内容时整组放到上方新轨。视频原声按每个片段的起点添加到独立音轨，整组只混音一次。按住 Shift 拖视频或在素材菜单选“只添加视频画面”不添加原声。素材菜单的“追加到内容末尾”取 `contentTimeRange` 的结束位置，不移动已有节目动作。回归见 `workspace-actions.test.ts`、`editor-picture.browser.spec.ts`、`editor-resource-sidebar.browser.spec.ts`。
 
 `packages/core/src/content-timeline.ts`
 

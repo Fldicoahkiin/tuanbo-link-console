@@ -122,12 +122,19 @@ function assertEditable(item: RundownItem, layerId: string | undefined): void {
   if (layer.locked) throw new Error(`轨道“${layer.name}”已锁定，先解锁再改`);
 }
 
+/** Check the drop before starting any media work, then again when committing. */
+export function placementTrack(item: RundownItem, target: ContentTrackTarget): VisualLayer | undefined {
+  if (target !== 'top' && 'newTrack' in target) return undefined;
+  const layer = target === 'top' ? item.visualLayers[0] : requireTrack(item, target.track);
+  if (layer?.locked) throw new Error(`轨道“${layer.name}”已锁定，先解锁再放`);
+  return layer;
+}
+
 /** The track `span` goes on, creating it when needed (see ContentTrackTarget). */
 function claimTrack(item: RundownItem, frameRate: MtcFrameRate, span: Omit<Span, 'layerId' | 'key'>, target: ContentTrackTarget, instant: boolean): string {
   if (target !== 'top' && 'newTrack' in target) return insertTrack(item, span.ref, target.newTrack === 'top' ? 0 : item.visualLayers.length);
-  const layer = target === 'top' ? item.visualLayers[0] : requireTrack(item, target.track);
+  const layer = placementTrack(item, target);
   if (!layer) return insertTrack(item, span.ref, 0);
-  if (layer.locked) throw new Error(`轨道“${layer.name}”已锁定，先解锁再放`);
   return !instant && takenOn(item, frameRate, layer.id, span) ? insertTrack(item, span.ref, item.visualLayers.indexOf(layer), layer) : layer.id;
 }
 
@@ -155,15 +162,28 @@ function requireCue(item: RundownItem, id: string): LinkCue {
 }
 
 /** Add a new clip or cue at its own time, on `target` (see ContentTrackTarget). */
-export function placeContentCommand(itemId: string, entry: { clip: ReferenceMediaClip } | { cue: LinkCue }, target: ContentTrackTarget, label = '添加到时间线', now?: () => string): LinkCommand {
-  const clip = 'clip' in entry ? referenceMediaClipSchema.parse(entry.clip) : null;
+export function placeContentCommand(itemId: string, entry: { clip: ReferenceMediaClip } | { clips: ReferenceMediaClip[] } | { cue: LinkCue }, target: ContentTrackTarget, label = '添加到时间线', now?: () => string): LinkCommand {
+  const clips = ('clips' in entry ? entry.clips : 'clip' in entry ? [entry.clip] : []).map(clip => referenceMediaClipSchema.parse(clip));
+  if (!clips.length && !('cue' in entry)) throw new Error('请先选择素材');
   const cue = 'cue' in entry ? linkCueSchema.parse(entry.cue) : null;
   return createItemContentCommand(label, itemId, (item, project) => {
     const frameRate = project.timebase.frameRate;
-    if (clip) {
-      if (!project.mediaAssets.some(asset => asset.id === clip.assetId)) throw new Error('素材已经不在资源库里了');
-      if (item.referenceMediaClips.some(candidate => candidate.id === clip.id)) throw new Error('这个素材片段已经在时间线上了');
-      item.referenceMediaClips.push({ ...structuredClone(clip), layerId: claimTrack(item, frameRate, clipSpan(clip, frameRate), target, false) });
+    if (clips.length) {
+      // Consecutive files occupy one continuous range. Allocate a single
+      // track for the whole drop, keeping lower layers and existing cuts intact.
+      const assets = new Set(project.mediaAssets.map(asset => asset.id));
+      const ids = new Set(item.referenceMediaClips.map(clip => clip.id));
+      const span = clipSpan(clips[0]!, frameRate);
+      for (const [index, clip] of clips.entries()) {
+        if (!assets.has(clip.assetId)) throw new Error('素材已经不在资源库里了');
+        if (ids.has(clip.id)) throw new Error('这个素材片段已经在时间线上了');
+        ids.add(clip.id);
+        const next = clipSpan(clip, frameRate);
+        if (index && next.start !== span.end) throw new Error('素材之间的时间不连续，请重新拖入');
+        span.end = next.end;
+      }
+      const layerId = claimTrack(item, frameRate, span, target, false);
+      for (const clip of clips) item.referenceMediaClips.push({ ...structuredClone(clip), layerId });
     }
     if (cue) {
       if (item.cues.some(candidate => candidate.id === cue.id)) throw new Error('这个 Cue 已经在时间线上了');

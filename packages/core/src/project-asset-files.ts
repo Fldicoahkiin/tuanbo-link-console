@@ -3,14 +3,55 @@ import type { LinkMediaKind, LinkProject } from '@tb/schema';
 /** A file the project keeps inside its own folder, addressed by a path relative to the .tblink. */
 export type ProjectAssetFile = { relativePath: string; sha256: string; label: string };
 
-/** Extensions the software imports as song audio, into assets/reference-audio. */
-export const REFERENCE_AUDIO_EXTENSIONS: ReadonlySet<string> = new Set(['.aac', '.flac', '.m4a', '.mp3', '.ogg', '.wav']);
-/** Extensions the software imports as media of each kind, into assets/reference-media. */
+/** Local files only. The suffix selects a reader. Import must still decode a
+ * sample before the file can enter an editor project. */
+const audioTypes = {
+  '.aac': 'audio/aac', '.flac': 'audio/flac', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.aif': 'audio/aiff', '.aiff': 'audio/aiff',
+  '.aifc': 'audio/aiff', '.opus': 'audio/ogg', '.oga': 'audio/ogg', '.wma': 'audio/x-ms-wma',
+  '.ac3': 'audio/ac3', '.eac3': 'audio/eac3', '.mka': 'audio/x-matroska', '.mp2': 'audio/mpeg',
+  '.ape': 'audio/x-ape', '.caf': 'audio/x-caf', '.wv': 'audio/x-wavpack', '.m4b': 'audio/mp4',
+  '.amr': 'audio/amr', '.au': 'audio/basic', '.weba': 'audio/webm'
+};
+const videoTypes = {
+  '.avi': 'video/x-msvideo', '.m4v': 'video/mp4', '.mkv': 'video/x-matroska', '.mov': 'video/quicktime',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.ts': 'video/mp2t', '.mxf': 'application/mxf',
+  '.flv': 'video/x-flv', '.f4v': 'video/mp4', '.m2ts': 'video/mp2t', '.mts': 'video/mp2t',
+  '.mpg': 'video/mpeg', '.mpeg': 'video/mpeg', '.vob': 'video/mpeg', '.wmv': 'video/x-ms-wmv',
+  '.asf': 'video/x-ms-asf', '.ogv': 'video/ogg', '.3gp': 'video/3gpp', '.3g2': 'video/3gpp2',
+  '.m2t': 'video/mp2t', '.divx': 'video/x-msvideo', '.mpe': 'video/mpeg', '.mod': 'video/mpeg', '.tod': 'video/mp2t'
+};
+const obsImages = {
+  '.bmp': 'image/bmp', '.gif': 'image/gif', '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg',
+  '.png': 'image/png', '.webp': 'image/webp', '.tga': 'image/x-tga', '.psd': 'image/vnd.adobe.photoshop', '.jxr': 'image/jxr'
+};
+const imageTypes = { ...obsImages, '.tif': 'image/tiff', '.tiff': 'image/tiff', '.jfif': 'image/jpeg', '.avif': 'image/avif' };
+const mimeTypes = new Map(Object.entries({ ...audioTypes, ...videoTypes, ...imageTypes }));
+export function projectAssetMimeType(extension: string): string {
+  return mimeTypes.get(extension.toLowerCase()) ?? 'application/octet-stream';
+}
+
+export const REFERENCE_AUDIO_EXTENSIONS: ReadonlySet<string> = new Set(Object.keys(audioTypes));
+export const OBS_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(Object.keys(obsImages));
 export const MEDIA_EXTENSIONS: Readonly<Record<LinkMediaKind, ReadonlySet<string>>> = {
   audio: REFERENCE_AUDIO_EXTENSIONS,
-  video: new Set(['.avi', '.m4v', '.mkv', '.mov', '.mp4', '.webm']),
-  image: new Set(['.bmp', '.gif', '.jpeg', '.jpg', '.png', '.webp'])
+  video: new Set(Object.keys(videoTypes)),
+  image: new Set(Object.keys(imageTypes))
 };
+
+export function mediaKindForPath(path: string): LinkMediaKind {
+  const extension = /\.[^./\\]+$/.exec(path)?.[0].toLowerCase();
+  for (const kind of ['video', 'audio', 'image'] as const) {
+    if (extension && MEDIA_EXTENSIONS[kind].has(extension)) return kind;
+  }
+  throw new Error('无法识别素材格式，请选择本地视频、图片或音频文件');
+}
+
+export function mediaAccept(kind: LinkMediaKind | 'all' | 'timed'): string {
+  const kinds: LinkMediaKind[] = kind === 'all' ? ['video', 'audio', 'image'] : kind === 'timed' ? ['video', 'audio'] : [kind];
+  return kinds.flatMap(type => [...MEDIA_EXTENSIONS[type]]).join(',');
+}
+
 const ASSET_FOLDER_EXTENSIONS = new Map<string, ReadonlySet<string>>([
   ['reference-audio', REFERENCE_AUDIO_EXTENSIONS],
   ['reference-media', new Set(Object.values(MEDIA_EXTENSIONS).flatMap(extensions => [...extensions]))]

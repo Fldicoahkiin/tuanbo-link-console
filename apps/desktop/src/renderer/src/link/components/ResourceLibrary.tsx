@@ -1,3 +1,4 @@
+import { mediaAccept } from '@tb/core/link';
 import type { ObsSourceKind } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { useRuntimeStore } from '../stores/runtime-store';
@@ -49,7 +50,7 @@ type Props = {
   onMoveFolder: (folderId: string, parentId: string | null) => void;
   onRemoveFolder: (folderId: string) => void;
   onSelectAsset: (assetId: string) => void;
-  onAddAssetToTimeline: (assetId: string) => void;
+  onAddAssetToTimeline: (assetId: string, mode?: 'cursor' | 'append' | 'picture') => void;
   onRenameAsset: (assetId: string, name: string) => void;
   onMoveAsset: (assetId: string, folderId: string | null) => void;
   onRemoveAsset: (assetId: string) => void;
@@ -85,7 +86,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
 
   const requestImport = (kind: LinkMediaKind | 'all', folderId: string | null): void => {
     importFolderId.current = folderId;
-    if (inputRef.current) inputRef.current.accept = acceptForKind(kind);
+    if (inputRef.current) inputRef.current.accept = mediaAccept(kind);
     inputRef.current?.click();
     setContext(null);
   };
@@ -202,6 +203,8 @@ export function ResourceLibrary(props: Props): JSX.Element {
       onCreateObsSource={(kind) => runAndClose(() => { if (kind === 'media' || kind === 'image') requestImport(kind === 'image' ? 'image' : 'all', selectedFolderId); else setSourceKind(kind); })}
       onImport={requestImport}
       onCreateFolder={(parentId) => runAndClose(() => setNewFolderParentId(parentId))}
+      missing={context.target.kind === 'asset' && props.assetAvailability?.[context.target.asset.id]?.fileAvailable === false}
+      onInsert={(assetId, mode) => runAndClose(() => props.onAddAssetToTimeline(assetId, mode))}
       onPreviewAsset={(assetId) => runAndClose(() => props.onSelectAsset(assetId))}
       onPublishAsset={() => runAndClose(() => { void publish(); })}
       onRename={(target) => runAndClose(() => setRenameTarget({ kind: target.kind, id: target.kind === 'asset' ? target.asset.id : target.folder.id }))}
@@ -225,13 +228,6 @@ function NewFolderEditor(props: { parentName: string; onCommit: (name: string) =
     <FolderPlus /><span><small>位置：{props.parentName}</small><input autoFocus value={name} onChange={(event) => setName(event.currentTarget.value)} /></span>
     <button type="submit">确定</button><button type="button" onClick={props.onCancel}>取消</button>
   </form>;
-}
-
-function acceptForKind(kind: LinkMediaKind | 'all'): string {
-  if (kind === 'all') return 'audio/*,video/*,image/*,.wav,.mp3,.flac,.m4a,.aac,.ogg,.mp4,.mov,.mkv,.avi,.webm,.png,.jpg,.jpeg,.webp,.gif,.bmp';
-  if (kind === 'video') return 'video/*,.mp4,.mov,.mkv,.avi,.webm';
-  if (kind === 'audio') return 'audio/*,.wav,.mp3,.flac,.m4a,.aac,.ogg';
-  return 'image/*,.png,.jpg,.jpeg,.webp,.gif,.bmp';
 }
 
 function toggleSetValue<T>(current: Set<T>, value: T): Set<T> {

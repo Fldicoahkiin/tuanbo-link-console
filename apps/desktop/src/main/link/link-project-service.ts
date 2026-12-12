@@ -28,7 +28,7 @@ import {
   type ReferenceAudioExtractor
 } from './reference-audio-extractor';
 
-export const REFERENCE_AUDIO_CONTAINER_EXTENSIONS: ReadonlySet<string> = new Set(['.avi', '.m4v', '.mkv', '.mov', '.mp4', '.webm']);
+export const REFERENCE_AUDIO_CONTAINER_EXTENSIONS: ReadonlySet<string> = MEDIA_EXTENSIONS.video;
 /** The waveform worker's output limit, and room for that many peaks as JSON. */
 const MAX_WAVEFORM_PEAKS = 500_000;
 const MAX_WAVEFORM_CACHE_BYTES = 16 * 1024 * 1024;
@@ -362,7 +362,7 @@ export class LinkProjectService {
         await unlink(temporaryPath);
       } catch (cleanupError) {
         if (!isErrorWithCode(cleanupError, 'ENOENT')) {
-          throw new Error(`MP4 音轨导入失败且临时文件清理失败：${toMessage(error)}；清理失败：${toMessage(cleanupError)}`, {
+          throw new Error(`素材音轨导入失败且临时文件清理失败：${toMessage(error)}；清理失败：${toMessage(cleanupError)}`, {
             cause: new AggregateError([error, cleanupError])
           });
         }
@@ -379,7 +379,8 @@ export class LinkProjectService {
   ): Promise<LinkMediaAsset> {
     assertProjectExtension(projectPath);
     const extension = extname(sourcePath).toLowerCase();
-    if (!MEDIA_EXTENSIONS[metadata.kind].has(extension)) {
+    if (!MEDIA_EXTENSIONS[metadata.kind].has(extension) &&
+      !(metadata.kind === 'audio' && MEDIA_EXTENSIONS.video.has(extension))) {
       throw new Error(`不支持的${mediaKindLabel(metadata.kind)}格式：${extension || '无扩展名'}`);
     }
     await access(sourcePath, constants.R_OK);

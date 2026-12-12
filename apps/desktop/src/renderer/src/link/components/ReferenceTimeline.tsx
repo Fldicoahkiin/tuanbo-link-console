@@ -135,7 +135,8 @@ type Props = {
   onPlaybackError: (message: string) => void;
   onSelectClip: (clipId: string) => void;
   onSelectCue: (cueId: string) => void;
-  onDropAsset: (assetId: string, startMs: number, layerId?: string | null) => void;
+  onDropAsset: (assetId: string, startMs: number, layerId?: string | null, pictureOnly?: boolean) => void;
+  onDropFiles: (files: File[], start: number, layer: string | null, pictureOnly: boolean) => void;
   onDropObsResource: (resource: ObsResource, startMs: number, layerId?: string | null) => void;
   onMoveClip: (clipId: string, startMs: number, layerId?: string | null) => void;
   onTrim: (ref: ContentRef, startMs: number, durationMs: number) => void;
@@ -346,7 +347,7 @@ export function ReferenceTimeline(input: Props): JSX.Element {
             rules={props.editRules} viewport={viewport} tracks={visualTracks} snap={{ enabled: snapEnabled, thresholdMs: snapThresholdMs }}
             lanePointer={lanePointer} focusTimeline={() => timelineRef.current?.focus()} onSeek={ms => { seekTo(ms, true, false); }}
             onOpenMenu={(target, x, y) => setClipContext({ target, x, y })} onSelectClip={props.onSelectClip} onSelectCue={props.onSelectCue}
-            onMoveClip={props.onMoveClip} onMoveCue={props.onMoveCue} onTrim={props.onTrim} onDropAsset={props.onDropAsset} onDropObsResource={props.onDropObsResource} />}
+            onMoveClip={props.onMoveClip} onMoveCue={props.onMoveCue} onTrim={props.onTrim} onDropAsset={props.onDropAsset} onDropFiles={props.onDropFiles} onDropObsResource={props.onDropObsResource} />}
           {props.lighting ? <LightingLanes {...props.lighting} cueNumbers={cuePoints.editorCues} cueEndMs={props.referenceAudio ? props.durationMs : 86_399_000} snapTime={(ms) => snap({ ...props, durationMs: 86_399_000 }, ms, snapEnabled, props.lightingWorkspace ? [] : props.audioEditor?.snapPoints ?? [], snapThresholdMs)} getPlaybackPosition={() => props.playing && clock.read().ready ? clock.read().positionMs : props.playheadMs} scrollLeft={viewport.view.left} viewportWidth={viewport.view.width} playhead={props.playhead} timeAtClientX={viewport.editTimeAtClientX} onSeek={ms => seekPosition(ms, true)} pixelsPerSecond={viewport.pixelsPerSecond} /> : null}
           {props.lightingWorkspace ? <div className="timeline-new-layer-drop" /> : null}
           {!props.lightingWorkspace && props.referenceAudio ? <div className="timeline-audio-end" style={{ left: props.referenceAudio.durationMs / 1000 * viewport.pixelsPerSecond }}><span>音频结束{props.durationMs > props.referenceAudio.durationMs ? ` · 内容超出 ${((props.durationMs - props.referenceAudio.durationMs) / 1000).toFixed(2)} 秒` : ''}</span></div> : null}

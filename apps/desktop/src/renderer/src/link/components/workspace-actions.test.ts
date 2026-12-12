@@ -8,13 +8,14 @@ import { setReferenceAudioCommand } from '@tb/core/link';
 
 const source = { assetId: 'audio', relativePath: 'assets/source.wav', sha256: 'b'.repeat(64), durationMs: 12000 };
 vi.mock('../view-models/link-desktop-view-model', () => ({ linkDesktopViewModel: {
+  importMediaAsset: vi.fn(),
   ensureMediaAudioUrl: vi.fn(() => Promise.resolve('audio-url')),
   importReferenceAudio: vi.fn(() => Promise.resolve(source)),
   renderAudioSegments: vi.fn(({ tracks }: { tracks: AudioTrack[] }) => {
     const rendered = { ...source, durationMs: Math.max(...tracks.flatMap(track => track.segments.map(segment => segment.startMs + segment.durationMs))) };
     return Promise.resolve({ ...rendered, timeline: { source: rendered, segments: [{ id: 'mix', startMs: 0, sourceOffsetMs: 0, durationMs: rendered.durationMs }], tracks } });
   })
-}, linkFileViewModel: {} }));
+}, linkFileViewModel: { getPathForFile: (file: File) => file.name } }));
 
 function fixture(locked = false, withCue = false, withClip = false) {
   const project = parseLinkProject({ ...createEmptyLinkProject('素材场景'), obsOutputMode: 'scenes',
@@ -30,6 +31,64 @@ function fixture(locked = false, withCue = false, withClip = false) {
     setSelectedCueId: vi.fn(), setSelectedClipId, setSelectedAssetId: vi.fn(), setSelectedObsResource: vi.fn() });
   return { actions, notify, setSelectedClipId, sceneName: materialSceneNames(project.projectId, project.mediaAssets[0]!).sceneName };
 }
+
+describe('从文件直接编排素材', () => {
+  const image = { id: 'still', name: '图层.psd', kind: 'image' as const, folderId: null, relativePath: 'assets/reference-media/example.png',
+    sha256: 'c'.repeat(64), byteLength: 10, width: 1920, height: 1080 };
+  const video = { ...image, kind: 'video' as const, id: 'timed', name: '过场.mxf', relativePath: 'assets/reference-media/example.mxf',
+    sha256: 'd'.repeat(64), durationMs: 2000 };
+  const drop = { start: 0, layer: 'layer', pictureOnly: false };
+  const files = [new File([], image.name), new File([], video.name)];
+  it('多文件连续放置，碰到机位时整组在上方同一轨，原声只混一次，撤销重做连同素材库', async () => {
+    const { actions, notify } = fixture(false, true);
+    const before = useDocumentStore.getState().project;
+    vi.spyOn(linkDesktopViewModel, 'importMediaAsset').mockResolvedValueOnce(image).mockResolvedValueOnce(video).mockResolvedValueOnce(video);
+    const sound = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio').mockClear().mockResolvedValue(source);
+    const mix = vi.spyOn(linkDesktopViewModel, 'renderAudioSegments').mockClear();
+    await actions.importMedia([...files, files[1]!], null, drop);
+    expect(notify.mock.calls.filter(([, tone]) => tone === 'error')).toEqual([]);
+    const project = useDocumentStore.getState().project!;
+    const item = project.rundown[0]!;
+    expect(project.mediaAssets).toHaveLength(3);
+    expect(item.visualLayers).toHaveLength(2);
+    expect(item.referenceMediaClips.map(clip => [clip.layerId, clip.startTimecode.seconds, clip.durationMs]))
+      .toEqual([0, 5, 7].map(seconds => [item.visualLayers[0]!.id, seconds, seconds === 0 ? 5000 : 2000]));
+    expect(item.referenceAudio?.timeline?.tracks?.map(track => track.segments[0]!.startMs)).toEqual([5000, 7000]);
+    expect(item.referenceMediaClips[1]?.embeddedAudioEnabled).toBe(false);
+    expect(mix).toHaveBeenCalledTimes(1);
+    expect(sound).toHaveBeenCalledTimes(1);
+    useDocumentStore.getState().undo();
+    expect(useDocumentStore.getState().project).toEqual(before);
+    useDocumentStore.getState().redo();
+    const redone = useDocumentStore.getState().project!;
+    expect({ ...redone, updatedAt: project.updatedAt }).toEqual(project);
+  });
+
+  it('Shift 只放画面，复用相同文件，保留原有机位和音轨', async () => {
+    const { actions } = fixture(false, true);
+    vi.spyOn(linkDesktopViewModel, 'importMediaAsset').mockResolvedValueOnce({ ...video, sha256: 'a'.repeat(64) });
+    const sound = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio').mockClear();
+    await actions.importMedia([files[1]!], null, { ...drop, pictureOnly: true });
+    const project = useDocumentStore.getState().project!;
+    expect(project.mediaAssets).toHaveLength(1);
+    expect(project.rundown[0]!.referenceMediaClips[0]).toMatchObject({ assetId: 'video', embeddedAudioEnabled: false });
+    expect(project.rundown[0]!.referenceAudio).toBeUndefined();
+    expect(sound).not.toHaveBeenCalled();
+  });
+
+  it('轨道锁定时不读文件，序列中途损坏时不擅自跳过或改变切点', async () => {
+    const locked = fixture(true, true);
+    const read = vi.spyOn(linkDesktopViewModel, 'importMediaAsset').mockClear();
+    await locked.actions.importMedia(files, null, drop);
+    expect(read).not.toHaveBeenCalled();
+    const { actions, notify } = fixture(false, true);
+    const before = useDocumentStore.getState().project;
+    read.mockResolvedValueOnce(image).mockRejectedValueOnce(new Error('视频损坏'));
+    await actions.importMedia(files, null, drop);
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining('视频损坏'), 'error');
+    expect(useDocumentStore.getState().project).toBe(before);
+  });
+});
 
 describe('拖入 OBS 场景', () => {
   it('添加原声只调用正式提取，不再生成监听用低采样率预览；解码失败不丢弃音轨', async () => {

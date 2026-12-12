@@ -6,6 +6,7 @@ import {
   parseLinkProject,
   linkProjectSchema,
   validateItemRelations,
+  validateLinkProjectRelations,
   p1StartTriggerSchema,
   p1MediaBindingSchema,
   p1PlaylistBindingSchema,
@@ -341,12 +342,26 @@ function timestamp(now?: TimestampProvider): string {
 }
 
 export function addMediaAssetCommand(asset: LinkMediaAsset, now?: TimestampProvider): LinkCommand {
-  const parsed = linkMediaAssetSchema.parse(asset);
-  return createCommand('添加媒体素材', (project) => {
-    const existing = project.mediaAssets.find((candidate) => candidate.sha256 === parsed.sha256);
-    if (existing) throw new Error(`素材已存在：${existing.name}`);
-    project.mediaAssets.push(structuredClone(parsed));
-  }, now);
+  return addMediaAssetsCommand([asset], now);
+}
+
+/** Validate a whole drop in one project revision, independent of the file count. */
+export function addMediaAssetsCommand(assets: readonly LinkMediaAsset[], now: TimestampProvider = () => new Date().toISOString()): LinkCommand {
+  const parsed = assets.map(asset => linkMediaAssetSchema.parse(asset));
+  return {
+    id: crypto.randomUUID(), label: '添加媒体素材',
+    execute(project) {
+      const known = new Map(project.mediaAssets.map(asset => [asset.sha256, asset.name]));
+      for (const asset of parsed) {
+        if (known.has(asset.sha256)) throw new Error(`素材已存在：${known.get(asset.sha256)}`);
+        known.set(asset.sha256, asset.name);
+      }
+      const next = { ...project, mediaAssets: [...project.mediaAssets, ...parsed], updatedAt: linkProjectSchema.shape.updatedAt.parse(now()) };
+      validateLinkProjectRelations(next);
+      return next;
+    },
+    undo: before => before
+  };
 }
 
 export function addMediaFolderCommand(folder: LinkMediaFolder, now?: TimestampProvider): LinkCommand {

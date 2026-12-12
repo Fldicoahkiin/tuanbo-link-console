@@ -156,13 +156,13 @@ function AssetRow({ row, props }: { row: Extract<MediaRow, { kind: 'asset' }>; p
   const Icon = row.asset.kind === 'video' ? Film : row.asset.kind === 'audio' ? FileAudio : FileImage;
   return <div
     className={`media-table-row asset-row ${props.selectedAssetId === row.asset.id ? 'is-selected' : ''}`}
-    draggable={!editing}
+    draggable={!editing && available !== false}
     tabIndex={0}
     {...ownKeys('Enter')}
     onClick={() => { props.onSelectAsset(row.asset.id); props.onSelectFolder(row.asset.folderId); }}
-    onDoubleClick={() => { if (!editing) props.onAddAssetToTimeline(row.asset.id); }}
+    onDoubleClick={() => { if (!editing && available !== false) props.onAddAssetToTimeline(row.asset.id); }}
     onKeyDown={(event) => {
-      if (!editing && event.target === event.currentTarget && event.key === 'Enter') props.onAddAssetToTimeline(row.asset.id);
+      if (!editing && available !== false && !event.repeat && event.target === event.currentTarget && event.key === 'Enter') props.onAddAssetToTimeline(row.asset.id);
     }}
     onContextMenu={(event) => {
       event.preventDefault();

@@ -22,7 +22,8 @@ test.beforeAll(async () => {
       function Sidebar() {
         const [selected, select] = useState(null), [added, add] = useState('');
         return <><div className="sidebar-editor" style={{width: 192, height: 500, display: 'flex'}}>
-          <ResourceLibrary folders={[{ id: 'f', name: '开场素材', parentId: null }]} assets={[]} assetAvailability={{}}
+          <ResourceLibrary folders={[{ id: 'f', name: '开场素材', parentId: null }]} assets={[{ id: 'test', kind: 'video', name: '舞台.mxf', folderId: null, byteLength: 256 }]} assetAvailability={{}}
+            onSelectAsset={() => {}} onAddAssetToTimeline={(id, mode) => add(id + '-' + mode)}
             projectPath={null} inventory={{scenes}} obsStatus="connected" selectedAssetId={null}
             selectedObsResourceId={selected} onSelectObsResource={resource => select(resource.id)}
             onAddObsResource={resource => { add(resource.name); return true; }} />
@@ -46,6 +47,11 @@ test('素材导航切换后内容在菜单下方，OBS 长场景名可悬停、�
   await expect(menu.getByRole('button')).toHaveText(['本地素材', 'OBS 场景']);
   const local = page.getByRole('complementary', { name: '本地素材库' });
   await expect(local.getByText('开场素材')).toBeVisible();
+  for (const [label, mode] of [['只添加视频画面', 'picture'], ['追加到内容末尾', 'append'], ['添加到播放头', 'cursor']]) {
+    await local.locator('.asset-row').click({ button: 'right' });
+    await page.getByText(label!, { exact: true }).click();
+    await expect(page.getByLabel('已添加场景')).toHaveText('test-' + mode);
+  }
   await menu.getByRole('button', { name: 'OBS 场景' }).click();
   await expect(menu.getByRole('button', { name: 'OBS 场景' })).toHaveAttribute('aria-pressed', 'true');
   const list = page.getByRole('complementary', { name: 'OBS 场景列表' });

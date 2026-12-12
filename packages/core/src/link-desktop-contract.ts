@@ -386,7 +386,7 @@ export type LinkDesktopApi = {
   resolveRecoveryCopy(payload: import('@tb/schema').RecoveryCopyQuery): Promise<LinkProject | null>;
   /** Removes a recovery copy; with `keep`, a copy that session wrote after that revision stays. */
   discardRecoveryCopy(payload: import('@tb/schema').RecoveryCopyDiscard): Promise<boolean>;
-  importReferenceAudio(payload: { projectPath: string; sourcePath: string; durationMs: number }): Promise<ReferenceAudio>;
+  importReferenceAudio(payload: { projectPath: string; sourcePath: string; durationMs?: number }): Promise<ReferenceAudio>;
   resolveReferenceAudioUrl(payload: { projectPath: string; relativePath: string }): Promise<string>;
   importMediaAsset(payload: {
     projectPath: string;
