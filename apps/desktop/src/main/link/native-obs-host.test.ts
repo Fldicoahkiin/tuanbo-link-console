@@ -26,15 +26,19 @@ function setup(prepareNextFiles = vi.fn<(request: NativeObsPrepare, assertCurren
   const restoreScenes = vi.fn<(assertCurrent: () => void) => Promise<void>>(() => Promise.resolve());
   const prepareOutputs = vi.fn<(assertCurrent: () => void) => Promise<void>>(() => Promise.resolve()), recoveries: PictureRecoveryLog[] = [];
   const request: NativeObsPrepare = { version: 1, sessionId: audio.sessionId, generation: 1, preciseSeeking: false, projectPath: 'C:/shows/test.tblink', snapshot: createObsProgramSnapshot(project, 'song', 4) };
+  const logs: Parameters<LinkDesktopApi['recordLog']>[0][] = [];
   const host = new NativeObsHost({ audio: () => audio, changed: state => states.push(state), error: message => failures.push(message),
     prepareNextFiles, cancelNextFiles, recovered: entry => recoveries.push(entry),
     outputs: () => ({ executor: { id: 'test', supports: () => true, execute },
       guardOutput: <T>(_canSend: () => boolean, operation: () => Promise<T>) => operation(),
       prepareOutputs, holdOutputs, releaseOutputs, restoreScenes,
       now: () => now, seekMedia: () => Promise.resolve(), executeManagedMediaEvent: () => Promise.resolve(),
-      recordLog: (entry: Parameters<LinkDesktopApi['recordLog']>[0]) => Promise.resolve({ ...entry, id: 'log', sessionId: 'test', timestamp: '2026-10-06T00:00:00Z', monotonicMs: now }), ...extra }) });
+      recordLog: (entry: Parameters<LinkDesktopApi['recordLog']>[0]) => {
+        logs.push(entry);
+        return Promise.resolve({ ...entry, id: 'log', sessionId: 'test', timestamp: '2026-10-06T00:00:00Z', monotonicMs: now });
+      }, ...extra }) });
   const observe = (patch: Partial<NativePlayerStatus>, time: number, ageMs = 0) => { now = time; audio = { ...audio, ...patch }; host.observe(clockFromNativeStatus(audio, ((process.hrtime.bigint() - BigInt(ageMs) * 1000000n) / 100n).toString())); };
-  return { host, request, execute, releaseOutputs, holdOutputs, restoreScenes, prepareOutputs, recoveries, failures, states, observe, prepareNextFiles, cancelNextFiles, time: (value: number) => { now = value; }, audio: () => audio, change: (patch: Partial<NativePlayerStatus>) => { audio = { ...audio, ...patch }; },
+  return { host, request, execute, releaseOutputs, holdOutputs, restoreScenes, prepareOutputs, recoveries, failures, logs, states, observe, prepareNextFiles, cancelNextFiles, time: (value: number) => { now = value; }, audio: () => audio, change: (patch: Partial<NativePlayerStatus>) => { audio = { ...audio, ...patch }; },
     song: (itemId: string, generation: number): NativeObsPrepare => ({ ...request, generation, snapshot: createObsProgramSnapshot(project, itemId, 4) }) };
 }
 
@@ -180,7 +184,7 @@ it('曲尾只处理一次最终位置，后续冻结的设备时间戳不造成�
   expect(test.execute).toHaveBeenCalledTimes(2);
 });
 
-it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道在主进程阻塞后保留采样年龄，按当前位置重建机位并标红，音频继续', async () => {
+it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道在主进程阻塞后保留采样年龄，按当前位置重建机位并记录，音频继续', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'tblink-clock-backlog-')), path = join(directory, 'silence.pcm');
   await writeFile(path, Buffer.alloc(48000 * 4 * 4));
   const test = setup(), audioFailures: string[] = [], ages: number[] = [];
@@ -201,7 +205,8 @@ it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道�
     expect(test.execute).toHaveBeenCalledTimes(1); expect(test.failures).toEqual([]);
     const boundary = performance.now() + 500;
     while (performance.now() < boundary) { /* deliberate main-thread stall */ }
-    await expect.poll(() => test.host.status?.fault).toContain('画面已按当前位置恢复');
+    await expect.poll(() => test.logs.some(log => log.message.includes('正在按当前位置恢复画面'))).toBe(true);
+    expect(test.host.status?.fault ?? null).toBeNull();
     await expect.poll(() => client.clock?.positionMs).toBeGreaterThan(1500);
     expect(test.execute).toHaveBeenCalledTimes(2);
     expect(test.host.status?.state).toBe('running'); expect(Math.max(...ages)).toBeGreaterThan(100);
@@ -339,12 +344,36 @@ it('初始化在途时音频先启动：画面照常准备完，到音乐的下�
   release(); await expect(preparing).resolves.toMatchObject({ state: 'ready' });
   test.observe({ status: 'playing', generation: 2, positionMs: 1200 }, 710); await vi.waitFor(() => expect(test.execute).toHaveBeenCalledTimes(2));
   expect(test.execute.mock.calls.map(([action]) => action.kind === 'obs.setProgramScene' ? action.sceneName : action.kind)).toEqual(['机位0', '机位1']);
-  // OBS never went away here: the red text says the picture joined late, not that OBS reconnected.
-  expect(test.host.status).toMatchObject({ state: 'running', fault: '这首歌的画面准备好时音乐已经在放了，画面已按当前位置恢复（1 项）' });
+  expect(test.logs).toContainEqual(expect.objectContaining({ level: 'info', result: 'succeeded', message: '这首歌的画面准备好时音乐已经在放了，画面已按当前位置恢复（1 项）' }));
+  test.observe({ status: 'paused', generation: 3 }, 720);
+  expect(test.states.at(-1)?.state).toBe('paused');
+  expect(test.states.some(state => state.fault)).toBe(false);
+  expect(test.failures).toEqual([]);
   await test.host.stop();
 });
 
-it('旧准备的停止不得取消新节目；播放中断线标红但画面通道保留，重新连接后继续', async () => {
+it('从中间播放，画面刚准备好就暂停，继续时只接当前位置，不把准备时的位置当成暂停位置', async () => {
+  const test = setup();
+  test.change({ positionMs: 500 });
+  const gate = hold();
+  test.prepareOutputs.mockImplementationOnce(gate.wait);
+  const preparing = test.host.prepare(test.request);
+  await vi.waitFor(() => expect(test.prepareOutputs).toHaveBeenCalledOnce());
+  test.observe({ status: 'playing', generation: 2, positionMs: 1200 }, 700);
+  gate.release();
+  await preparing;
+  test.host.interrupt({ version: 1, sessionId: test.request.sessionId, generation: 3, kind: 'pause' });
+  test.observe({ status: 'paused', generation: 3 }, 710);
+  expect(test.host.status?.state).toBe('paused');
+  test.observe({ status: 'playing', generation: 4, positionMs: 1210 }, 1800);
+  await flushHost();
+  expect(test.failures).toEqual([]);
+  expect(test.host.status?.state).toBe('running');
+  expect(test.execute.mock.calls.map(([action]) => action.id)).toEqual(['scene-0', 'scene-1']);
+  await test.host.stop();
+});
+
+it('旧准备的停止不得取消新节目；播放中断线等待但画面通道保留，重新连接后继续', async () => {
   const test = setup(); await test.host.prepare(test.request);
   test.change({ generation: 2 }); await test.host.prepare({ ...test.request, generation: 2 });
   await expect(test.host.stopOwned({ version: 1, sessionId: test.request.sessionId, generation: 1 })).rejects.toThrow('上一次准备');
@@ -352,14 +381,15 @@ it('旧准备的停止不得取消新节目；播放中断线标红但画面通�
   test.observe({ status: 'playing', generation: 3, positionMs: 0 }, 0);
   test.host.disconnect('OBS 网络断开'); test.host.disconnect('OBS 网络断开');
   await new Promise(resolve => setTimeout(resolve, 0));
-  expect(test.host.status).toMatchObject({ state: 'running' }); expect(test.host.status?.fault).toContain('OBS 网络断开');
-  expect(test.failures).toHaveLength(1);
+  expect(test.host.status).toMatchObject({ state: 'running' }); expect(test.host.status?.items?.[0]?.detail).toContain('OBS 网络断开');
+  expect(test.logs.filter(log => log.message.includes('OBS 网络断开'))).toHaveLength(1);
+  expect(test.failures).toEqual([]);
   expect(test.audio().status).toBe('playing');
   for (let time = 100; time <= 1000; time += 100) { test.observe({ positionMs: time }, time); await new Promise(resolve => setTimeout(resolve, 0)); }
   expect(test.execute).toHaveBeenCalledTimes(2);
 });
 
-it('播放中重新连接 OBS：重新准备本曲场景后按当前位置重建画面并标红；准备未开始时不动作', async () => {
+it('播放中重新连接 OBS：重新准备本曲场景后按当前位置重建画面并记录；准备未开始时不动作', async () => {
   const test = setup(); await test.host.prepare(test.request);
   await test.host.reconnected(); expect(test.restoreScenes).not.toHaveBeenCalled();
   test.observe({ status: 'playing', generation: 2, positionMs: 0 }, 0);
@@ -368,7 +398,8 @@ it('播放中重新连接 OBS：重新准备本曲场景后按当前位置重建
   await test.host.reconnected();
   expect(test.restoreScenes).toHaveBeenCalledOnce(); expect(test.execute).toHaveBeenCalledTimes(sent + 1);
   expect(test.execute.mock.calls.at(-1)?.[0]).toMatchObject({ kind: 'obs.setProgramScene', sceneName: '机位1' });
-  expect(test.host.status).toMatchObject({ state: 'running', fault: 'OBS 已重新连接，画面已按当前位置恢复（1 项）' });
+  expect(test.host.status?.fault ?? null).toBeNull();
+  expect(test.logs).toContainEqual(expect.objectContaining({ result: 'succeeded', message: 'OBS 已重新连接，画面已按当前位置恢复（1 项）' }));
   test.restoreScenes.mockRejectedValueOnce(new Error('素材文件不可读'));
   await test.host.reconnected();
   const partial = 'OBS 已重新连接，但素材场景没有重新准备好：素材文件不可读。机位已按当前位置恢复（1 项），素材可能播不出来';
@@ -406,32 +437,34 @@ it('重新连接 OBS 后恢复画面途中这首歌停了：恢复按取消结�
   await vi.waitFor(() => expect(gate.reached()).toBe(true));
   const stopping = test.host.stop(); gate.release(); await stopping; await reconnecting;
   expect(checked).toBeInstanceOf(ObsPreparationCancelled); expect(materials).toEqual([]);
-  expect(test.failures).toEqual(['OBS 断开了：OBS 网络断开。音乐和时间码照常，画面先停在这里，OBS 重新连上后按当前位置接上']);
+  expect(test.logs.filter(log => log.level === 'warning').map(log => log.message)).toEqual(['OBS 断开了：OBS 网络断开。音乐和时间码照常，画面先停在这里，OBS 重新连上后按当前位置接上']);
+  expect(test.failures).toEqual([]);
 });
 
 const flushHost = (): Promise<unknown> => new Promise(resolve => setTimeout(resolve, 0));
 const LOST = 'OBS 断开了，这首歌的画面还没准备好。音乐和时间码照常，OBS 重新连上后按当前位置准备好画面接上';
 
 // 设计 01 §3.2 第 10 行、§4.7（R7）：准备中断线不再取消这首歌的画面，算等待；OBS 回来以后按当前位置准备好接上。
-it('准备阶段 OBS 断了：不取消，这首歌照常开播、画面标红等 OBS；连上后按当前位置重新准备，到音乐的下一个位置接上，算一次“重连后恢复画面”', async () => {
+it('准备阶段 OBS 断了：不取消，这首歌照常开播、画面等 OBS；连上后按当前位置重新准备，到音乐的下一个位置接上，算一次“重连后恢复画面”', async () => {
   const test = setup();
   let fail: () => void = () => { throw new Error('未开始'); };
   test.prepareOutputs.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = () => reject(new Error('OBS 已断开，准备好的画面不能用了')); }));
   const preparing = test.host.prepare(test.request);
   await vi.waitFor(() => expect(test.prepareOutputs).toHaveBeenCalled());
   test.host.disconnect('OBS 网络断开'); fail();
-  await expect(preparing).resolves.toMatchObject({ state: 'ready', fault: LOST });
-  expect(test.host.status?.items).toEqual([{ id: 'obs.connection', scope: 'waiting', state: 'waiting', detail: 'OBS 断开了：OBS 网络断开。音乐和时间码照常，画面先停在这里，OBS 重新连上后按当前位置接上' }]);
+  await expect(preparing).resolves.toMatchObject({ state: 'ready', items: [{ state: 'waiting', detail: LOST }] });
+  expect(test.host.status?.items).toEqual([{ id: 'obs.connection', scope: 'waiting', state: 'waiting', detail: LOST }]);
   test.observe({ status: 'playing', generation: 2, positionMs: 0 }, 0);
   for (let time = 100; time <= 1200; time += 100) { test.observe({ positionMs: time }, time); await flushHost(); }
-  expect(test.execute).not.toHaveBeenCalled(); expect(test.host.status).toMatchObject({ state: 'running', fault: LOST });
+  expect(test.execute).not.toHaveBeenCalled(); expect(test.host.status).toMatchObject({ state: 'running', items: [{ state: 'waiting', detail: LOST }] });
   await test.host.reconnected();
   expect(test.prepareOutputs).toHaveBeenCalledTimes(2);
   expect(test.host.status?.recoveries).toEqual([{ row: 'obs.restore', key: 'song', count: 1, max: 5, exhausted: false }]);
   expect(test.recoveries).toEqual([{ level: 'warning', message: 'OBS 重新连上了，按当前位置恢复这首歌的画面（第 1 次，最多 5 次）', result: 'succeeded',
     projectId: test.request.snapshot.projectId, itemId: 'song', details: { channel: 'obs', item: 'obs.restore', recoveries: [{ row: 'obs.restore', key: 'song', count: 1, max: 5 }] } }]);
   test.observe({ positionMs: 1300 }, 1300);
-  await vi.waitFor(() => expect(test.host.status?.fault).toBe('OBS 已重新连接，画面已按当前位置恢复（1 项）'));
+  await vi.waitFor(() => expect(test.logs).toContainEqual(expect.objectContaining({ result: 'succeeded', message: 'OBS 已重新连接，画面已按当前位置恢复（1 项）' })));
+  expect(test.host.status?.fault ?? null).toBeNull();
   expect(test.execute.mock.calls.map(([action]) => action.kind === 'obs.setProgramScene' ? action.sceneName : action.kind).at(-1)).toBe('机位1');
   expect(test.host.status?.state).toBe('running'); expect(test.host.status?.items).toEqual([]);
   for (let time = 1400; time <= 2000; time += 100) { test.observe({ positionMs: time }, time); await flushHost(); }
@@ -444,7 +477,8 @@ it('准备好了还没开播时 OBS 断了又连上：不马上动，开播时�
   test.host.disconnect('OBS 网络断开'); await test.host.reconnected();
   expect(test.restoreScenes).not.toHaveBeenCalled(); expect(test.host.status?.state).toBe('ready');
   test.observe({ status: 'playing', generation: 2, positionMs: 0 }, 0);
-  await vi.waitFor(() => expect(test.host.status?.fault).toBe('OBS 已重新连接，画面已按当前位置恢复（1 项）'));
+  await vi.waitFor(() => expect(test.logs).toContainEqual(expect.objectContaining({ result: 'succeeded', message: 'OBS 已重新连接，画面已按当前位置恢复（1 项）' })));
+  expect(test.host.status?.fault ?? null).toBeNull();
   expect(test.restoreScenes).toHaveBeenCalledOnce();
   await test.host.stop();
 });

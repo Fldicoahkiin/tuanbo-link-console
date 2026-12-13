@@ -62,8 +62,8 @@ export type ObsProgramSessionDependencies = ManagedOutputRuntimeDependencies & {
   prepareAgain?: (clipId: string) => void;
   /** Whether OBS is connected now. Nothing is repaired while it is not: that is the connection's failure. */
   connected?: () => boolean;
-  cueReport: (report: CueExecutionReport) => void;
-  mediaReport: (report: ManagedMediaExecutionReport) => void;
+  cueReport: (report: CueExecutionReport, tracked?: boolean) => void;
+  mediaReport: (report: ManagedMediaExecutionReport, verdict?: Verdict) => void;
   state: (update: RuntimeUpdate) => void;
   /** A live output fault: shown in red while the channel keeps running. */
   fault: (message: string) => void;
@@ -176,7 +176,7 @@ function tallyCue(tally: Tally, report: CueExecutionReport): void {
   if (!missed.length) tally.succeeded++;
   for (const result of missed) tally.failed.push({ label: result.action.label, reason: result.error ?? '没有完成' });
 }
-/** The red text for a rebuilt picture (2026-11-09: it never says more came back
+/** The log or fault text for a rebuilt picture (2026-11-09: it never says more came back
  * than did): what happened and what came back, each part that did not with why,
  * then what to do. `reconnect`: rebuilt as OBS reconnected, at the current
  * position; otherwise on the resume after it, at the resumed position. `cause`:
@@ -308,6 +308,7 @@ export class ObsProgramSession {
   private queuedRebuilds = 0;
   /** Why the last restore failed, until the rebuild after it reports it. */
   private restoreFailure: string | null = null;
+  private recoveryFault: string | null = null;
   /** Counts reconnects: a send that started before one does not mark the picture known. */
   private losses = 0;
   private pausedAt = 0;
@@ -437,8 +438,8 @@ export class ObsProgramSession {
         if (!this.advancing && previousFrame >= 0) this.requireUpdate(this.runtime.anchorMediaClock(sample));
         update = this.runtime.ingest(sample);
         this.requireUpdate(update);
-        // A rebuild after stalled position updates is always reported.
-        if (update.state === 'running' && update.reason) this.fault(update.reason);
+        if (update.rebuild && update.reason) this.logInterruption(update.reason);
+        else if (update.state === 'running' && update.reason) this.fault(update.reason);
       }
       this.advancing = true; this.frame = sample.totalFrames;
       if (update.state !== 'running') return;
@@ -510,10 +511,10 @@ export class ObsProgramSession {
       let rebuilt: ObsRecovery | null;
       // Not tried again by itself: the next send is the whole picture then.
       try { rebuilt = await this.restorePicture(); }
-      catch (error) { this.dropQueued(); this.lost = false; this.partial = true; this.fault(`画面动作出错：${errorText(error)}`); return; }
+      catch (error) { this.dropQueued(); this.lost = false; this.partial = true; this.recoveryFailed(`画面动作出错：${errorText(error)}`); return; }
       finally { this.restoring = this.lost; }
       if (!rebuilt) return;
-      this.fault(obsRecoveryText(rebuilt, false));
+      this.reportRecovery(rebuilt);
       if (!this.playing() || this.lost) return;
     }
     const generation = this.generation, losses = this.losses;
@@ -969,6 +970,33 @@ export class ObsProgramSession {
     return start?.sourceName === sourceName ? start : this.former.get(formerKey(sourceName, clipId)) ?? start;
   }
 
+  /** A clock gap or a lost connection describes what triggered recovery, not its outcome. */
+  logInterruption(message: string): void {
+    void this.dependencies.recordLog({ level: 'warning', category: 'device', device: 'obs', message,
+      projectId: this.project.projectId, itemId: this.itemId })
+      .catch(error => this.fault(`记录画面中断失败：${errorText(error)}`));
+  }
+
+  recoveryFailed(message: string): void {
+    this.recoveryFault = message;
+    this.fault(message);
+  }
+
+  /** A pause may defer this result until resume. Only withdraw our own previous failure. */
+  reportRecovery(rebuilt: ObsRecovery, cause?: string): void {
+    if (this.closed || this.failure) return;
+    const message = obsRecoveryText(rebuilt, cause !== undefined, cause);
+    if (rebuilt.failed.length || rebuilt.failure !== null) {
+      this.recoveryFailed(message);
+      return;
+    }
+    if (this.recoveryFault) this.dependencies.clearFault?.(this.recoveryFault);
+    this.recoveryFault = null;
+    void this.dependencies.recordLog({ level: 'info', category: 'device', device: 'obs', message,
+      projectId: this.project.projectId, itemId: this.itemId, result: 'succeeded' })
+      .catch(error => this.fault(`记录画面恢复结果失败：${errorText(error)}`));
+  }
+
   /** Recovery rule B after OBS reconnects (R7, design 01 §4.7): from now on what OBS shows is
    * unknown (`invalidate`), and it may have forgotten the owned scenes. Once in-flight decoder
    * preparation settles, `restore` prepares the owned scenes again and the picture is rebuilt
@@ -1174,19 +1202,20 @@ export class ObsProgramSession {
     try {
       if (entry.kind === 'cue') {
         if (entry.point) this.sentDue.add(entry.point);
-        const report = await this.cue(entry.cue, canSend);
+        const report = await this.cue(entry.cue, canSend, entry.writes.length > 0);
         this.settle(entry.writes, cueOutcome(report));
         return report;
       }
       const event = entry.event;
       const report = await this.dependencies.guardOutput(canSend, () => absent ? this.managed.skippedMedia(event, MEDIA_NOT_STARTED) : this.managed.sendMedia(event, 'live', canSend));
+      let verdict: Verdict | undefined;
       if (absent && report.status === 'skipped') for (const write of entry.writes) {
         if (write.element === 'decoder') this.ledger.observe({ element: 'decoder', key: write.key, value: write.value }, this.dependencies.now());
-      } else this.settle(entry.writes, report.status === 'succeeded' ? 'ok' : report.status === 'failed'
+      } else verdict = this.settle(entry.writes, report.status === 'succeeded' ? 'ok' : report.status === 'failed'
         ? { failed: report.error ?? '素材动作没有完成', ...(report.outcome ? { step: report.outcome } : {}) } : 'withdrawn');
-      this.dependencies.mediaReport(report);
+      this.dependencies.mediaReport(report, verdict);
       // Refused before any of it went out: started late once its decoder is ready (`startLate`).
-      if (event.phase === 'start' && report.status === 'failed' && verdictOf({ failed: '', ...(report.outcome ? { step: report.outcome } : {}) }).kind === 'failed') this.refusedStarts.add(event.clipId);
+      if (event.phase === 'start' && verdict?.kind === 'failed') this.refusedStarts.add(event.clipId);
       if (entry.lateMs !== null && report.status !== 'skipped') this.lateReady.delete(event.clipId);
       if (entry.lateMs !== null && report.status === 'succeeded') {
         // settle has cleared the repaired part. Keep the missed boundary in the
@@ -1205,7 +1234,7 @@ export class ObsProgramSession {
    * picture all the same (one not in step with the music is left to the drift check, and listed); not sent;
    * refused with nothing of it sent; sent and not known. Each failed or not known part is listed, and the
    * pass after it may repair it once. */
-  private settle(writes: readonly LedgerWrite[], outcome: Outcome): void {
+  private settle(writes: readonly LedgerWrite[], outcome: Outcome): Verdict {
     const now = this.dependencies.now(), verdict = verdictOf(outcome);
     for (const write of writes) {
       const element = pictureElementKey(write);
@@ -1239,6 +1268,7 @@ export class ObsProgramSession {
       case 'decoder': return state.decoders.get(write.key);
       case 'show': return state.shows.get(write.key);
     }
+    return verdict;
   }
 
   /** The operator's name for a part of the picture, as wanted by `target`: a hide, a stop or a pause says so. */
@@ -1288,11 +1318,13 @@ export class ObsProgramSession {
     this.recovered(element, 'limit', message, [{ row, key: song ? 'song' : key, channel: 'obs', outcome: 'limit', count, limit: OUTPUT_RECOVERY_RULES[row].limit,
       atLimit: OUTPUT_RECOVERY_RULES[row].atLimit, limitText: OUTPUT_RECOVERY_RULES[row].limitText }], 'error');
   }
-  /** One recovery (or its limit) of `item`: in red on this song, in the run log with the channel, the item,
-   * the count and the limit, and in the counts (design 01 §4.6). */
-  private recovered(item: string, state: 'repairing' | 'limit', message: string, results: readonly RecoveryResult[], level: 'warning' | 'error'): void {
-    this.setItem(item, 'item', state, message);
-    this.fault(message);
+  /** The run log keeps each attempt with its count and limit, including successful corrections. */
+  private recovered(item: string, state: 'repairing' | 'corrected' | 'limit', message: string, results: readonly RecoveryResult[], level: 'warning' | 'error'): void {
+    // Successful correction waits for read-back in the item list. It supersedes a previous drift limit.
+    const previous = this.items.get(item);
+    this.setItem(item, 'item', state === 'corrected' ? 'repairing' : state, message);
+    if (state !== 'corrected') this.fault(message);
+    else if (previous?.state === 'limit') this.dependencies.clearFault?.(previous.detail);
     void this.dependencies.recordLog({ level, category: 'device', device: 'obs', message, projectId: this.project.projectId, itemId: this.itemId,
       result: state === 'limit' ? 'failed' : 'succeeded',
       details: { channel: 'obs', item, recoveries: results.map(result => ({ row: result.row, key: result.key, count: result.count, max: rowMax(result.row) })) } })
@@ -1549,7 +1581,7 @@ export class ObsProgramSession {
         return;
       }
       const result = this.recovery.record('picture.drift', event.clipId, this.dependencies.now());
-      this.recovered(driftItem(event.clipId), 'repairing', `素材和音乐差了 ${drift} ms，已按当前位置校正：${event.assetName}`, [result], 'warning');
+      this.recovered(driftItem(event.clipId), 'corrected', `素材和音乐差了 ${drift} ms，已按当前位置校正：${event.assetName}`, [result], 'warning');
     }, () => { this.correcting.delete(event.clipId); });
   }
   /** A clip found out of step again within the minute after its correction: not corrected again, in red once. */
@@ -1726,11 +1758,11 @@ export class ObsProgramSession {
       await operation();
     }).catch(error => this.fault(`画面动作出错：${error instanceof Error ? error.message : String(error)}`)).finally(() => { this.queued--; done?.(); });
   }
-  private async cue(cue: LinkCue, canExecute: () => boolean): Promise<CueExecutionReport> {
+  private async cue(cue: LinkCue, canExecute: () => boolean, tracked = false): Promise<CueExecutionReport> {
     const compiled = this.managed.compileVisualCue(cue);
     for (const action of compiled.actions) this.managed.trackVisualActionAttempt(cue.id, action);
     const report = await this.dependencies.guardOutput(canExecute, () => this.runner.run(compiled, 'live', canExecute));
-    this.managed.applyVisualCueResult(cue, compiled, report.results); this.dependencies.cueReport(report);
+    this.managed.applyVisualCueResult(cue, compiled, report.results); this.dependencies.cueReport(report, tracked);
     return report;
   }
   /** Plays or pauses these decoders as one media action each, unless the song changed

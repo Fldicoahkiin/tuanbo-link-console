@@ -283,7 +283,8 @@ describe('ObsWebSocketAdapter', () => {
     await song.play(8100, 8900);
     await song.reconnect();
     expect(obs.shownIn('贴纸')).toEqual(['特写']);
-    expect(song.host.status).toMatchObject({ state: 'running', fault: 'OBS 已重新连接，画面已按当前位置恢复（2 项）' });
+    expect(song.host.status?.state).toBe('running');
+    expect(song.host.status?.fault ?? null).toBeNull();
     await song.play(9000, 13000);
     expect(obs.program).toBe('全景'); expect(obs.enabled('全景', '贴纸')).toBe(false);
     await song.stop();
@@ -308,7 +309,8 @@ describe('ObsWebSocketAdapter', () => {
     await song.play(9000, 9500);
     await song.reconnect();
     expect(obs.shownIn('贴纸')).toEqual([]);
-    expect(song.host.status).toMatchObject({ state: 'running', fault: 'OBS 已重新连接，画面已按当前位置恢复（2 项）' });
+    expect(song.host.status?.state).toBe('running');
+    expect(song.host.status?.fault ?? null).toBeNull();
     await song.play(9600, 13000);
     expect(obs.program).toBe('全景'); expect(obs.enabled('全景', '贴纸')).toBe(false);
     await song.stop();

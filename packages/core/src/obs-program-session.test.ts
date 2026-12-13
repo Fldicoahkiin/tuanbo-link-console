@@ -116,10 +116,11 @@ it('管道中积压的位置晚到也照常执行：越过的画面动作现在�
   expect(test.actions.map(action => action.id)).toEqual(['action-0', 'action-1']);
 });
 
-it('位置更新中断超过 100ms 按当前位置重建画面并标红：间隔内的机位此刻切换，后续动作继续', async () => {
+it('位置更新中断超过 100ms 按当前位置重建画面并记录：间隔内的机位此刻切换，后续动作继续', async () => {
   const test = setup(); await test.session.prepare(0); await test.advance(0, 900);
   test.time(1100); test.session.clock(1100); await test.session.settled();
-  expect(test.faults).toEqual(['播放位置更新中断了 200 ms，画面已按当前位置恢复']);
+  expect(test.faults).toEqual([]);
+  expect(test.dependencies.recordLog).toHaveBeenCalledWith(expect.objectContaining({ level: 'warning', message: '播放位置更新中断了 200 ms，正在按当前位置恢复画面' }));
   expect(test.actions.map(action => action.id)).toEqual(['action-0', 'action-1']);
   expect(test.session.error).toBeNull();
   await test.advance(1200, 2000);
@@ -316,7 +317,7 @@ async function step(session: ObsProgramSession, test: { time: (value: number) =>
 }
 
 // R8 (design 01 §4.8): the drift check is part of the read-back, once a second, instead of a loop of its own every 5 s.
-it('长片段的漂移跟着画面读回查：每秒读一次，差 300 ms 以上才校正并标红；起播、定位后 1 秒内不读素材（R8）', async () => {
+it('长片段的漂移跟着画面读回查：每秒读一次，差 300 ms 以上才校正并记录；起播、定位后 1 秒内不读素材（R8）', async () => {
   const project = videoFixture(), test = setup(project), correct = vi.fn<(event: import('./managed-media-timeline').ManagedMediaEvent) => Promise<number | null>>(() => Promise.resolve(450));
   const read = reader(test.dependencies.now, at => at === 5000 ? 450 : 0);
   const drift = { ...test.dependencies, correctMediaDrift: correct, readPicture: read.readPicture };
@@ -328,7 +329,8 @@ it('长片段的漂移跟着画面读回查：每秒读一次，差 300 ms 以�
   expect(read.withMaterials().map(entry => entry.at)).toEqual([1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000]);
   expect(read.withMaterials()[4]!.decoders).toEqual([`${source(project, 'clip')} 5000`]);
   expect(correct.mock.calls.map(call => call[0].sourceOffsetMs)).toEqual([5000]);
-  expect(test.faults).toEqual(['素材和音乐差了 450 ms，已按当前位置校正：视频']);
+  expect(test.faults).toEqual([]);
+  expect(test.dependencies.recordLog).toHaveBeenCalledWith(expect.objectContaining({ message: '素材和音乐差了 450 ms，已按当前位置校正：视频', result: 'succeeded' }));
   await session.release();
   const seeked = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', drift); read.asked.length = 0;
   test.time(20000); await seeked.prepare(4500);
@@ -650,7 +652,8 @@ it('OBS 重连恢复画面时按了暂停：继续时按继续的位置重建画
   expect(await rebuilding).toBeNull(); await pausing;
   test.time(5000); test.session.clock(1500); await test.session.settled();
   expect(order).toEqual(['pause', 'seek 1500', 'start']);
-  expect(test.faults).toEqual(['画面已按继续播放的位置恢复（1 项）']);
+  expect(test.faults).toEqual([]);
+  expect(test.dependencies.recordLog).toHaveBeenCalledWith(expect.objectContaining({ level: 'info', result: 'succeeded', message: '画面已按继续播放的位置恢复（1 项）' }));
   for (let at = 1600; at <= 2000; at += 100) { test.time(5000 + at - 1500); test.session.clock(at); await test.session.settled(); }
   expect(order).toHaveLength(3); expect(test.session.error).toBeNull();
 });
@@ -853,7 +856,8 @@ it('OBS 重连准备场景时按了暂停（准备因暂停中断）：继续时
   expect(order).toEqual(['restore', 'pause']);
   paused = false; test.time(5000); test.session.clock(1500); await test.session.settled();
   expect(order).toEqual(['restore', 'pause', 'restore', 'seek 1500', 'start']);
-  expect(test.faults).toEqual(['画面已按继续播放的位置恢复（1 项）']);
+  expect(test.faults).toEqual([]);
+  expect(test.dependencies.recordLog).toHaveBeenCalledWith(expect.objectContaining({ level: 'info', result: 'succeeded', message: '画面已按继续播放的位置恢复（1 项）' }));
   expect(test.session.error).toBeNull();
 });
 
@@ -1171,7 +1175,8 @@ it('暂停立刻生效：视频马上跟着音乐暂停，没发的切换等继�
 it('播放位置跳了一下（按 Cue 定位、电脑卡顿）：已经在播的素材不重播，只按当前位置补上画面', async () => {
   const test = setup(coveredVideoFixture()); await test.session.prepare(0); await test.advance(0, 700);
   test.time(1500); test.session.clock(1500); await test.session.settled();
-  expect(test.faults).toEqual(['播放位置更新中断了 800 ms，画面已按当前位置恢复']);
+  expect(test.faults).toEqual([]);
+  expect(test.dependencies.recordLog).toHaveBeenCalledWith(expect.objectContaining({ level: 'warning', message: '播放位置更新中断了 800 ms，正在按当前位置恢复画面' }));
   expect(outputs(test)).toEqual(['特写']);
   await test.advance(1600, 4500);
   expect(mediaCalls(test)).toEqual(['start clip']); expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
@@ -1480,9 +1485,10 @@ describe('失败分级接线，自动补一次（2026-11-10 第 2 题，0.5.9 R5
     for (let time = 0; time <= 61500; time += 100) await step(test.session, test, time);
     // Read back every second (R8): corrected at 1 s, left as it is from 2 s to 60 s (said once), corrected again at 61 s.
     expect(corrected).toEqual([1000, 61000]);
-    expect(test.faults).toEqual(['素材和音乐差了 500 ms，已按当前位置校正：视频',
-      '素材“视频”和音乐差了 500 ms，这一分钟里已经校正过，不再反复校正：素材和音乐一直对不上，请检查 OBS 是否卡顿',
-      '素材和音乐差了 500 ms，已按当前位置校正：视频']);
+    const limit = '素材“视频”和音乐差了 500 ms，这一分钟里已经校正过，不再反复校正：素材和音乐一直对不上，请检查 OBS 是否卡顿';
+    expect(test.faults).toEqual([limit]);
+    expect(test.cleared).toContain(limit);
+    expect(test.deviceLogs().map(entry => entry.message)).toEqual(['素材和音乐差了 500 ms，已按当前位置校正：视频', limit, '素材和音乐差了 500 ms，已按当前位置校正：视频']);
     expect(test.deviceLogs().map(entry => entry.details)).toEqual(Array.from({ length: 3 }, () =>
       ({ channel: 'obs', item: 'drift:clip', recoveries: [{ row: 'picture.drift', key: 'clip', count: 1, max: 1 }] })));
     expect(test.session.error).toBeNull();
