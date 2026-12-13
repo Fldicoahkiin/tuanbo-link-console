@@ -28,7 +28,7 @@ type Entry = { request: NativeObsPrepare; project: LinkProject; session: ObsProg
   connection: ObsPictureItem | null; parts: ObsPictureItem[]; counts: NonNullable<NativeObsStatus['recoveries']>; restores: OutputRecovery;
   lost: boolean; rejoin: Rejoin | null; outputs: Outputs; started: boolean; released: Promise<void> | null;
   next: NativeObsPrepare['nextFiles'] | null; nextTurn: number; nextTask: Promise<void> | null;
-  repreparing: boolean; wanted: { request: NativeObsRetarget; project: LinkProject } | null;
+  reprepareTask?: Promise<void>; repreparing: boolean; wanted: { request: NativeObsRetarget; project: LinkProject } | null;
   /** Where this song is: null for the audio player's song (the program), else the source it was prepared with (P1). */
   source: PictureClockSource | null };
 /** `restore`: what comes before the rebuild (the owned scenes prepared again, or nothing). `late`: OBS never went away;
@@ -110,6 +110,13 @@ export class NativeObsHost {
     if (leftover) throw leftover;
   }
 
+  /** A late write can belong to the previous song or to a discarded preload in the same player. */
+  refreshNotice(outputs: Outputs): void {
+    const entry = this.entry;
+    if (!entry || entry.outputs !== outputs || ['stopped', 'failed'].includes(entry.state.state)) return;
+    this.patch({ notice: outputs.outputNotice?.() ?? null });
+  }
+
   /** OBS went away: the picture waits for it (design 01 §3.2 row 10, R7). Nothing is sent or repaired meanwhile; a song
    * still being prepared is not cancelled: once its preparation ends it plays without its picture, which is prepared
    * again when OBS is back. Shown on the song once per outage, which is waiting, not a failure of the picture. */
@@ -145,11 +152,30 @@ export class NativeObsHost {
     if (away) { entry.connection = null; this.listItems(entry); }
     // A preparation still running hears OBS back where it ends (`prepareSession`); a prepared song OBS never left needs nothing.
     if (['stopped', 'failed', 'preparing'].includes(entry.state.state) || entry.state.state === 'ready' && !away && !entry.lost) return;
-    if (!this.restoreAllowed(entry)) return;
+    if (!this.restoreAllowed(entry)) {
+      entry.rejoin = null;
+      entry.session.cancelRecovery();
+      return;
+    }
     // A stop or newer song meanwhile cancels the restore; that is not a material that failed to prepare.
-    const current = (): void => { if (this.entry !== entry || ['stopped', 'failed'].includes(entry.state.state)) throw new ObsPreparationCancelled('画面状态已变，没有恢复'); };
+    const outages = this.outages, epoch = this.epoch;
+    const current = (): void => {
+      if (this.entry !== entry || this.epoch !== epoch || this.outages !== outages || ['stopped', 'failed'].includes(entry.state.state)) {
+        throw new ObsPreparationCancelled('画面状态已变，没有恢复');
+      }
+    };
     const restore = (): Promise<void> => entry.restoreScenes?.(current) ?? Promise.resolve();
-    if (entry.lost) { await this.prepareAgain(entry); return; }
+    if (entry.lost) {
+      // A replacement must not take over decoders still being released by the previous connection.
+      const previous = entry.reprepareTask;
+      const task = (async () => {
+        if (previous) await previous;
+        if (this.entry === entry && this.epoch === epoch && this.outages === outages) await this.prepareAgain(entry);
+      })();
+      entry.reprepareTask = task;
+      try { await task; } finally { if (entry.reprepareTask === task) delete entry.reprepareTask; }
+      return;
+    }
     // Prepared and not started: rebuilt as it starts, the owned scenes first.
     if (entry.state.state === 'ready' || entry.rejoin) { entry.rejoin = { restore, late: false }; return; }
     await this.rebuild(entry, restore);
@@ -184,7 +210,7 @@ export class NativeObsHost {
    * at the first clock of the music. Its earlier session is cleaned up first, like a song before the next. */
   private async prepareAgain(entry: Entry): Promise<void> {
     const outages = this.outages, epoch = this.epoch;
-    const current = (): void => { if (this.entry !== entry || epoch !== this.epoch || ['stopped', 'failed'].includes(entry.state.state)) throw new ObsPreparationCancelled('画面准备已取消'); };
+    const current = (): void => { if (this.entry !== entry || epoch !== this.epoch || this.outages !== outages || ['stopped', 'failed'].includes(entry.state.state)) throw new ObsPreparationCancelled('画面准备已取消'); };
     const earlier = entry.session;
     entry.repreparing = true;
     await earlier.stop().then(() => earlier.release()).catch((error: unknown) => this.dependencies.error(`画面没有清理干净：${pictureErrorDetail(error)}`));
@@ -192,7 +218,8 @@ export class NativeObsHost {
       current();
       const audio = this.playingSong(entry.request, entry.source);
       const outputs = await this.dependencies.outputs(entry.request, audio.positionMs, current, entry.source);
-      current();
+      try { current(); }
+      catch (error) { await this.discardOutputs(outputs); throw error; }
       const session = this.createSession(entry.request, entry.project, outputs);
       Object.assign(entry, { session, outputs, now: outputs.now, restoreScenes: outputs.restoreScenes, parts: entry.parts.filter(part => part.id === 'obs.restore'), counts: [] });
       await session.prepare(audio.positionMs);
@@ -323,6 +350,11 @@ export class NativeObsHost {
   /** A program picture is being prepared or is on air; a preselection must not stop it. */
   get busy(): boolean { return this.preparing > 0 || Boolean(this.entry && !['stopped', 'failed'].includes(this.entry.state.state)); }
 
+  private async discardOutputs(outputs: Outputs): Promise<void> {
+    await outputs.releaseOutputs().catch((error: unknown) => this.report({ log: `取消的画面准备没有清理干净，不影响播放。原因：${pictureErrorDetail(error)}`,
+      shown: `取消的画面准备没有清理干净，不影响播放。原因：${pictureCleanupReason(error)}` }));
+  }
+
   private async prepareSession(request: NativeObsPrepare, source: PictureClockSource | null): Promise<NativeObsStatus> {
     const epoch = ++this.epoch, outages = this.outages;
     const previous = this.entry;
@@ -333,8 +365,7 @@ export class NativeObsHost {
     const audio = this.assertAdmission(request, source), project = projectFromObsSnapshot(request.snapshot);
     const outputs = await this.dependencies.outputs(request, audio.positionMs, () => { if (epoch !== this.epoch) throw new Error('画面资源交接已取消'); }, source);
     if (epoch !== this.epoch) {
-      await outputs.releaseOutputs().catch((error: unknown) => this.report({ log: `取消的画面准备没有清理干净，不影响播放。原因：${pictureErrorDetail(error)}`,
-        shown: `取消的画面准备没有清理干净，不影响播放。原因：${pictureCleanupReason(error)}` }));
+      await this.discardOutputs(outputs);
       throw new Error('画面资源交接已取消');
     }
     const faults = this.unshown.splice(0);
@@ -713,7 +744,7 @@ export class NativeObsHost {
     const status = this.entry.state, previous = this.displayed, now = this.entry.now();
     const urgent = itemsChanged || !previous || status.sessionId !== previous.sessionId || status.itemId !== previous.itemId
       || status.generation !== previous.generation || status.state !== previous.state || status.reason !== previous.reason
-      || status.fault !== previous.fault;
+      || status.fault !== previous.fault || status.notice !== previous.notice;
     if (!urgent && now - this.displayedAt < 50) return;
     this.displayed = status; this.displayedAt = now;
     // Each owner hears its own picture: a P1 follow's goes to its source, the program's to the host's `changed`.

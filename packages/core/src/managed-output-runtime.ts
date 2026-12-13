@@ -1,6 +1,6 @@
 import { MANAGED_OBS_SCENE_NAME, compileManagedMediaTimeline, type ManagedMediaEvent } from './managed-media-timeline';
 import { playbackFramesPerSecond } from './mtc-timecode';
-import type { LinkDesktopApi } from './link-desktop-contract';
+import type { LinkDesktopApi, LinkLogEntryDto } from './link-desktop-contract';
 import type { LinkRunMode } from './cue-runtime';
 import type { LinkAction, LinkCue, LinkProject, RundownItem } from '@tb/schema';
 import { SceneOutputTimeline } from './scene-output-timeline';
@@ -25,7 +25,8 @@ export type ManagedMediaExecutionReport = {
 };
 
 /** `executeManagedMediaEvent` either throws, as over IPC, or resolves with the step's outcome. */
-export type ManagedOutputRuntimeDependencies = Pick<LinkDesktopApi, 'recordLog'> & {
+export type ManagedOutputRuntimeDependencies = {
+  recordLog: (entry: Parameters<LinkDesktopApi['recordLog']>[0]) => Promise<LinkLogEntryDto | void>;
   executeManagedMediaEvent: (payload: Parameters<LinkDesktopApi['executeManagedMediaEvent']>[0]) => Promise<ManagedMediaOutcome | void>;
 };
 

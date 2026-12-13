@@ -1126,6 +1126,28 @@ it('OBS 暂停时重连马上按暂停的位置恢复画面：有一项没完成
   expect(test.faults).toEqual(['隐藏来源 · 贴纸没有成功（OBS 无响应），已按现在该有的画面自动补发一次（这首歌第 1 次，最多 20 次）。补上了就不用处理']);
 });
 
+it.each(['排队中', '准备中'] as const)('OBS 恢复还在%s就再次重连，只用最后一次连接准备场景和定位素材', async phase => {
+  const test = setup(videoFixture()), gate = deferred();
+  await test.session.prepare(0); await test.advance(0, 1200);
+  const old = vi.fn(async () => { await gate.promise; throw new Error('上一次连接已经失效'); });
+  const latest = vi.fn(() => Promise.resolve());
+  const before = test.actions.length;
+  const first = test.session.recover(old);
+  if (phase === '准备中') await vi.waitFor(() => expect(old).toHaveBeenCalledOnce());
+  const second = test.session.recover(latest);
+  test.time(1300); test.session.clock(1300);
+  gate.release();
+  expect(await first).toBeNull();
+  expect(await second).toEqual({ sent: 1, succeeded: 1, failed: [], failure: null });
+  await test.session.settled();
+  expect(old).toHaveBeenCalledTimes(phase === '准备中' ? 1 : 0);
+  expect(latest).toHaveBeenCalledOnce();
+  expect(test.dependencies.seekMedia.mock.calls.map(([event]) => event.sourceOffsetMs)).toEqual([1300]);
+  expect(test.actions.slice(before).map(action => action.kind === 'obs.mediaAction' ? action.action : action.kind)).toEqual(['start']);
+  expect(test.faults).toEqual([]);
+  await test.session.release();
+});
+
 it('OBS 重连准备场景时暂停又继续，准备因那次暂停中断：照常重新准备一次再重建，不当成准备失败', async () => {
   const restoring = deferred(), order: string[] = [];
   const test = setup(videoFixture(), action => { if (action.kind === 'obs.mediaAction') order.push(action.action); return Promise.resolve(); });

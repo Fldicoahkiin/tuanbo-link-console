@@ -42,6 +42,10 @@
 
 ## OBS 断了怎么重连、回来以后怎么恢复画面
 
+2026-12-13 连续断线时，排队中和正在准备的旧恢复任务都失效，不能拿走新连接的恢复请求。重新准备场景时再次断线，未发出的动作先等重新连接。已发出的动作如果失败，仍然提示具体是哪一项没有完成。次数到上限时取消待恢复的任务，继续播放也不再执行旧任务。换歌或再次断线后才拿到的旧资源单独释放，同一首歌等上次清理结束再重新准备。见 `obs-program-session.test.ts` 和 `native-obs-host.test.ts`。
+
+运行日志入队或写入失败由 `native-obs-outputs.ts` 的 `pictureLogWriter` 单独报告。只对当前画面提示一次，不触发 OBS 断线、动作失败或重发。连接、读取场景和预备下一首的日志写入失败单独提示，不改变操作结果。日志查询和导出保留已入队但未保存的记录，真正的 OBS 失败仍按原规则处理。见 `run-logger-buffered.test.ts` 和 `native-obs-host.test.ts`。
+
 2026-12-13 断线等待记在 `obs.connection`，等待和重建途中按暂停都不写成输出失败。画面准备好但还没收到第一帧时，保持待命。继续时用声卡当前位置接入，避免把准备时的旧位置当作暂停位置。回归见 `native-obs-host.test.ts`、`native-obs-host-reconnect.test.ts`、`obs-websocket-adapter.test.ts`。
 
 退出与普通断开共用 `ObsReconnector.disarm` 取消后续重连。确认退出后无需等待在途的连接完成。选择正常关闭自有 OBS 时仍用可用的连接检查推流和录像，无法确认就保留 OBS。退出期间，迟到的组件安装结果不能启动新的 OBS。

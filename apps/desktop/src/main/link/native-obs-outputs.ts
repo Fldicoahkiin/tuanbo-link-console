@@ -10,7 +10,7 @@ import type { MediaPreviewService } from './media-preview-service';
 import type { SecureProfileStore } from './secure-profile-store';
 import type { ObsNativeSeek } from './obs-native-seek';
 import type { NativePlayerService } from './native-player-service';
-import type { LinkRunLogger } from './run-logger';
+import type { LinkLogInput, LinkRunLogger } from './run-logger';
 import { redactValue } from './run-logger';
 import { ObsMediaPreload, ObsPreparationNotNeeded, ObsPreparationOutdated, type HeldPictures } from './obs-media-preload';
 import { obsMediaDecodeTargets } from './obs-media-decode';
@@ -39,12 +39,32 @@ type Services = {
    * read-back does not look for one. */
   audioIdentity: (() => NativePlayerService['audioCaptureIdentity']) | null;
   standbyAudio?: (() => Promise<NativePlayerService['audioCaptureIdentity'] | null>) | null;
-  logFailure: (error: Error) => void;
+  logFailure: (outputs: NativeObsOutputs, error: Error) => void;
   /** Advisories and repeated warnings already recorded in this run of the software (preflightLogEntries, firstTimeWarning). */
   seenNotices: Set<string>;
   /** What a stopped song left on its last frame, which this song's decoders take over (R14). */
   held?: HeldPictures;
 };
+
+/** A log failure belongs to this output's notice, never to the OBS command's outcome.
+ * Admission, later disk writes and final flush may all report the same failure. */
+export function pictureLogWriter(logger: Pick<LinkRunLogger, 'record' | 'recordBuffered' | 'flush'>, onFailure: (error: Error, notice: string) => void) {
+  let notice: string | null = null;
+  const report = (error: unknown): void => {
+    if (notice) return;
+    notice = '部分运行日志没有保存，请检查磁盘空间和写入权限。';
+    onFailure(error instanceof Error ? error : new Error(String(error)), notice);
+  };
+  const write = async (operation: () => Promise<unknown>): Promise<void> => {
+    try { await operation(); } catch (error) { report(error); }
+  };
+  return {
+    record: (entry: LinkLogInput) => write(() => logger.record(entry)),
+    recordBuffered: (entry: LinkLogInput) => write(() => logger.recordBuffered(entry, report)),
+    flush: () => write(() => logger.flush()),
+    get notice() { return notice; }
+  };
+}
 
 /** What a song's picture actions reach: OBS, and the decoders the song's materials take turns on. */
 type PictureObs = Pick<ObsWebSocketAdapter, 'supports' | 'execute' | 'setSourceEnabledInProgramScene'> & Pick<LinkActionExecutor, 'id'>;
@@ -162,7 +182,7 @@ export function mediaStepOutcome(error: unknown, sent: boolean): Exclude<Managed
  * what the step came to, for the picture session's ledger; the report and the run log read as they
  * did when this threw. Watching the step's requests go out sends nothing and changes no guard. */
 export function pictureMediaStep(obs: Pick<ObsWebSocketAdapter, 'guardPlaybackOperation' | 'getRequestDiagnostics'>, decoders: Pick<ObsMediaPreload, 'execute'>,
-  projectPath: string, resolve: (relativePath: string) => string, log: { record: LinkRunLogger['record']; projectId: string; itemId: string }): NativeObsOutputs['executeManagedMediaEvent'] {
+  projectPath: string, resolve: (relativePath: string) => string, log: PictureLog): NativeObsOutputs['executeManagedMediaEvent'] {
   return async (payload): Promise<ManagedMediaOutcome> => {
     if (payload.projectPath !== projectPath) return { kind: 'failed', reason: '画面素材和当前工程对不上', onAir: false, outOfStep: false, sent: false };
     let sent = false;
@@ -185,7 +205,7 @@ export function pictureMediaStep(obs: Pick<ObsWebSocketAdapter, 'guardPlaybackOp
  * background. Never taken out of a scene. A scene done: one info line in the run log. A scene that could not be: one
  * line and the notice (what happened, then what to do), the switch goes out all the same and the read-back shows the
  * scene in red while it is on program (R8); not tried again. Nothing when OBS's desktop audio carries the music. */
-export function pictureMusicScenes(obs: Pick<ObsWebSocketAdapter, 'addMusicToScene'>, log: { record: LinkRunLogger['record']; projectId: string; itemId: string },
+export function pictureMusicScenes(obs: Pick<ObsWebSocketAdapter, 'addMusicToScene'>, log: PictureLog,
   carried: Set<string>, notice: (message: string) => void): (scenes: readonly string[], now: string | null) => Promise<void> {
   const add = async (sceneName: string, tier: 'program' | 'background'): Promise<void> => {
     carried.add(sceneName);
@@ -263,7 +283,8 @@ export function pictureHold(preload: Pick<ObsMediaPreload, 'close' | 'hold' | 'd
 /** Per-program adapters. Original documents are neither rewritten nor reread;
  * only this immutable snapshot's referenced resources are prepared. */
 export function createNativeObsOutputs(request: NativeObsPrepare, services: Services, positionMs: number): NativeObsOutputs {
-  const { obs, projects, profiles, seek, logger } = services;
+  const { obs, projects, profiles, seek } = services;
+  const logger = pictureLogWriter(services.logger, error => services.logFailure(outputs, error));
   const path = request.projectPath, itemId = request.snapshot.item.id;
   // A newer plan of the song on air replaces it (`retargetOutputs`, 0.5.9 R9).
   let project = projectFromObsSnapshot(request.snapshot);
@@ -312,7 +333,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     assertCurrent();
   };
   const recordLog: NativeObsOutputs['recordLog'] = entry => logger.recordBuffered(entry.category === 'action' && entry.result === 'failed'
-    ? { ...entry, details: { ...entry.details, obsRequests: obs.getRequestDiagnostics() } } : entry, services.logFailure);
+    ? { ...entry, details: { ...entry.details, obsRequests: obs.getRequestDiagnostics() } } : entry);
   const pictureLog: PictureLog = { record: recordLog, projectId: project.projectId, itemId: request.snapshot.item.id };
   const upcoming = pictureUpcoming(preload, pictureLog);
   const seekStep = pictureSeekStep(preload, pictureLog);
@@ -347,7 +368,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       settled();
     }
   };
-  const music = pictureMusicScenes(obs, { record: entry => logger.record(entry), projectId: project.projectId, itemId }, musicScenes,
+  const music = pictureMusicScenes(obs, pictureLog, musicScenes,
     notice => { captureNotice = notice; });
   const retarget = async (next: LinkProject, frame: number, settled: () => void): Promise<void> => {
     project = next;
@@ -365,7 +386,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     await music(songScenes(), scene === null ? null : obsOutputSceneName(scene));
   };
   const outputs: NativeObsOutputs = {
-    outputNotice: () => captureNotice,
+    outputNotice: () => [captureNotice, logger.notice].filter(Boolean).join('；') || null,
     now: () => performance.now(), executor: pictureExecutor(obs, preload, pictureLog),
     guardOutput: (canSend, operation, dispatched) => obs.guardPlaybackOperation(canSend, operation, dispatched),
     recordLog,
@@ -544,7 +565,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     heldClipIds: () => new Set(hold.decoders().values()),
     handOver: (sourceName, reuse) => hold.handOver(sourceName, reuse),
     executeManagedMediaEvent: pictureMediaStep(obs, preload, path, relativePath => projects.resolveMediaAsset(path, relativePath),
-      { record: entry => logger.record(entry), projectId: project.projectId, itemId: request.snapshot.item.id }),
+      pictureLog),
     // The read-back (R8) runs once a second at the `control` tier, outside the session's queue, so it never comes
     // before a cut. A correction it calls for runs inside the session's own queue, where the next cut waits for it: it
     // stays at the `program` tier of the material scenes, so a cut never ends up waiting behind a screenshot through it.

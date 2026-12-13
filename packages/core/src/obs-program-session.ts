@@ -1003,18 +1003,21 @@ export class ObsProgramSession {
    * at the latest position: while the song plays, as it plays; while it is paused, the clips
    * are located there and kept paused, and the resume plays them. A pause that comes while a
    * playing song's picture is rebuilt cancels it and the resume does it, in that order.
-   * Resolves with what was rebuilt, or null when a pause or stop came first. A restore that
+   * Resolves with what was rebuilt, or null when a newer reconnect, pause or stop came first. A restore that
    * fails is not tried again: the cameras and shown sources are rebuilt anyway and the result
    * says why the scenes were not prepared. The channel keeps running. */
   recover(restore: () => Promise<void>): Promise<ObsRecovery | null> {
     const state = this.runtime.getState();
     if (!this.prepared || this.closed || this.failure || (state !== 'running' && state !== 'paused')) return Promise.resolve({ sent: 0, succeeded: 0, failed: [], failure: null });
-    this.lost = true; this.losses++; this.pendingRestore = restore; this.restoring = true; this.queuedRebuilds++;
+    const losses = ++this.losses;
+    this.lost = true; this.pendingRestore = restore; this.restoreFailure = null; this.restoring = true; this.queuedRebuilds++;
     this.ledger.invalidate('OBS 重新连接');
     const operation = this.tail.then(async () => {
       this.queuedRebuilds--;
+      if (losses !== this.losses) return null;
       try { return await this.restorePicture(state === 'paused'); }
       catch (error) {
+        if (losses !== this.losses) return null;
         // Not tried again by itself: the next send is the whole picture then.
         if (this.lost && !this.pendingRestore) { this.lost = false; this.partial = true; }
         throw error;
@@ -1027,38 +1030,50 @@ export class ObsProgramSession {
     this.tail = operation.then(() => undefined, () => undefined);
     return operation;
   }
+  /** No more restores for this song. A pause or an interrupted preparation must not
+   * let the previous connection's pending rebuild run on the next clock. */
+  cancelRecovery(): void {
+    if (!this.lost) return;
+    this.losses++;
+    this.pendingRestore = null; this.restoreFailure = null;
+    this.lost = false; this.restoring = false;
+  }
   /** Prepares the owned scenes again when a reconnect left that to do, then rebuilds the
    * picture while the song plays, or, `paused`, while it is still paused from the reconnect:
    * the clips located and kept paused. A pause cancels a playing rebuild, a resume a paused
    * one; the step it cancelled starts again once the song plays. A failed restore is
    * reported and not tried again; the picture is still rebuilt. */
   private async restorePicture(paused = false): Promise<ObsRecovery | null> {
+    const losses = this.losses;
     await this.preloadWork;
-    for (;;) {
+    // Pause/resume may change the transport, but only the newest connection owns the restore.
+    while (losses === this.losses && this.online()) {
       const state = this.runtime.getState();
       const holding = paused && state === 'paused';
       if (!this.playing() && !(holding && !this.closed && !this.failure)) return null;
       // A resume ends the paused rebuild: from then on the picture is rebuilt as the song plays.
       if (!holding) paused = false;
       const generation = this.generation;
-      const still = (): boolean => generation === this.generation && !this.closed && !this.failure && this.runtime.getState() === state;
+      const still = (): boolean => losses === this.losses && generation === this.generation && !this.closed && !this.failure && this.runtime.getState() === state;
       const restore = this.pendingRestore;
       if (restore) {
         try { await restore(); }
         catch (error) {
           // A pause or resume came first (the host refuses then): done again in the song's new state.
-          if (!still()) continue;
+          if (!still() || !this.online()) continue;
           this.restoreFailure = errorText(error);
         }
         // Done while the song changed state: done again in its new state, so what OBS holds is the restore's then.
-        if (!still()) continue;
+        // Disconnected before dispatch: wait. Once a cut or hide goes out, its actual failure still counts.
+        if (!still() || !this.online()) continue;
         if (this.pendingRestore === restore) this.pendingRestore = null;
       }
       const rebuilt = await this.rebuildPicture(still, holding);
-      if (rebuilt === null) continue;
+      if (rebuilt === null || losses !== this.losses) continue;
       const failure = this.restoreFailure; this.restoreFailure = null;
       return { ...rebuilt, failure };
     }
+    return null;
   }
   /** The picture at the current position from nothing, like a start from the
    * middle: camera and shown sources first, clips on air located at the music,
