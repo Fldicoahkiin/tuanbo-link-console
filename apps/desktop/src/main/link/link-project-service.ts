@@ -52,7 +52,7 @@ export type WaveformCacheEntry = { peaks: number[]; sourceVerified: boolean };
 
 /** Saving over a file that 0.5.8 and earlier still open, with content they cannot: the operator is asked first
  * (main process link:save-project), and the file is kept beside it under this name. */
-export type OlderFormatFile = { backupName: string; pictureEffects?: boolean };
+export type OlderFormatFile = { backupName: string; pictureEffects?: boolean | 'expanded' };
 const OLDER_FORMAT_BACKUP = '旧版本可打开的备份';
 const MAX_OLDER_FORMAT_BACKUPS = 99;
 
@@ -135,7 +135,9 @@ export class LinkProjectService {
     // Large lighting projects keep the old file automatically at the first v4 save.
     return this.withProjectFile(projectPath, async () => {
       const existing = await inspectProjectDestination(projectPath);
-      if (schemaVersion === 20 && existing && existing.version < 20) return { backupName: basename(await freeBackupPath(projectPath)), pictureEffects: true };
+      if (schemaVersion >= 20 && existing && existing.version < schemaVersion) {
+        return { backupName: basename(await freeBackupPath(projectPath)), pictureEffects: schemaVersion === 21 ? 'expanded' : true };
+      }
       return schemaVersion === 3 && existing && existing.version <= legacyReadableSchemaVersion
         ? { backupName: basename(await freeBackupPath(projectPath)) } : null;
     });
@@ -160,7 +162,7 @@ export class LinkProjectService {
     // Checked here, in the write queue, against the file as it is now: a save never makes a 0.5.8 file unopenable unasked.
     const largeFormat = project.schemaVersion >= 4;
     if (largeFormat) await verifyProjectSequences(project);
-    const upgradeEffects = project.schemaVersion === 20 && existing && existing.version < 20;
+    const upgradeEffects = project.schemaVersion >= 20 && existing && existing.version < project.schemaVersion;
     if (upgradeEffects && !options.replaceOlderFormat) throw new Error('首次保存轨道设置、调色或特效前需要确认，请重新保存工程');
     const olderFormat = upgradeEffects || existing && project.schemaVersion > legacyReadableSchemaVersion && existing.version <= (largeFormat ? 3 : legacyReadableSchemaVersion);
     if (olderFormat && !largeFormat && !options.replaceOlderFormat) throw new Error('这次没有保存：保存后 0.5.8 和更早的版本打不开这个工程，要先确认。请再保存一次，在提示里点“保存”');

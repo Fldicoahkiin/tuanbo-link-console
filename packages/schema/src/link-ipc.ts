@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { integrationProfileSchema } from './integration-profile';
-import { linkMediaAssetSchema, linkMediaKindSchema, linkProjectSchema, referenceCanvasTransformSchema, referenceMediaClipSchema, referenceAudioSourceSchema, audioTracksSchema } from './link-project';
+import { linkMediaAssetSchema, linkMediaKindSchema, linkProjectSchema, clipFrameTransformSchema, referenceMediaClipSchema, referenceAudioSourceSchema, audioTracksSchema } from './link-project';
 import { audioSegmentSchema } from './audio-edit';
 
 export const audioAnalysisRequestSchema = z.object({ projectPath: z.string().min(1), source: referenceAudioSourceSchema }).strict();
@@ -77,7 +77,7 @@ export const linkManagedMediaEventSchema = z.object({
   sourceOffsetMs: z.number().int().nonnegative(),
   embeddedAudioEnabled: z.boolean(),
   // Absence means keep OBS's own look, as in ManagedMediaEvent and clipObsTransform.
-  transform: referenceCanvasTransformSchema.optional(),
+  transform: clipFrameTransformSchema.optional(),
   /** What a crop of `transform` is a share of (0.5.9 E17). */
   sourceSize: z.object({ width: z.number().positive(), height: z.number().positive() }).strict().optional()
 });

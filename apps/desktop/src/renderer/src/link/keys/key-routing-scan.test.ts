@@ -26,7 +26,7 @@ const REPOSITORY = fileURLToPath(new URL('../../../../../../../', import.meta.ur
  * contenteditable), whose keys the window's keys leave alone anyway (`windowKeepsKey`).
  */
 const ALLOWED: Readonly<Record<string, string>> = {
-  'link/components/ResourceLibrary.tsx': '搜索输入框',
+  'link/components/AssetSearch.tsx': '搜索输入框',
   'link/components/LightingMidiSettings.tsx': '数字输入框：Enter 确认'
 };
 

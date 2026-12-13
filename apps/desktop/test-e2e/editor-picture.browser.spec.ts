@@ -12,6 +12,7 @@ test.beforeAll(async () => {
     import { ContentTracks, contentEditRules } from './src/renderer/src/link/components/ContentTracks';
     import { useBladeTool } from './src/renderer/src/link/components/useBladeTool';
     import { keyRouter } from './src/renderer/src/link/keys/key-router';
+    import './src/renderer/src/link/components/editor-palette.css';
     import { EffectLibrary, selectedPictureTools, TransitionLibrary } from './src/renderer/src/link/components/PictureLibrary';
     import { pictureRows, pictureRowActions } from './src/renderer/src/link/components/picture-tracks';
     import { PictureInspector, PictureLanes } from './src/renderer/src/link/components/PictureTracks';
@@ -104,9 +105,11 @@ test.beforeAll(async () => {
           <div className="reference-timeline" data-lighting-timeline="false" style={{ height: 30 }}>
             <PictureLanes panel={panel} scale={100} rate="30" view={{left:0,width:1000}} focus={()=>{}} seek={()=>{}} snapAt={ms=>ms} />
           </div>
+          <div className="editor-resource-sidebar" style={{display:'flex',width:440,height:260,gap:12}}>
           <EffectLibrary tools={selectedPictureTools({locked}, group, transport.playhead, panel, () => {})} />
           <output aria-label="特效归属">{item.referenceMediaClips.filter(c=>c.effects?.some(e=>e.kind==='glitch')).map(c=>c.id).join(',')}</output>
           <TransitionLibrary tools={{ clipCount: 0 }} transitions={[]} connected={false} refresh={() => {}} />
+          </div>
           {panel.selected && <PictureInspector panel={panel} block={panel.selected} />}
         </div>}</>;
     }
@@ -214,6 +217,19 @@ test('视频切点两侧可点击或拖入特效，旧选择不改变落点，�
   await source.click();
   await expect(owners).toHaveText('clip-0,clip-1,clip-2');
   await expect(page.getByLabel('开始位置')).toHaveValue('0.5');
+});
+
+test('视频切点拖放搜索到的三分屏和黑白转场，撤销保留已加的特效', async ({ page }) => {
+  const lane = page.locator('[data-visual-layer-id=top]');
+  await page.getByLabel('搜索特效').fill('三分屏');
+  await page.getByRole('button', { name: '上下三分屏' }).dragTo(lane, { targetPosition: { x: 50, y: 25 } });
+  await expect(page.locator('.picture-block[aria-label="上下三分屏"]')).toHaveCount(1);
+  await page.getByLabel('搜索转场').fill('黑白');
+  await page.getByRole('button', { name: '黑白切换' }).dragTo(lane, { targetPosition: { x: 100, y: 25 } });
+  await expect(lane.locator('.clip-cut')).toHaveAccessibleName(/黑白切换/);
+  await page.getByText('撤销画面编辑').click();
+  await expect(lane.locator('.clip-cut')).toHaveCount(0);
+  await expect(page.locator('.picture-block[aria-label="上下三分屏"]')).toHaveCount(1);
 });
 
 test('视频切点拖放、替换、移动、撤销和删除转场，空白处不添加', async ({ page }) => {

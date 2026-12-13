@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { create } from 'zustand';
 import { compileClipLooks, millisecondsToFrameNumber, type SceneOutputTimeline } from '@tb/core/link';
-import type { LinkMediaAsset, LinkProject, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
+import type { ClipFrameTransform, LinkMediaAsset, LinkProject, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
 import { currentShowGate } from '../stores/show-state-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import type { EditorPlayhead } from './editor-playhead';
@@ -55,14 +55,14 @@ export function useLookPreview(context: Context) {
     const event = scene.at(frame).media.find(entry => entry.clipId === selected.id);
     if (!event) return;
     const sides = scene.transitionSides.get(selected.id);
-    const transform = next && (selected.effects?.length || sides)
+    const transform: ClipFrameTransform | undefined = next && (selected.effects?.length || sides)
       ? compileClipLooks({ ...selected, canvasTransform: next }, asset, event.frameNumber, rate, sides).at(frame) ?? next
       : next ?? event.transform;
     if (!ctx.connected || ctx.local) {
       if (next && transform) draft.setState({ look: { id: selected.id, transform } });
       if (!ctx.connected || next) return;
     }
-    queue.current?.push({ ...event, transform, sourceSize: transform?.crop && asset.width && asset.height
+    queue.current?.push({ ...event, transform, sourceSize: (transform?.crop || transform?.split) && asset.width && asset.height
       ? { width: asset.width, height: asset.height } : undefined });
   }, []);
 

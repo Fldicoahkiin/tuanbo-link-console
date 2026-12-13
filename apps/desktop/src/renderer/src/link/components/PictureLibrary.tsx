@@ -1,15 +1,12 @@
-import {
-  Activity, ArrowRightLeft, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Blend, Check, ChevronsUp, GalleryHorizontalEnd,
-  GalleryVerticalEnd, MoveHorizontal, ZoomIn, ZoomOut,
-  HeartPulse, Maximize2, Moon, Orbit, Plus, RefreshCw, RotateCw, ScanLine, SlidersHorizontal,
-  Sun, Vibrate, Waves, Zap, type LucideIcon
-} from 'lucide-react';
+import { ArrowRightLeft, Blend, Check, GalleryHorizontalEnd, Plus, RefreshCw, ScanLine, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { AssetSearch } from './AssetSearch';
+import { catalog, cuts, effects, isChoice } from './picture-catalog';
 import { useState, type DragEvent } from 'react';
 import type { ClipEffect } from '@tb/core/link';
-import { clipTransitionKinds, type ClipTransition, type LinkAction } from '@tb/schema';
-import { Button, IconButton, WithUnit } from '../ui';
+import { isClipTransition, type ClipTransition, type LinkAction } from '@tb/schema';
+import { Button, IconButton, Select, WithUnit } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
-import { effectNames, CUT_DRAG, EFFECT_DRAG, type PictureRows } from './picture-tracks';
+import { CUT_DRAG, EFFECT_DRAG, type PictureRows } from './picture-tracks';
 import { sceneTransition } from './scene-transition';
 import type { ClipGroup } from './clip-selection';
 import type { EditorPlayhead } from './editor-playhead';
@@ -36,30 +33,39 @@ export function selectedPictureTools(target: Pick<PictureTools, 'scene' | 'locke
   };
 }
 
-const groups = [
-  { label: '冲击', items: [
-    ['impact', Zap, '瞬间推近，再回弹一次'],
-    ['shake', Vibrate, '快速震动，幅度逐渐减弱'],
-    ['heartbeat', HeartPulse, '模拟心跳，连续三组双拍推近'],
-    ['glitch', Activity, '画面不规则跳动错位，再逐渐稳定']
-  ] },
-  { label: '光影', items: [
-    ['flash', Sun, '瞬间提亮，逐渐恢复原画面'],
-    ['blackout', Moon, '瞬间压暗，逐渐恢复原画面'],
-    ['neon', Orbit, '色相来回流动，逐渐恢复原色'],
-    ['iris', ScanLine, '从画面中心向上下展开']
-  ] },
-  { label: '动感', items: [
-    ['breathe', Maximize2, '两次平滑推近和拉远'],
-    ['sway', Waves, '镜头左右摇摆，带轻微倾斜'],
-    ['spin', RotateCw, '旋转并缩回原位'],
-    ['bounce', ChevronsUp, '从下方弹入，回弹后落定']
-  ] }
-] as const satisfies readonly { label: string; items: readonly [Exclude<ClipEffect, ClipTransition>, LucideIcon, string][] }[];
+type Choice = keyof typeof catalog;
 
-function libraryEffect(value: string) {
-  for (const group of groups) for (const [kind] of group.items) if (kind === value) return kind;
-  return undefined;
+function usePictureFilter<T extends Choice>(label: string, kinds: readonly T[]) {
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('');
+  const groups = [...new Set(kinds.map(kind => catalog[kind][0]))];
+  const text = query.trim().replaceAll('3', '三').replaceAll('2', '双').replaceAll('4', '四').replaceAll('9', '九');
+  const matches = groups.flatMap(group => {
+    if (category && category !== group) return [];
+    const items = kinds.filter(kind => {
+      const [section, name, , help] = catalog[kind];
+      return section === group && (!text || [section, name, help].some(value => value.includes(text)));
+    });
+    return items.length ? [{ group, items }] : [];
+  });
+  const controls = <div className="asset-tools picture-search"><div className="asset-actions">
+    <AssetSearch label={'搜索' + label} query={query} setQuery={setQuery} />
+    <Select width="auto" aria-label={label + '分类'} value={category} onChange={event => setCategory(event.currentTarget.value)}>
+      <option value="">全部</option>
+      {groups.map(group => <option key={group}>{group}</option>)}
+    </Select>
+  </div></div>;
+  return { controls, matches, key: category + '/' + text };
+}
+
+function PictureGroups<T extends Choice>({ matches, render }: {
+  matches: { group: string; items: T[] }[]; render: (kind: T) => JSX.Element;
+}) {
+  if (!matches.length) return <p role="status">没找到，换个关键词或分类试试。</p>;
+  return <>{matches.map(({ group, items }) => <div key={group} role="group" aria-label={group}>
+    <div className="picture-group-label">{group}</div>
+    {items.map(render)}
+  </div>)}</>;
 }
 
 export function dragLibraryEffect(event: DragEvent<HTMLElement>, panel: PictureRows | undefined, scale: number,
@@ -75,8 +81,8 @@ export function dragLibraryEffect(event: DragEvent<HTMLElement>, panel: PictureR
   if (!target || target.locked || locked) { data.dropEffect = 'none'; return true; }
   data.dropEffect = 'copy';
   if (event.type === 'drop') {
-    const kind = libraryEffect(data.getData(EFFECT_DRAG));
-    if (kind) { panel?.addEffect(kind, target.start, layerId); focus(); }
+    const kind = data.getData(EFFECT_DRAG);
+    if (isChoice(kind) && !isClipTransition(kind)) { panel?.addEffect(kind, target.start, layerId); focus(); }
   } else lane.style.setProperty('--effect-x', target.start * scale / 1000 + 'px');
   return true;
 }
@@ -99,16 +105,18 @@ function PictureChoice({ icon: Icon, name, help, active, disabled, choose, drag,
 }
 
 export function EffectLibrary({ tools }: { tools: PictureTools }) {
+  const filter = usePictureFilter('特效', effects);
   const message = tools.locked ? '请先解锁选中的轨道' :
     tools.clipCount > 1 ? '已选 ' + tools.clipCount + ' 个片段' : '点击加到播放头，或拖到画面上';
   return <section className="picture-library" aria-label="画面特效">
     <div className="picture-target"><span role="status" title={message}>{message}</span></div>
-    <div className="picture-choices">
-      {groups.map(group => <div key={group.label} role="group" aria-label={group.label}>
-        <div className="picture-group-label">{group.label}</div>
-        {group.items.map(([kind, icon, help]) => <PictureChoice key={kind} name={effectNames[kind]} icon={icon}
-          help={help} dragType={EFFECT_DRAG} drag={kind} disabled={tools.locked} choose={() => tools.applyEffect(kind)} />)}
-      </div>)}
+    {filter.controls}
+    <div className="picture-choices" key={filter.key}>
+      <PictureGroups matches={filter.matches} render={kind => {
+        const [, name, icon, help] = catalog[kind];
+        return <PictureChoice key={kind} name={name} icon={icon} help={help} dragType={EFFECT_DRAG}
+          drag={kind} disabled={tools.locked} choose={() => tools.applyEffect(kind)} />;
+      }} />
       <p>可拖到图片或视频的任意位置。拖动色块可跨过同轨切点，拖动两端可调时长。</p>
     </div>
   </section>;
@@ -122,16 +130,12 @@ function transitionIcon(name: string): LucideIcon {
 }
 
 const speeds = [150, 300, 600, 1000];
-const cutIcons: Record<ClipTransition, LucideIcon> = {
-  cutZoom: ZoomIn, cutPull: ZoomOut, cutWhite: Sun, cutBlack: Moon, cutGlitch: Activity, cutShake: Vibrate,
-  cutLeft: ArrowLeft, cutRight: ArrowRight, cutUp: ArrowUp, cutDown: ArrowDown, cutCurtain: GalleryHorizontalEnd,
-  cutShutter: GalleryVerticalEnd, cutSpin: RotateCw, cutStretch: MoveHorizontal
-};
 
 export function TransitionLibrary({ tools, transitions, connected, refresh }: {
   tools: PictureTools; transitions: string[]; connected: boolean; refresh: () => void;
 }) {
   const { scene, material, transitionLocked: locked } = tools;
+  const filter = usePictureFilter('转场', cuts);
   const [duration, setDuration] = useState(300);
   const current = scene?.transition;
   const selected = Boolean(tools.clipName && tools.clipCount);
@@ -153,7 +157,8 @@ export function TransitionLibrary({ tools, transitions, connected, refresh }: {
       <span title={message}>{message}</span>
       {scene && <IconButton label="刷新 OBS 转场" size="sm" icon={RefreshCw} disabled={!connected} onClick={refresh} />}
     </div>
-    <div className="picture-choices">
+    {!scene && filter.controls}
+    <div className="picture-choices" key={scene ? scene.id : filter.key}>
       <label className="transition-duration">时长<WithUnit unit="毫秒"><PropertyNumberInput className="ui-input" label="转场时长"
         key={scene?.id} min={50} max={20000} value={value} disabled={locked} onCommit={changeDuration} /></WithUnit></label>
       <div className="asset-types" role="group" aria-label="常用时长（毫秒）">
@@ -165,9 +170,12 @@ export function TransitionLibrary({ tools, transitions, connected, refresh }: {
         <PictureChoice icon={SlidersHorizontal} name="直接切换" help="移除所选素材的转场"
           disabled={!selected || locked || (!material && tools.clipCount === 1)} active={selected && !material && tools.clipCount === 1}
           choose={() => tools.applyMaterial(null, value)} />
-        {clipTransitionKinds.map(kind => <PictureChoice key={kind} name={effectNames[kind]} help={effectNames[kind] + ' · 拖到两段素材之间'}
-          drag={kind + '/' + value} icon={cutIcons[kind]} disabled={false} active={tools.clipCount === 1 && material?.effect === kind}
-          choose={() => { if (selected && !locked && (tools.clipCount > 1 || kind !== material?.effect)) tools.applyMaterial(kind, value); }} />)}
+        <PictureGroups matches={filter.matches} render={kind => {
+          const [, name, icon, help] = catalog[kind];
+          return <PictureChoice key={kind} name={name} help={help + ' · 拖到两段素材之间'}
+            drag={kind + '/' + value} icon={icon} disabled={false} active={tools.clipCount === 1 && material?.effect === kind}
+            choose={() => { if (selected && !locked && (tools.clipCount > 1 || kind !== material?.effect)) tools.applyMaterial(kind, value); }} />;
+        }} />
         <p>拖到同轨两段素材的接缝，或选中后一段再点击添加。</p>
       </> : <>
       {status && <p role="status">{status}</p>}

@@ -1,8 +1,9 @@
+import { isSplitFilter, planSplit, type SplitState } from './obs-picture-split';
 import type { ObsOperationRunner } from './obs-request-scheduler';
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { EXACT_OBS_VIDEO } from './obs-media-collection';
 import type { LinkMediaAsset } from '@tb/schema';
-import { MANAGED_OBS_SCENE_NAME, materialSceneNames, obsOutputSceneName, OBS_PICTURE_FILTER_KIND, obsMaterialPresentation, PICTURE_DRIFT_TOLERANCE_MS, type ManagedMediaEvent, type ObsMaterialFilterSettings, type RunningPictureSeek } from '@tb/core/link';
+import { MANAGED_OBS_SCENE_NAME, materialSceneNames, obsOutputSceneName, OBS_PICTURE_FILTER_KIND, obsMaterialPresentation, PICTURE_DRIFT_TOLERANCE_MS, type ManagedMediaEvent, type ObsMaterialFilterSettings, type PictureSplit, type RunningPictureSeek } from '@tb/core/link';
 import { z } from 'zod';
 import { includesObsMediaPath, sameObsMediaPath, verifyRelocatedObsMediaPath } from './obs-media-paths';
 import { MemoryMaterialOwnLooks, ownLookOf, type MaterialOwnLooks } from './obs-material-own-looks';
@@ -50,10 +51,10 @@ type Look = { requests: Requests; after: string | null; edits: number; problem?:
  * filter, on or off, with the opacity it has (none in its settings: OBS's default, fully opaque); a filter of that
  * name the console did not make (another kind), which is never changed; or `doubt`: a write of ours failed or got no
  * answer, so what it is now is not known. No entry: not read on this connection yet. */
-type FilterState = { kind: 'absent' } | { kind: 'ours'; enabled: boolean; settings: ObsMaterialFilterSettings } | { kind: 'foreign' } | { kind: 'doubt' };
+type FilterState = ({ kind: 'absent' } | { kind: 'ours'; enabled: boolean; settings: ObsMaterialFilterSettings } | { kind: 'foreign' } | { kind: 'doubt' }) & { split?: SplitState };
 /** Why a clip's opacity is not as the project has it: OBS did not take our write, the filter could not be read, or a
  * filter of our name is not ours. */
-export type FilterProblem = { kind: 'set' | 'read'; reason: string } | { kind: 'foreign' };
+export type FilterProblem = { kind: 'set' | 'read' | 'split'; reason: string } | { kind: 'foreign' };
 /** The opacity part of a look (0.5.9 E17): the requests for the decoder's picture filter, sent on their own ahead of the
  * scene item's look, and what the filter is once they ran; why the opacity cannot be set as the clip wants; and
  * whether the filter is only read after the clip is shown (a late clip with no opacity on a decoder not read yet). */
@@ -81,15 +82,16 @@ function filterDelta(before: ObsMaterialFilterSettings, next: ObsMaterialFilterS
 type LookPoint = 'prime' | 'late';
 /** What a filter list says about the picture filter. */
 function filterStateOf(filters: z.infer<typeof filtersSchema>): FilterState {
+  const split = filters.filter(f => isSplitFilter(f.filterName));
   const ours = filters.find(filter => filter.filterName === PICTURE_FILTER_NAME);
-  if (!ours) return { kind: 'absent' };
-  if (ours.filterKind !== OBS_PICTURE_FILTER_KIND) return { kind: 'foreign' };
+  if (!ours) return { kind: 'absent', split };
+  if (ours.filterKind !== OBS_PICTURE_FILTER_KIND) return { kind: 'foreign', split };
   const settings = { ...FILTER_DEFAULTS };
   for (const key of filterKeys) {
     const value = ours.filterSettings[key];
     if (typeof value === 'number') settings[key] = value;
   }
-  return { kind: 'ours', enabled: ours.filterEnabled, settings };
+  return { kind: 'ours', enabled: ours.filterEnabled, settings, split };
 }
 /** The crop a material's scene item has in OBS, from its kept own look: a clip with no crop of its own keeps it. */
 const CROP_FIELDS = ['cropTop', 'cropRight', 'cropBottom', 'cropLeft'] as const;
@@ -133,6 +135,7 @@ export function lookFailure(event: Pick<ManagedMediaEvent, 'assetName'>, reason:
 /** The red text of a clip shown without the opacity the project gives it (0.5.9 E17). */
 export function opacityFailure(event: Pick<ManagedMediaEvent, 'assetName'>, problem: FilterProblem): string {
   switch (problem.kind) {
+    case 'split': return '素材“' + event.assetName + '”照常在播，但分屏设置失败。' + problem.reason + '。请检查 OBS 的素材滤镜后重新连接';
     case 'set': return `素材“${event.assetName}”照常在播，但不透明度没有按工程设好。原因：${problem.reason.replace(/[。.；;\s]+$/u, '')}。下一段用到这个素材时会再按工程设；一直这样，请重新连接 OBS，或把运行日志发给我们`;
     case 'read': return `素材“${event.assetName}”照常在播，但没能读到它在 OBS 里的滤镜，不透明度可能不对。原因：${problem.reason.replace(/[。.；;\s]+$/u, '')}。下一段用到这个素材时会再读一次；一直这样，请重新连接 OBS，或把运行日志发给我们`;
     case 'foreign': return `素材“${event.assetName}”照常在播，但不透明度没有设置：素材来源上已经有一个叫“${PICTURE_FILTER_NAME}”的滤镜，不是联动台建的。请在 OBS 里把它改名或删掉`;
@@ -331,8 +334,8 @@ export class ObsMediaScenes {
       this.filterStates.set(from, filterStateOf(fromList));
       const toList = filtersSchema.parse((await this.request(() => this.client.call('GetSourceFilterList', { sourceName: to }), '检查预备画面滤镜')).filters);
       this.filterStates.set(to, filterStateOf(toList));
-      const filters = fromList.filter(filter => filter.filterName !== PICTURE_FILTER_NAME);
-      const previous = toList.filter(filter => filter.filterName !== PICTURE_FILTER_NAME);
+      const filters = fromList.filter(filter => filter.filterName !== PICTURE_FILTER_NAME && !isSplitFilter(filter.filterName));
+      const previous = toList.filter(filter => filter.filterName !== PICTURE_FILTER_NAME && !isSplitFilter(filter.filterName));
       for (const filter of previous) if (!filters.some(item => item.filterName === filter.filterName && item.filterKind === filter.filterKind)) {
         await this.request(() => this.client.call('RemoveSourceFilter', { sourceName: to, filterName: filter.filterName }), '移除过期预备滤镜');
       }
@@ -1114,7 +1117,7 @@ export class ObsMediaScenes {
       const kept = own;
       const keptCrop = Object.fromEntries(CROP_FIELDS.flatMap(field => typeof kept[field] === 'number' ? [[field, kept[field]]] : []));
       const look: Record<string, JsonValue> = { ...presentation.sceneItemTransform, ...(transform.crop ? {} : keptCrop) }, after = JSON.stringify(look);
-      const filter = await this.filterFor(decoder, presentation.filterSettings, point);
+      const filter = await this.filterFor(decoder, presentation.filterSettings, point, presentation.split);
       return current === after ? { ...KEEP_LOOK, edits, ...filter } : { requests: set(look), after, edits, ...filter };
     } catch (error) {
       return { ...KEEP_LOOK, edits, problem: failureReason(error) };
@@ -1126,25 +1129,38 @@ export class ObsMediaScenes {
    * read here first; on the way to showing a clip with no opacity it is read only after the show (`filterLater`), so a
    * read never holds such a clip up. An opacity the decoder's priming could not set is told by the clip's start or seek
    * that follows it, and not worked out again there. */
-  private async filterFor(decoder: string, settings: ObsMaterialFilterSettings | undefined, point: LookPoint): Promise<FilterLook> {
+  private async filterFor(decoder: string, settings: ObsMaterialFilterSettings | undefined, point: LookPoint, split?: PictureSplit): Promise<FilterLook> {
     const primed = point === 'late' ? this.filterProblems.get(decoder) : undefined;
     if (primed !== undefined) { this.filterProblems.delete(decoder); return { ...NO_FILTER, filterProblem: primed }; }
     let state = this.filterStates.get(decoder);
     if (state === undefined || state.kind === 'doubt') {
-      if (point === 'late' && settings === undefined) return { ...NO_FILTER, filterLater: true };
+      if (point === 'late' && settings === undefined && !split) return { ...NO_FILTER, filterLater: true };
       const doubt = state?.kind === 'doubt', unread = await this.readFilter(decoder);
       // Not red for a clip with no opacity on a decoder that was simply not read yet.
-      if (unread !== null) return { ...NO_FILTER, filterProblem: settings !== undefined || doubt ? unread : null };
+      if (unread !== null) return { ...NO_FILTER, filterProblem: split ? { kind: 'split', reason: unread.reason } : settings !== undefined || doubt ? unread : null };
       state = this.filterStates.get(decoder);
       if (state === undefined || state.kind === 'doubt') return NO_FILTER;
     }
-    return this.filterPlan(decoder, state, settings);
+    return this.filterPlan(decoder, state, settings, split);
+  }
+
+  private filterPlan(decoder: string, state: Exclude<FilterState, { kind: 'doubt' }>, settings: ObsMaterialFilterSettings | undefined, split?: PictureSplit): FilterLook {
+    const color = this.colorPlan(decoder, state, settings);
+    if (!split && !state.split?.length) return color;
+    try {
+      const layout = planSplit(decoder, state.split ?? [], split);
+      return { ...color, filter: [...layout.requests, ...color.filter],
+        filterAfter: { ...(color.filterAfter ?? state), split: layout.after } };
+    } catch (error) {
+      return { ...color, filterProblem: { kind: 'split', reason: failureReason(error) },
+        filterAfter: { ...(color.filterAfter ?? state), split: state.split ?? [] } };
+    }
   }
 
   /** Only what it takes from what OBS has to the opacity the clip wants: our filter made when it is not there, switched
    * off (never removed) when the clip needs none, its settings written only when the opacity differs, switched on only
    * when it is off. A filter of that name the console did not make is never changed. */
-  private filterPlan(decoder: string, state: Exclude<FilterState, { kind: 'doubt' }>, settings: ObsMaterialFilterSettings | undefined): FilterLook {
+  private colorPlan(decoder: string, state: Exclude<FilterState, { kind: 'doubt' }>, settings: ObsMaterialFilterSettings | undefined): FilterLook {
     const sourceName = decoder, filterName = PICTURE_FILTER_NAME;
     switch (state.kind) {
       case 'absent':
@@ -1170,7 +1186,7 @@ export class ObsMediaScenes {
   /** Reads what the decoder's own input has under the picture filter's name, into the session's book (0.5.9 E17).
    * Resolves with why it could not be read, or null; a failed read leaves the book as it was (not read, or in doubt),
    * so the next look reads it again. Not repeated here. */
-  private async readFilter(decoder: string): Promise<FilterProblem | null> {
+  private async readFilter(decoder: string): Promise<{ kind: 'read'; reason: string } | null> {
     try {
       const list = filtersSchema.parse((await this.request(() => this.client.call('GetSourceFilterList', { sourceName: decoder }), '读取素材来源的滤镜')).filters);
       this.filterStates.set(decoder, filterStateOf(list));
@@ -1198,9 +1214,14 @@ export class ObsMediaScenes {
     if (!look.filter.length) return look.filterProblem;
     this.filterStates.set(decoder, { kind: 'doubt' });
     try { await this.batch(look.filter); }
-    catch (error) { return { kind: 'set', reason: failureReason(error) }; }
+    catch (error) {
+      const failed = error instanceof MediaBatchError ? look.filter[error.executed] : undefined;
+      const layout = (failed ? [failed] : look.filter).some(request => 'requestData' in request && request.requestData && 'filterName' in request.requestData &&
+        typeof request.requestData.filterName === 'string' && isSplitFilter(request.requestData.filterName));
+      return { kind: layout ? 'split' : 'set', reason: failureReason(error) };
+    }
     if (look.filterAfter !== null) this.filterStates.set(decoder, look.filterAfter);
-    return null;
+    return look.filterProblem;
   }
 
   /** Sends a look on its own, for a decoder off air. */

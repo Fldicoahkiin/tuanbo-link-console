@@ -1,6 +1,7 @@
 import { clipEffectOffset, clipJunctions, effectLayout, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef, type TimelineStateIndex } from '@tb/core/link';
 import { isClipTransition, type ClipTransition, type LinkAction, type MtcFrameRate, type RundownItem } from '@tb/schema';
 import type { ClipGroup } from './clip-selection';
+import { effectName } from './picture-catalog';
 import { sceneTransition } from './scene-transition';
 
 type Scene = Extract<LinkAction, { kind: 'obs.setProgramScene' }>;
@@ -23,19 +24,8 @@ export type PictureRows = {
   addEffect: (effect: Effect['effect'], atMs: number, layerId?: string) => void;
   change: (block: Block, change: Span | 'remove' | 'toggle') => void;
 };
-export const effectNames: Record<ClipEffect, string> = {
-  close: '特写', inset: '画中画', mirror: '左右镜像', flip: '上下翻转', wide: '宽银幕', haze: '半透明',
-  turn: '右转 90°', reset: '原始画面',
-  impact: '冲击推近', shake: '震屏', heartbeat: '心跳双拍', glitch: '故障错位',
-  breathe: '呼吸律动', sway: '左右摇镜', spin: '旋转落定', bounce: '弹跳入场',
-  flash: '闪白', blackout: '闪黑', neon: '霓虹变色', iris: '上下开幕',
-  cutZoom: '快速推近', cutPull: '快速拉远', cutWhite: '交错闪白', cutBlack: '瞬间闪黑',
-  cutGlitch: '故障转场', cutShake: '震动切换', cutLeft: '向左推屏', cutRight: '向右推屏',
-  cutUp: '向上推屏', cutDown: '向下推屏', cutCurtain: '横向拉幕', cutShutter: '竖向拉幕',
-  cutSpin: '旋转切换', cutStretch: '横向拉伸'
-};
 export function blockTitle(block: Block): string {
-  return 'scene' in block ? block.scene.transition!.name : effectNames[block.effect];
+  return 'scene' in block ? block.scene.transition!.name : effectName(block.effect);
 }
 
 /** Non-overlapping spans share a row. Their owners and the order of the source layers are untouched. */

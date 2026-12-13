@@ -2955,3 +2955,67 @@ it('编辑器定位还在等待 OBS 回执，旧准备清理和下一次预热�
   expect(obs.decoder(event.sourceName + '·预备')).toMatchObject({ enabled: false, state: 'OBS_MEDIA_STATE_PAUSED' });
   await next.close();
 });
+
+it('三分屏和黑白用同一个视频来源，切换九宫格、重连和退出都不残留效果', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const withSplit = editClipPicturesCommand('song', ['clip-0'], { effect: 'tripleRows', atMs: 0 }).execute(project);
+  const mono = editClipPicturesCommand('song', ['clip-0'], { effect: 'mono', atMs: 0 }).execute(withSplit);
+  const grid = editClipPicturesCommand('song', ['clip-0'], { effect: 'nine', atMs: 3000 }).execute(mono);
+  const timeline = new SceneOutputTimeline(grid, 'song');
+  const at = (frame: number) => timeline.at(frame).media[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const name = at(0).sourceName;
+  const filters = () => obs.filters.get(name)!.filter(filter => filter.filterEnabled);
+  await scenes.execute(at(0), path);
+  expect(filters()).toMatchObject([
+    { filterKind: 'crop_filter', filterSettings: { relative: false, left: 0, top: 360, cx: 1920, cy: 360 } },
+    { filterKind: 'scroll_filter', filterSettings: { loop: true, cx: 1920, cy: 1080, speed_x: 0, speed_y: 0 } },
+    { filterKind: 'color_filter_v2', filterSettings: { saturation: -1 } }
+  ]);
+  const sent = obs.filterWrites.length;
+  await scenes.relook(at(1));
+  expect(obs.filterWrites).toHaveLength(sent);
+  await scenes.relook(at(100));
+  expect(filters()).toMatchObject([
+    { filterKind: 'scale_filter', filterSettings: { resolution: '640x360' } }, { filterKind: 'scroll_filter' }
+  ]);
+  await scenes.relook(at(10));
+  expect(filters().map(f => f.filterKind)).toEqual(['crop_filter', 'scroll_filter', 'color_filter_v2']);
+  const standby = await scenes.prepareStandby(name);
+  await scenes.copyPresentation(name, standby);
+  expect(obs.filters.get(standby) ?? []).toEqual([]);
+  scenes.clear();
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  await scenes.relook(at(200));
+  expect(filters()).toEqual([]);
+});
+
+it.each(['scroll_filter', 'color_filter_v2'])('分屏叠加黑白时报告实际失败的滤镜 %s，离开色块时清掉已经生效的部分', async kind => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const split = editClipPicturesCommand('song', ['clip-0'], { effect: 'tripleRows', atMs: 0 }).execute(project);
+  const mono = editClipPicturesCommand('song', ['clip-0'], { effect: 'mono', atMs: 0 }).execute(split);
+  const timeline = new SceneOutputTimeline(mono, 'song');
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  obs.unknownFilterKinds.add(kind);
+  const event = timeline.at(0).media[0]!;
+  const failure = await scenes.relook(event);
+  expect(failure).toContain('没有这种滤镜：' + kind);
+  expect(failure?.includes('分屏设置失败')).toBe(kind === 'scroll_filter');
+  expect(obs.filters.get(event.sourceName)?.some(item => item.filterEnabled)).toBe(true);
+  await scenes.relook(timeline.at(120).media[0]!);
+  expect(obs.filters.get(event.sourceName)?.some(item => item.filterEnabled)).toBe(false);
+});
+
+it('分屏滤镜重名时说明原因，保留已有滤镜和原画面', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const name = await earlier(project, obs, sourceName => obs.client.call('CreateSourceFilter', {
+    sourceName, filterName: '联动台·分屏平铺', filterKind: 'blur', filterSettings: { size: 8 }
+  }));
+  const edited = editClipPicturesCommand('song', ['clip-0'], { effect: 'tripleColumns', atMs: 0 }).execute(project);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  expect(await scenes.relook(new SceneOutputTimeline(edited, 'song').at(0).media[0]!)).toContain('分屏设置失败');
+  expect(obs.filters.get(name)).toEqual([{ filterName: '联动台·分屏平铺', filterKind: 'blur', filterEnabled: true, filterSettings: { size: 8 } }]);
+});

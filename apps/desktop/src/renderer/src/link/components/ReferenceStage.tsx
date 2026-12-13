@@ -372,7 +372,7 @@ function MediaCanvasLayer(props: {
     width: `${100 / shownWidth}%`, height: `${100 / shownHeight}%`
   };
   return <button className={`stage-media-layer ${props.selected ? 'is-selected' : ''} ${props.locked ? 'is-locked' : ''}`} style={style} onContextMenu={props.onContextMenu} onPointerDown={(event) => beginGesture(event, 'move')} onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={cancelGesture}>
-    {url && props.asset.kind !== 'audio' ? <span className="stage-media-picture" style={pictureStyle}><span className="stage-media-source" style={sourceStyle}><StageColor color={placement.color}>
+    {url && props.asset.kind !== 'audio' ? <span className="stage-media-picture" style={pictureStyle}><span className="stage-media-source" style={sourceStyle}><StageColor color={placement.color} split={placement.split}>
     {props.asset.kind === 'video' ? <video
       ref={videoRef}
       muted={props.muted}

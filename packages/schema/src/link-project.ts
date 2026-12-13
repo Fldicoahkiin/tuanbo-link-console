@@ -356,8 +356,20 @@ export const visualLayerSchema = z.object({
   locked: z.boolean().default(false)
 });
 
+export const splitEffectKinds = ['tripleRows', 'tripleColumns', 'doubleRows', 'doubleColumns', 'quad', 'nine'] as const;
+export const gradeEffectKinds = ['mono', 'noir', 'sepia', 'ice', 'rose', 'sunset', 'faded'] as const;
+export const addedMotionKinds = ['irisClose', 'curtainOpen', 'curtainClose', 'boxOpen', 'boxClose',
+  'toMono', 'toColor', 'warmFlash', 'coldFlash', 'push', 'pull', 'orbit', 'stomp', 'tilt', 'snap'] as const;
+const addedTransitions = ['cutFade', 'cutMono', 'cutWarm', 'cutCold', 'cutNeon', 'cutPunch', 'cutWhip', 'cutLift',
+  'cutRoll', 'cutBounce', 'cutTall', 'cutFoldX', 'cutFoldY', 'cutBox', 'cutTV', 'cutSplit'] as const;
+const extendedLooks = new Set<string>([...splitEffectKinds, ...gradeEffectKinds, ...addedMotionKinds, ...addedTransitions]);
+
+// Only the evaluated frame carries a layout. Project clips store the timed effect, never a baked split.
+export const clipFrameTransformSchema = referenceCanvasTransformSchema.extend({ split: z.enum(splitEffectKinds).optional() });
+export type ClipFrameTransform = z.infer<typeof clipFrameTransformSchema>;
+
 export const clipTransitionKinds = ['cutZoom', 'cutPull', 'cutWhite', 'cutBlack', 'cutGlitch', 'cutShake',
-  'cutLeft', 'cutRight', 'cutUp', 'cutDown', 'cutCurtain', 'cutShutter', 'cutSpin', 'cutStretch'] as const;
+  'cutLeft', 'cutRight', 'cutUp', 'cutDown', 'cutCurtain', 'cutShutter', 'cutSpin', 'cutStretch', ...addedTransitions] as const;
 export type ClipTransition = typeof clipTransitionKinds[number];
 export function isClipTransition(kind: string): kind is ClipTransition {
   return clipTransitionKinds.some(value => value === kind);
@@ -367,7 +379,7 @@ const pictureEffectSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset',
     'impact', 'shake', 'heartbeat', 'glitch', 'breathe', 'sway', 'spin', 'bounce',
-    'flash', 'blackout', 'neon', 'iris', ...clipTransitionKinds]),
+    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...gradeEffectKinds, ...splitEffectKinds, ...clipTransitionKinds]),
   motionSource: z.object({ offsetMs: z.number().int().nonnegative(), durationMs: z.number().int().positive() }).optional(),
   offsetMs: z.number().int().nonnegative(),
   durationMs: z.number().int().positive(),
@@ -435,7 +447,7 @@ export const rundownItemSchema = z.object({
 export const rundownItemContentSchema = rundownItemSchema.pick({ editorTracks: true, visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(20)], { error: issue => newerProjectMessage(issue.input) }),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(20), z.literal(21)], { error: issue => newerProjectMessage(issue.input) }),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -560,13 +572,13 @@ function isSafeProjectPath(value: string): boolean {
   return !value.split(/[\\/]/).some((segment) => segment === '..');
 }
 
-export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4 | 20;
+export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4 | 20 | 21;
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
-export const latestSchemaVersion: LinkProjectSchemaVersion = 20;
+export const latestSchemaVersion: LinkProjectSchemaVersion = 21;
 // Versions 5–19 belong to the separate VJ / light-box project line. This editor cannot round-trip them.
 function newerProjectMessage(version: unknown): string | undefined {
-  if (typeof version === 'number' && version > 4 && version !== latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
+  if (typeof version === 'number' && version > 4 && version !== 20 && version !== latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
   return undefined;
 }
 
@@ -616,6 +628,8 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 2: lighting, a console read state or a console material library, which releases before lighting would drop.
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
+  if (project.rundown.some(item => item.referenceMediaClips.some(clip =>
+    clip.effects?.some(effect => extendedLooks.has(effect.kind))))) return 21;
   if (project.rundown.some(item => item.editorTracks || item.visualLayers.some(layer => layer.muted || layer.solo) ||
     item.referenceAudio?.timeline?.tracks?.some(track => track.muted || track.solo) ||
     item.referenceMediaClips.some(clip => clip.effects?.length || clip.canvasTransform.adjustment !== undefined) ||

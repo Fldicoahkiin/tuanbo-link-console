@@ -1,4 +1,4 @@
-import { canvasTransformHasLookParts, DEFAULT_REFERENCE_CANVAS_TRANSFORM, type ReferenceCanvasCrop, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
+import { canvasTransformHasLookParts, DEFAULT_REFERENCE_CANVAS_TRANSFORM, type ClipFrameTransform, type ReferenceCanvasCrop, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
 
 /*
  * How a clip looks in OBS, and the only place that works it out (0.5.9 E16). The material's own scene item gets it
@@ -55,8 +55,28 @@ function colorCorrection(value: PictureAdjustment): Omit<ObsMaterialFilterSettin
   };
 }
 
-export function obsMaterialPresentation(transform: ReferenceCanvasTransform, canvas: ObsCanvasSize, sourceSize?: ObsCanvasSize): {
-  sceneItemTransform: ObsMaterialSceneItemTransform; filterSettings?: ObsMaterialFilterSettings;
+const layouts = {
+  tripleRows: [1, 3], tripleColumns: [3, 1], doubleRows: [1, 2], doubleColumns: [2, 1], quad: [2, 2], nine: [3, 3]
+} as const satisfies Record<NonNullable<ClipFrameTransform['split']>, [number, number]>;
+
+// One source, one tile. The repeat filter restores the original dimensions before scene crop and rotation.
+function splitFrame(layout: NonNullable<ClipFrameTransform['split']>, source?: ObsCanvasSize) {
+  if (!source || !(source.width > 0 && source.height > 0)) throw new Error('缺少素材尺寸，无法分屏，请重新导入图片或视频');
+  const [columns, rows] = layouts[layout];
+  const { width, height } = source;
+  const cx = Math.max(1, Math.round(width / columns)), cy = Math.max(1, Math.round(height / rows));
+  const grid = rows === columns;
+  const left = grid ? 0 : Math.floor((width - cx) / 2), top = grid ? 0 : Math.floor((height - cy) / 2);
+  return {
+    grid, tileWidth: cx / width, tileHeight: cy / height, x: left / width, y: top / height,
+    tile: grid ? { resolution: cx + 'x' + cy, sampling: 'bicubic' } : { relative: false, left, top, cx, cy },
+    repeat: { limit_cx: true, limit_cy: true, cx: width, cy: height, speed_x: 0, speed_y: 0, loop: true }
+  };
+}
+export type PictureSplit = ReturnType<typeof splitFrame>;
+
+export function obsMaterialPresentation(transform: ClipFrameTransform, canvas: ObsCanvasSize, sourceSize?: ObsCanvasSize): {
+  sceneItemTransform: ObsMaterialSceneItemTransform; filterSettings?: ObsMaterialFilterSettings; split?: PictureSplit;
 } {
   if (!(canvas.width > 0) || !(canvas.height > 0)) throw new Error('OBS 画布尺寸无效，没法摆放素材');
   const crop = transform.crop;
@@ -74,11 +94,12 @@ export function obsMaterialPresentation(transform: ReferenceCanvasTransform, can
     cropTop: Math.round(crop.top * sourceSize.height), cropRight: Math.round(crop.right * sourceSize.width),
     cropBottom: Math.round(crop.bottom * sourceSize.height), cropLeft: Math.round(crop.left * sourceSize.width)
   });
+  const picture = { sceneItemTransform, ...(transform.split && { split: splitFrame(transform.split, sourceSize) }) };
   const opacity = transform.opacity;
-  if (transform.adjustment?.strength) return { sceneItemTransform, filterSettings: {
+  if (transform.adjustment?.strength) return { ...picture, filterSettings: {
     opacity: opacity ?? 1, ...colorCorrection(transform.adjustment)
   } };
-  return opacity !== undefined && opacity < 1 ? { sceneItemTransform, filterSettings: { opacity } } : { sceneItemTransform };
+  return opacity !== undefined && opacity < 1 ? { ...picture, filterSettings: { opacity } } : picture;
 }
 
 /** Rotation turned a quarter to the right (1, clockwise as on screen) or to the left (-1), kept within -180 to 180. */
@@ -131,13 +152,13 @@ export function clipLookOnlyInPreview(clip: Pick<ReferenceMediaClip, 'canvasTran
  * its opacity. `sourceSize` is the material's own pixels. */
 export type StagePlacement = {
   left: number; top: number; width: number; height: number; rotation: number;
-  flipX: boolean; flipY: boolean; crop: ReferenceCanvasCrop; opacity: number; color?: ObsMaterialFilterSettings;
+  flipX: boolean; flipY: boolean; crop: ReferenceCanvasCrop; opacity: number; color?: ObsMaterialFilterSettings; split?: PictureSplit;
 };
-export function stagePlacement(transform: ReferenceCanvasTransform, sourceSize: ObsCanvasSize, canvas: ObsCanvasSize): StagePlacement {
-  const { sceneItemTransform: obs, filterSettings } = obsMaterialPresentation(transform, canvas, sourceSize);
+export function stagePlacement(transform: ClipFrameTransform, sourceSize: ObsCanvasSize, canvas: ObsCanvasSize): StagePlacement {
+  const { sceneItemTransform: obs, filterSettings, split } = obsMaterialPresentation(transform, canvas, sourceSize);
   const crop = { top: (obs.cropTop ?? 0) / sourceSize.height, right: (obs.cropRight ?? 0) / sourceSize.width,
     bottom: (obs.cropBottom ?? 0) / sourceSize.height, left: (obs.cropLeft ?? 0) / sourceSize.width };
-  return { left: obs.positionX / canvas.width, top: obs.positionY / canvas.height,
+  return { ...(split && { split }), left: obs.positionX / canvas.width, top: obs.positionY / canvas.height,
     width: sourceSize.width * (1 - crop.left - crop.right) * Math.abs(obs.scaleX) / canvas.width,
     height: sourceSize.height * (1 - crop.top - crop.bottom) * Math.abs(obs.scaleY) / canvas.height,
     ...(filterSettings?.color_multiply !== undefined ? { color: filterSettings } : {}), rotation: obs.rotation, flipX: obs.scaleX < 0, flipY: obs.scaleY < 0, crop, opacity: filterSettings?.opacity ?? 1 };

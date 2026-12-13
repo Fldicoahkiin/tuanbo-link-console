@@ -79,6 +79,8 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
           </>}
           {${mode === 'offline'} && <>
             <button onClick={() => execute(editClipPicturesCommand('s', ['p'], { effect: 'impact', atMs: 500 }))}>冲击推近</button>
+            <button onClick={() => execute(editClipPicturesCommand('s', ['p'], { effect: 'tripleRows', atMs: 0 }))}>上下三分屏</button>
+            <button onClick={() => execute(editClipPicturesCommand('s', ['p'], { effect: 'mono', atMs: 0 }))}>黑白</button>
             {[500, 1000, 3500].map(ms => <button key={ms} onClick={() => playhead.set(ms)}>{ms} ms</button>)}
           </>}
           <div className="cue-studio" data-inspector="true" style={{width:'calc(100vw - 224px)',height:'calc(100vh - 80px)', '--preview-inspector-width':'388px','--timeline-height':'300px'}}>
@@ -164,6 +166,17 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
   }
   if (mode === 'offline') {
     const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('上下三分屏').click();
+    await expect(layer.locator('feTile')).toHaveCount(1);
+    await expect(layer.locator('feOffset')).toHaveAttribute('height', String(1 / 3));
+    await button('黑白').click();
+    await expect(layer.locator('feColorMatrix[type="saturate"]')).toHaveAttribute('values', '0');
+    await expect(layer.locator('img')).toHaveCount(1);
+    await button('撤销').click();
+    await expect(layer.locator('feColorMatrix[type="saturate"]')).toHaveAttribute('values', '1');
+    await expect(layer.locator('feTile')).toHaveCount(1);
+    await button('撤销').click();
+    await expect(layer.locator('.stage-color')).toHaveCSS('filter', 'none');
     const player = page.locator('.editor-player');
     const before = await player.boundingBox();
     await layer.evaluate(el => { el.dataset.sameLayer = 'yes'; });

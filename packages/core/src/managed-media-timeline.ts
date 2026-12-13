@@ -4,7 +4,7 @@ import type {
   LinkProject,
   MtcFrameRate,
   ObsMediaScenePlan,
-  ReferenceCanvasTransform,
+  ClipFrameTransform,
   RundownItem
 } from '@tb/schema';
 import { frameNumberToTimecode, millisecondsToFrameNumber } from './mtc-timecode';
@@ -41,8 +41,8 @@ export type ManagedMediaEvent = {
   embeddedAudioEnabled: boolean;
   /** The clip's look in OBS, set on the decoder's scene item before it goes on air; undefined leaves OBS's look as it
    * is (`media-obs-transform.ts`). */
-  transform?: ReferenceCanvasTransform | undefined;
-  /** The material's own size in pixels, the size a crop of `transform` is a share of (0.5.9 E17): only with a crop. */
+  transform?: ClipFrameTransform | undefined;
+  /** The material's own size in pixels, the size a crop of `transform` is a share of (0.5.9 E17): with a crop or split. */
   sourceSize?: { width: number; height: number } | undefined;
 };
 

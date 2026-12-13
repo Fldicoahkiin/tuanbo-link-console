@@ -5,7 +5,8 @@ import { useRuntimeStore } from '../stores/runtime-store';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
-import { Button, IconButton, TextInput } from '../ui';
+import { Button, IconButton } from '../ui';
+import { AssetSearch } from './AssetSearch';
 import { EffectLibrary, TransitionLibrary, type PictureTools } from './PictureLibrary';
 import './editor-palette.css';
 import { ObsSourceDialog } from './ObsSourceDialog';
@@ -13,12 +14,11 @@ import { useMemo, useRef, useState } from 'react';
 import type { LinkMediaAsset, LinkMediaFolder, LinkMediaKind } from '@tb/schema';
 import type { LinkObsInventory, LinkObsSnapshot } from '@tb/core/link';
 import {
-  FolderOpen, GalleryHorizontalEnd, Sparkles, X,
+  FolderOpen, GalleryHorizontalEnd, Sparkles,
   FolderPlus, LayoutGrid, List,
   Import,
   MonitorPlay,
-  RefreshCw,
-  Search
+  RefreshCw
 } from 'lucide-react';
 import {
   MediaResourceTable,
@@ -82,15 +82,6 @@ function EditorTools({ section, show }: { section: Section; show: (next: Section
         aria-pressed={section === key} onClick={() => show(key)}>{title}</Button>)}
     </nav>
   );
-}
-
-function AssetSearch({ local, query, setQuery }: { local: boolean; query: string; setQuery: (value: string) => void }) {
-  return <div className="asset-query">
-    <Search aria-hidden="true" />
-    <TextInput aria-label="搜索素材" value={query} onChange={event => setQuery(event.currentTarget.value)}
-      placeholder={local ? '搜索' : '搜索机位'} onKeyDown={event => { if (event.key === 'Escape') setQuery(''); }} />
-    {query && <IconButton size="sm" label="清空搜索" icon={X} onClick={() => setQuery('')} />}
-  </div>;
 }
 
 export function ResourceLibrary(props: Props): JSX.Element {
@@ -178,7 +169,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
       </div>}
       <div className="asset-actions">
         {local && <Button variant="primary" size="sm" icon={Import} onClick={() => requestImport(filter === 'folder' ? 'all' : filter, selectedFolderId)}>导入</Button>}
-        <AssetSearch local={local} query={query} setQuery={setQuery} />
+        <AssetSearch label="搜索素材" placeholder={local ? '搜索' : '搜索机位'} query={query} setQuery={setQuery} />
         {local && <IconButton size="sm" label={grid ? '切换到列表' : '切换到缩略图'} icon={grid ? List : LayoutGrid} onClick={() => setGrid(value => !value)} />}
         {local ? <IconButton size="sm" label="新建文件夹" icon={FolderPlus} onClick={() => setNewFolderParentId(selectedFolderId)} />
           : <IconButton size="sm" label="刷新场景" icon={RefreshCw} disabled={props.obsStatus !== 'connected'} onClick={props.onRefreshObs} />}
