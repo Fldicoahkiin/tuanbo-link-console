@@ -826,8 +826,8 @@ function registerIpc(
       const measured = (phase: string, elapsedMs: number): void => audioSteps.add(phase, elapsedMs);
       nativePlayer = new NativePlayerService({
         loadMasterVolume: async () => (await profileStore.loadProfile())?.internalPlayer?.masterVolume ?? 100,
-        checkDeviceHealth: async (recheck) => {
-          const result = await midiHealth.check(recheck);
+        checkDeviceHealth: async (...args) => {
+          const result = await midiHealth.check(...args);
           if (result !== 'ready') throw new Error(midiHealthMessage(result));
         },
         executable: engineExecutable,

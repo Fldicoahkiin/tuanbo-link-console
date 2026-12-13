@@ -100,6 +100,25 @@ it('系统 MIDI 检测失败不启动完整设备查询；配了时间码端口�
   } finally { await f.service.close(); }
 });
 
+it('预检超时后正式准备核对指定接口，已恢复就从开头发码，不必等播放中再重开', async () => {
+  const f = fixture();
+  const probe = vi.fn<(recheck: boolean) => Promise<MidiHealth>>().mockResolvedValueOnce('timeout').mockResolvedValue('ready');
+  const health = new WindowsMidiHealth(probe);
+  const service = new NativePlayerService({ ...f.options, checkDeviceHealth: async (...args) => {
+    const result = await health.check(...args);
+    if (result !== 'ready') throw new Error(midiHealthMessage(result));
+  } });
+  try {
+    await expect(service.devices()).rejects.toThrow('读取 MIDI 端口没有响应');
+    await expect(service.devices()).rejects.toThrow('读取 MIDI 端口没有响应');
+    expect(probe).toHaveBeenCalledTimes(1);
+    await expect(service.prepare(f.request)).resolves.toMatchObject({ status: 'ready', mtcPortName: 'test-mtc', mtcError: null });
+    expect(probe.mock.calls).toEqual([[false], [true]]);
+    expect(native.devices.mock.calls).toEqual([['all']]);
+    expect(native.commands).toHaveBeenCalledWith(expect.objectContaining({ kind: 'prepare', midiDevice: 1, midiPortName: 'test-mtc' }));
+  } finally { await service.close(); await f.service.close(); }
+});
+
 it('时间码端口按名字交给引擎核对；选了“只发四分之一帧”时准备和定位都带上这个方式', async () => {
   const f = fixture();
   try {
