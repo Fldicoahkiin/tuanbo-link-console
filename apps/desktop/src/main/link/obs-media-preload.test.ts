@@ -3153,5 +3153,5 @@ it('旧版组件即使能播残影也不能冒充慢门，提示检查视频组�
   const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
   await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
   const placed = editClipPicturesCommand('song', ['clip-0'], { effect: 'slowShutter', atMs: 0 }).execute(project);
-  expect(await scenes.relook(new SceneOutputTimeline(placed, 'song').at(0).media[0]!)).toContain('慢门没有生效。请在设备设置中点击“检查并修复组件”');
+  expect(await scenes.relook(new SceneOutputTimeline(placed, 'song').at(0).media[0]!)).toContain('慢门没有生效。请在设备设置中点击“安装或更新组件”');
 });

@@ -140,7 +140,7 @@ export function lookFailure(event: Pick<ManagedMediaEvent, 'assetName'>, reason:
 /** The red text of a clip shown without the opacity the project gives it (0.5.9 E17). */
 export function opacityFailure(event: Pick<ManagedMediaEvent, 'assetName'>, problem: FilterProblem): string {
   switch (problem.kind) {
-    case 'shutter': return '素材“' + event.assetName + '”照常在播，但慢门没有生效。请在设备设置中点击“检查并修复组件”，更新 OBS 视频组件并重开 OBS。' + problem.reason;
+    case 'shutter': return '素材“' + event.assetName + '”照常在播，但慢门没有生效。请在设备设置中点击“安装或更新组件”，然后重开 OBS。' + problem.reason;
     case 'trail': return '素材“' + event.assetName + '”照常在播，但残影没有生效。请在设备设置里更新 OBS 视频组件并重开 OBS。' + problem.reason;
     case 'detail': return '素材“' + event.assetName + '”照常在播，但模糊或像素化没有生效。请检查 OBS 的缩放滤镜。' + problem.reason;
     case 'texture': return '素材“' + event.assetName + '”照常在播，但画面纹理设置失败。' + problem.reason + '。请检查 OBS 的图像蒙版滤镜和纹理文件';

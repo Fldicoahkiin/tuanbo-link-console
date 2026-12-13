@@ -9,7 +9,7 @@ import type { LinkCue, LinkMediaAsset, LinkProject, MtcFrameRate, ReferenceMedia
 import { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE, type ObsResource } from './ResourceLibrary';
 import { parseObsResource } from './resource-library-model';
 import { clipLabel, cueLabel, TimelineClip, TimelineCue, timelineCueSpan, type TimelineItemHeld } from './TimelineItems';
-import { TimelineNewLayerDrop } from './TimelineNewLayerDrop';
+import { TimelineNewLayerDrop, type NewLayerDrop } from './TimelineNewLayerDrop';
 import type { TimelineTarget } from './TimelineContextMenu';
 import { markedOnAir, type Airtime } from './timeline-air';
 import { timelineInteractionTime } from './timeline-geometry';
@@ -63,6 +63,7 @@ export function useContentEditRules(project: LinkProject | null, item: RundownIt
 
 export type ContentTracksProps = {
   pictureRows?: PictureRows | undefined;
+  renderPictures?: ((newLayer: NewLayerDrop) => JSX.Element) | undefined;
   blade?: ((id: string, timeMs: number) => void) | undefined;
   layers: VisualLayer[];
   clips: ReferenceMediaClip[];
@@ -271,6 +272,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     itemDrag.drag?.kind === kind ? itemDrag.drag.id : null, trim.drag?.ref.kind === kind ? trim.drag.ref.id : null];
   const pinnedClips = pinned('clip'), pinnedCues = pinned('cue');
 
+  const newLayer: NewLayerDrop = { active: moving?.target.layerId === null, onDrop: event => drop(event) };
   return <>
     {/* Painted in the frames of a drag or trim (paintGuide, the trim's length note), hidden otherwise. */}
     <div ref={guideLine} className="timeline-snap-guide" hidden><span>已吸附</span></div>
@@ -309,7 +311,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
         })}
       </div>;
     })}
-    <TimelineNewLayerDrop active={moving?.target.layerId === null} onDrop={(event) => drop(event)} />
+    {props.renderPictures?.(newLayer) ?? <TimelineNewLayerDrop {...newLayer} />}
   </>;
 }
 

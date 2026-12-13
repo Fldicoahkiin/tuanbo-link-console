@@ -6,6 +6,8 @@
 
 ## 实时画布多久取一帧
 
+2026-12-13 联动台启动本机 OBS 前按文件指纹部署预览和兼容的视频组件，自动更新不关闭运行中的 OBS。连接时读回滤镜列表，手动更新组件要核实预览和慢门均可用。检查 OBS 更新只读官方稳定版，确认安装后再检查本机版本与运行状态，核对文件大小、摘要与官方签名后打开安装向导。见 `obs-bridge-setup.test.ts`、`obs-websocket-adapter.test.ts` 和 `obs-studio-update.test.ts`。
+
 2026-12-13。预览状态只认当前连接收到的有效画面，组件检查成功也必须实际取帧。切换连接后丢弃迟到的帧与错误。使用 OBS 自带的视频来源不要求安装可选解码器。常规预览维护只检查预览组件，取消维护单独告知，不覆盖画面读回。只有已经确认需要升级场景集合时才在维护中处理集合副本。见 `obs-preview-session.test.ts`、`obs-bridge-setup.test.ts` 和 `status-center.test.ts`。
 
 2026-12-12 可见的实时画布在静止、播放、滚动和时间线拖动时都按 60 Hz 目标调度，原生流按 OBS 实际出帧。慢帧不排队，来源拖动跟随显示刷新。窗口隐藏、低功耗和预览中断时仍按下面的规则处理。见 obs-live-frames.test.ts。
@@ -56,7 +58,7 @@
 
 ## 素材在 OBS 里的样子
 
-2026-12-13 慢门只改素材视频的画面。在 `obsMaterialPresentation` 中确定每秒曝光次数和方式。OBS 视频组件的 `tblink_slow_shutter` 在显存中分段累积，每次曝光结束才更新画面。慢门每秒 8 次，抽帧慢门 4 次，后帘同步 6 次且加重收尾帧，舞台光轨 5 次且只保留高光。暂停、定位跳变、撤下特效时不沿用旧曝光。旧组件缺少该滤镜时提示检查并修复组件，素材正常播放。见 `content-timeline.test.ts` 和 `obs-media-preload.test.ts`。
+2026-12-13 慢门只改素材视频的画面。在 `obsMaterialPresentation` 中确定每秒曝光次数和方式。OBS 视频组件的 `tblink_slow_shutter` 在显存中分段累积，每次曝光结束才更新画面。慢门每秒 8 次，抽帧慢门 4 次，后帘同步 6 次且加重收尾帧，舞台光轨 5 次且只保留高光。暂停、定位跳变、撤下特效时不沿用旧曝光。旧组件缺少该滤镜时提示「安装或更新组件」，素材正常播放。见 `content-timeline.test.ts` 和 `obs-media-preload.test.ts`。
 
 2026-12-13 旧工程中的模糊、像素化和方向拖影在 OBS 用两次缩放取样后还原尺寸。动作残影和长曝光拖尾在配套 OBS 视频组件（`tools/obs/media-source/motion-trail.c`）中使用两张交替的显存纹理，按帧间隔衰减，暂停静止后回到原帧。它们依赖实际播放过的画面，仅在 OBS 中播放时可见。旧组件无法添加滤镜时明确提示更新，素材照播。见 `obs-media-preload.test.ts` 和 `content-timeline.test.ts`。
 

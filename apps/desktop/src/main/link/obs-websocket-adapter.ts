@@ -4,6 +4,7 @@ import { ObsRequestScheduler } from './obs-request-scheduler';
 import { encodeObsAudioWindow, selectObsAudioWindow } from './obs-audio-window';
 import { ObsSourceManager } from './obs-source-manager';
 import { ObsMediaScenes } from './obs-media-scenes';
+import { SHUTTER_FILTER_KIND } from './obs-picture-layout';
 import { EXACT_OBS_VIDEO, type MediaCollectionCopy } from './obs-media-collection';
 import { MemoryMaterialOwnLooks, type MaterialOwnLooks } from './obs-material-own-looks';
 import type { ObsEditorPreview } from './obs-editor-preview';
@@ -33,6 +34,7 @@ export type ObsConnectionSnapshot = {
   connection: number;
   connectedAddress?: string;
   revision: number;
+  slowShutter?: 'ready' | 'missing' | 'unknown';
   videoPositioning?: 'ready' | 'component' | 'collection' | 'unsupported';
 };
 
@@ -195,6 +197,23 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   getSnapshot(): ObsConnectionSnapshot {
     return { ...this.snapshot };
+  }
+
+  async checkShutter(): Promise<void> {
+    this.assertConnected();
+    const connection = this.connection;
+    if (!this.availableRequests.has('GetSourceFilterKindList')) {
+      this.updateSnapshot({ slowShutter: 'unknown' });
+      return;
+    }
+    try {
+      const list = await this.request(() => this.client.call('GetSourceFilterKindList'), '检查 OBS 慢门滤镜');
+      this.requireCurrentConnection(connection);
+      this.updateSnapshot({ slowShutter: list.sourceFilterKinds.includes(SHUTTER_FILTER_KIND) ? 'ready' : 'missing' });
+    } catch (error) {
+      if (connection === this.connection && this.snapshot.status === 'connected') this.updateSnapshot({ slowShutter: 'unknown' });
+      throw error;
+    }
   }
 
   markVideoCollectionUpgrade(): void {
@@ -950,6 +969,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     if (this.snapshot.status !== 'connected') {
       delete this.snapshot.connectedAddress;
       delete this.snapshot.videoPositioning;
+      delete this.snapshot.slowShutter;
     }
     const snapshot = this.getSnapshot();
     for (const listener of this.listeners) listener(snapshot);

@@ -479,7 +479,7 @@ function placeEffect(item: RundownItem, target: ReferenceMediaClip, edit: AddEff
 }
 
 export type ClipPictureEdit = { adjustment: NonNullable<ReferenceMediaClip['canvasTransform']['adjustment']> } | { transform: ReferenceMediaClip['canvasTransform'] } | { assetId: string }
-  | AddEffect | { effectEdit: EffectEdit }
+  | AddEffect | { effectEdit: EffectEdit } | { removeEffects: readonly { clipId: string; effectId: string }[] }
   | { transition: ClipTransition | null; durationMs: number; moveFrom?: { clipId: string; effectId: string } };
 
 /** Picture edits never change the clip's identity, timing, independent sound, or cues. */
@@ -487,11 +487,21 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
   edit: ClipPictureEdit): LinkCommand & { effectId: string } {
   const selected = new Set(ids);
   const effectId = 'effect' in edit || 'transition' in edit ? crypto.randomUUID() : '';
-  const title = 'transition' in edit ? '修改素材转场' : 'adjustment' in edit ? '应用调色' : 'assetId' in edit ? '替换片段画面' : 'effect' in edit ? '添加画面特效' : 'effectEdit' in edit ? '编辑特效片段' : '粘贴画面属性';
+  const title = 'removeEffects' in edit ? '删除画面特效' : 'transition' in edit ? '修改素材转场' : 'adjustment' in edit ? '应用调色' : 'assetId' in edit ? '替换片段画面' : 'effect' in edit ? '添加画面特效' : 'effectEdit' in edit ? '编辑特效片段' : '粘贴画面属性';
   const command = createItemContentCommand('effect' in edit && edit.moveFrom ? '移动画面特效' : title, itemId, (item, project) => {
     const media = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
     const source = 'assetId' in edit ? media.get(edit.assetId) : undefined;
     const locked = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
+    // Identify each slice by its owner as well as its effect ID. Split clips share an ID.
+    const removals = new Map<string, Set<string>>();
+    if ('removeEffects' in edit) {
+      for (const { clipId, effectId } of edit.removeEffects) {
+        if (!selected.has(clipId)) throw new Error('选中的特效已变化，请重新选择');
+        const ids = removals.get(clipId) ?? new Set<string>();
+        ids.add(effectId);
+        removals.set(clipId, ids);
+      }
+    }
     const videoOnly = 'effect' in edit && isShutterEffect(edit.effect);
     const visual = (('transition' in edit && edit.transition) || ('effect' in edit && selected.size === 1))
       ? item.referenceMediaClips.filter(clip => {
@@ -516,6 +526,15 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
       if (clip.layerId && locked.has(clip.layerId)) assertEditable(item, clip.layerId);
       const current = media.get(clip.assetId);
       if (!current || current.kind === 'audio') throw new Error('请只选择图片或视频片段');
+      if ('removeEffects' in edit) {
+        const ids = removals.get(clip.id);
+        if (!ids || !clip.effects) throw new Error('选中的特效已变化，请重新选择');
+        const keep = clip.effects.filter(effect => !ids.has(effect.id) || isClipTransition(effect.kind));
+        if (clip.effects.length - keep.length !== ids.size) throw new Error('选中的特效已变化，请重新选择');
+        if (keep.length) clip.effects = keep;
+        else delete clip.effects;
+        continue;
+      }
       if (videoOnly && current.kind !== 'video') throw new Error('慢门需要连续画面，请把特效放到视频片段上');
       if ('effectEdit' in edit) { editEffect(clip, edit.effectEdit); continue; }
       if ('transition' in edit) {

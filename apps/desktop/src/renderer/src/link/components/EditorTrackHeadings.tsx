@@ -92,7 +92,7 @@ export function EditorTrackHeadings({ editor, order, positions, trackScroller }:
       : <LightingHeadings {...lighting} durationMs={editor.durationMs} rowOrder={positions.get('lighting')} />)}
     {pictureRows?.rows.map((row, index) => {
       const effect = row.kind === 'effect', enabled = row.blocks.some(block => !block.trackHidden);
-      return <TimelineLayerHeading {...common(row.id)} key={row.id} className="picture-heading"
+      return <TimelineLayerHeading {...common(row.id)} key={row.renderKey ?? row.id} className="picture-heading"
         label={(effect ? '特效轨 ' : '转场轨 ') + (index + 1)} icon={effect ? Sparkles : GalleryHorizontalEnd}
         lock={lock(row.id)} select={() => pictureRows.select(row.blocks[0]!)}
         show={{ value: enabled, disabled: row.blocks.some(block => block.locked), change: () => {

@@ -409,7 +409,9 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
     return () => { ipcRenderer.removeListener('link:window-visible', notify); };
   },
   closeObsLivePreview: () => { previewFrames.close(); return invoke('link:obs-live-close'); },
-  repairObsBridge: () => invoke('link:obs-bridge-repair'),
+  repairObsBridge: mode => invoke('link:obs-bridge-repair', mode),
+  checkObsRelease: () => invoke('link:obs-release-check'),
+  launchObsInstaller: version => invoke('link:obs-release-install', version),
   getObsSourceScreenshot: (payload) => invoke('link:obs-source-screenshot', payload),
   executeObsAction: (action, origin) => invoke('link:obs-execute', action, origin),
   executeManagedMediaEvent: (payload) => invoke('link:obs-execute-managed-media', payload),

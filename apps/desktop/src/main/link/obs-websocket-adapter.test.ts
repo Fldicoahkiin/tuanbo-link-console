@@ -1264,3 +1264,19 @@ function responseFor(request: string): unknown {
   };
   return responses[request] ?? undefined;
 }
+
+it('按当前连接实际注册的滤镜判断慢门可用性，断开不沿用旧结果', async () => {
+  const client = fakeObsClient();
+  client.responses.set('GetVersion', { obsVersion: '33.0.3', obsWebSocketVersion: '5.6.3',
+    availableRequests: [...Object.values(obsFeatureRequests).flat(), 'GetSourceFilterKindList'] });
+  const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+  await adapter.connect('ws://localhost:4455', '');
+  client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: [] });
+  await adapter.checkShutter();
+  expect(adapter.getSnapshot().slowShutter).toBe('missing');
+  client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: ['tblink_slow_shutter'] });
+  await adapter.checkShutter();
+  expect(adapter.getSnapshot().slowShutter).toBe('ready');
+  await adapter.disconnect();
+  expect(adapter.getSnapshot().slowShutter).toBeUndefined();
+});

@@ -41,6 +41,7 @@ export const linkObsSnapshotSchema = z.object({
   connectedAddress: obsWebSocketUrlSchema.optional(),
   revision: z.number().int().nonnegative().optional(),
   autoReconnect: obsAutoReconnectSchema.nullable().optional(),
+  slowShutter: z.enum(['ready', 'missing', 'unknown']).optional(),
   videoPositioning: z.enum(['ready', 'component', 'collection', 'unsupported']).optional()
 }).strict();
 export type LinkObsSnapshot = z.infer<typeof linkObsSnapshotSchema>;
@@ -50,3 +51,10 @@ export const localObsConnectionResultSchema = z.object({
 }).strict().refine(result => !result.snapshot.connectedAddress || result.snapshot.connectedAddress === result.address,
   'OBS 的实际连接地址与本机程序不一致');
 export type LocalObsConnectionResult = z.infer<typeof localObsConnectionResultSchema>;
+
+export const obsReleaseVersionSchema = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/);
+export const obsReleaseStatusSchema = z.object({
+  version: obsReleaseVersionSchema, installed: z.string().nullable(), executable: z.string().nullable(),
+  action: z.enum(['install', 'update', 'current', 'newer', 'unknown'])
+}).strict();
+export type ObsReleaseStatus = z.infer<typeof obsReleaseStatusSchema>;

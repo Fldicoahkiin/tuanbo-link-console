@@ -42,7 +42,7 @@ import { formatTimelineTimecode, snapPointsNear, timelineInteractionTime } from 
 import { TimelineContextMenu, type TimelineClipboard, type TimelineContext } from './TimelineContextMenu';
 import { TimelineToolbar } from './TimelineToolbar';
 import { LightingWorkbenchTools } from './LightingRecordingControls';
-import { PictureLanes, EditButtons } from './PictureTracks';
+import { PictureLanes, pictureEditKeys, EditButtons } from './PictureTracks';
 import { useBladeTool } from './useBladeTool';
 import type { PictureRows } from './picture-tracks';
 import { EditorTrackHeadings } from './EditorTrackHeadings';
@@ -298,13 +298,12 @@ export function ReferenceTimeline(input: Props): JSX.Element {
   // Space on this page outside the timeline presses this play button too (the window's Space, K3); the stop keys stop
   // the show and the lighting preview from anywhere on this page (K7: the window's stop finds this one first).
   useKeyCommands('timeline', { 'transport.playPause': playPause, ...(props.onStop ? { 'transport.stop': stopPlayback } : {}) });
-  const blocks = props.pictureRows, block = blocks?.selected;
+  const blocks = props.pictureRows;
   const tool = useBladeTool(props.timelineState.itemId, !props.lightingWorkspace);
   const count = blocks?.rows.length ?? 0, previous = useRef(count);
   useEffect(() => { if (count > previous.current) viewport.revealRow(count - 1); previous.current = count; }, [count, viewport]);
-  const edits = block && blocks ? { 'edit.delete': () => blocks.change(block, 'remove'), 'edit.toggleEnabled': () => blocks.change(block, 'toggle') }
-    : timelineEditKeys(props, clipboard, setClipboard, props.musicItem ? beatSegments.tap : undefined);
-  const trims = block ? {} : editorEditKeys(props);
+  const edits = (blocks && pictureEditKeys(blocks)) ?? timelineEditKeys(props, clipboard, setClipboard, props.musicItem ? beatSegments.tap : undefined);
+  const trims = blocks?.hasBlockFocus ? {} : editorEditKeys(props);
   // The timeline's own keys, with the focus in it (K6, K7).
   useKeyCommands('timeline', {
     ...edits,
@@ -360,7 +359,10 @@ export function ReferenceTimeline(input: Props): JSX.Element {
             {props.audioEditor ? <AudioTimelineSegments readOnly={props.lightingWorkspace === true} playhead={props.playhead} editor={props.audioEditor} waveform={waveform.waveform} display="waveform" view={viewport.view} scroll={scroll} pixelsPerSecond={viewport.pixelsPerSecond} onSelect={(id) => props.onSelectAudio?.(id)} onSeek={(ms) => seekTo(ms, true)} /> : null}
           </div>}
           {props.audioEditor && !props.lightingWorkspace ? <SongPaddingHandles padding={props.audioEditor.padding} pixelsPerSecond={viewport.pixelsPerSecond} contentWidth={viewport.contentWidth} viewport={viewport} top={audioTop} height={props.audioRowHeight ?? 76} /> : null}
-          {props.lightingWorkspace ? null : <ContentTracks blade={tool.blade ? props.onSplitClip : undefined} pictureRows={blocks} projectPath={props.projectPath} layers={props.layers} clips={props.clips} cues={props.cues} assets={assets} frameRate={props.frameRate}
+          {props.lightingWorkspace ? null : <ContentTracks renderPictures={blocks ? newLayer => <PictureLanes newLayer={newLayer} panel={blocks} positions={positions} scale={pixelsPerSecond} rate={frameRate} view={viewport.view}
+            focus={() => timelineRef.current?.focus({ preventScroll: true })} seek={ms => { if (!playing) seekTo(Math.min(props.durationMs, Math.max(0, ms)), true, false); }}
+            snapAt={ms => snap(props, ms, snapEnabled, seekSnapPointsMs, snapThresholdMs)} /> : undefined}
+            blade={tool.blade ? props.onSplitClip : undefined} pictureRows={blocks} projectPath={props.projectPath} layers={props.layers} clips={props.clips} cues={props.cues} assets={assets} frameRate={props.frameRate}
             durationMs={props.durationMs} playhead={props.playhead} timelineState={props.timelineState} airtime={props.airtime} onAirtime={props.onAirtime} pending={props.pending} pendingMark={props.pendingMark}
             group={props.group} selectedClipId={props.selectedClipId} selectedCueId={props.selectedCueId} beatSnapPoints={props.audioEditor?.snapPoints ?? []} markerSnapPoints={markerSnapPoints(props.lighting?.document.markers)} playing={props.playing}
             rules={props.editRules} viewport={viewport} tracks={visualTracks} snap={{ enabled: snapEnabled, thresholdMs: snapThresholdMs }}
@@ -368,9 +370,6 @@ export function ReferenceTimeline(input: Props): JSX.Element {
             onOpenMenu={(target, x, y) => setClipContext({ target, x, y })} onSelectClip={props.onSelectClip} onSelectCue={props.onSelectCue}
             onMoveClip={props.onMoveClip} onMoveCue={props.onMoveCue} onTrim={props.onTrim} onDropAsset={props.onDropAsset} onDropFiles={props.onDropFiles} onDropObsResource={props.onDropObsResource} />}
           {props.lighting ? <LightingLanes {...props.lighting} rowOrder={positions.get('lighting')} cueNumbers={cuePoints.editorCues} cueEndMs={props.referenceAudio ? props.durationMs : 86_399_000} snapTime={(ms) => snap({ ...props, durationMs: 86_399_000 }, ms, snapEnabled, props.lightingWorkspace ? [] : props.audioEditor?.snapPoints ?? [], snapThresholdMs)} getPlaybackPosition={() => props.playing && clock.read().ready ? clock.read().positionMs : props.playheadMs} scrollLeft={viewport.view.left} viewportWidth={viewport.view.width} playhead={props.playhead} timeAtClientX={viewport.editTimeAtClientX} onSeek={ms => seekPosition(ms, true)} pixelsPerSecond={viewport.pixelsPerSecond} /> : null}
-          {blocks && <PictureLanes panel={blocks} positions={positions} scale={pixelsPerSecond} rate={frameRate} view={viewport.view}
-            focus={() => timelineRef.current?.focus()} seek={ms => { if (!playing) seekTo(Math.min(props.durationMs, Math.max(0, ms)), true, false); }}
-            snapAt={ms => snap(props, ms, snapEnabled, seekSnapPointsMs, snapThresholdMs)} />}
           {props.lightingWorkspace ? <div className="timeline-new-layer-drop" /> : null}
           {!props.lightingWorkspace && props.referenceAudio ? <div className="timeline-audio-end" style={{ left: props.referenceAudio.durationMs / 1000 * viewport.pixelsPerSecond }}><span>音频结束{props.durationMs > props.referenceAudio.durationMs ? ` · 内容超出 ${((props.durationMs - props.referenceAudio.durationMs) / 1000).toFixed(2)} 秒` : ''}</span></div> : null}
           {props.referenceAudio && props.durationMs > props.referenceAudio.durationMs ? <div className="timeline-audio-overrun" aria-label="内容超出音频范围" style={{ left: props.referenceAudio.durationMs / 1000 * viewport.pixelsPerSecond, width: (props.durationMs - props.referenceAudio.durationMs) / 1000 * viewport.pixelsPerSecond }} /> : null}

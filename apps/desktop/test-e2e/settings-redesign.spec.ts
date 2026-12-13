@@ -21,6 +21,7 @@ async function installSettingsDevices(app: ElectronApplication): Promise<void> {
       'link:update-status': () => ({ phase: 'upToDate', currentVersion: '0.4.46', availableVersion: null, releaseDate: null, progressPercent: null, transferredBytes: null, totalBytes: null, feedConfigured: true, installBlockedReason: null, message: '当前已是最新版本' }),
       'link:native-player-devices': () => ({ protocol: 4, audio: [], midiOutputs: [], midiInputs: [] }),
       'link:loop-midi': () => ({ state: 'missing', executablePath: null, pid: null, startTime: null }),
+      'link:obs-release-check': () => ({ action: 'update', version: '33.0.3', installed: '32.2.2', executable: 'D:/obs/bin/64bit/obs64.exe' }),
       'link:obs-snapshot': () => ({ status: 'disconnected', obsVersion: null, webSocketVersion: null, error: null }),
       'link:ma2-network-status': () => ({ state: 'disconnected', settings: null, passwordSaved: false, profiles: [], version: null, error: null }),
       'link:ma2-network-disconnect': () => ({ state: 'disconnected', settings: null, passwordSaved: false, profiles: [], version: null, error: null })
@@ -77,6 +78,10 @@ test('OBS 设备设置显示实际的连接结果，并保留独立的场景读�
     await expect(page.getByText('ws://127.0.0.1:4567', { exact: true })).toBeVisible();
     await expect(page.getByText(/OBS 已连接，但读取场景列表失败.*OBS 没有回应/)).toBeVisible();
     await expect(page.getByRole('button', { name: '检查并修复组件' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '安装或更新组件' })).toBeVisible();
+    await page.getByRole('button', { name: '检查 OBS 更新' }).click();
+    await expect(page.getByRole('button', { name: '更新 OBS 到 33.0.3' })).toBeVisible();
+    await expect(page.getByText(/本机 OBS 32.2.2/)).toBeVisible();
   } finally { await closeDiscarding(app); }
 });
 

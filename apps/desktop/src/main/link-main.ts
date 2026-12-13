@@ -32,6 +32,8 @@ import { obsPluginFiles } from './link/obs-plugin-files';
 import { portablePluginEnvironment } from './link/obs-portable-plugins';
 import { existsSync } from 'node:fs';
 import { elevateObsPluginInstall } from './link/obs-plugin-elevation';
+import { obsReleaseVersionSchema } from '@tb/schema';
+import { assertObsInstallAllowed, downloadObsInstaller, latestObsRelease, obsReleaseStatus } from './link/obs-studio-update';
 import { ObsBridgeSetup } from './link/obs-bridge-setup';
 import { localObsConfigDirectory, portableObsCommand, prepareLocalObsConnection, readObsCommandLine } from './link/obs-local-connection';
 import { localObsInstallation, verifyLocalObsTarget } from './link/local-obs-installation';
@@ -2292,7 +2294,13 @@ function registerIpc(
         message: `OBS 连接失败：${error instanceof Error ? error.message : String(error)}`, details: { address: profile.obs.webSocketUrl } });
       throw error;
     }
-    if (connected.status === 'connected') lastConnected = profile;
+    if (connected.status === 'connected') {
+      lastConnected = profile;
+      try { await obs.checkShutter(); }
+      catch (error) { await logger.record({ level: 'warning', category: 'device', device: 'obs',
+        message: 'OBS 已连接，无法核实慢门组件。' + String(error), result: 'failed' }); }
+      connected = obs.getSnapshot();
+    }
     // Resolve the local bridge during explicit connection, not inside the one
     // second playback admission window. Discovery failure does not undo auth.
     if (connected.status === 'connected' && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(profile.obs.webSocketUrl).hostname)) {
@@ -2467,6 +2475,13 @@ function registerIpc(
     profileWrite = profileWrite.then(write, write);
     return profileWrite;
   };
+  // Both launch paths compare the bundled binaries before starting OBS. An existing
+  // process is never closed by this automatic check.
+  const prepareObsComponents = async (executable: string) => {
+    const includeDecoder = await supportsOriginalVideo(executable) === true;
+    await bridgeSetup.prepare(includeDecoder);
+    return includeDecoder;
+  };
   const connectLocalObs = async () => {
     if (showRunning()) throw new Error('请先停止节目再连接 OBS');
     try {
@@ -2477,8 +2492,7 @@ function registerIpc(
       let copy: MediaCollectionCopy | null = null;
       if (!running) {
         try {
-          const includeDecoder = await supportsOriginalVideo(profile.obs.executablePath) === true;
-          await bridgeSetup.prepare(includeDecoder);
+          const includeDecoder = await prepareObsComponents(profile.obs.executablePath);
           if (includeDecoder) copy = await collectionPlan(profile, false);
         }
         catch (error) { await logger.record({ level: 'warning', category: 'device', device: 'obs', message: `OBS 预览组件需要单独修复：${String(error)}` }); }
@@ -2517,6 +2531,8 @@ function registerIpc(
   let bridgeMaintenance = false;
   let bridgeMaintenanceTask: Promise<void> | null = null;
   let upgradeCollection = false;
+  let verifyVideo = false;
+  let installingStudio = false;
   let repairCopy: MediaCollectionCopy | null = null;
   let repairProfile: IntegrationProfile | null = null;
   const bridgeSetup = new ObsBridgeSetup({
@@ -2574,6 +2590,13 @@ function registerIpc(
       finally { probe.close(); }
       const state = obs.getSnapshot();
       if (state.connectedAddress !== profile.obs.webSocketUrl) throw new Error('OBS 连接已变化，无法确认当前画面');
+      if (verifyVideo) {
+        await obs.checkShutter();
+        const verified = obs.getSnapshot();
+        if (verified.connectedAddress !== profile.obs.webSocketUrl || verified.slowShutter !== 'ready') {
+          throw new Error('没有读到慢门滤镜，请确认已正常退出旧版 OBS，并用联动台打开本机 OBS');
+        }
+      }
       if (upgradeCollection && (state.videoPositioning === 'ready' || state.videoPositioning === 'collection')) {
         if (repairCopy) await obs.selectOriginalVideoCollection(repairCopy, canSwitchCollection);
         else if (await collectionPlan(profile, true)) {
@@ -2583,7 +2606,41 @@ function registerIpc(
       }
     }
   });
-  handle('link:obs-bridge-repair', async (): Promise<void> => {
+  const detectStudio = async () => integrationDetector.detectObs((await profileStore.loadProfile())?.obs.executablePath ?? '');
+  handle('link:obs-release-check', async () => {
+    const [local, release] = await Promise.all([detectStudio(), latestObsRelease()]);
+    return obsReleaseStatus(local, release.version);
+  });
+  handle('link:obs-release-install', async (_event, value: unknown): Promise<void> => {
+    const version = obsReleaseVersionSchema.parse(value);
+    if (installingStudio || bridgeMaintenance) throw new Error('正在维护 OBS，请稍等');
+    const check = () => {
+      checkObsStartupAllowed();
+      if (!canSwitchCollection()) throw new Error('请先停止节目，再安装 OBS');
+    };
+    check();
+    installingStudio = true;
+    try {
+      const release = await latestObsRelease();
+      assertObsInstallAllowed(await detectStudio(), release, version);
+      const decision = await dialog.showMessageBox(mainWindow!, {
+        type: 'question', title: '安装 OBS Studio', message: '下载并打开 OBS Studio ' + version + ' 官方安装程序？',
+        detail: '将核对安装包和发布者签名。请在安装窗口确认安装位置，完成后用联动台连接本机 OBS 以更新组件。',
+        buttons: ['下载并安装', '取消'], defaultId: 1, cancelId: 1
+      });
+      if (decision.response !== 0) throw new Error('已取消安装 OBS');
+      check();
+      const file = await downloadObsInstaller(release, app.getPath('temp'));
+      assertObsInstallAllowed(await detectStudio(), release, version);
+      check();
+      const failure = await shell.openPath(file);
+      if (failure) throw new Error('无法打开 OBS 安装程序。' + failure);
+      await logger.record({ level: 'info', category: 'device', device: 'obs', message: '已打开 OBS Studio ' + version + ' 官方安装程序' });
+    } finally { installingStudio = false; }
+  });
+  handle('link:obs-bridge-repair', async (_event, value?: unknown): Promise<void> => {
+    const components = z.literal('components').optional().parse(value) === 'components';
+    if (installingStudio) throw new Error('正在下载 OBS，请稍候');
     if (!canSwitchCollection()) throw new Error('请先停止播放，再修复 OBS 组件');
     if (bridgeMaintenance) throw new Error('正在修复 OBS 组件，请稍等');
     bridgeMaintenance = true;
@@ -2601,8 +2658,10 @@ function registerIpc(
         if (installation.process.pid !== null) await verifyLocalObsTarget(profile.obs, installation.process, locateLocalObs);
         repairProfile = profile;
         repairPassword = candidate?.local.password;
-        upgradeCollection = state.videoPositioning === 'collection';
-        await bridgeSetup.repair(upgradeCollection);
+        upgradeCollection = !components && state.videoPositioning === 'collection';
+        verifyVideo = components && await supportsOriginalVideo(profile.obs.executablePath) === true;
+        if (components && !verifyVideo) throw new Error('这个 OBS 无法加载当前视频组件，请先检查 OBS 更新。预览可单独检查并修复');
+        await bridgeSetup.repair(verifyVideo || upgradeCollection);
         if (candidate && lastConnected === profile) await saveConnectedObs(profile, candidate.local.password);
       });
       await bridgeMaintenanceTask;
@@ -2610,7 +2669,7 @@ function registerIpc(
     } catch (error) {
       await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
       throw error;
-    } finally { bridgeMaintenance = false; bridgeMaintenanceTask = null; upgradeCollection = false; repairCopy = null; repairProfile = null; repairPassword = undefined; }
+    } finally { bridgeMaintenance = false; bridgeMaintenanceTask = null; verifyVideo = false; upgradeCollection = false; repairCopy = null; repairProfile = null; repairPassword = undefined; }
   });
   app.on('before-quit', () => livePreview.close());
   const previewEdge = z.number().int().positive().max(960).optional();
@@ -2680,7 +2739,7 @@ function registerIpc(
         return current;
       }
       if (profile.obs.executablePath) await processManager.assertNoUnverifiableInstance('obs', profile.obs.executablePath);
-      try { await bridgeSetup.prepare(await supportsOriginalVideo(profile.obs.executablePath) === true); }
+      try { await prepareObsComponents(profile.obs.executablePath); }
       catch (error) {
         await logger.record({ level: 'warning', category: 'device', device: 'obs', result: 'failed',
           message: `OBS 预览组件还没准备好，先继续连接 OBS；预览需要单独修复：${String(error)}` });

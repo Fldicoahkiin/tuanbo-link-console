@@ -227,7 +227,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   const [lightingSelection, setLightingSelection] = useState<{ trackId: string; clipId: string | null; eventId?: string; eventIds?: string[] } | null>(null);
   const runtimeState = useRuntimeStore((state) => state.state);
   const audioEditor = useAudioEditor(item, projectPath, playing || runtimeState !== 'idle' && !(externalTransport && player.state.status === 'paused' && runtimeState === 'paused'), notify, stopForEdit);
-  const { rows, selectedBlock, selectBlock, selected, selectClips, selectedClipId, selectedCueId, setSelectedClipId, setSelectedCueId } = usePictureSelection(project, lightingWorkspace, item, audioEditor.setSelectedId, setLightingSelection);
+  const { rows, selectedBlock, selectedBlocks, selectBlock, selected, selectClips, selectedClipId, selectedCueId, setSelectedClipId, setSelectedCueId } = usePictureSelection(project, lightingWorkspace, item, audioEditor.setSelectedId, setLightingSelection);
   useStoppedRuntimeRecovery(externalTransport, player, runtimeState, coordinator, notify);
   const [songSettingsPage, setSongSettingsPage] = useState<SongSettingsPage>('playback');
   const [lightingTool, setLightingTool] = useState<LightingTool | null>(null);
@@ -259,7 +259,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   const { importMedia, addAssetClip, addObsResource, moveClip, moveClipToTop, trim, splitClip, duplicateClip, pasteClip, duplicateCue, transformClip, sendClipLookToObs, moveCue, removeClip, removeCue, setClipEmbeddedAudioEnabled, refreshObs, testAction } = workspaceActions;
 
   const clipGroup = { ...workspaceActions.clipGroup, selected, select: selectClips };
-  const blocks = pictureRowActions(rows, selectedBlock, selectBlock, clipGroup, (id, scene) => { if (item) runCommand(replaceActionCommand(item.id, id, scene)); },
+  const blocks = pictureRowActions(rows, selectedBlocks ?? selectedBlock, selectBlock, clipGroup, (id, scene) => { if (item) runCommand(replaceActionCommand(item.id, id, scene)); },
     timelineIndex, project.timebase.frameRate, message => notify(message, 'error'));
   const canvas = obsCanvas ?? project.outputCanvas;
   const stage = <ReferenceStage localMaterial={local && !readingCanvas}

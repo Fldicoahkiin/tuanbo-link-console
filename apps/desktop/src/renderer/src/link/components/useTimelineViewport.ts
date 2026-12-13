@@ -171,22 +171,26 @@ export function useTimelineViewport(durationMs: number, initialPixelsPerSecond =
         if (event.deltaY !== 0) zoomAt(pixelsPerSecond * (event.deltaY < 0 ? 1.18 : 1 / 1.18), event.clientX);
       } else if (onWheelSeek && !event.shiftKey && event.deltaY !== 0) {
         revealTime(onWheelSeek(event.deltaY * unit / pixelsPerSecond * 1_000));
-      } else if (!event.shiftKey && event.deltaY !== 0 && viewport.scrollHeight > viewport.clientHeight) {
-        viewport.scrollTop += event.deltaY * unit;
-        if (event.deltaX !== 0) setViewportScrollLeft(viewport.scrollLeft + event.deltaX * unit);
+      } else if (!onWheelSeek && event.shiftKey) {
+        viewport.scrollTop += (event.deltaY || event.deltaX) * unit;
       } else {
         setViewportScrollLeft(viewport.scrollLeft + (event.deltaX || event.deltaY) * unit);
       }
     };
     viewport.addEventListener('wheel', wheel, { passive: false });
-    return () => viewport.removeEventListener('wheel', wheel);
-  }, [pixelsPerSecond, setViewportScrollLeft, zoomAt, onWheelSeek, revealTime]);
+    const headings = !onWheelSeek ? headingViewportRef.current : null;
+    headings?.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      viewport.removeEventListener('wheel', wheel);
+      headings?.removeEventListener('wheel', wheel);
+    };
+  }, [pixelsPerSecond, setViewportScrollLeft, zoomAt, onWheelSeek, revealTime, headingViewportRef]);
 
   return {
     viewportRef,
     headingViewportRef,
     trackScroller: () => headingScroller(viewportRef.current, headingViewportRef.current),
-    onHeadingsWheel: event => scrollHeadings(viewportRef.current, event),
+    onHeadingsWheel: event => { if (onWheelSeek) scrollHeadings(viewportRef.current, event); },
     pixelsPerSecond,
     scroll,
     view,

@@ -577,3 +577,23 @@ describe('成组剪辑', () => {
     expect(song(long).referenceMediaClips[0]!.assetId).toBe('image');
   });
 });
+
+it('批量删除同一个跨切点特效和另一个特效，保留其他片段，锁定或过期时整批拒绝', () => {
+  const base = project({ visualLayers: [track('main')], referenceMediaClips: [clip('v', 'video', 0, 180, 'main')] });
+  const mono = editClipPicturesCommand('song', ['v'], { effect: 'mono', atMs: 500 });
+  const slow = editClipPicturesCommand('song', ['v'], { effect: 'slowShutter', atMs: 2500 });
+  const keep = editClipPicturesCommand('song', ['v'], { effect: 'haze', atMs: 4000 });
+  const placed = keep.execute(slow.execute(mono.execute(base)));
+  const split = splitContentCommand('song', { kind: 'clip', id: 'v' }, 1500, 'r').execute(placed);
+  const removeEffects = [{ clipId: 'v', effectId: mono.effectId }, { clipId: 'r', effectId: mono.effectId },
+    { clipId: 'r', effectId: slow.effectId }];
+  const remove = editClipPicturesCommand('song', ['v', 'r'], { removeEffects });
+  const after = remove.execute(split);
+  expect(song(after).referenceMediaClips.map(c => c.effects?.map(e => e.id))).toEqual([undefined, [keep.effectId]]);
+  expect(remove.undo(split)).toEqual(split);
+  const locked = structuredClone(split);
+  song(locked).visualLayers[0]!.locked = true;
+  expect(() => remove.execute(locked)).toThrow(/锁/);
+  expect(() => remove.execute(after)).toThrow(/变化/);
+  expect(song(locked).referenceMediaClips).toEqual(song(split).referenceMediaClips);
+});

@@ -121,3 +121,17 @@ it('文件替换成功也必须重启运行中的旧模块，不能只看旧模�
   expect(tools.stop).toHaveBeenCalledOnce();
   expect(tools.verify).toHaveBeenCalledOnce();
 });
+
+it('启动前自动比较并更新视频和预览组件，遇到已打开或同时启动的 OBS 不会要求重启', async () => {
+  const { setup, tools } = fixture();
+  tools.install.mockResolvedValue(true);
+  await setup.prepare(true);
+  expect(tools.install).toHaveBeenCalledWith(false, true);
+  tools.process.mockResolvedValue({ pid: 123, owned: true });
+  await expect(setup.prepare(true)).rejects.toThrow('手动更新');
+  expect(tools.install).toHaveBeenCalledOnce();
+  tools.process.mockResolvedValueOnce({ pid: null, owned: false });
+  await expect(setup.prepare(true)).rejects.toThrow('手动更新');
+  expect(tools.stop).not.toHaveBeenCalled();
+  expect(tools.confirm).not.toHaveBeenCalled();
+});

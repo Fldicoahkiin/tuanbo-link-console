@@ -82,7 +82,7 @@ test.beforeAll(async () => {
       const group = { ...actions.clipGroup, selected: new Set(ids), select: choose };
       const tool = useBladeTool(item.id, cutting);
       const [key, selectBlock] = useState();
-      const panel = cutting && pictureRowActions(pictureRows(item, '30'), key, block => selectBlock(block.key), group, () => {},
+      const panel = cutting && pictureRowActions(pictureRows(item, '30'), key, (block, keys) => selectBlock(keys ?? block.key), { ...group, select: next => { selectBlock(undefined); choose(next); } }, () => {},
         new TimelineStateIndex(project, item), '30', report);
       return <><button onClick={() => { useDocumentStore.getState().undo(); choose([]); }}>撤销画面编辑</button>
         {context ? <TimelineContextMenu context={context} clips={item.referenceMediaClips} cues={item.cues} layers={item.visualLayers} frameRate="30" playhead={transport.playhead}

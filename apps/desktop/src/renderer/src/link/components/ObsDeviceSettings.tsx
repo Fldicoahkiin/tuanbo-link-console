@@ -121,7 +121,7 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
         {feedbackTarget === 'local' && feedback}
         {preferenceFeedback && <span className="settings-saved" role="status">{preferenceFeedback}</span>}
       </Card>
-      <Card title="预览画面检查">
+      <Card title="OBS 版本和组件">
         {videoNotice && <Notice tone="warning">{videoNotice}</Notice>}
         {sourceErrors.length ? <Notice tone="warning" title={`${sourceErrors.length} 个来源要检查，其他场景可以正常用`}><ul className="settings-list">{sourceErrors.map(([name, reason]) => <li key={name}><strong>{name}</strong>：{reason}</li>)}</ul></Notice> : null}
         {(!connected || connection.state === 'ready') && <ObsPreviewSetup disabled={disabled || busy} notify={notify} beforeRepair={() => dirty

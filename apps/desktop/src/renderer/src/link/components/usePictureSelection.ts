@@ -4,9 +4,9 @@ import type { LinkProject } from '@tb/schema';
 import { pictureRows, type Block } from './picture-tracks';
 
 export function usePictureSelection(project: LinkProject | null, lightingWorkspace: boolean, item: LinkProject['rundown'][number] | null, clearAudio: (id: null) => void, clearLighting: (id: null) => void) {
-  const [part, setPart] = useState<(ContentRef & { ids?: ReadonlySet<string>; block?: string }) | null>(null);
-  const selectBlock = useCallback((entry: Pick<Block, 'parent' | 'key'>) => {
-    setPart({ ...entry.parent, block: entry.key }); clearAudio(null); clearLighting(null);
+  const [part, setPart] = useState<(ContentRef & { ids?: ReadonlySet<string>; block?: string; keys?: readonly string[] }) | null>(null);
+  const selectBlock = useCallback((entry: Pick<Block, 'parent' | 'key'>, keys?: readonly string[]) => {
+    setPart({ ...entry.parent, block: entry.key, ...(keys && { keys }) }); clearAudio(null); clearLighting(null);
   }, [clearAudio, clearLighting]);
   const selectClips = useCallback((ids: readonly string[]) => {
     setPart(ids.length ? { kind: 'clip', id: ids[0]!, ids: new Set(ids) } : null);
@@ -41,5 +41,5 @@ export function usePictureSelection(project: LinkProject | null, lightingWorkspa
 
   const rows = useMemo(() => lightingWorkspace ? [] : pictureRows(item, project?.timebase.frameRate ?? '30',
     new Set(project?.mediaAssets.filter(asset => asset.kind === 'audio').map(asset => asset.id))), [item, lightingWorkspace, project?.timebase.frameRate, project?.mediaAssets]);
-  return { rows, selectedBlock: part?.block, selectBlock, selected, selectClips, selectedClipId, selectedCueId, setSelectedClipId, setSelectedCueId };
+  return { rows, selectedBlock: part?.block, selectedBlocks: part?.keys, selectBlock, selected, selectClips, selectedClipId, selectedCueId, setSelectedClipId, setSelectedCueId };
 }

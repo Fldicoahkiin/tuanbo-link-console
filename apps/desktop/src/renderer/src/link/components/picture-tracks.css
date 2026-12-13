@@ -1,6 +1,12 @@
 @import '../../styles/layers.css';
 
 @layer pages {
+  .reference-timeline[data-lighting-timeline="false"] .timeline-viewport { overflow-anchor: none; scrollbar-gutter: stable; }
+  .reference-timeline[data-lighting-timeline="false"] .timeline-new-layer-drop, .picture-lane[data-kind=effect] { touch-action: none; user-select: none; }
+  .effect-selection-box {
+    position: absolute; z-index: 6; pointer-events: none; box-sizing: border-box;
+    border: 1px solid var(--color-accent); background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  }
   .picture-attributes { display: grid; gap: var(--space-2); padding: var(--space-2); color: var(--color-text); }
   .picture-attributes > :is(small, strong) { overflow-wrap: anywhere; }
   .picture-attributes > small { color: var(--color-text-secondary); font-size: var(--type-caption); }

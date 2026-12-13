@@ -16,10 +16,11 @@ export const EFFECT_DRAG = 'application/x-tblink-effect';
 type Effect = Extract<Block, { kind: 'effect' }>;
 type Landing = Span & { clipId: string; locked: boolean };
 export type Span = { start: number; duration: number };
-export type Row = { id: string; locked: boolean; kind: Block['kind']; blocks: Block[] };
+export type Row = { id: string; renderKey?: string; locked: boolean; kind: Block['kind']; blocks: Block[] };
 export type PictureRows = {
   inline: MaterialCut[];
-  rows: Row[]; selected: Block | undefined; select: (block: Pick<Block, 'key' | 'parent'>) => void;
+  rows: Row[]; selected: Block | undefined; select: (block: Pick<Block, 'key' | 'parent'>, keys?: readonly string[]) => void;
+  hasBlockFocus: boolean; selectedKeys: ReadonlySet<string>; selectEffects: (keys: readonly string[]) => void;
   landing: (atMs: number, block?: Effect, layerId?: string) => Landing | undefined;
   addEffect: (effect: Effect['effect'], atMs: number, layerId?: string) => void;
   change: (block: Block, change: Span | 'remove' | 'toggle') => void;
@@ -88,7 +89,9 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
         if (id && !saved.has(id)) key = id;
         else while (reserved.has(key)) key += ':split';
         reserved.add(key);
-        row = { id: key, locked: locked.has(key), kind: block.kind, blocks: [] };
+        // A generated lane survives removal of its first block. Keep the persisted
+        // grouping ID for layout/locks, and use its stable slot for React.
+        row = { id: key, renderKey: id ? key : block.kind + ':slot:' + rows.length, locked: locked.has(key), kind: block.kind, blocks: [] };
         if (id) saved.set(key, row);
         rows.push(row);
       }
@@ -99,7 +102,7 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
   });
 }
 
-export function pictureRowActions(rows: Row[], selectedKey: string | undefined, select: PictureRows['select'],
+export function pictureRowActions(rows: Row[], selectedKey: string | readonly string[] | undefined, select: PictureRows['select'],
   group: ClipGroup, apply: (cueId: string, scene: Scene) => void, timeline: TimelineStateIndex | null,
   rate: MtcFrameRate, report: (message: string) => void): PictureRows {
   const landing: PictureRows['landing'] = (atMs, block, layerId) => {
@@ -118,7 +121,16 @@ export function pictureRowActions(rows: Row[], selectedKey: string | undefined, 
       ...(block && { moveFrom: { clipId: block.parent.id, effectId: block.id } }) });
     if (id) select({ parent: { kind: 'clip', id: target.clipId }, key: JSON.stringify([target.clipId, id]) });
   };
-  const selected = selectedKey ? rows.flatMap(row => row.blocks).find(block => block.key === selectedKey) : undefined;
+  const keys = typeof selectedKey === 'string' ? [selectedKey] : selectedKey ?? [];
+  const all = new Map(rows.flatMap(row => row.blocks.map(block => [block.key, block] as const)));
+  const chosen = keys.map(key => all.get(key)).filter((block): block is Block => !!block);
+  const selectedKeys = new Set(chosen.map(block => block.key));
+  const selected = chosen[0];
+  const selectEffects = (next: readonly string[]) => {
+    const matched = next.map(key => all.get(key)).filter((block): block is Effect => block?.kind === 'effect' && !block.locked);
+    if (matched.length) select(matched[0]!, matched.map(block => block.key));
+    else group.select([]);
+  };
   const inline: MaterialCut[] = [];
   const lanes = rows.flatMap(row => {
     if (row.kind !== 'transition' || row.locked) return [row];
@@ -129,7 +141,7 @@ export function pictureRowActions(rows: Row[], selectedKey: string | undefined, 
     });
     return blocks.length ? [{ ...row, blocks }] : [];
   });
-  return { rows: lanes, inline, selected, select, landing,
+  return { rows: lanes, inline, selected, select, hasBlockFocus: keys.length > 0, selectedKeys, selectEffects, landing,
     addEffect: (effect, atMs, layerId) => place(effect, atMs, undefined, layerId),
     change(block, change) {
       if (block.locked) return;
@@ -140,6 +152,15 @@ export function pictureRowActions(rows: Row[], selectedKey: string | undefined, 
         if (change !== 'toggle') group.editPicture([block.parent.id], {
           transition: change === 'remove' ? null : block.effect, durationMs: change === 'remove' ? block.duration : Math.round(change.duration)
         });
+      } else if (change === 'remove') {
+        const targets = selectedKeys.has(block.key) ? chosen : [block];
+        if (targets.some(target => target.locked || target.kind !== 'effect')) return report('请先解锁选中的特效');
+        const removeEffects = targets.flatMap(target => target.kind === 'effect'
+          ? target.clipIds.map(clipId => ({ clipId, effectId: target.id })) : []);
+        const owners = [...new Set(removeEffects.map(entry => entry.clipId))];
+        // Keep the preview anchored to its material. The missing keys no longer
+        // select blocks, but still own Delete until the user picks another target.
+        group.editPicture(owners, { removeEffects });
       } else if (typeof change === 'string') {
         group.editPicture(block.clipIds, { effectEdit: { id: block.id, change } });
       } else {

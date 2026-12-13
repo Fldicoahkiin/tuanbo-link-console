@@ -8,6 +8,7 @@ import type {
   LinkMediaKind,
   LinkProject,
   LinkObsSnapshot,
+  ObsReleaseStatus,
   P1MediaBinding,
   P1PlaylistBinding,
   ReferenceAudio,
@@ -457,7 +458,9 @@ export type LinkDesktopApi = {
   onWindowVisibilityChanged(listener: (visible: boolean) => void): () => void;
   getObsLiveFrame(maxEdge?: number): Promise<{ width: number; height: number; sequence: number; timestampNs: string; rgba: Uint8Array }>;
   closeObsLivePreview(): Promise<void>;
-  repairObsBridge(): Promise<void>;
+  repairObsBridge(mode?: 'components'): Promise<void>;
+  checkObsRelease(): Promise<ObsReleaseStatus>;
+  launchObsInstaller(version: string): Promise<void>;
   getObsSourceScreenshot(payload: { sourceName: string; width?: number; height?: number }): Promise<string>;
   executeObsAction(action: LinkAction, origin?: 'editor'): Promise<void>;
   /** Full-scene mode: show or hide a source in the scene currently on program. */

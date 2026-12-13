@@ -18,18 +18,17 @@ export class ObsBridgeSetup {
 
   prepare(includeDecoder = false): Promise<void> {
     return this.exclusive(async () => {
+      // Automatic deployment never takes over an OBS started concurrently.
+      const ensureStopped = async () => {
+        if ((await this.tools.process()).pid !== null) throw new Error('OBS 已在运行，请在停止节目后手动更新组件');
+      };
+      await ensureStopped();
       try {
-        const changed = await this.tools.install(false, includeDecoder);
-        if (changed) {
-          const process = await this.tools.process();
-          if (process.pid !== null) await this.release(process, '组件已安装，需要重启 OBS 才能加载。');
-        }
-      }
-      catch (error) {
+        if (await this.tools.install(false, includeDecoder)) await ensureStopped();
+      } catch (error) {
         if (!(error instanceof ObsPluginInstallError)) throw error;
-        const process = await this.tools.process();
-        if (process.pid !== null) await this.release(process, error.message);
-        await this.tools.install(true, includeDecoder);
+        await ensureStopped();
+        if (await this.tools.install(true, includeDecoder)) await ensureStopped();
       }
     });
   }

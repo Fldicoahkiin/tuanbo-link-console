@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PictureDetail, PictureTexture, PictureSplit } from '@tb/core/link';
 
+export const SHUTTER_FILTER_KIND = 'tblink_slow_shutter';
 const parts = [
   { name: '联动台·分屏取景', kind: 'crop_filter' },
   { name: '联动台·分屏缩放', kind: 'scale_filter' },
@@ -11,7 +12,7 @@ const parts = [
   { name: '联动台·细节取样', kind: 'scale_filter' },
   { name: '联动台·细节还原', kind: 'scale_filter' },
   { name: '联动台·动作残影', kind: 'tblink_motion_trail' },
-  { name: '联动台·慢门', kind: 'tblink_slow_shutter' }
+  { name: '联动台·慢门', kind: SHUTTER_FILTER_KIND }
 ] as const;
 export function layoutFilterKind(name: string) {
   if (name === parts[7].name) return 'shutter';
