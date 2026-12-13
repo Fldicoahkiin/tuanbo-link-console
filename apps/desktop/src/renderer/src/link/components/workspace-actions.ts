@@ -71,9 +71,12 @@ export function createWorkspaceActions(input: WorkspaceActionsInput) {
     clipGroup: {
       editPicture: (ids: readonly string[], edit: ClipPictureEdit) => {
         const item = input.item;
-        if (item && runMutation(input, () => input.execute(editClipPicturesCommand(item.id, ids, edit)))) {
+        if (!item) return;
+        const command = editClipPicturesCommand(item.id, ids, edit);
+        if (runMutation(input, () => input.execute(command))) {
           if ('adjustment' in edit) input.notify('已将调色应用到 ' + ids.length + ' 段画面。');
           if ('assetId' in edit || 'transform' in edit) input.notify('assetId' in edit ? '已替换 ' + ids.length + ' 段画面，独立音轨未变。' : '已粘贴画面属性。');
+          return command.effectId;
         }
       },
       place: (bundle: ClipBundle, at: number | 'after', operation: 'move' | 'copy') => {

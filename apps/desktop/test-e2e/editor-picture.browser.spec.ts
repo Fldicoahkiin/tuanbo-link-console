@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
 
-let script: string;
+let script: string, styles: string;
 test.beforeAll(async () => {
   const result = await build({ stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
     import React, { useState } from 'react';
@@ -12,9 +12,9 @@ test.beforeAll(async () => {
     import { ContentTracks, contentEditRules } from './src/renderer/src/link/components/ContentTracks';
     import { useBladeTool } from './src/renderer/src/link/components/useBladeTool';
     import { keyRouter } from './src/renderer/src/link/keys/key-router';
-    import { TransitionLibrary } from './src/renderer/src/link/components/PictureLibrary';
+    import { EffectLibrary, selectedPictureTools, TransitionLibrary } from './src/renderer/src/link/components/PictureLibrary';
     import { pictureRows, pictureRowActions } from './src/renderer/src/link/components/picture-tracks';
-    import { PictureInspector } from './src/renderer/src/link/components/PictureTracks';
+    import { PictureInspector, PictureLanes } from './src/renderer/src/link/components/PictureTracks';
     import { TimelineContextMenu } from './src/renderer/src/link/components/TimelineContextMenu';
     import { createWorkspaceActions } from './src/renderer/src/link/components/workspace-actions';
     import { TimelineScroll } from './src/renderer/src/link/components/timeline-scroll';
@@ -81,7 +81,8 @@ test.beforeAll(async () => {
       const group = { ...actions.clipGroup, selected: new Set(ids), select: choose };
       const tool = useBladeTool(item.id, cutting);
       const [key, selectBlock] = useState();
-      const panel = cutting && pictureRowActions(pictureRows(item, '30'), key, block => selectBlock(block.key), group, () => {});
+      const panel = cutting && pictureRowActions(pictureRows(item, '30'), key, block => selectBlock(block.key), group, () => {},
+        new TimelineStateIndex(project, item), '30', report);
       return <><button onClick={() => { useDocumentStore.getState().undo(); choose([]); }}>撤销画面编辑</button>
         {context ? <TimelineContextMenu context={context} clips={item.referenceMediaClips} cues={item.cues} layers={item.visualLayers} frameRate="30" playhead={transport.playhead}
           actions={{ group }} clipboard={null} look={look} onCopyLook={setLook} onClose={() => menu(null)} /> : null}
@@ -100,6 +101,11 @@ test.beforeAll(async () => {
           onMoveClip={() => {}} onMoveCue={(...args) => edits.push(['move', ...args])} onTrim={(...args) => edits.push(['trim', ...args])} onDropFiles={(files, ...args) => edits.push(['files', files.map(f => f.name), ...args])} onDropAsset={() => {}} onDropObsResource={() => {}} />
         </div>
         {cutting && <div style={{ marginTop: 120 }}>
+          <div className="reference-timeline" data-lighting-timeline="false" style={{ height: 30 }}>
+            <PictureLanes panel={panel} scale={100} rate="30" view={{left:0,width:1000}} focus={()=>{}} seek={()=>{}} snapAt={ms=>ms} />
+          </div>
+          <EffectLibrary tools={selectedPictureTools({locked}, group, transport.playhead, panel, () => {})} />
+          <output aria-label="特效归属">{item.referenceMediaClips.filter(c=>c.effects?.some(e=>e.kind==='glitch')).map(c=>c.id).join(',')}</output>
           <TransitionLibrary tools={{ clipCount: 0 }} transitions={[]} connected={false} refresh={() => {}} />
           {panel.selected && <PictureInspector panel={panel} block={panel.selected} />}
         </div>}</>;
@@ -108,6 +114,7 @@ test.beforeAll(async () => {
   ` }, bundle: true, write: false, outfile: 'picture-test.js', platform: 'browser', format: 'iife', jsx: 'automatic',
     define: { 'import.meta.hot': 'undefined', 'import.meta.url': JSON.stringify('http://127.0.0.1/picture-test') },
     alias: { '@tb/schema': resolve('../../packages/schema/src/index.ts'), '@tb/core/link': resolve('../../packages/core/src/link-public.ts') } });
+  styles = result.outputFiles.find(file => file.path.endsWith('.css'))!.text;
   script = result.outputFiles.find(file => file.path.endsWith('.js'))!.text;
 });
 
@@ -128,6 +135,7 @@ test.beforeEach(async ({ page }) => {
   if (blade) {
     await page.addStyleTag({ path: resolve('src/renderer/src/styles/layers.css') });
     await page.addStyleTag({ path: resolve('src/renderer/src/link/components/clip-transitions.css') });
+    await page.addStyleTag({ content: styles });
   }
   if (selection || blade) {
     await page.addStyleTag({ path: resolve('src/renderer/src/styles/tokens.css') });
@@ -158,6 +166,54 @@ test('视频切点按 B 连切，A 返回选择，锁定不分割', async ({ pag
   await clips.last().click();
   await expect(clips).toHaveCount(5);
   await expect(page.getByRole('alert')).not.toHaveText(/切割|分割/);
+});
+
+test('视频切点上的特效从中间拖过转场，时长不变、转场不动', async ({ page }) => {
+  const lane = page.locator('[data-visual-layer-id=top]');
+  const cut = lane.locator('.clip-cut');
+  await page.getByRole('button', { name: '快速推近' }).dragTo(lane, { targetPosition: { x: 100, y: 25 } });
+  await expect(cut).toHaveCount(1);
+  await page.getByRole('button', { name: '震屏', exact: true }).dragTo(lane, { targetPosition: { x: 95, y: 25 } });
+  const block = page.locator('.picture-block[aria-label="震屏"]');
+  await expect(block).toHaveCount(1);
+  await expect(page.getByLabel('持续时间')).toHaveValue('2.05');
+  await page.getByLabel('持续时间').fill('1.2');
+  await page.getByLabel('持续时间').press('Enter');
+  const bounds = (await block.boundingBox())!;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(bounds.x + 50, y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 100, y, { steps: 8 });
+  await expect(block).toHaveCSS('width', '120px');
+  await page.mouse.up();
+  await expect(page.getByLabel('开始位置')).toHaveValue('1.45');
+  await expect(page.getByLabel('持续时间')).toHaveValue('1.2');
+  await page.getByText('停用特效').click();
+  await expect(block).toHaveAttribute('data-muted', 'true');
+  await expect(block).toHaveCSS('width', '120px');
+  await cut.click();
+  await expect(page.getByText('移除转场', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '闪白', exact: true }).dragTo(page.locator('.picture-lane'), { targetPosition: { x: 60, y: 12 } });
+  await expect(page.getByLabel('开始位置')).toHaveValue('0.6');
+  await page.getByText('删除特效').click();
+  await expect(page.locator('.picture-block')).toHaveCount(1);
+  await expect(cut).toHaveCount(1);
+});
+
+test('视频切点两侧可点击或拖入特效，旧选择不改变落点，空白处不添加', async ({ page }) => {
+  const lane = page.locator('[data-visual-layer-id=top]');
+  const source = page.getByLabel('画面特效').getByRole('button', { name: '故障错位', exact: true });
+  const owners = page.getByLabel('特效归属');
+  await source.dragTo(lane, { targetPosition: { x: 145, y: 25 } });
+  await expect(owners).toHaveText('clip-1,clip-2');
+  await expect(page.getByLabel('开始位置')).toHaveValue('1.45');
+  await source.dragTo(lane, { targetPosition: { x: 350, y: 25 } });
+  await expect(owners).toHaveText('clip-1,clip-2');
+  await lane.locator('.timeline-clip.video').last().click();
+  await page.evaluate('window.rulerPosition(500)');
+  await source.click();
+  await expect(owners).toHaveText('clip-0,clip-1,clip-2');
+  await expect(page.getByLabel('开始位置')).toHaveValue('0.5');
 });
 
 test('视频切点拖放、替换、移动、撤销和删除转场，空白处不添加', async ({ page }) => {

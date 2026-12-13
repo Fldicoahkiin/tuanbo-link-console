@@ -5,7 +5,7 @@ import type { LinkMediaAsset, RundownItem, VisualLayer } from '@tb/schema';
 import { Button } from '../ui';
 import { LightingHeadings, type LightingTimelineProps } from './LightingTimeline';
 import type { AudioEditor } from './useAudioEditor';
-import type { PictureRows } from './picture-tracks';
+import { pictureBlockKeys, type PictureRows } from './picture-tracks';
 import { TimelineLayerHeading } from './TimelineLayerHeading';
 import type { TimelineViewport } from './useTimelineViewport';
 import { useLayerReorder } from './useLayerReorder';
@@ -24,7 +24,7 @@ export function EditorTrackHeadings({ editor, order, positions, trackScroller }:
   const { musicItem: item, audioEditor: audio, lighting, pictureRows, onTrackCommand } = editor;
   const layout = (): EditorTracks => ({
     order, locked: item?.editorTracks?.locked.filter(key => positions.has(key)) ?? [],
-    groups: pictureRows?.rows.map(row => ({ id: row.id, blocks: row.blocks.map(block => block.key) })) ?? []
+    groups: pictureRows?.rows.map(row => ({ id: row.id, blocks: row.blocks.flatMap(pictureBlockKeys) })) ?? []
   });
   const move = (id: string, target: number) => {
     if (item) onTrackCommand(trackLayoutCommand(item.id, layout(), { id, target }));
@@ -96,7 +96,7 @@ export function EditorTrackHeadings({ editor, order, positions, trackScroller }:
         label={(effect ? '特效轨 ' : '转场轨 ') + (index + 1)} icon={effect ? Sparkles : GalleryHorizontalEnd}
         lock={lock(row.id)} select={() => pictureRows.select(row.blocks[0]!)}
         show={{ value: enabled, disabled: row.blocks.some(block => block.locked), change: () => {
-          if (item) onTrackCommand(togglePictureTrackCommand(item.id, row.blocks.map(block => block.key), enabled));
+          if (item) onTrackCommand(togglePictureTrackCommand(item.id, row.blocks.flatMap(pictureBlockKeys), enabled));
         } }} />;
     })}
   </>;

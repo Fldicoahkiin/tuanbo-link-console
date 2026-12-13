@@ -5,7 +5,7 @@ import { pictureRows, type Block } from './picture-tracks';
 
 export function usePictureSelection(project: LinkProject | null, lightingWorkspace: boolean, item: LinkProject['rundown'][number] | null, clearAudio: (id: null) => void, clearLighting: (id: null) => void) {
   const [part, setPart] = useState<(ContentRef & { ids?: ReadonlySet<string>; block?: string }) | null>(null);
-  const selectBlock = useCallback((entry: Block) => {
+  const selectBlock = useCallback((entry: Pick<Block, 'parent' | 'key'>) => {
     setPart({ ...entry.parent, block: entry.key }); clearAudio(null); clearLighting(null);
   }, [clearAudio, clearLighting]);
   const selectClips = useCallback((ids: readonly string[]) => {

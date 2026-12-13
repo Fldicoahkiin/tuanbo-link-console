@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
       import React, { useState } from 'react';
       import { createRoot } from 'react-dom/client';
       import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
-      import { editClipPicturesCommand, replaceActionCommand, updateVisualLayerCommand } from '@tb/core/link';
+      import { editClipPicturesCommand, replaceActionCommand, updateVisualLayerCommand, TimelineStateIndex, splitContentCommand } from '@tb/core/link';
       import { pictureRowActions, pictureRows } from './src/renderer/src/link/components/picture-tracks';
       import { EditorTrackHeadings } from './src/renderer/src/link/components/EditorTrackHeadings';
       import { timelineLayout } from './src/renderer/src/link/components/timeline-layout';
@@ -33,8 +33,12 @@ test.beforeEach(async ({ page }) => {
         const [previous, remember] = useState(null);
         const act = command => {remember(value); set(parseLinkProject(JSON.parse(JSON.stringify(command.execute(value))))); count(calls + 1)};
         const song = value.rundown[0], panel = pictureRowActions(pictureRows(song,'30'),key, b => select(b.key),
-          { editPicture: (ids, edit) => act(editClipPicturesCommand('s', ids, edit)) },
-          (id, action) => act(replaceActionCommand('s',id,action)));
+          { selected: new Set(), editPicture: (ids, edit) => {
+            const command = editClipPicturesCommand('s', ids, edit);
+            act(command);
+            return command.effectId;
+          } },
+          (id, action) => act(replaceActionCommand('s',id,action)), new TimelineStateIndex(value,song), '30', message => { throw Error(message); });
         const [lights,setLights] = useState({markers:[],tracks:[{id:'l',name:'灯光',clips:[],locked:false}]});
         const editor = {musicItem:song, assets:value.mediaAssets, layers:song.visualLayers, onTrackCommand:act,
           onUpdateLayer:layer=>act(updateVisualLayerCommand(song.id,layer)), audioRowHeight:56,
@@ -51,6 +55,7 @@ test.beforeEach(async ({ page }) => {
               focus={()=>{}} seek={()=>{}} snapAt={n=>n}/></div></div></section>
           {panel.selected && <div style={{width:280}}><PictureInspector panel={panel} block={panel.selected}/></div>}
           <button onClick={()=>set(previous)}>撤销</button>
+          <button onClick={()=>act(splitContentCommand('s',{kind:'clip',id:'p'},6033,'end'))}>切开</button>
           <output aria-label="图层顺序">{song.visualLayers.map(layer=>layer.id).join(',')}</output>
           <output aria-label="操作次数">{calls}</output>
           <output aria-label="原始内容">{song.referenceMediaClips.length + '|' + song.cues[0].actions[0].sceneName}</output></>;
@@ -64,6 +69,30 @@ test.beforeEach(async ({ page }) => {
   await page.goto('http://127.0.0.1/picture-tracks');
   await page.addStyleTag({ content: result.outputFiles.find(file => file.path.endsWith('.css'))!.text });
   await page.addScriptTag({ type: 'module', content: result.outputFiles.find(file => file.path.endsWith('.js'))!.text });
+});
+
+test('跨切点移动特效，毫秒输入和拖动都保留选中状态，撤销一步还原', async ({ page }) => {
+  await page.getByText('切开').click();
+  const effect = page.locator('.picture-block[aria-label="半透明"]');
+  const box = (await effect.boundingBox())!;
+  const x = box.x + 80, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 550, y, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByLabel('开始位置')).toHaveValue('6.5');
+  await expect(page.getByLabel('持续时间')).toHaveValue('3');
+  await page.getByLabel('持续时间').fill('2.125');
+  await page.getByLabel('持续时间').press('Enter');
+  await expect(effect).toHaveCSS('width', '212.5px');
+  await page.getByLabel('开始位置').fill('5.367');
+  await page.getByLabel('开始位置').press('Enter');
+  await expect(page.getByLabel('开始位置')).toHaveValue('5.367');
+  await expect(page.getByLabel('持续时间')).toHaveValue('2.125');
+  await expect(page.getByLabel('操作次数')).toHaveText('4');
+  await page.getByText('撤销', { exact: true }).click();
+  await expect(effect).toHaveCSS('left', '650px');
+  await expect(effect).toHaveCSS('width', '212.5px');
 });
 
 test('独立特效和转场色块可拖动、修剪、在属性栏精调，删除后保留机位和原素材', async ({ page }) => {

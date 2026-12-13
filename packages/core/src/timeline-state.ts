@@ -189,6 +189,19 @@ export class TimelineStateIndex {
    * where the picture changes (a camera's start and end, which covers or reveals clips). */
   boundariesMs(): readonly number[] { return this.boundaries; }
 
+  /** Prefer the selected picture while it spans this time. A library drop explicitly picks a layer. */
+  effectTarget(atMs: number, preferredId?: string, layerId?: string): ResolvedTimelineClip | undefined {
+    if (!Number.isFinite(atMs) || atMs < 0) return undefined;
+    // Effect fields store integer milliseconds. A cut at 5.86666… s is displayed as 5.867.
+    const time = Math.round(atMs) + 0.5;
+    const candidates = this.clipTimes.at(time).map(index => this.clips[index]!).filter(entry => entry.asset.kind !== 'audio');
+    if (layerId !== undefined) return candidates.find(entry => entry.clip.layerId === layerId);
+    const preferred = candidates.find(entry => entry.clip.id === preferredId);
+    if (preferred) return preferred;
+    const top = this.output.pictureAt(frameAtMilliseconds(time, this.frameRate)).clips[0];
+    return candidates.find(entry => entry.clip.id === top?.clipId);
+  }
+
   /** Offline preview preloads pictures starting in (positionMs, endMs]. Live OBS has its own decoder. */
   upcomingVisualIds(positionMs: number, endMs: number): readonly string[] {
     const starts = this.previewStarts ??= this.clips.filter(entry => entry.asset.kind !== 'audio' && entry.layer?.visible !== false)

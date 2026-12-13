@@ -4,12 +4,12 @@ import {
   HeartPulse, Maximize2, Moon, Orbit, Plus, RefreshCw, RotateCw, ScanLine, SlidersHorizontal,
   Sun, Vibrate, Waves, Zap, type LucideIcon
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type DragEvent } from 'react';
 import type { ClipEffect } from '@tb/core/link';
 import { clipTransitionKinds, type ClipTransition, type LinkAction } from '@tb/schema';
 import { Button, IconButton, WithUnit } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
-import { effectNames, CUT_DRAG } from './picture-tracks';
+import { effectNames, CUT_DRAG, EFFECT_DRAG, type PictureRows } from './picture-tracks';
 import { sceneTransition } from './scene-transition';
 import type { ClipGroup } from './clip-selection';
 import type { EditorPlayhead } from './editor-playhead';
@@ -27,10 +27,11 @@ export type PictureTools = {
 };
 
 export function selectedPictureTools(target: Pick<PictureTools, 'scene' | 'locked' | 'transitionLocked' | 'material' | 'clipName'>,
-  group: ClipGroup, playhead: EditorPlayhead, applyTransition: PictureTools['applyTransition']): PictureTools {
+  group: ClipGroup, playhead: EditorPlayhead, panel: PictureRows, applyTransition: PictureTools['applyTransition']): PictureTools {
   return {
     ...target, clipCount: group.selected.size, applyTransition,
-    applyEffect: effect => group.editPicture([...group.selected], { effect, atMs: playhead.read() }),
+    applyEffect: effect => group.selected.size > 1 ? group.editPicture([...group.selected], { effect, atMs: playhead.read() })
+      : panel.addEffect(effect, playhead.read()),
     applyMaterial: (transition, durationMs) => group.editPicture([...group.selected], { transition, durationMs })
   };
 }
@@ -56,8 +57,32 @@ const groups = [
   ] }
 ] as const satisfies readonly { label: string; items: readonly [Exclude<ClipEffect, ClipTransition>, LucideIcon, string][] }[];
 
-function PictureChoice({ icon: Icon, name, help, active, disabled, choose, drag }: {
-  drag?: string;
+function libraryEffect(value: string) {
+  for (const group of groups) for (const [kind] of group.items) if (kind === value) return kind;
+  return undefined;
+}
+
+export function dragLibraryEffect(event: DragEvent<HTMLElement>, panel: PictureRows | undefined, scale: number,
+  locked: boolean, focus: () => void, layerId?: string): boolean {
+  const data = event.dataTransfer;
+  if (!data.types.includes(EFFECT_DRAG)) return false;
+  event.stopPropagation();
+  event.preventDefault();
+  const lane = event.currentTarget;
+  lane.style.removeProperty('--effect-x');
+  const at = (event.clientX - lane.getBoundingClientRect().left) * 1000 / scale;
+  const target = panel?.landing(at, undefined, layerId);
+  if (!target || target.locked || locked) { data.dropEffect = 'none'; return true; }
+  data.dropEffect = 'copy';
+  if (event.type === 'drop') {
+    const kind = libraryEffect(data.getData(EFFECT_DRAG));
+    if (kind) { panel?.addEffect(kind, target.start, layerId); focus(); }
+  } else lane.style.setProperty('--effect-x', target.start * scale / 1000 + 'px');
+  return true;
+}
+
+function PictureChoice({ icon: Icon, name, help, active, disabled, choose, drag, dragType = CUT_DRAG }: {
+  drag?: string; dragType?: string;
   icon: LucideIcon; name: string; help: string; active?: boolean; disabled: boolean; choose: () => void;
 }) {
   return <Button variant="ghost" className={active ? 'picture-choice is-selected' : 'picture-choice'}
@@ -65,7 +90,7 @@ function PictureChoice({ icon: Icon, name, help, active, disabled, choose, drag 
     draggable={Boolean(drag)} onDragStart={event => {
       if (!drag) return;
       event.dataTransfer.effectAllowed = 'copy';
-      event.dataTransfer.setData(CUT_DRAG, drag);
+      event.dataTransfer.setData(dragType, drag);
     }}>
     <Icon className="scene-row-icon" aria-hidden="true" />
     <span className="scene-row-name">{name}</span>
@@ -74,18 +99,17 @@ function PictureChoice({ icon: Icon, name, help, active, disabled, choose, drag 
 }
 
 export function EffectLibrary({ tools }: { tools: PictureTools }) {
-  const ready = Boolean(tools.clipCount && tools.clipName && !tools.locked);
-  const message = !tools.clipCount || !tools.clipName ? '请先选择图片或视频片段' : tools.locked ? '请先解锁选中的轨道' :
-    tools.clipCount === 1 ? tools.clipName : '已选 ' + tools.clipCount + ' 个片段';
+  const message = tools.locked ? '请先解锁选中的轨道' :
+    tools.clipCount > 1 ? '已选 ' + tools.clipCount + ' 个片段' : '点击加到播放头，或拖到画面上';
   return <section className="picture-library" aria-label="画面特效">
     <div className="picture-target"><span role="status" title={message}>{message}</span></div>
     <div className="picture-choices">
       {groups.map(group => <div key={group.label} role="group" aria-label={group.label}>
         <div className="picture-group-label">{group.label}</div>
         {group.items.map(([kind, icon, help]) => <PictureChoice key={kind} name={effectNames[kind]} icon={icon}
-          help={help} disabled={!ready} choose={() => tools.applyEffect(kind)} />)}
+          help={help} dragType={EFFECT_DRAG} drag={kind} disabled={tools.locked} choose={() => tools.applyEffect(kind)} />)}
       </div>)}
-      <p>从播放头添加，播放头在片段外时从片头添加。拖动色块两端可调时长。</p>
+      <p>可拖到图片或视频的任意位置。拖动色块可跨过同轨切点，拖动两端可调时长。</p>
     </div>
   </section>;
 }

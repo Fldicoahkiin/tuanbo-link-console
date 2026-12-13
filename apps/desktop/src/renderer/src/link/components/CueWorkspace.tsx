@@ -259,7 +259,8 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
   const { importMedia, addAssetClip, addObsResource, moveClip, moveClipToTop, trim, splitClip, duplicateClip, pasteClip, duplicateCue, transformClip, sendClipLookToObs, moveCue, removeClip, removeCue, setClipEmbeddedAudioEnabled, refreshObs, testAction } = workspaceActions;
 
   const clipGroup = { ...workspaceActions.clipGroup, selected, select: selectClips };
-  const blocks = pictureRowActions(rows, selectedBlock, selectBlock, clipGroup, (id, scene) => { if (item) runCommand(replaceActionCommand(item.id, id, scene)); });
+  const blocks = pictureRowActions(rows, selectedBlock, selectBlock, clipGroup, (id, scene) => { if (item) runCommand(replaceActionCommand(item.id, id, scene)); },
+    timelineIndex, project.timebase.frameRate, message => notify(message, 'error'));
   const canvas = obsCanvas ?? project.outputCanvas;
   const stage = <ReferenceStage localMaterial={local && !readingCanvas}
     scenePreview={sceneOutput.preview?.scene ?? null}
@@ -301,7 +302,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
         selectedAssetId={selectedAsset?.id ?? selectedAssetId}
         selectedObsResourceId={selectedObsResource?.id ?? null}
         onImport={(files, folderId) => void importMedia(files, folderId)}
-        pictureTools={selectedPictureTools(pictureTarget, clipGroup, playhead, action => {
+        pictureTools={selectedPictureTools(pictureTarget, clipGroup, playhead, blocks, action => {
           if (cue && item) runCommand(replaceActionCommand(item.id, cue.id, action));
         })}
         onAddFolder={(name, parentId) => { runCommand(addMediaFolderCommand({ id: crypto.randomUUID(), name, parentId })); }}

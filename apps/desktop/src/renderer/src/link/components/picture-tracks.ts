@@ -1,4 +1,4 @@
-import { clipJunctions, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef } from '@tb/core/link';
+import { clipEffectOffset, clipJunctions, effectLayout, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef, type TimelineStateIndex } from '@tb/core/link';
 import { isClipTransition, type ClipTransition, type LinkAction, type MtcFrameRate, type RundownItem } from '@tb/schema';
 import type { ClipGroup } from './clip-selection';
 import { sceneTransition } from './scene-transition';
@@ -7,15 +7,20 @@ type Scene = Extract<LinkAction, { kind: 'obs.setProgramScene' }>;
 export type Block = {
   key: string; parent: ContentRef; parentName: string; origin: number; limit: number;
   start: number; duration: number; locked: boolean; disabled: boolean; trackHidden: boolean;
-} & ({ kind: 'effect'; id: string; effect: ClipEffect } | { kind: 'transition'; scene: Scene }
+} & ({ kind: 'effect'; id: string; clipIds: string[]; effect: Exclude<ClipEffect, ClipTransition> } | { kind: 'transition'; scene: Scene }
   | { kind: 'transition'; id: string; effect: ClipTransition; before: number; layerId: string | undefined });
 export type MaterialCut = Extract<Block, { before: number }>;
 export const CUT_DRAG = 'application/x-tblink-transition';
+export const EFFECT_DRAG = 'application/x-tblink-effect';
+type Effect = Extract<Block, { kind: 'effect' }>;
+type Landing = Span & { clipId: string; locked: boolean };
 export type Span = { start: number; duration: number };
 export type Row = { id: string; locked: boolean; kind: Block['kind']; blocks: Block[] };
 export type PictureRows = {
   inline: MaterialCut[];
-  rows: Row[]; selected: Block | undefined; select: (block: Block) => void;
+  rows: Row[]; selected: Block | undefined; select: (block: Pick<Block, 'key' | 'parent'>) => void;
+  landing: (atMs: number, block?: Effect, layerId?: string) => Landing | undefined;
+  addEffect: (effect: Effect['effect'], atMs: number, layerId?: string) => void;
   change: (block: Block, change: Span | 'remove' | 'toggle') => void;
 };
 export const effectNames: Record<ClipEffect, string> = {
@@ -38,7 +43,9 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
   if (!item) return [];
   const locks = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
   const effects: Block[] = [], transitions: Block[] = [];
-  const junctions = clipJunctions(item.referenceMediaClips.filter(clip => !audioIds.has(clip.assetId)), rate);
+  const visual = item.referenceMediaClips.filter(clip => !audioIds.has(clip.assetId));
+  const junctions = clipJunctions(visual, rate);
+  const layout = effectLayout(visual, junctions);
   for (const clip of item.referenceMediaClips) {
     if (!clip.effects?.length) continue;
     const origin = timecodeToMilliseconds(clip.startTimecode, rate);
@@ -51,7 +58,13 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
         const before = junction ? Math.floor(duration / 2) : 0;
         const start = origin - before;
         transitions.push({ ...common, layerId: clip.layerId, kind: 'transition', effect: effect.kind, before, duration, origin: start, start, limit: start + (junction?.limit ?? duration) });
-      } else effects.push({ ...common, kind: 'effect', effect: effect.kind, origin, start: origin + effect.offsetMs, limit: origin + clip.durationMs });
+      } else {
+        const run = layout.runs.get(effect);
+        if (!run || run.first !== effect) continue;
+        const head = Math.round(origin);
+        effects.push({ ...common, kind: 'effect', effect: effect.kind, clipIds: run.clips.map(part => part.id),
+          duration: run.duration, origin: head, start: head + effect.offsetMs, limit: head + layout.room.get(clip.id)! });
+      }
     }
   }
   for (const cue of item.cues) {
@@ -97,7 +110,24 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
 }
 
 export function pictureRowActions(rows: Row[], selectedKey: string | undefined, select: PictureRows['select'],
-  group: ClipGroup, apply: (cueId: string, scene: Scene) => void): PictureRows {
+  group: ClipGroup, apply: (cueId: string, scene: Scene) => void, timeline: TimelineStateIndex | null,
+  rate: MtcFrameRate, report: (message: string) => void): PictureRows {
+  const landing: PictureRows['landing'] = (atMs, block, layerId) => {
+    const preferred = block?.parent.id ?? group.selected.values().next().value;
+    const entry = timeline?.effectTarget(atMs, preferred, layerId);
+    if (!entry) return;
+    const offset = clipEffectOffset(entry.clip, rate, atMs);
+    if (offset !== undefined) return { clipId: entry.clip.id, locked: !!entry.layer?.locked,
+      start: Math.round(entry.startMs) + offset, duration: block?.duration ?? 3000 };
+  };
+  const place = (effect: Effect['effect'], atMs: number, block?: Effect, layerId?: string, durationMs?: number) => {
+    const target = landing(atMs, block, layerId);
+    if (!target) return report('这里没有画面，请把特效放在图片或视频片段上');
+    if (target.locked) return report('画面轨道已锁定，请先解锁');
+    const id = group.editPicture([target.clipId], { effect, atMs: target.start, ...(durationMs !== undefined && { durationMs }),
+      ...(block && { moveFrom: { clipId: block.parent.id, effectId: block.id } }) });
+    if (id) select({ parent: { kind: 'clip', id: target.clipId }, key: JSON.stringify([target.clipId, id]) });
+  };
   const selected = selectedKey ? rows.flatMap(row => row.blocks).find(block => block.key === selectedKey) : undefined;
   const inline: MaterialCut[] = [];
   const lanes = rows.flatMap(row => {
@@ -109,20 +139,28 @@ export function pictureRowActions(rows: Row[], selectedKey: string | undefined, 
     });
     return blocks.length ? [{ ...row, blocks }] : [];
   });
-  return { rows: lanes, inline, selected, select, change(block, change) {
-    if (block.locked) return;
-    if ('scene' in block) {
-      if (change !== 'toggle') apply(block.parent.id, sceneTransition(block.scene, change === 'remove' ? '' : blockTitle(block),
-        change === 'remove' ? undefined : change.duration));
-    } else if (block.kind === 'transition') {
-      if (change !== 'toggle') group.editPicture([block.parent.id], {
-        transition: change === 'remove' ? null : block.effect, durationMs: change === 'remove' ? block.duration : Math.round(change.duration)
-      });
-    } else {
-      group.editPicture([block.parent.id], { effectEdit: { id: block.id, change: typeof change === 'string' ? change :
-        { offsetMs: Math.round(change.start - block.origin), durationMs: Math.round(change.duration) } } });
+  return { rows: lanes, inline, selected, select, landing,
+    addEffect: (effect, atMs, layerId) => place(effect, atMs, undefined, layerId),
+    change(block, change) {
+      if (block.locked) return;
+      if ('scene' in block) {
+        if (change !== 'toggle') apply(block.parent.id, sceneTransition(block.scene, change === 'remove' ? '' : blockTitle(block),
+          change === 'remove' ? undefined : change.duration));
+      } else if (block.kind === 'transition') {
+        if (change !== 'toggle') group.editPicture([block.parent.id], {
+          transition: change === 'remove' ? null : block.effect, durationMs: change === 'remove' ? block.duration : Math.round(change.duration)
+        });
+      } else if (typeof change === 'string') {
+        group.editPicture(block.clipIds, { effectEdit: { id: block.id, change } });
+      } else {
+        place(block.effect, change.start, block, undefined, Math.round(change.duration));
+      }
     }
-  } };
+  };
+}
+
+export function pictureBlockKeys(block: Block): string[] {
+  return block.kind === 'effect' ? block.clipIds.map(id => JSON.stringify([id, block.id])) : [block.key];
 }
 
 export type Edge = 'left' | 'right' | 'move';
@@ -133,6 +171,7 @@ export function draggedSpan(block: Block, edge: Edge, deltaMs: number, rate: Mtc
   const end = block.start + block.duration;
   if (edge === 'right') return { start: block.start, duration: Math.max(min, Math.min(block.limit - block.start, block.duration + delta)) };
   if (block.kind === 'transition') return { start: block.start, duration: block.duration };
-  const start = Math.max(block.origin, Math.min(block.start + delta, edge === 'left' ? end - min : block.limit - block.duration));
-  return { start, duration: edge === 'left' ? end - start : block.duration };
+  if (edge === 'move') return { start: Math.max(0, Math.round(block.start + deltaMs)), duration: block.duration };
+  const start = Math.max(block.origin, Math.min(block.start + delta, end - min));
+  return { start, duration: end - start };
 }

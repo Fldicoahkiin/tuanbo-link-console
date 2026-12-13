@@ -4,6 +4,7 @@ import { clipJunctions } from '@tb/core/link';
 import { isClipTransition, type VisualLayer } from '@tb/schema';
 import { Button } from '../ui';
 import { blockTitle, CUT_DRAG } from './picture-tracks';
+import { dragLibraryEffect } from './PictureLibrary';
 import type { ContentTracksProps } from './ContentTracks';
 import './clip-transitions.css';
 
@@ -28,11 +29,14 @@ export function useClipTransitions(props: ContentTracksProps) {
     return [...clipJunctions(visual, frameRate).values()];
   }, [clips, assets, frameRate]);
   const blocked = new Set(panel?.rows.flatMap(row => row.blocks.filter(block => 'before' in block).map(block => block.parent.id)));
-  const clear = (event: DragEvent<HTMLElement>) => event.currentTarget.style.removeProperty('--cut-x');
+  const clear = (event: DragEvent<HTMLElement>) => {
+    event.currentTarget.style.removeProperty('--cut-x');
+    event.currentTarget.style.removeProperty('--effect-x');
+  };
   const drag = (event: DragEvent<HTMLElement>, layer: VisualLayer, drop: boolean) => {
     const data = event.dataTransfer;
     const move = data.types.includes(MOVE_CUT);
-    if (!move && !data.types.includes(CUT_DRAG)) return false;
+    if (!move && !data.types.includes(CUT_DRAG)) return dragLibraryEffect(event, panel, scale, layer.locked, props.focusTimeline, layer.id);
     event.stopPropagation();
     event.preventDefault();
     clear(event);
@@ -69,6 +73,7 @@ export function useClipTransitions(props: ContentTracksProps) {
     return true;
   };
   const markers = (layer: VisualLayer) => <>
+    <span className="clip-effect-preview" aria-hidden="true" />
     <span className="clip-cut-preview" aria-hidden="true"><CutIcon /></span>
     {panel?.inline.map(block => {
       const x = (block.start + block.before) * scale / 1000;

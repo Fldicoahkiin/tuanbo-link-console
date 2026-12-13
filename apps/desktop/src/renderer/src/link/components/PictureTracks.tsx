@@ -1,4 +1,5 @@
-import { useState, type PointerEvent } from 'react';
+import { useState, type DragEvent, type PointerEvent } from 'react';
+import { dragLibraryEffect } from './PictureLibrary';
 import { ArrowLeftToLine, ArrowRightToLine, CopyPlus, Eye, EyeOff, MousePointer2, ScissorsLineDashed, Scissors, Trash2 } from 'lucide-react';
 import { commandKeyLabel } from '../stores/shortcut-store';
 import type { useBladeTool } from './useBladeTool';
@@ -17,7 +18,7 @@ export function PictureInspector({ panel, block }: { panel: PictureRows; block: 
   return <section className="picture-attributes" aria-label="片段属性">
     <strong>{blockTitle(block)}</strong><small>{block.parentName}</small>
     <label>开始位置<WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="开始位置" step={0.001} precision={3}
-      value={block.start / 1000} disabled={!effect || block.locked} min={block.origin / 1000} max={(block.limit - block.duration) / 1000}
+      value={block.start / 1000} disabled={!effect || block.locked} min={0}
       onCommit={value => update({ start: Math.round(value * 1000), duration: block.duration })} /></WithUnit></label>
     <label>持续时间<WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="持续时间" step={0.001} precision={3}
       value={block.duration / 1000} disabled={block.locked} min={effect ? 0.001 : Math.min(0.05, (block.limit - block.start) / 1000)} max={(block.limit - block.start) / 1000}
@@ -37,13 +38,19 @@ type TimelineProps = {
 
 export function PictureLanes(props: TimelineProps) {
   const { panel, view, scale } = props;
+  const drop = (locked: boolean) => (event: DragEvent<HTMLElement>) => {
+    dragLibraryEffect(event, panel, scale, locked, props.focus);
+  };
   return <>{panel.rows.map((row, index) =>
     <div key={row.id} className="timeline-lane picture-lane" data-locked={row.locked} style={{ order: props.positions?.get(row.id) ?? 900000 + index }} data-kind={row.kind}
+      onDragOver={row.kind === 'effect' ? drop(row.locked) : undefined} onDrop={row.kind === 'effect' ? drop(row.locked) : undefined}
+      onDragLeave={event => event.currentTarget.style.removeProperty('--effect-x')}
       onContextMenu={event => event.preventDefault()} onPointerDown={event => {
         if (event.button !== 0 || event.target !== event.currentTarget) return;
         props.focus();
         props.seek((event.clientX - event.currentTarget.getBoundingClientRect().left) * 1000 / scale);
       }}>
+      {row.kind === 'effect' && <span className="clip-effect-preview" aria-hidden="true" />}
       {row.blocks.map(block => (panel.selected?.key === block.key || (block.start * scale / 1000 <= view.left + view.width + 100 &&
         (block.start + block.duration) * scale / 1000 >= view.left - 100)) ? <PictureBlock key={block.key} {...props} block={block} /> : null)}
     </div>)}</>;
@@ -69,7 +76,13 @@ function PictureBlock({ panel, block, rate, scale, focus, seek, snapAt }: Timeli
     const anchor = block.start + (hold.edge === 'right' ? block.duration : 0);
     const delta = snapAt(anchor + distance * 1000 / scale) - anchor;
     const next = draggedSpan(block, hold.edge, delta, rate);
-    if (!commit) { frame.push(next); return; }
+    if (!commit) {
+      if (hold.edge === 'move' && block.kind === 'effect') {
+        const target = panel.landing(next.start, block);
+        frame.push(target && !target.locked ? target : null);
+      } else frame.push(next);
+      return;
+    }
     session.end();
     if (next.duration !== block.duration || next.start !== block.start) panel.change(block, next);
   };

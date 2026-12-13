@@ -26,6 +26,10 @@
   .timeline-lane .clip-cut:is(:hover, [aria-pressed=true], :focus-visible), .timeline-lane .clip-cut-preview {
     border-width: 2px; background: color-mix(in srgb, var(--color-on-accent) 35%, transparent); z-index: 7;
   }
+  .timeline-lane .clip-effect-preview {
+    position: absolute; inset-block: 0; left: var(--effect-x, -100%); pointer-events: none; z-index: 8;
+    border-left: 2px solid var(--color-on-accent);
+  }
   .timeline-lane .clip-cut-preview {
     left: var(--cut-x, -100%); pointer-events: none; z-index: 8;
     background: color-mix(in srgb, var(--color-accent) 65%, transparent);
