@@ -60,6 +60,7 @@ import { PictureInspector } from './PictureTracks';
 import { pictureRowActions, type Row } from './picture-tracks';
 import { usePictureSelection } from './usePictureSelection';
 import { selectedPictureTools } from './PictureLibrary';
+import { useEditorCanvas } from './useEditorCanvas';
 import { useLookPreview } from './useLookPreview';
 import { EditorPlayer } from './EditorPlayer';
 import { ClipGroupInspector, ClipInspector } from './ClipInspector';
@@ -165,13 +166,12 @@ function useWorkspaceTransport(lighting: boolean, player: ProjectPlayer, itemId:
 function usePicturePanel(lighting: boolean, coordinator: Props['coordinator']) {
   const obs = useIntegrationStore(state => state.obs);
   const inventory = useIntegrationStore(state => state.inventory);
-  const obsCanvas = useIntegrationStore(state => state.obsCanvas);
+  const { obsCanvas, readingCanvas } = useEditorCanvas();
   const [pictureOpen, setPictureOpen] = useState(false);
   const pictureRef = useCallback((node: HTMLDivElement | null) => setPictureOpen(node !== null), []);
   const pictureVisible = !lighting || pictureOpen;
   const previewCoordinator = !lighting || (pictureOpen && obs.status === 'connected') ? coordinator : null;
   const [transportHost, setTransportHost] = useState<HTMLDivElement | null>(null);
-  const readingCanvas = obs.status === 'connected' && !obsCanvas;
   return { obs, inventory, obsCanvas, readingCanvas, pictureRef, pictureVisible, previewCoordinator, transportHost, setTransportHost };
 }
 

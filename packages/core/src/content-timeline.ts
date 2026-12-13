@@ -4,7 +4,7 @@ export type { ClipEffect, EffectEdit } from './clip-effects';
 import { outputLayers } from './editor-track-layout';
 import { IntervalIndex } from './interval-index';
 import { linkCueSchema, referenceMediaClipSchema, validateItemRelations, type LinkCue, type LinkProject, type MtcFrameRate, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
-import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, timecodeToFrameNumber } from './mtc-timecode';
+import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, timecodeToFrameNumber, timecodeToMilliseconds } from './mtc-timecode';
 import { commitItemContent, createItemContentCommand, draftItemContent, type LinkCommand } from './link-command';
 
 /*
@@ -339,7 +339,20 @@ export function splitContentCommand(itemId: string, ref: ContentRef, atMs: numbe
   }, now);
 }
 
-/** One owner on the incoming clip. Derive the outgoing side only for a touching clip on the same layer. */
+/** Callers pass visual media only. A junction belongs to the clip on its right. */
+export function clipJunctions(clips: readonly ReferenceMediaClip[], rate: MtcFrameRate) {
+  const ends = new Map<string, ReferenceMediaClip>();
+  const junctions = new Map<string, { left: ReferenceMediaClip; right: ReferenceMediaClip; atMs: number; limit: number }>();
+  for (const clip of clips) if (clip.layerId) ends.set(JSON.stringify([clip.layerId, clipSpan(clip, rate).end]), clip);
+  for (const right of clips) {
+    const start = clipSpan(right, rate).start;
+    const left = ends.get(JSON.stringify([right.layerId, start]));
+    if (left) junctions.set(right.id, { left, right, atMs: timecodeToMilliseconds(right.startTimecode, rate),
+      limit: Math.min(20000, left.durationMs, right.durationMs) });
+  }
+  return junctions;
+}
+
 export function clipTransitionPlan(clips: readonly ReferenceMediaClip[], rate: MtcFrameRate) {
   const sides = new Map<string, TransitionSide[]>();
   if (!clips.some(clip => clip.effects?.some(effect => isClipTransition(effect.kind)))) return sides;
@@ -348,24 +361,21 @@ export function clipTransitionPlan(clips: readonly ReferenceMediaClip[], rate: M
     list.push(side);
     sides.set(id, list);
   };
-  const ends = new Map<string, ReferenceMediaClip>();
-  for (const clip of clips) if (clip.layerId) ends.set(JSON.stringify([clip.layerId, clipSpan(clip, rate).end]), clip);
-  for (const clip of clips) {
+  for (const { left: previous, right: clip, limit } of clipJunctions(clips, rate).values()) {
     const cut = clip.effects?.find(effect => isClipTransition(effect.kind));
     if (!cut || !isClipTransition(cut.kind)) continue;
-    const start = clipSpan(clip, rate).start;
-    const previous = ends.get(JSON.stringify([clip.layerId, start]));
-    const before = previous ? Math.min(Math.floor(cut.durationMs / 2), Math.floor(previous.durationMs / 2)) : 0;
+    const duration = Math.min(cut.durationMs, limit);
+    const before = Math.floor(duration / 2);
     const shared = { kind: cut.kind, disabled: Boolean(cut.disabled || cut.trackHidden) };
-    if (previous && before) add(previous.id, { ...shared, outgoing: true, offsetMs: previous.durationMs - before, durationMs: before });
-    add(clip.id, { ...shared, outgoing: false, offsetMs: 0, durationMs: cut.durationMs - before });
+    if (before) add(previous.id, { ...shared, outgoing: true, offsetMs: previous.durationMs - before, durationMs: before });
+    add(clip.id, { ...shared, outgoing: false, offsetMs: 0, durationMs: duration - before });
   }
   return sides;
 }
 
 export type ClipPictureEdit = { adjustment: NonNullable<ReferenceMediaClip['canvasTransform']['adjustment']> } | { transform: ReferenceMediaClip['canvasTransform'] } | { assetId: string }
   | { effect: Exclude<ClipEffect, ClipTransition>; atMs?: number } | { effectEdit: EffectEdit }
-  | { transition: ClipTransition | null; durationMs: number };
+  | { transition: ClipTransition | null; durationMs: number; moveFrom?: { clipId: string; effectId: string } };
 
 /** Picture edits never change the clip's identity, timing, independent sound, or cues. */
 export function editClipPicturesCommand(itemId: string, ids: readonly string[],
@@ -377,6 +387,19 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
     const media = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
     const source = 'assetId' in edit ? media.get(edit.assetId) : undefined;
     const locked = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
+    const junctions = 'transition' in edit && edit.transition ? clipJunctions(item.referenceMediaClips.filter(clip => {
+      const asset = media.get(clip.assetId);
+      return asset && asset.kind !== 'audio';
+    }), project.timebase.frameRate) : undefined;
+    if ('transition' in edit && edit.moveFrom) {
+      const from = requireClip(item, edit.moveFrom.clipId);
+      assertEditable(item, from.layerId);
+      const cut = from.effects?.find(effect => effect.id === edit.moveFrom?.effectId);
+      if (!edit.transition || selected.size !== 1 || selected.has(from.id) || cut?.kind !== edit.transition || cut.trackHidden || cut.disabled) {
+        throw new Error('转场已更改，请重新拖动');
+      }
+      editEffect(from, { id: cut.id, change: 'remove' });
+    }
     let count = 0;
     for (const clip of item.referenceMediaClips) {
       if (!selected.has(clip.id)) continue;
@@ -392,7 +415,9 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
           continue;
         }
         if (!Number.isInteger(edit.durationMs) || edit.durationMs < 1 || edit.durationMs > 20000) throw new Error('请检查素材转场时长');
-        const durationMs = Math.min(edit.durationMs, clip.durationMs);
+        const junction = junctions?.get(clip.id);
+        if (!junction) throw new Error('请将转场拖到同一轨道上两段相接的素材之间');
+        const durationMs = Math.min(edit.durationMs, junction.limit);
         if (existing) Object.assign(existing, { kind: edit.transition, durationMs });
         else (clip.effects ??= []).push({ kind: edit.transition, id: effectId, durationMs, offsetMs: 0 });
         continue;

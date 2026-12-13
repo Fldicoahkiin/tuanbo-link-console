@@ -1,6 +1,9 @@
 import { extendClipSelection, type ClipGroup } from './clip-selection';
 import { useCallback, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type MouseEvent, type PointerEvent } from 'react';
 import { TrackWindow } from './track-window';
+import { bladeEvents } from './useBladeTool';
+import { useClipTransitions } from './ClipTransitions';
+import type { PictureRows } from './picture-tracks';
 import { placementProbe, contentTrimBounds, millisecondsToFrameNumber, playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds, type ContentRef, type ResolvedTimelineState, type TimelineSpan } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, LinkProject, MtcFrameRate, ReferenceMediaClip, RundownItem, VisualLayer } from '@tb/schema';
 import { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE, type ObsResource } from './ResourceLibrary';
@@ -59,6 +62,8 @@ export function useContentEditRules(project: LinkProject | null, item: RundownIt
 }
 
 export type ContentTracksProps = {
+  pictureRows?: PictureRows | undefined;
+  blade?: ((id: string, timeMs: number) => void) | undefined;
   layers: VisualLayer[];
   clips: ReferenceMediaClip[];
   cues: LinkCue[];
@@ -136,6 +141,7 @@ function replaceDroppedPicture(event: DragEvent<HTMLElement>, group: ClipGroup, 
  * parts the output shows. The lighting workbench has none of this. */
 export function ContentTracks(props: ContentTracksProps): JSX.Element {
   const { viewport, snap } = props;
+  const cuts = useClipTransitions(props);
   const select = (ref: ContentRef): void => { if (ref.kind === 'clip') props.onSelectClip(ref.id); else props.onSelectCue(ref.id); };
   const activate = (ref: ContentRef, clientX?: number): void => {
     const span = partSpan(ref, props);
@@ -282,7 +288,10 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
       return <div key={layer.id} style={{ order: props.tracks.orders?.[index] ?? 100 + index * 100 }}
         className={`timeline-lane cue-lane all-lane ${layer.locked ? 'is-locked' : ''} ${layer.visible ? '' : 'is-hidden'} ${dropTarget ? 'is-drop-target' : ''} ${dropAbove ? 'is-drop-above' : ''} ${moving?.originLayerId === layer.id ? 'has-item-drag' : ''}`}
         data-visual-layer-id={layer.id} data-layer-locked={String(layer.locked)} {...lanePointer(layer)}
-        onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }} onDrop={(event) => drop(event, layer)}>
+        data-blade={Boolean(props.blade)} {...bladeEvents(props)}
+        onDragOver={event => { if (!cuts.drag(event, layer, false)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }}
+        onDragLeave={cuts.clear} onDrop={event => { if (!cuts.drag(event, layer, true)) drop(event, layer); }}>
+        {rowInView && cuts.markers(layer)}
         <span className={`visual-layer-drop-state ${layer.locked ? 'is-locked' : ''}`}>
           {dropAbove ? <em ref={dropNote} style={{ left: (moving.target.startMs + timelineItemDuration(props, moving)) / 1000 * viewport.pixelsPerSecond + 8 }}>放到新轨道</em> : null}
         </span>

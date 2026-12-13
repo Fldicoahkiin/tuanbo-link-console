@@ -3,8 +3,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { createDefaultIntegrationProfile } from '../../renderer/src/link/view-models/local-integration-profile';
-import { localObsInstallation } from './local-obs-installation';
+import { localObsInstallation, verifyLocalObsTarget } from './local-obs-installation';
 import { WindowsIntegrationDetector, executePowerShell } from './windows-integration-detector';
+
+it('自动重连和修复都要核对地址对应的进程与路径', async () => {
+  const selected = { executablePath: 'D:/OBS/obs64.exe', webSocketUrl: 'ws://127.0.0.1:4455' };
+  const running = { executablePath: selected.executablePath.toLowerCase(), pid: 22 };
+  const locate = (url: string) => Promise.resolve(url === selected.webSocketUrl ? 22 : 51);
+  await expect(verifyLocalObsTarget(selected, running, locate)).resolves.toBeUndefined();
+  await expect(verifyLocalObsTarget({ ...selected, webSocketUrl: 'ws://127.0.0.1:21126' }, running, locate)).rejects.toThrow('端口');
+  await expect(verifyLocalObsTarget(selected, { ...running, pid: null }, locate)).rejects.toThrow('未找到');
+  await expect(verifyLocalObsTarget(selected, { ...running, executablePath: 'C:/Temp/obs64.exe' }, locate)).rejects.toThrow('未找到');
+});
 
 it.runIf(process.platform === 'win32')('旧默认路径不存在，按注册的非默认 OBS 位置修复；保留启动参数并排除卸载图标', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tblink-obs-location-'));

@@ -79,6 +79,34 @@ it.each([false, true])('同一视频在第173帧分割，连续的下一段不�
   expect(t.scenes.continueClip).toHaveBeenCalledOnce();
 });
 
+it.each(['idle', 'playback', 'seek'] as const)('720p 竖屏按 300% 适应画布再分割和转场，%s 起播不为后半段重新定位', async phase => {
+  const project = song([[0, 5767], [6, 47243, 5767]]);
+  Object.assign(project.mediaAssets[0]!, { width: 720, height: 1280 });
+  project.rundown[0]!.referenceMediaClips[1]!.startTimecode = { hours: 0, minutes: 0, seconds: 5, frames: 23 };
+  const fit = { x: 0.5, y: 0.5, scale: 3, scaleX: 1, scaleY: 1, rotation: 0 };
+  const fitted = withLooks(project, { 'clip-0': fit, 'clip-1': fit });
+  const t = mocked(editClipPicturesCommand('song', ['clip-1'], { transition: 'cutWhite', durationMs: 600 }).execute(fitted));
+  const [first, second] = t.events;
+  expect(first!.transform?.scale).toBe(3);
+  if (phase === 'seek') await t.preload.seek({ ...first!, sourceOffsetMs: 867 }, path);
+  else {
+    await t.preload.prime(first!, current);
+    await t.preload.primeFollowing(first!, current, phase);
+    await t.preload.execute(first!, path);
+  }
+  t.scenes.isActive.mockImplementation(name => name === first!.sourceName);
+  t.scenes.continueClip.mockReturnValue(true);
+  for (const frame of [27, 60, 120, 172]) expect(await t.preload.upcoming(frame, current)).toBeNull();
+  expect(t.preload.clipState(second!)).toBe('ready');
+  await t.preload.execute(second!, path);
+  expect(t.scenes.continueClip).toHaveBeenCalledOnce();
+  expect(t.scenes.execute).toHaveBeenLastCalledWith(second, path, undefined, 'stop', undefined);
+  expect(t.native.prime).toHaveBeenCalledTimes(phase === 'seek' ? 0 : 1);
+  expect(t.native.seek).not.toHaveBeenCalled();
+  expect(t.scenes.prepareStandby).not.toHaveBeenCalled();
+  expect(t.scenes.copyPresentation).not.toHaveBeenCalled();
+});
+
 it('开头机位很快露出视频：开播前预热实际出现的位置，首个边界直接播放，不临时补播', async () => {
   const t = mocked(song([[0, 12000]], [0, 0.1]));
   const initial = [...t.preload.initialEntries(0, 'playback').decoders.values()];

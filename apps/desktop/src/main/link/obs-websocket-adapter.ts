@@ -1,5 +1,5 @@
 import { ObsLiveEditor } from './obs-live-editor';
-import { checkObsRequests, checkObsSourceKinds, obsConnectFailure } from './obs-compatibility';
+import { checkObsRequests, obsConnectFailure } from './obs-compatibility';
 import { ObsRequestScheduler } from './obs-request-scheduler';
 import { encodeObsAudioWindow, selectObsAudioWindow } from './obs-audio-window';
 import { ObsSourceManager } from './obs-source-manager';
@@ -31,6 +31,8 @@ export type ObsConnectionSnapshot = {
   /** Which connection this is: every time OBS becomes connected it gets a new number, so a check made on an earlier
    * connection is not shown for this one (status-center, check-basis.ts). */
   connection: number;
+  connectedAddress?: string;
+  revision: number;
   videoPositioning?: 'ready' | 'component' | 'collection' | 'unsupported';
 };
 
@@ -108,12 +110,14 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   /** Bumped by every connect, so a record from an earlier connection is checked first. */
   private connection = 0;
   private checkingReadiness = false;
+  private availableRequests = new Set<string>();
   private snapshot: ObsConnectionSnapshot = {
     status: 'disconnected',
     obsVersion: null,
     webSocketVersion: null,
     error: null,
-    connection: 0
+    connection: 0,
+    revision: 0
   };
 
   constructor(
@@ -308,14 +312,15 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       checkObsRequests(version.obsVersion, version.availableRequests);
       const kinds = await this.readWhenReady(connection, deadline, () => this.client.call('GetInputKindList'), 'OBS 来源类型检查');
       this.requireCurrentConnection(connection);
-      checkObsSourceKinds(version.obsVersion, kinds.inputKinds);
+      this.availableRequests = new Set(version.availableRequests);
       this.mediaScenes.configureInputKinds(kinds.inputKinds);
       this.checkingReadiness = false;
       this.editorPreview?.configure(url);
       this.requests.connect();
       this.updateSnapshot({
         status: 'connected',
-        videoPositioning: kinds.inputKinds.includes(EXACT_OBS_VIDEO) ? 'ready' : Number.parseInt(version.obsVersion, 10) < 32 ? 'unsupported' : 'component',
+        connectedAddress: url,
+        videoPositioning: kinds.inputKinds.includes(EXACT_OBS_VIDEO) ? 'ready' : 'component',
         obsVersion: version.obsVersion,
         webSocketVersion: version.obsWebSocketVersion,
         error: null
@@ -505,11 +510,13 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     const kind = collectNameValueMap(inputs.inputs, 'inputName', 'inputKind')[name];
     if (!enabled && kind === undefined) return;
     if (kind !== undefined && kind !== 'wasapi_process_output_capture') throw new Error('联动台的音频来源名称被其他类型的来源占用了，请在 OBS 里改名');
-    await this.mediaScenes.ensureOutput();
-    const initialWindow = windowClass ? encodeObsAudioWindow(executable, title, windowClass) : null;
     if (kind === undefined) {
       const kinds = await this.request(() => this.client.call('GetInputKindList'), 'GetInputKindList');
       if (!kinds.inputKinds.includes('wasapi_process_output_capture')) throw new Error('当前的 OBS 或 Windows 版本不支持应用音频采集，联动台的音乐暂时送不进 OBS');
+    }
+    await this.mediaScenes.ensureOutput();
+    const initialWindow = windowClass ? encodeObsAudioWindow(executable, title, windowClass) : null;
+    if (kind === undefined) {
       await this.request(() => this.client.call('CreateInput', { sceneName: MANAGED_OBS_SCENE_NAME, inputName: name,
         inputKind: 'wasapi_process_output_capture', inputSettings: initialWindow ? { window: initialWindow, priority: 0 } : {}, sceneItemEnabled: false }), 'CreateInput');
     }
@@ -696,6 +703,10 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       if (groupNames.length === 0) break;
       await forEachBounded(groupNames, async (groupName) => {
         visitedGroups.add(groupName);
+        if (!this.availableRequests.has('GetGroupSceneItemList')) {
+          sourceSizeErrors[groupName] = '当前 OBS 无法读取分组内的来源，其他场景仍可使用';
+          return;
+        }
         const response = await this.request(() => this.client.call('GetGroupSceneItemList', { sceneName: groupName }), 'GetGroupSceneItemList');
         sceneItems[groupName] = collectNames(response.sceneItems, 'sourceName');
         sceneItemTransforms[groupName] = collectSceneItemTransforms(response.sceneItems);
@@ -706,7 +717,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     }
     const detailInputs = details ? inputs.filter(name => details.inputs.has(name)) : inputs;
     const monitorInputs = detailInputs.filter((inputName) => inputKinds[inputName] === 'monitor_capture');
-    const monitorResponse = monitorInputs.length > 0
+    const canReadMonitor = ['GetMonitorList', 'GetInputSettings', 'GetInputPropertiesListPropertyItems'].every(name => this.availableRequests.has(name));
+    if (!canReadMonitor) for (const name of monitorInputs) sourceSizeErrors[name] = '当前 OBS 无法读取这台显示器的尺寸';
+    const monitorResponse = monitorInputs.length > 0 && canReadMonitor
       ? await this.request(() => this.client.call('GetMonitorList'), 'GetMonitorList')
       : null;
     await forEachBounded(detailInputs, async (inputName) => {
@@ -932,7 +945,11 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   private updateSnapshot(update: Partial<Omit<ObsConnectionSnapshot, 'connection'>>): void {
     const connection = update.status === 'connected' && this.snapshot.status !== 'connected' ? this.snapshot.connection + 1 : this.snapshot.connection;
-    this.snapshot = { ...this.snapshot, ...update, connection };
+    this.snapshot = { ...this.snapshot, ...update, connection, revision: this.snapshot.revision + 1 };
+    if (this.snapshot.status !== 'connected') {
+      delete this.snapshot.connectedAddress;
+      delete this.snapshot.videoPositioning;
+    }
     const snapshot = this.getSnapshot();
     for (const listener of this.listeners) listener(snapshot);
   }

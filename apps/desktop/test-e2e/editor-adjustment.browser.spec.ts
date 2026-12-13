@@ -32,6 +32,7 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
       import { EditorPlayer } from './src/renderer/src/link/components/EditorPlayer';
       import { ReferenceStage } from './src/renderer/src/link/components/ReferenceStage';
       import { EditorPlayhead } from './src/renderer/src/link/components/editor-playhead';
+      import { useEditorCanvas } from './src/renderer/src/link/components/useEditorCanvas';
       import { useLookPreview } from './src/renderer/src/link/components/useLookPreview';
       import { linkDesktopViewModel as desktop } from './src/renderer/src/link/view-models/link-desktop-view-model';
       import './src/renderer/src/styles/layers.css';
@@ -63,7 +64,7 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
         devices.getState().setObs({status:'connected'});
       }
       function Preview() {
-        const observed = devices(state=>state.obsCanvas);
+        const { obsCanvas: observed } = useEditorCanvas();
         const {project, execute, undo, past} = store();
         const canvas = observed ?? project.outputCanvas;
         const item = project.rundown[0], clip = item.referenceMediaClips[0], asset = project.mediaAssets[0];
@@ -72,6 +73,10 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
           playhead,connected:${mode !== 'offline'},local:${mode === 'proxy'},playerOwns:false,notify});
         return <>
           <button onClick={undo}>撤销</button><output>{past.length}</output>
+          {${mode === 'fit'} && <>
+            <button onClick={() => devices.getState().setObs({status:'disconnected'})}>断开</button>
+            <button onClick={() => store.getState().setProject(project, 'C:/other.tblink')}>换工程</button>
+          </>}
           {${mode === 'offline'} && <>
             <button onClick={() => execute(editClipPicturesCommand('s', ['p'], { effect: 'impact', atMs: 500 }))}>冲击推近</button>
             {[500, 1000, 3500].map(ms => <button key={ms} onClick={() => playhead.set(ms)}>{ms} ms</button>)}
@@ -113,14 +118,18 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
     await expect.poll(() => page.locator('body').getAttribute('data-look')).toContain('"scale":3');
     await expect(page.getByLabel('位置 X', {exact:true})).toHaveValue('1080');
     await expect(page.getByLabel('位置 Y', {exact:true})).toHaveValue('1920');
-    for (const width of [1280, 1600]) {
-      await page.setViewportSize({width,height:900});
+    for (const width of [1280, 1600, 1540]) {
+      if (width === 1540) await page.getByRole('button', { name: '断开', exact: true }).click();
+      await page.setViewportSize({width,height:width === 1540 ? 960 : 900});
       const frame = (await page.locator('.stage-frame').boundingBox())!;
       const layer = (await page.locator('.stage-media-layer').boundingBox())!;
       expect(frame.height).toBeGreaterThan(100);
       expect(frame.width / frame.height).toBeCloseTo(9 / 16, 2);
       for (const key of ['x','y','width','height'] as const) expect(Math.abs(frame[key] - layer[key])).toBeLessThan(1);
     }
+    await expect(fit).toHaveAttribute('title', '适应画布 2160 × 3840');
+    await page.getByRole('button', { name: '换工程' }).click();
+    await expect(fit).toHaveAttribute('title', '适应画布 1080 × 1920');
     return;
   }
   const drag = async (label: string) => {

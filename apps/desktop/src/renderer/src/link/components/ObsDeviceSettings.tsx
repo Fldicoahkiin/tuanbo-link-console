@@ -2,6 +2,7 @@ import { useSettingsAutosave } from '../useSettingsExit';
 import { Monitor } from 'lucide-react';
 import { Button, Card, Field, Notice, PasswordInput, Switch, TextInput } from '../ui';
 import { ObsPreviewSetup } from './ObsPreviewSetup';
+import { obsConnectionStatus } from '../view-models/connection-status';
 import { originalVideoNotice } from '../view-models/status-center';
 import { refreshConnectedObsInventory, refreshConnectedObsProfile, rememberObsConnection } from '../view-models/connected-obs';
 import { useEffect, useRef, useState } from 'react';
@@ -18,10 +19,7 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
   const obs = useIntegrationStore((state) => state.obs);
   const sourceSizeErrors = useIntegrationStore((state) => state.inventory?.sourceSizeErrors);
   const profile = useIntegrationStore((state) => state.profile);
-  const savedAddress = useRef(profile?.obs.webSocketUrl);
-  savedAddress.current = profile?.obs.webSocketUrl;
-  const [connectedAddress, setConnectedAddress] = useState<string | undefined>(profile?.obs.webSocketUrl);
-  useEffect(() => { if (obs.status === 'connected') setConnectedAddress(savedAddress.current); }, [obs.status, obs.connection]);
+  const connection = obsConnectionStatus(obs);
   const [operation, setOperation] = useState<'local' | 'connecting' | 'saving' | 'disconnecting' | 'preference' | null>(null);
   const busy = operation !== null;
   const [preferenceFeedback, setPreferenceFeedback] = useState('');
@@ -88,7 +86,6 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
       await refreshConnectedObsProfile(reportReadError);
       const current = useIntegrationStore.getState().obs;
       if (current.status === 'connected' && current.connection === result.snapshot.connection) {
-        setConnectedAddress(result.address);
         await refreshConnectedObsInventory(reportReadError);
       }
     } catch (failure) { setError(toUserErrorMessage(failure)); }
@@ -116,8 +113,8 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
   </>;
   return <section className="settings-columns settings-device-layout" aria-label="OBS 连接设置" aria-busy={busy}>
     <div className="settings-stack">
-      <Card className="settings-device-lead" title={connected ? 'OBS 已连接' : operation === 'connecting' || operation === 'local' ? '正在连接 OBS' : 'OBS 还没连接'}
-        description={connected ? connectedAddress ?? '还没读到连接地址' : '自动查找这台电脑上正在运行的 OBS。'}
+      <Card className="settings-device-lead" title={connected ? connection.state === 'ready' ? 'OBS 已连接' : 'OBS 连接未确认' : operation === 'connecting' || operation === 'local' ? '正在连接 OBS' : 'OBS 还没连接'}
+        description={connected ? connection.detail : '自动查找这台电脑上正在运行的 OBS。'}
         actions={connected ? <Button variant="secondary" loading={operation === 'disconnecting'} disabled={disabled || busy} onClick={() => void disconnect()}>断开 OBS</Button>
           : <Button variant={dirty ? 'secondary' : 'primary'} icon={Monitor} loading={operation === 'local'} disabled={disabled || busy} onClick={() => void automatic()}>连接本机 OBS</Button>}>
         <Switch label="启动时自动连接 OBS" checked={profile?.obs.autoConnectOnLaunch !== false} disabled={disabled || busy} onChange={event => void saveAutoConnect(event.currentTarget.checked)} />
@@ -127,9 +124,10 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
       <Card title="预览画面检查">
         {videoNotice && <Notice tone="warning">{videoNotice}</Notice>}
         {sourceErrors.length ? <Notice tone="warning" title={`${sourceErrors.length} 个来源要检查，其他场景可以正常用`}><ul className="settings-list">{sourceErrors.map(([name, reason]) => <li key={name}><strong>{name}</strong>：{reason}</li>)}</ul></Notice> : null}
-        <ObsPreviewSetup disabled={disabled || busy} notify={notify} beforeRepair={() => dirty
+        {(!connected || connection.state === 'ready') && <ObsPreviewSetup disabled={disabled || busy} notify={notify} beforeRepair={() => dirty
           ? Promise.reject(new Error('请先保存或撤销手动连接的修改，再修复预览组件'))
-          : Promise.resolve()} />
+          : Promise.resolve()} />}
+        {connected && connection.state !== 'ready' && <p>确认 OBS 连接后再检查预览画面。</p>}
       </Card>
     </div>
     <aside className="settings-device-aside settings-stack" aria-label="按地址连接 OBS">

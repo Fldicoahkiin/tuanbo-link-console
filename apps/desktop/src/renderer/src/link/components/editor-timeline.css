@@ -28,7 +28,7 @@
   .reference-timeline[data-lighting-timeline=false] .picture-edit-buttons {
     border-inline-end: 1px solid var(--edit-line); padding-inline-end: var(--space-1);
   }
-  .reference-timeline[data-lighting-timeline=false] .picture-edit-buttons .ui-icon-button:nth-child(4) {
+  .reference-timeline[data-lighting-timeline=false] .picture-edit-buttons .ui-icon-button:is(:nth-child(3), :nth-child(6)) {
     margin-inline-start: var(--space-1);
   }
   .reference-timeline[data-lighting-timeline=false] .timeline-transport > .timeline-play-button {

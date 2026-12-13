@@ -44,7 +44,7 @@ export type CommandId =
   | 'transport.prevFrame' | 'transport.nextFrame' | 'transport.backMany' | 'transport.forwardMany'
   | 'transport.start' | 'transport.end' | 'transport.prevEditPoint' | 'transport.nextEditPoint' | 'transport.prevBeat' | 'transport.nextBeat'
   | 'home.prevSong' | 'home.nextSong'
-  | 'edit.split' | 'edit.splitAll' | 'edit.trimLeft' | 'edit.trimRight' | 'edit.delete' | 'edit.copy' | 'edit.cut' | 'edit.paste'
+  | 'edit.blade' | 'edit.pointer' | 'edit.split' | 'edit.splitAll' | 'edit.trimLeft' | 'edit.trimRight' | 'edit.delete' | 'edit.copy' | 'edit.cut' | 'edit.paste'
   | 'edit.duplicate' | 'edit.selectAll' | 'edit.deselect' | 'edit.splitMoved' | 'edit.toggleEnabled'
   | 'view.snap' | 'view.zoomIn' | 'view.zoomOut' | 'view.zoomFit'
   | 'marker.add' | 'marker.next' | 'marker.previous' | 'beat.add'
@@ -143,6 +143,10 @@ export const KEYMAP: readonly KeyEntry[] = [
     area: 'timeline', buttons: 'items', jianying: { name: '上一帧', keys: ['ArrowLeft'] }, rebindable: true },
   { id: 'transport.nextFrame', scope: 'editor', keys: [key('ArrowRight')], label: '前进一帧', group: '定位', kind: 'transport', repeat: 'repeat',
     area: 'timeline', buttons: 'items', jianying: { name: '下一帧', keys: ['ArrowRight'] }, rebindable: true },
+  { id: 'edit.blade', scope: 'editor', keys: [key('KeyB')], label: '分割工具', group: '剪辑', kind: 'edit', repeat: 'once',
+    buttons: 'take', jianying: { name: '分割工具', keys: ['KeyB'] }, rebindable: true },
+  { id: 'edit.pointer', scope: 'editor', keys: [key('KeyA')], label: '选择工具', group: '剪辑', kind: 'edit', repeat: 'once',
+    buttons: 'take', jianying: { name: '选择工具', keys: ['KeyA'] }, rebindable: true },
   { id: 'edit.splitAll', scope: 'editor', keys: [key('Ctrl+Shift+KeyB')], label: '在播放头分割所有片段', group: '剪辑', kind: 'edit', repeat: 'once',
     area: 'timeline', buttons: 'items', jianying: { name: '全部分割（待核对）', keys: ['Ctrl+Shift+KeyB'] }, rebindable: true },
   { id: 'edit.trimLeft', scope: 'editor', keys: [key('KeyQ')], label: '向左裁剪（删掉播放头左边）', group: '剪辑', kind: 'edit', repeat: 'once',

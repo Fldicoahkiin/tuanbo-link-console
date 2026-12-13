@@ -10,11 +10,10 @@ const object = z.record(z.string(), z.unknown());
 const collection = z.object({ name: z.string(), sources: z.array(object) }).passthrough();
 export type MediaCollectionCopy = { original: string; copy: string; inputs: string[] };
 
-export async function supportsOriginalVideo(executable: string, obsVersion: string | null): Promise<boolean | null> {
-  if (/^(?:32\.2\.2|33\.0\.1)(?:$|[^\d.])/u.test(obsVersion ?? '')) return true;
-  const major = Number.parseInt(obsVersion ?? '', 10);
-  if (major < 32) return false;
-  if (!executable || !Number.isFinite(major)) return null;
+/** Only the optional decoder needs these FFmpeg libraries. The preview and
+ * ordinary OBS media input do not depend on this build of FFmpeg. */
+export async function supportsOriginalVideo(executable: string): Promise<boolean | null> {
+  if (!executable) return null;
   try {
     const files = new Set((await readdir(dirname(executable))).map(file => file.toLowerCase()));
     return ['avcodec-62.dll', 'avformat-62.dll', 'avutil-60.dll', 'avdevice-62.dll', 'swscale-9.dll'].every(file => files.has(file));

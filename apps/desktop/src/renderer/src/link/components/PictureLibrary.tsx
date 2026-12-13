@@ -9,7 +9,7 @@ import type { ClipEffect } from '@tb/core/link';
 import { clipTransitionKinds, type ClipTransition, type LinkAction } from '@tb/schema';
 import { Button, IconButton, WithUnit } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
-import { effectNames } from './picture-tracks';
+import { effectNames, CUT_DRAG } from './picture-tracks';
 import { sceneTransition } from './scene-transition';
 import type { ClipGroup } from './clip-selection';
 import type { EditorPlayhead } from './editor-playhead';
@@ -56,11 +56,17 @@ const groups = [
   ] }
 ] as const satisfies readonly { label: string; items: readonly [Exclude<ClipEffect, ClipTransition>, LucideIcon, string][] }[];
 
-function PictureChoice({ icon: Icon, name, help, active, disabled, choose }: {
+function PictureChoice({ icon: Icon, name, help, active, disabled, choose, drag }: {
+  drag?: string;
   icon: LucideIcon; name: string; help: string; active?: boolean; disabled: boolean; choose: () => void;
 }) {
   return <Button variant="ghost" className={active ? 'picture-choice is-selected' : 'picture-choice'}
-    title={help} disabled={disabled} aria-pressed={active} onClick={choose}>
+    title={help} disabled={disabled} aria-pressed={active} onClick={choose}
+    draggable={Boolean(drag)} onDragStart={event => {
+      if (!drag) return;
+      event.dataTransfer.effectAllowed = 'copy';
+      event.dataTransfer.setData(CUT_DRAG, drag);
+    }}>
     <Icon className="scene-row-icon" aria-hidden="true" />
     <span className="scene-row-name">{name}</span>
     {active ? <Check aria-hidden="true" /> : active === undefined && <Plus className="picture-add" aria-hidden="true" />}
@@ -107,7 +113,7 @@ export function TransitionLibrary({ tools, transitions, connected, refresh }: {
   const selected = Boolean(tools.clipName && tools.clipCount);
   const value = current?.durationMs ?? (tools.clipCount === 1 ? material?.duration : undefined) ?? duration;
   const names = connected ? [...new Set(transitions.filter(name => name.trim()))] : [];
-  const message = locked ? '请先解锁所属轨道' : scene ? scene.sceneName : !selected ? '请选择要切入的素材或机位' :
+  const message = locked ? '请先解锁所属轨道' : scene ? scene.sceneName : !selected ? '拖到两段素材之间' :
     tools.clipCount > 1 ? '已选 ' + tools.clipCount + ' 个片段' : tools.clipName;
   const status = !connected ? '连接 OBS 后可选择转场' : !names.length ? '没有读到转场，请刷新' :
     current && !names.includes(current.name) ? 'OBS 中找不到“' + current.name + '”，请重新选择' :
@@ -135,10 +141,10 @@ export function TransitionLibrary({ tools, transitions, connected, refresh }: {
         <PictureChoice icon={SlidersHorizontal} name="直接切换" help="移除所选素材的转场"
           disabled={!selected || locked || (!material && tools.clipCount === 1)} active={selected && !material && tools.clipCount === 1}
           choose={() => tools.applyMaterial(null, value)} />
-        {clipTransitionKinds.map(kind => <PictureChoice key={kind} name={effectNames[kind]} help={effectNames[kind]}
-          icon={cutIcons[kind]} disabled={!selected || locked} active={tools.clipCount === 1 && material?.effect === kind}
-          choose={() => { if (tools.clipCount > 1 || kind !== material?.effect) tools.applyMaterial(kind, value); }} />)}
-        <p>选中后一个片段。同轨相接时两段一起转场，否则只做入场。</p>
+        {clipTransitionKinds.map(kind => <PictureChoice key={kind} name={effectNames[kind]} help={effectNames[kind] + ' · 拖到两段素材之间'}
+          drag={kind + '/' + value} icon={cutIcons[kind]} disabled={false} active={tools.clipCount === 1 && material?.effect === kind}
+          choose={() => { if (selected && !locked && (tools.clipCount > 1 || kind !== material?.effect)) tools.applyMaterial(kind, value); }} />)}
+        <p>拖到同轨两段素材的接缝，或选中后一段再点击添加。</p>
       </> : <>
       {status && <p role="status">{status}</p>}
       <PictureChoice icon={SlidersHorizontal} name="沿用 OBS" help="移除机位转场，沿用 OBS 设置"

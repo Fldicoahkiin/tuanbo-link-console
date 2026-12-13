@@ -1,6 +1,6 @@
 import { localMidiWiringSchema } from '@tb/schema';
 import { spawn } from 'node:child_process';
-import { windowsPowerShellExecutable } from './windows-powershell';
+import { runningProcessScript, windowsPowerShellExecutable } from './windows-powershell';
 import type { LinkDetectedApplication, LinkLocalIntegrationDetection, LinkProcessSnapshot } from '@tb/core/link';
 import { onpcFolderVersion } from '@tb/core/link';
 
@@ -163,7 +163,13 @@ function App([string]$id, [string]$path, $process, $entry) {
   }
 }
 
+${runningProcessScript}
+# Portable copies created by our diagnostics are never operator installations.
+function Test-TbObsDiagnostic([string]$path) {
+  return $path -and $path -match '[\\/](?:tblink-[^\\/]+|obs-video-load|native-audio-obs)-[a-z0-9]{6}[\\/]obs[\\/]bin[\\/]64bit[\\/]obs64\.exe$'
+}
 function Confirm-ObsFile([string]$path) {
+  if (Test-TbObsDiagnostic $path) { return }
   if ($path -and [IO.Path]::IsPathRooted($path) -and [IO.Path]::GetFileName($path) -ieq 'obs64.exe' -and (Test-Path -LiteralPath $path -PathType Leaf)) { [IO.Path]::GetFullPath($path) }
 }
 $obsEntries = @($entries | Where-Object { $_.DisplayName -match '^OBS Studio' })
@@ -182,12 +188,15 @@ if ($hiddenObs.Count -and $obsIdentityHelper -and (Test-Path -LiteralPath $obsId
 $savedFile = Confirm-ObsFile $savedObs
 $runningObs = @(foreach ($item in $obsProcesses) {
   $id = [int]$item.ProcessId
-  $file = if ($item.ExecutablePath) { Confirm-ObsFile $item.ExecutablePath } else { Confirm-ObsFile $limitedObs[$id] }
-  $window = Get-Process -Id $id -ErrorAction SilentlyContinue
+  $candidate = if ($item.ExecutablePath) { $item.ExecutablePath } else { $limitedObs[$id] }
+  if (Test-TbObsDiagnostic $candidate) { continue }
+  $file = Confirm-ObsFile $candidate
+  $window = Get-TbRunningProcess $id
+  if (-not $window) { continue }
   [PSCustomObject]@{ path=$file; name='obs64.exe'; title=$window.MainWindowTitle }
 })
 $obsProcess = @($runningObs | Where-Object { $_.path -and $_.path -ieq $savedFile } | Select-Object -First 1)[0]
-if (-not $obsProcess -and $runningObs.Count) {
+if (-not $savedFile -and $runningObs.Count) {
   $paths = @($runningObs | Where-Object path | Select-Object -ExpandProperty path -Unique)
   $obsProcess = $runningObs[0]
   if ($paths.Count -ne 1 -or @($runningObs | Where-Object { -not $_.path }).Count) {

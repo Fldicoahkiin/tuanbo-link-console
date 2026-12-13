@@ -2,7 +2,7 @@ import { ObsPluginInstallError } from './obs-live-install';
 
 type ProcessState = { pid: number | null; owned: boolean };
 export type ObsBridgeSetupTools = {
-  install(allowElevation: boolean): Promise<boolean>;
+  install(allowElevation: boolean, includeDecoder: boolean): Promise<boolean>;
   process(): Promise<ProcessState>;
   confirm(kind: 'restart' | 'external', reason: string): Promise<boolean>;
   stop(): Promise<void>;
@@ -16,10 +16,10 @@ export class ObsBridgeSetup {
   private operation: Promise<void> | null = null;
   constructor(private readonly tools: ObsBridgeSetupTools) {}
 
-  prepare(): Promise<void> {
+  prepare(includeDecoder = false): Promise<void> {
     return this.exclusive(async () => {
       try {
-        const changed = await this.tools.install(false);
+        const changed = await this.tools.install(false, includeDecoder);
         if (changed) {
           const process = await this.tools.process();
           if (process.pid !== null) await this.release(process, '组件已安装，需要重启 OBS 才能加载。');
@@ -29,21 +29,21 @@ export class ObsBridgeSetup {
         if (!(error instanceof ObsPluginInstallError)) throw error;
         const process = await this.tools.process();
         if (process.pid !== null) await this.release(process, error.message);
-        await this.tools.install(true);
+        await this.tools.install(true, includeDecoder);
       }
     });
   }
 
-  repair(): Promise<void> {
+  repair(includeDecoder = false): Promise<void> {
     return this.exclusive(async () => {
       const process = await this.tools.process();
       if (process.pid === null) {
-        await this.tools.install(true);
+        await this.tools.install(true, includeDecoder);
       } else {
         let reason = '组件文件已更新，需要重新启动 OBS 加载新组件。';
         let changed = true;
         try {
-          changed = await this.tools.install(false);
+          changed = await this.tools.install(false, includeDecoder);
         } catch (error) {
           if (!(error instanceof ObsPluginInstallError)) throw error;
           reason = error instanceof Error ? error.message : String(error);
@@ -55,7 +55,7 @@ export class ObsBridgeSetup {
           catch (error) { reason = error instanceof Error ? error.message : String(error); }
         }
         await this.release(process, reason);
-        await this.tools.install(true);
+        await this.tools.install(true, includeDecoder);
       }
       await this.tools.start();
       await this.tools.connect();
@@ -71,7 +71,7 @@ export class ObsBridgeSetup {
       // The process adapter checks streaming/recording immediately before normal close.
       await this.tools.stop();
     } else if ((await this.tools.process()).pid !== null) {
-      throw new Error('OBS 还在运行。请先正常退出 OBS，再点一次“检查并修复组件”（联动台不会强制关闭它）。');
+      throw new Error('OBS 还在运行，本次未更换组件。');
     }
   }
 

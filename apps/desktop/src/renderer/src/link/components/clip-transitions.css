@@ -1,0 +1,33 @@
+@layer pages {
+  .picture-choice[draggable=true], .clip-cut[draggable=true] { cursor: grab; -webkit-user-drag: element; user-select: none; }
+  .picture-choice[draggable=true] > * { pointer-events: none; }
+  .picture-choice[draggable=true]:active, .clip-cut[draggable=true]:active { cursor: grabbing; }
+  .picture-edit-buttons .ui-icon-button[aria-pressed=true] {
+    color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  }
+  .timeline-lane[data-blade=true] .timeline-clip:is(.video, .image) { cursor: crosshair; }
+  .timeline-lane[data-blade=true] .timeline-clip:is(.video, .image).is-locked { cursor: not-allowed; }
+  .timeline-lane[data-blade=true] .timeline-clip:is(.video, .image) .timeline-trim-handle { pointer-events: none; }
+  .timeline-lane[data-blade=true]::after {
+    content: ''; position: absolute; top: 0; bottom: 0; left: var(--blade-x, -100%);
+    width: 1px; background: var(--color-on-accent); pointer-events: none; z-index: 9;
+  }
+  .timeline-lane :is(.clip-cut, .clip-cut-preview) {
+    position: absolute; inset-block: var(--edit-gutter, var(--space-half)); transform: translateX(-50%); z-index: 6;
+    box-sizing: border-box; display: grid; place-items: center; min-width: var(--space-4); height: auto; padding: 0;
+    border-radius: var(--radius-sm); border: 1px solid currentColor; color: var(--color-on-accent);
+    background: color-mix(in srgb, var(--color-surface-strong) 55%, transparent);
+  }
+  .timeline-lane :is(.clip-cut, .clip-cut-preview) svg {
+    width: var(--space-2); height: var(--space-2); stroke-width: 1.5; pointer-events: none;
+  }
+  .timeline-lane .clip-cut[data-paused=true] { border-style: dashed; opacity: .6; }
+  .timeline-lane .clip-cut:is(:hover, [aria-pressed=true], :focus-visible), .timeline-lane .clip-cut-preview {
+    border-width: 2px; background: color-mix(in srgb, var(--color-on-accent) 35%, transparent); z-index: 7;
+  }
+  .timeline-lane .clip-cut-preview {
+    left: var(--cut-x, -100%); pointer-events: none; z-index: 8;
+    background: color-mix(in srgb, var(--color-accent) 65%, transparent);
+  }
+}

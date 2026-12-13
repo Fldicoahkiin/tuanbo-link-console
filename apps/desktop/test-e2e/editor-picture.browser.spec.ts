@@ -10,6 +10,11 @@ test.beforeAll(async () => {
     import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
     import { SceneOutputTimeline, TimelineStateIndex, emptyInternalPlayerState, frameNumberToTimecode } from '@tb/core/link';
     import { ContentTracks, contentEditRules } from './src/renderer/src/link/components/ContentTracks';
+    import { useBladeTool } from './src/renderer/src/link/components/useBladeTool';
+    import { keyRouter } from './src/renderer/src/link/keys/key-router';
+    import { TransitionLibrary } from './src/renderer/src/link/components/PictureLibrary';
+    import { pictureRows, pictureRowActions } from './src/renderer/src/link/components/picture-tracks';
+    import { PictureInspector } from './src/renderer/src/link/components/PictureTracks';
     import { TimelineContextMenu } from './src/renderer/src/link/components/TimelineContextMenu';
     import { createWorkspaceActions } from './src/renderer/src/link/components/workspace-actions';
     import { TimelineScroll } from './src/renderer/src/link/components/timeline-scroll';
@@ -33,15 +38,21 @@ test.beforeAll(async () => {
         durationMs: 1000, timecode: frameNumberToTimecode(i * 30, '30'),
         actions: [{ ...template.actions[0], id: 'action-' + i, sceneName: 'Camera ' + i }] }));
     }
-    if (location.search === '?clips') {
+    const cutting = location.search === '?blade';
+    if (cutting || location.search === '?clips') {
       const song = project.rundown[0];
       song.visualLayers.unshift(...['top','back'].map(id => ({ id, name: id, visible: true, locked: false })));
       project.mediaAssets = ['original','replacement'].map((id,i) => ({ id, name: i ? '新画面' : '原画面', kind: 'image', folderId: null,
         relativePath: 'assets/reference-media/' + id + '.png', sha256: (i ? 'b' : 'c').repeat(64), byteLength: 1, width: 640, height: 480 }));
       song.referenceMediaClips = [0,1,2,3].map(i => ({ id: 'clip-' + i, label: '原画面', assetId: 'original', layerId: i === 3 ? 'back' : 'top',
         durationMs: 1000, startTimecode: frameNumberToTimecode(30 * (i % 3), '30') }));
+      if (cutting) {
+        Object.assign(project.mediaAssets[0], { kind: 'video', relativePath: 'assets/reference-media/test.mp4', durationMs: 5000 });
+        keyRouter.setPage('cues');
+        keyRouter.install(window);
+      }
     }
-    useDocumentStore.setState({ project: location.search === '?clips' ? parseLinkProject(project) : project, path: null });
+    useDocumentStore.setState({ project: cutting || location.search === '?clips' ? parseLinkProject(project) : project, path: null });
     useIntegrationStore.setState(state => ({ obs: { ...state.obs, status: 'connected' } }));
     const calls = [], edits = [];
     linkDesktopViewModel.executeObsAction = async action => { calls.push({ kind: 'scene', scene: action.sceneName }); };
@@ -65,8 +76,12 @@ test.beforeAll(async () => {
       const transport = useEditorTransport({ state: { ...emptyInternalPlayerState, status, itemId: status === 'stopped' ? null : 'song' }, view, controller }, 'song', internal, report, coordinator);
       window.picturePosition = () => transport.playhead.read();
       window.rulerPosition = transport.setPlayheadMs;
-      const actions = createWorkspaceActions({ item, project, playheadMs: 0, execute: useDocumentStore.getState().execute, notify: report });
+      const actions = createWorkspaceActions({ item, project, playheadMs: 0, execute: useDocumentStore.getState().execute, notify: report,
+        setSelectedClipId: id => choose(id ? [id] : []), setSelectedCueId: select });
       const group = { ...actions.clipGroup, selected: new Set(ids), select: choose };
+      const tool = useBladeTool(item.id, cutting);
+      const [key, selectBlock] = useState();
+      const panel = cutting && pictureRowActions(pictureRows(item, '30'), key, block => selectBlock(block.key), group, () => {});
       return <><button onClick={() => { useDocumentStore.getState().undo(); choose([]); }}>撤销画面编辑</button>
         {context ? <TimelineContextMenu context={context} clips={item.referenceMediaClips} cues={item.cues} layers={item.visualLayers} frameRate="30" playhead={transport.playhead}
           actions={{ group }} clipboard={null} look={look} onCopyLook={setLook} onClose={() => menu(null)} /> : null}
@@ -74,7 +89,8 @@ test.beforeAll(async () => {
         <button onClick={() => setInternal(false)}>P1 工程</button>
         <button onClick={() => useShowStateStore.setState({ show: { phase: 'running', source: 'p1', itemId: 'song', program: null } })}>P1 正在跟随</button>
         <div role="alert">{error}</div><div className="tracks">
-        <ContentTracks group={group} layers={item.visualLayers.map(layer => ({ ...layer, locked }))} clips={item.referenceMediaClips} cues={item.cues} assets={new Map(project.mediaAssets.map(a => [a.id, a]))} frameRate="30" durationMs={10000}
+        <ContentTracks group={group} blade={tool.blade ? actions.splitClip : undefined} pictureRows={panel || undefined}
+          layers={item.visualLayers.map(layer => ({ ...layer, locked }))} clips={item.referenceMediaClips} cues={item.cues} assets={new Map(project.mediaAssets.map(a => [a.id, a]))} frameRate="30" durationMs={10000}
           playhead={transport.playhead} timelineState={new TimelineStateIndex(project, item).at(0)} airtime={new SceneOutputTimeline(project, 'song').airtime()}
           onAirtime={null} pending={new Set()} pendingMark={{ text: '', title: '' }} selectedClipId={ids[0] ?? null} selectedCueId={selected} beatSnapPoints={[]} markerSnapPoints={[]}
           playing={transport.playing} rules={contentEditRules(project, 'song')} viewport={{ viewportRef: { current: document.querySelector('.tracks') }, pixelsPerSecond: 100, scroll,
@@ -82,7 +98,11 @@ test.beforeAll(async () => {
             scrollLeftTo: () => {}, maxScrollLeft: () => 0 }} tracks={{ start: 0, lightingIndex: 1, lightingHeight: 0, coveredTop: 0 }} snap={{ enabled: false, thresholdMs: 0 }}
           lanePointer={{}} focusTimeline={() => {}} onOpenMenu={(target, x, y) => menu({ target, x, y })} onSelectCue={select} onSelectClip={id => choose([id])} onSeek={transport.setPlayheadMs}
           onMoveClip={() => {}} onMoveCue={(...args) => edits.push(['move', ...args])} onTrim={(...args) => edits.push(['trim', ...args])} onDropFiles={(files, ...args) => edits.push(['files', files.map(f => f.name), ...args])} onDropAsset={() => {}} onDropObsResource={() => {}} />
-        </div></>;
+        </div>
+        {cutting && <div style={{ marginTop: 120 }}>
+          <TransitionLibrary tools={{ clipCount: 0 }} transitions={[]} connected={false} refresh={() => {}} />
+          {panel.selected && <PictureInspector panel={panel} block={panel.selected} />}
+        </div>}</>;
     }
     createRoot(document.getElementById('root')).render(<Harness />);
   ` }, bundle: true, write: false, outfile: 'picture-test.js', platform: 'browser', format: 'iife', jsx: 'automatic',
@@ -100,16 +120,74 @@ test.beforeEach(async ({ page }) => {
     await client.send('Emulation.setCPUThrottlingRate', { rate: 4 });
     await page.route('http://127.0.0.1/picture-test?large', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
   }
-  const selection = test.info().title.includes('多选素材');
+  const selection = test.info().title.includes('多选素材'), blade = test.info().title.includes('视频切点');
+  if (blade) await page.route('http://127.0.0.1/picture-test?blade', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
   if (selection) await page.route('http://127.0.0.1/picture-test?clips', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
-  await page.goto('http://127.0.0.1/picture-test' + (stress ? '?large' : selection ? '?clips' : ''));
+  await page.goto('http://127.0.0.1/picture-test' + (stress ? '?large' : blade ? '?blade' : selection ? '?clips' : ''));
   await page.addStyleTag({ content: '.tracks { position:relative; width:1000px; height:100px; } .timeline-lane { position:relative; height:64px; } .timeline-clip, .timeline-cue { position:absolute; top:0; height:60px; border:0; padding:0; } [data-edge] { position:absolute; top:0; bottom:0; width:8px; } [data-edge="start"] { left:0; } [data-edge="end"] { right:0; }' });
-  if (selection) {
+  if (blade) {
+    await page.addStyleTag({ path: resolve('src/renderer/src/styles/layers.css') });
+    await page.addStyleTag({ path: resolve('src/renderer/src/link/components/clip-transitions.css') });
+  }
+  if (selection || blade) {
     await page.addStyleTag({ path: resolve('src/renderer/src/styles/tokens.css') });
     await page.addStyleTag({ path: resolve('src/renderer/src/link/ui/ui.css') });
   }
   await page.evaluate(() => performance.mark('mount-start'));
   await page.addScriptTag({ content: script });
+});
+
+test('视频切点按 B 连切，A 返回选择，锁定不分割', async ({ page }) => {
+  const lane = page.locator('[data-visual-layer-id=top]');
+  const clips = lane.locator('.timeline-clip.video');
+  await expect(clips).toHaveCount(3);
+  await page.keyboard.press('b');
+  await expect(lane).toHaveAttribute('data-blade', 'true');
+  await clips.first().click({ position: { x: 40, y: 22 } });
+  await expect(clips).toHaveCount(4);
+  expect((await clips.first().boundingBox())!.width).toBeCloseTo(40, 0);
+  await clips.nth(1).click({ position: { x: 30, y: 22 } });
+  await expect(clips).toHaveCount(5);
+  await expect(page.getByRole('alert')).toBeEmpty();
+  await page.keyboard.press('a');
+  await expect(lane).toHaveAttribute('data-blade', 'false');
+  await clips.last().click();
+  await expect(clips).toHaveCount(5);
+  await page.getByText('锁定轨道').click();
+  await page.keyboard.press('b');
+  await clips.last().click();
+  await expect(clips).toHaveCount(5);
+  await expect(page.getByRole('alert')).not.toHaveText(/切割|分割/);
+});
+
+test('视频切点拖放、替换、移动、撤销和删除转场，空白处不添加', async ({ page }) => {
+  const lane = page.locator('[data-visual-layer-id=top]');
+  const marker = lane.locator('.clip-cut');
+  const source = page.getByRole('button', { name: '快速推近' });
+  const to = (x: number) => ({ targetPosition: { x, y: 25 } });
+  await source.dragTo(lane, to(400));
+  await expect(marker).toHaveCount(0);
+  await source.dragTo(lane, to(108));
+  await expect(marker).toHaveCount(1);
+  await expect(marker).toHaveAttribute('aria-pressed', 'true');
+  const center = async () => {
+    const box = (await marker.boundingBox())!;
+    return box.x + box.width / 2 - (await lane.boundingBox())!.x;
+  };
+  expect(await center()).toBeCloseTo(100, 0);
+  await page.getByRole('button', { name: '交错闪白' }).dragTo(lane, to(100));
+  await expect(marker).toHaveAccessibleName(/交错闪白/);
+  await marker.dragTo(lane, to(190));
+  await expect(marker).toHaveCount(1);
+  await expect(marker).toHaveAttribute('aria-pressed', 'true');
+  expect(await center()).toBeCloseTo(200, 0);
+  await page.getByText('撤销画面编辑').click();
+  expect(await center()).toBeCloseTo(100, 0);
+  await marker.click();
+  await page.getByRole('button', { name: '移除转场' }).click();
+  await expect(marker).toHaveCount(0);
+  await expect(lane.locator('.video')).toHaveCount(3);
+  await expect(page.getByRole('alert')).toBeEmpty();
 });
 
 test('文件拖入当前轨和新轨，保留文件顺序、指针时间和 Shift，不触发切机位', async ({ page }) => {

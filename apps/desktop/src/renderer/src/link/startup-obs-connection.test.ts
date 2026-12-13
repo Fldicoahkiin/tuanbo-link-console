@@ -38,6 +38,19 @@ beforeEach(() => {
 });
 
 describe('OBS 启动连接', () => {
+  it('OBS 已关闭，晚到的握手回执和启动快照不能复活旧连接', () => {
+    const { setObs } = useIntegrationStore.getState();
+    const active = { ...disconnected, status: 'connected' as const, connection: 4, revision: 10, connectedAddress: 'ws://127.0.0.1:4455' };
+    setObs(active);
+    setObs({ ...disconnected, connection: 4, revision: 11 });
+    setObs(active);
+    expect(useIntegrationStore.getState().obs.status).toBe('disconnected');
+    expect(useIntegrationStore.getState().obs.connectedAddress).toBeUndefined();
+    setObs({ ...active, revision: 13, connection: 5 });
+    setObs({ ...disconnected, connection: 4, revision: 11 });
+    expect(useIntegrationStore.getState().obs.connection).toBe(5);
+  });
+
   it('不打开设置页面也在启动时读取 Windows 原生 MIDI 名单', () => {
     const profile = createDefaultIntegrationProfile();
     profile.internalPlayer = { audioEngine: 'native', audioOutputDeviceId: 'default', mtcOutputPortProfileId: 'internal-mtc-output' };

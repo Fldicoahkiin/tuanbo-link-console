@@ -44,9 +44,7 @@ export type StatusGroup = { id: 'audio' | 'obs' | 'ma2' | 'other'; name: string;
 
 const checkLabel = { checking: '连接中', ready: '已就绪', error: '待处理', skipped: '未启用' };
 export function originalVideoNotice(obs: LinkObsSnapshot): string | null {
-  if (obs.status !== 'connected') return null;
-  if (obs.videoPositioning === 'unsupported') return '这个 OBS 使用原有的视频定位方式。需要精确拖动原片时，可安装 Windows 64 位 OBS 32.2.2、33.0.1 或 33.0.3，再检查并修复组件。';
-  if (obs.videoPositioning === 'component') return 'OBS 仍在使用原有的视频定位方式。要改善拖动原片时的响应，请在设备连接里点“检查并修复组件”。';
+  if (obsConnectionStatus(obs).state !== 'ready') return null;
   if (obs.videoPositioning === 'collection') return '当前场景集合里的视频可以升级原片定位。请在节目停止后点“检查并修复组件”，联动台会保留原集合并打开升级后的副本。';
   return null;
 }
@@ -93,12 +91,13 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
   const internal = project?.playbackSource === 'internal';
   const row = (id: string, name: string, destination: StatusDestination, status: ConnectionStatus): StatusRow => ({ id, name, destination, ...status });
   // Logging in again on its own during the show, or a plugin waiting for the stop (M5): the live state, not the last check.
+  const obsStatus = obsConnectionStatus(obs);
   const ma2Wait = method === 'network' ? ma2NetworkWaitStatus(network) : null;
   const rows: StatusRow[] = [
     checked(row('ma2-app', 'MA2 onPC 程序', { category: 'ma2' }, { value: processes.ma2.status === 'running' ? '运行中' : '未运行', state: processes.ma2.status === 'running' ? 'ready' : 'idle', detail: processes.ma2.error ?? '一键连接会启动选好的本机 onPC；网络通信另外检查' }), checks['ma2-app']),
     checked(row('ma3d', 'MA 3D 预演', { category: 'ma2' }, { value: processes.ma3d.status === 'running' ? '运行中' : '未运行', state: processes.ma3d.status === 'running' ? 'ready' : 'idle', detail: processes.ma3d.error ?? '一键连接会启动选好的 MA 3D；请在 MA 3D 里加入对应控台的 Session' }), checks.ma3d),
-    row('obs', 'OBS 控制', { category: 'obs' }, obsConnectionStatus(obs)),
-    checked(row('preview', 'OBS 预览', { category: 'obs' }, { value: obs.status === 'connected' ? '未检查' : '待 OBS 连接', state: 'idle', detail: '一键连接会检查内置组件，并接收 OBS 预览画面' }), obs.status === 'connected' ? checks.preview : undefined),
+    row('obs', 'OBS 控制', { category: 'obs' }, obsStatus),
+    checked(row('preview', 'OBS 预览', { category: 'obs' }, { value: obsStatus.state === 'ready' ? '未检查' : '待 OBS 连接', state: 'idle', detail: '一键连接会检查内置组件，并接收 OBS 预览画面' }), obsStatus.state === 'ready' ? checks.preview : undefined),
     checked(row('audio', '音频输出', { category: 'audio' }, { value: '检测中', state: 'idle', detail: '检查选好的声音输出设备' }), checks.audio),
     checked(row('midi', '系统 MIDI', { category: 'audio' }, { value: '检测中', state: 'idle', detail: '检查系统 MIDI 服务与驱动' }), checks.midi),
     checked(row('loop', '虚拟 MIDI', { category: 'virtual' }, { value: '未检查', state: 'idle', detail: '软件之间传 MIDI 用；实体 MIDI 接口不受影响' }), checks.loop),

@@ -1,5 +1,7 @@
 import { useState, type PointerEvent } from 'react';
-import { ArrowLeftToLine, ArrowRightToLine, CopyPlus, Eye, EyeOff, Scissors, Trash2 } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, CopyPlus, Eye, EyeOff, MousePointer2, ScissorsLineDashed, Scissors, Trash2 } from 'lucide-react';
+import { commandKeyLabel } from '../stores/shortcut-store';
+import type { useBladeTool } from './useBladeTool';
 import { type MtcFrameRate } from '@tb/schema';
 import { type KeyHandlers } from '../keys/key-router';
 import { Button, IconButton, WithUnit } from '../ui';
@@ -23,7 +25,7 @@ export function PictureInspector({ panel, block }: { panel: PictureRows; block: 
     {block.locked ? <small>请先解锁所属轨道。</small> : effect ?
       <Button size="sm" disabled={block.locked} icon={block.disabled ? Eye : EyeOff} onClick={() => panel.change(block, 'toggle')}>{block.disabled ? '启用特效' : '停用特效'}</Button>
       : <small>{'scene' in block ? '转场从切入机位时开始。固定时长由 OBS 决定。' :
-        block.before ? '转场跨过两个片段的切点。' : '从片头开始入场。'}</small>}
+        block.before ? '拖动转场可移到其他切点。' : '两段素材未相接，转场已暂停。'}</small>}
     <Button variant="secondary" size="sm" icon={Trash2} disabled={block.locked} onClick={() => panel.change(block, 'remove')}>{effect ? '删除特效' : '移除转场'}</Button>
   </section>;
 }
@@ -92,13 +94,17 @@ function PictureBlock({ panel, block, rate, scale, focus, seek, snapAt }: Timeli
   </button>;
 }
 
-export function EditButtons({ keys, active }: { keys: KeyHandlers; active: boolean }) {
+export function EditButtons({ keys, active, tool }: { keys: KeyHandlers; active: boolean; tool: ReturnType<typeof useBladeTool> }) {
   return <div className="picture-edit-buttons">
+    <IconButton size="sm" icon={MousePointer2} label="选择工具" title={'选择工具 ' + commandKeyLabel('edit.pointer', 'editor')}
+      aria-pressed={!tool.blade} onClick={tool.pointer} />
+    <IconButton size="sm" icon={ScissorsLineDashed} label="分割工具" title={'分割工具 ' + commandKeyLabel('edit.blade', 'editor') + '，点击素材分割'}
+      aria-pressed={tool.blade} onClick={tool.cut} />
     {([
       ['edit.split', '分割', Scissors], ['edit.trimLeft', '向左修剪至播放头', ArrowLeftToLine],
       ['edit.trimRight', '向右修剪至播放头', ArrowRightToLine], ['edit.duplicate', '创建副本', CopyPlus],
       ['edit.delete', '删除所选片段', Trash2]
-    ] as const).map(([id, label, icon]) => <IconButton key={id} label={label} size="sm" icon={icon} disabled={!active || !keys[id]}
+    ] as const).map(([id, label, icon]) => <IconButton key={id} label={label} title={id === 'edit.split' ? '在播放头分割 ' + commandKeyLabel(id, 'timeline') : label} size="sm" icon={icon} disabled={!active || !keys[id]}
       onClick={() => keys[id]?.({ target: null, global: () => undefined })} />)}
   </div>;
 }

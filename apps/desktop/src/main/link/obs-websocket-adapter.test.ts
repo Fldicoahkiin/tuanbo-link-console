@@ -935,17 +935,46 @@ describe('ObsWebSocketAdapter', () => {
     await expect(adapter.readInventory()).rejects.toThrow('GetInputSettings');
   });
 
-  it('按实际接口检查，旧协议和缺少来源时说明该升级什么', async () => {
+  it('连接只认握手地址，断开或新连接失败不沿用旧地址', async () => {
+    const client = fakeObsClient(), adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    const first = await adapter.connect('ws://127.0.0.1:21126', '');
+    expect(first.connectedAddress).toBe('ws://127.0.0.1:21126');
+    client.emit('ConnectionClosed', new Error('closed'));
+    expect(adapter.getSnapshot().connectedAddress).toBeUndefined();
+    const second = await adapter.connect('ws://127.0.0.1:4455', '');
+    expect(second.connectedAddress).toBe('ws://127.0.0.1:4455');
+    expect(second.connection).toBeGreaterThan(first.connection);
+    client.connectError = new Error('Authentication failed');
+    await expect(adapter.connect('ws://127.0.0.1:21126', '')).rejects.toThrow('Authentication failed');
+    expect(adapter.getSnapshot().connectedAddress).toBeUndefined();
+  });
+
+  it('旧版缺少可选的分组、显示器和音频采集功能，仍可连上并读取其余场景', async () => {
+    const client = fakeObsClient(), adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    const availableRequests = Object.values(obsFeatureRequests).flat().filter(request =>
+      !['GetGroupSceneItemList', 'GetMonitorList', 'SetSourceFilterIndex'].includes(request));
+    client.responses.set('GetVersion', { obsVersion: '28.0.0', obsWebSocketVersion: '5.0.0', availableRequests });
+    client.responses.set('GetInputKindList', { inputKinds: ['ffmpeg_source'] });
+    client.responses.set('GetInputList', { inputs: [{ inputName: '显示器', inputKind: 'monitor_capture' }] });
+    client.responses.set('GetSceneItemList', { sceneItems: [{ sourceName: '机位组', isGroup: true }] });
+    await expect(adapter.connect('ws://localhost:4455', '')).resolves.toMatchObject({ status: 'connected', videoPositioning: 'component' });
+    const inventory = await adapter.readInventory();
+    expect(inventory.scenes).toEqual(['Program']);
+    expect(inventory.sourceSizeErrors?.['机位组']).toContain('分组');
+    expect(inventory.sourceSizeErrors?.['显示器']).toContain('尺寸');
+    await expect(adapter.setInternalAudioCapture(true, 'app.exe', 'app')).rejects.toThrow('应用音频采集');
+    expect(adapter.getSnapshot().status).toBe('connected');
+    expect(client.calls.some(([request]) => ['GetGroupSceneItemList', 'GetMonitorList', 'CreateInput', 'CreateScene'].includes(request))).toBe(false);
+  });
+
+  it('按实际接口检查，缺少基本场景读取能力和不兼容协议时明确报错', async () => {
     const client = fakeObsClient(), adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
     const availableRequests = Object.values(obsFeatureRequests).flat();
     client.responses.set('GetVersion', { obsVersion: '40.0.0', obsWebSocketVersion: '5.x', availableRequests });
     await expect(adapter.connect('ws://localhost:4455', '')).resolves.toMatchObject({ obsVersion: '40.0.0' });
-    client.responses.set('GetVersion', { obsVersion: '28.0.0', availableRequests: availableRequests.filter(request => request !== 'GetGroupSceneItemList') });
+    client.responses.set('GetVersion', { obsVersion: '28.0.0', availableRequests: availableRequests.filter(request => request !== 'GetSceneItemList') });
     await expect(adapter.connect('ws://localhost:4455', '')).rejects.toThrow(/场景项编辑.*5.x/);
     expect(adapter.getSnapshot().status).toBe('error');
-    client.responses.delete('GetVersion');
-    client.responses.set('GetInputKindList', { inputKinds: ['ffmpeg_source'] });
-    await expect(adapter.connect('ws://localhost:4455', '')).rejects.toThrow('应用音频采集');
     client.connectError = new Error('Server sent no subprotocol');
     await expect(adapter.connect('ws://localhost:4444', '')).rejects.toThrow(/确认端口.*5.x/);
   });

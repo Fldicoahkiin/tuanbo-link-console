@@ -65,7 +65,7 @@ test('OBS 设备设置显示实际的连接结果，并保留独立的场景读�
       ipcMain.removeHandler('link:obs-connect-local');
       ipcMain.handle('link:obs-connect-local', () => ({
         version: 1, address: 'ws://127.0.0.1:4567', password: '',
-        snapshot: { status: 'connected', obsVersion: '33.0.3', webSocketVersion: '5', error: null, connection: 7, videoPositioning: 'component' }
+        snapshot: { status: 'connected', obsVersion: '33.0.3', webSocketVersion: '5', error: null, connection: 7, videoPositioning: 'component', connectedAddress: 'ws://127.0.0.1:4567' }
       }));
       ipcMain.removeHandler('link:obs-inventory');
       ipcMain.handle('link:obs-inventory', () => { throw new Error('读取场景时 OBS 没有回应'); });

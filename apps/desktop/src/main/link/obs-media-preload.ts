@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { MediaPreparationFailed, SceneOutputTimeline, compileManagedMediaTimeline, materialSceneNames, millisecondsToFrameNumber, playbackFramesPerSecond, type ManagedMediaEvent, type RunningPictureSeek } from '@tb/core/link';
 import type { LinkProject } from '@tb/schema';
 import { MediaOutOfStepError, failureReason, type ObsMediaScenes } from './obs-media-scenes';
@@ -58,7 +59,7 @@ function firstStartAfter(entries: readonly ManagedMediaEvent[], frame: number): 
 
 /** A clip as the timeline places it: its first and real end frame (a camera covering
  * it does not end it) and where in the file it starts. */
-type Clip = { start: number; end: number; sourceOffsetMs: number };
+type Clip = { start: number; end: number; sourceOffsetMs: number; look: ManagedMediaEvent['transform'] };
 
 /** Two decoders per material, at most one future clip per material. Preparation
  * never starts output and is driven by the formal audio clock, not the UI. */
@@ -120,7 +121,7 @@ export class ObsMediaPreload {
       sourceOfClip.set(entry.clipId, entry.sourceName);
     }
     return { timeline, starts, bySource, sourceOfClip, clips: new Map(events.filter(event => event.phase === 'start').map(event => [event.clipId,
-      { start: event.frameNumber, end: ends.get(event.clipId) ?? Infinity, sourceOffsetMs: event.sourceOffsetMs }])) };
+      { start: event.frameNumber, end: ends.get(event.clipId) ?? Infinity, sourceOffsetMs: event.sourceOffsetMs, look: event.transform }])) };
   }
   /** Plan the first visible clip of each material using this session's timeline index.
    * A session starting mid-song locates the visible decoders itself. Reserve those
@@ -352,25 +353,27 @@ export class ObsMediaPreload {
     return undefined;
   }
 
+  // Compare the clips' saved transforms, not the transition's animated first frame.
+  // A change in framing or another handover nearby still needs both decoders.
+  private reserveSplit(slot: Slot, next: ManagedMediaEvent): boolean {
+    const opening = slot.event;
+    if (!this.directSplit(opening, next) || this.nextStart(next, false)
+      || !isDeepStrictEqual(this.clips.get(opening.clipId)?.look, this.clips.get(next.clipId)?.look)) return false;
+    slot.playThrough = next.clipId;
+    return true;
+  }
+
   /** Allocate and warm the second decoder before the formal clock starts.
    * Once the opening clip enters, this becomes the ordinary pending slot;
    * live playback never owns more than the same pair of decoders. */
-  async primeFollowing(opening: ManagedMediaEvent, assertCurrent: () => void): Promise<void> {
+  async primeFollowing(opening: ManagedMediaEvent, assertCurrent: () => void, phase: ObsPreparationPhase = 'idle'): Promise<void> {
     assertCurrent();
     const media = this.require(opening);
     if (this.closed || media.current || !media.pending?.ready || media.pending.event.clipId !== opening.clipId || media.following) {
       throw new Error('接续准备只能在第一个素材准备好、还没开始播放时进行');
     }
     const next = this.nextStart(opening, true);
-    if (!next) return;
-    // An idle opening already has a verified first frame. Reserve its decoder
-    // across a simple split instead of blocking on a second long-GOP seek.
-    // Keep the normal alternation if another handover is already within range.
-    if (this.directSplit(opening, next) && !opening.transform && (!next.transform || this.timeline.motionAt(next.frameNumber, next.clipId))
-      && !this.nextStart(next, false)) {
-      media.pending.playThrough = next.clipId;
-      return;
-    }
+    if (!next || this.reserveSplit(media.pending, next) || phase !== 'idle') return;
     if (next.assetKind !== 'audio' && next.assetKind !== 'video') throw new Error('接续准备只支持音频和视频');
     // The decoder the opening clip does not use. One still holding a stopped song's last frame is left to it: the
     // lookahead prepares this clip once the song plays, by when that frame is gone (R14).
@@ -539,6 +542,8 @@ export class ObsMediaPreload {
     if (sourceName !== event.sourceName && !media.touched.has(sourceName)) await this.scenes.prepareStandby(event.sourceName);
     media.touched.set(sourceName, event); media.pending = null; media.following = null;
     const slot: Slot = { event, sourceName, ready: true };
+    const next = this.nextStart(event, true);
+    if (next) this.reserveSplit(slot, next);
     media.current = slot;
     try { return await this.answered(media, () => this.scenes.seek({ ...event, sourceName }, path, this.native.seek, this.held?.decoders(), running)); }
     catch (error) {

@@ -275,6 +275,30 @@ describe('成组剪辑', () => {
     expect(song(cutClipsAtCommand('song', ids, 1500, 'end').execute(original)).referenceMediaClips.map(c => c.durationMs)).toEqual([1500, 2000, 500]);
   });
 
+  it('分割同一视频后可跨切点移动转场，短镜头两边等长，目标无效时保留原转场', () => {
+    const base = project({ visualLayers: [track('main'), track('back')], referenceMediaClips: [
+      clip('first', 'video', 0, 90, 'main'), clip('other', 'video', 30, 30, 'back')
+    ] });
+    const second = splitContentCommand('song', { kind: 'clip', id: 'first' }, 1000, 'second').execute(base);
+    const third = splitContentCommand('song', { kind: 'clip', id: 'second' }, 1200, 'third').execute(second);
+    const saved = parseLinkProject(editClipPicturesCommand('song', ['second'], { transition: 'cutZoom', durationMs: 600 }).execute(third));
+    const cut = song(saved).referenceMediaClips[1]!.effects![0]!;
+    expect(cut.durationMs).toBe(200);
+    const move = (target: string) => editClipPicturesCommand('song', [target], {
+      transition: 'cutZoom', durationMs: cut.durationMs, moveFrom: { clipId: 'second', effectId: cut.id }
+    }).execute(saved);
+    expect(() => move('other')).toThrow('相接');
+    expect(song(saved).referenceMediaClips[1]!.effects).toEqual([cut]);
+    const moved = parseLinkProject(move('third'));
+    expect(song(moved).referenceMediaClips.map(entry => entry.sourceOffsetMs)).toEqual([0, 1000, 1200, 0]);
+    expect(song(moved).referenceMediaClips[1]!.effects).toBeUndefined();
+    const plan = new SceneOutputTimeline(moved, 'song').transitionSides;
+    expect(plan.get('second')).toMatchObject([{ outgoing: true, durationMs: 100, offsetMs: 100 }]);
+    expect(plan.get('third')).toMatchObject([{ outgoing: false, durationMs: 100, offsetMs: 0 }]);
+    song(saved).visualLayers[0]!.locked = true;
+    expect(() => move('third')).toThrow('锁定');
+  });
+
   it.each(clipTransitionKinds)('素材转场 %s 只跨同轨相接的两段，换转场、停用、删除不影响原素材', transition => {
     const base = project({ visualLayers: [track('main')], referenceMediaClips: [
       clip('left', 'video', 0, 60, 'main'), clip('right', 'image', 60, 90, 'main')
@@ -303,7 +327,8 @@ describe('成组剪辑', () => {
     song(saved).referenceMediaClips[1]!.startTimecode = at(61);
     const separated = new SceneOutputTimeline(saved, 'song');
     expect(separated.at(59).media[0]!.transform).toBeUndefined();
-    expect(separated.at(61).media[0]!.transform).toBeDefined();
+    expect(separated.at(61).media[0]!.transform).toBeUndefined();
+    expect(() => apply.execute(saved)).toThrow('相接');
   });
 
   it.each(['impact', 'shake', 'heartbeat', 'glitch', 'breathe', 'sway', 'spin', 'bounce',

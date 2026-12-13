@@ -367,7 +367,7 @@ async function loadDesktopIntegrationState(
     useIntegrationStore.getState().setSecurityAvailable(securityAvailable);
     useIntegrationStore.getState().setObs(obsSnapshot);
     useIntegrationStore.getState().setInitialized(true);
-    initializeStartupDevices(profile, securityAvailable, obsSnapshot, isCancelled);
+    initializeStartupDevices(profile, securityAvailable, useIntegrationStore.getState().obs, isCancelled);
   } catch (error) {
     if (!isCancelled()) {
       const message = `桌面集成初始化失败：${toUserErrorMessage(error)}`;

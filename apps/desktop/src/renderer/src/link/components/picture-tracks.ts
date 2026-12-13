@@ -1,4 +1,4 @@
-import { clipTransitionPlan, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef } from '@tb/core/link';
+import { clipJunctions, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef } from '@tb/core/link';
 import { isClipTransition, type ClipTransition, type LinkAction, type MtcFrameRate, type RundownItem } from '@tb/schema';
 import type { ClipGroup } from './clip-selection';
 import { sceneTransition } from './scene-transition';
@@ -8,10 +8,13 @@ export type Block = {
   key: string; parent: ContentRef; parentName: string; origin: number; limit: number;
   start: number; duration: number; locked: boolean; disabled: boolean; trackHidden: boolean;
 } & ({ kind: 'effect'; id: string; effect: ClipEffect } | { kind: 'transition'; scene: Scene }
-  | { kind: 'transition'; id: string; effect: ClipTransition; before: number });
+  | { kind: 'transition'; id: string; effect: ClipTransition; before: number; layerId: string | undefined });
+export type MaterialCut = Extract<Block, { before: number }>;
+export const CUT_DRAG = 'application/x-tblink-transition';
 export type Span = { start: number; duration: number };
 export type Row = { id: string; locked: boolean; kind: Block['kind']; blocks: Block[] };
 export type PictureRows = {
+  inline: MaterialCut[];
   rows: Row[]; selected: Block | undefined; select: (block: Block) => void;
   change: (block: Block, change: Span | 'remove' | 'toggle') => void;
 };
@@ -35,7 +38,7 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
   if (!item) return [];
   const locks = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
   const effects: Block[] = [], transitions: Block[] = [];
-  const plan = clipTransitionPlan(item.referenceMediaClips.filter(clip => !audioIds.has(clip.assetId)), rate);
+  const junctions = clipJunctions(item.referenceMediaClips.filter(clip => !audioIds.has(clip.assetId)), rate);
   for (const clip of item.referenceMediaClips) {
     if (!clip.effects?.length) continue;
     const origin = timecodeToMilliseconds(clip.startTimecode, rate);
@@ -43,9 +46,11 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
       const common = { key: JSON.stringify([clip.id, effect.id]), parent: { kind: 'clip' as const, id: clip.id }, parentName: clip.label,
         id: effect.id, duration: effect.durationMs, disabled: !!effect.disabled, trackHidden: !!effect.trackHidden, locked: !!clip.layerId && locks.has(clip.layerId) };
       if (isClipTransition(effect.kind)) {
-        const before = effect.durationMs - (plan.get(clip.id)?.find(side => !side.outgoing)?.durationMs ?? effect.durationMs);
+        const junction = junctions.get(clip.id);
+        const duration = Math.min(effect.durationMs, junction?.limit ?? effect.durationMs);
+        const before = junction ? Math.floor(duration / 2) : 0;
         const start = origin - before;
-        transitions.push({ ...common, kind: 'transition', effect: effect.kind, before, origin: start, start, limit: start + Math.min(20000, clip.durationMs) });
+        transitions.push({ ...common, layerId: clip.layerId, kind: 'transition', effect: effect.kind, before, duration, origin: start, start, limit: start + (junction?.limit ?? duration) });
       } else effects.push({ ...common, kind: 'effect', effect: effect.kind, origin, start: origin + effect.offsetMs, limit: origin + clip.durationMs });
     }
   }
@@ -94,7 +99,17 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
 export function pictureRowActions(rows: Row[], selectedKey: string | undefined, select: PictureRows['select'],
   group: ClipGroup, apply: (cueId: string, scene: Scene) => void): PictureRows {
   const selected = selectedKey ? rows.flatMap(row => row.blocks).find(block => block.key === selectedKey) : undefined;
-  return { rows, selected, select, change(block, change) {
+  const inline: MaterialCut[] = [];
+  const lanes = rows.flatMap(row => {
+    if (row.kind !== 'transition' || row.locked) return [row];
+    const blocks = row.blocks.filter(block => {
+      if (!('before' in block) || block.trackHidden) return true;
+      inline.push(block);
+      return false;
+    });
+    return blocks.length ? [{ ...row, blocks }] : [];
+  });
+  return { rows: lanes, inline, selected, select, change(block, change) {
     if (block.locked) return;
     if ('scene' in block) {
       if (change !== 'toggle') apply(block.parent.id, sceneTransition(block.scene, change === 'remove' ? '' : blockTitle(block),

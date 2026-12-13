@@ -3,6 +3,18 @@ import { basename, dirname, isAbsolute } from 'node:path';
 import type { LinkDetectedApplication } from '@tb/core/link';
 import type { IntegrationProfile } from '@tb/schema';
 
+/** Do not send credentials or perform maintenance on a different local OBS using the same port. */
+export async function verifyLocalObsTarget(
+  obs: Pick<IntegrationProfile['obs'], 'executablePath' | 'webSocketUrl'>,
+  process: { pid: number | null; executablePath: string | null },
+  locate: (address: string) => Promise<number | null>
+): Promise<void> {
+  if (process.pid === null || !process.executablePath || process.executablePath.toLowerCase() !== obs.executablePath.toLowerCase()) {
+    throw new Error('未找到选定的 OBS，请核对程序位置');
+  }
+  if (await locate(obs.webSocketUrl) !== process.pid) throw new Error('当前端口与选定的 OBS 不一致，请核对连接地址和程序位置');
+}
+
 /** Resolve the executable before a repair can install components or ask the operator to close OBS. */
 export async function localObsInstallation(profile: IntegrationProfile, detect: (saved: string) => Promise<LinkDetectedApplication>): Promise<{ profile: IntegrationProfile; version: string | null }> {
   const found = await detect(profile.obs.executablePath), file = found.executablePath;

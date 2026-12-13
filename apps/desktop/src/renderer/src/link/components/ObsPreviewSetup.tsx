@@ -14,7 +14,7 @@ export function ObsPreviewSetup({ disabled, notify, beforeRepair }: {
   const status = useLiveConnectionChecks().preview;
   const prepare = async (): Promise<void> => {
     if (busy || disabled) return;
-    setBusy(true); useConnectionCheckStore.getState().checking('preview');
+    setBusy(true);
     try {
       await beforeRepair();
       await linkDesktopViewModel.repairObsBridge();
@@ -23,13 +23,13 @@ export function ObsPreviewSetup({ disabled, notify, beforeRepair }: {
     }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // Cancelled maintenance must not overwrite a live frame check.
       notify(message, 'error');
-      useConnectionCheckStore.getState().finish('preview', 'error', message);
     }
     finally { setBusy(false); }
   };
   return <>
-    <p>预览没有画面时可检查并修复组件。需要 Windows 授权或重启 OBS 时会提示。</p>
+    {status?.state !== 'ready' && <p>预览没有画面时可检查组件。需要 Windows 授权或重启 OBS 时会提示。</p>}
     <div className="settings-actions-row"><Button variant="secondary" icon={Wrench} loading={busy} disabled={disabled || busy} onClick={() => void prepare()}>{busy ? '正在检查组件…' : '检查并修复组件'}</Button></div>
     {status ? <Notice tone={status.state === 'error' ? 'error' : status.state === 'ready' ? 'success' : status.state === 'checking' ? 'busy' : 'info'}>{status.detail}</Notice> : null}
   </>;

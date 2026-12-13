@@ -84,6 +84,8 @@ describe('快捷键表的自检', () => {
     expect(keys('global', 'transport.stop')).toEqual(['Escape', 'Shift+Escape']);
     expect(keys('timeline', 'transport.stop')).toEqual(['Escape', 'Shift+Escape']);
     expect(keys('timeline', 'edit.split')).toEqual(['Ctrl+KeyB']);
+    expect(keys('editor', 'edit.blade')).toEqual(['KeyB']);
+    expect(keys('editor', 'edit.pointer')).toEqual(['KeyA']);
     expect(keys('timeline', 'edit.splitMoved')).toEqual(['KeyS']);
     expect(keys('editor', 'marker.add')).toEqual(['KeyM']);
     expect(keys('lighting', 'lighting.stamp')).toEqual(['KeyM']);

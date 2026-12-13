@@ -139,7 +139,7 @@ function effectLook(effect: Effect | TransitionSide, base: ReferenceCanvasTransf
     const phase = clamp(elapsedMs / effect.durationMs, 0, 1);
     return transitionLook(effect.kind, base, effect.outgoing ? 1 - phase : phase, effect.outgoing);
   }
-  if (isClipTransition(effect.kind)) return transitionLook(effect.kind, base, clamp(elapsedMs / effect.durationMs, 0, 1), false);
+  if (isClipTransition(effect.kind)) throw new Error('素材转场缺少切点');
   if (isMotion(effect.kind)) {
     const time = elapsedMs + (effect.motionSource?.offsetMs ?? 0);
     return motions[effect.kind](base, clamp(time / (effect.motionSource?.durationMs ?? effect.durationMs), 0, 1), time / 1000);
@@ -166,7 +166,7 @@ export function compileClipLooks(clip: ReferenceMediaClip, asset: LinkMediaAsset
     if (!changes.has(frame)) changes.set(frame, []);
     changes.get(frame)!.push({ index, enter });
   };
-  const effects = sides ? [...(clip.effects ?? []).filter(effect => !isClipTransition(effect.kind)), ...sides] : clip.effects ?? [];
+  const effects = [...(clip.effects ?? []).filter(effect => !isClipTransition(effect.kind)), ...(sides ?? [])];
   const fps = playbackFramesPerSecond(rate);
   const origins = new Map<number, number>();
   const motionRanges: { start: number; end: number }[] = [];

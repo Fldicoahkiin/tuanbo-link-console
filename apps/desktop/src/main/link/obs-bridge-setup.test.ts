@@ -38,6 +38,17 @@ it('当前版本已加载：核验真实帧，不关闭或重启', async () => {
   expect(calls).toEqual(['install:false', 'connect', 'verify']);
   expect(tools.confirm).not.toHaveBeenCalled();
 });
+it('普通预览只检查预览组件，不因缺少可选解码器让操作员退出 OBS', async () => {
+  const { setup, tools } = fixture();
+  tools.process.mockResolvedValue({ pid: 1, owned: false });
+  await setup.repair();
+  expect(tools.install).toHaveBeenCalledWith(false, false);
+  expect(tools.verify).toHaveBeenCalledOnce();
+  expect(tools.confirm).not.toHaveBeenCalled();
+  await setup.repair(true);
+  expect(tools.install).toHaveBeenLastCalledWith(false, true);
+});
+
 it('已占用的自有 OBS：确认后正常关闭、升级、重连和验帧', async () => {
   const { setup, calls, tools } = fixture();
   tools.process.mockResolvedValue({ pid: 1, owned: true });

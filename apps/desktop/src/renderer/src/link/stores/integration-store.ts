@@ -72,7 +72,12 @@ export const useIntegrationStore = create<IntegrationStoreState>((set) => ({
   setProfile: (profile) => set({ profile }),
   setAppInfo: (appInfo) => set({ appInfo }),
   setSecurityAvailable: (securityAvailable) => set({ securityAvailable }),
-  setObs: (obs) => set(obs.status === 'connected' ? { obs } : { obs, inventory: null, obsCanvas: null }),
+  setObs: (obs) => set(state => {
+    // A startup snapshot or connect reply can arrive after the socket's close event.
+    if (obs.revision !== undefined && state.obs.revision !== undefined && obs.revision < state.obs.revision) return state;
+    return obs.status === 'connected' && state.obs.connection === obs.connection && state.obs.connectedAddress === obs.connectedAddress
+      ? { obs } : { obs, inventory: null, obsCanvas: null };
+  }),
   setInventory: (inventory) => set(state => {
     const video = inventory?.videoSettings;
     return { inventory, ...(state.obs.status === 'connected' && video && video.baseWidth > 0 && video.baseHeight > 0 &&

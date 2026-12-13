@@ -38,6 +38,8 @@ export const linkObsSnapshotSchema = z.object({
   obsVersion: z.string().nullable(), webSocketVersion: z.string().nullable(), error: z.string().nullable(),
   /** A new number for each confirmed connection; old checks must not survive reconnects. */
   connection: z.number().int().nonnegative().optional(),
+  connectedAddress: obsWebSocketUrlSchema.optional(),
+  revision: z.number().int().nonnegative().optional(),
   autoReconnect: obsAutoReconnectSchema.nullable().optional(),
   videoPositioning: z.enum(['ready', 'component', 'collection', 'unsupported']).optional()
 }).strict();
@@ -45,5 +47,6 @@ export type LinkObsSnapshot = z.infer<typeof linkObsSnapshotSchema>;
 
 export const localObsConnectionResultSchema = z.object({
   version: z.literal(1), address: obsWebSocketUrlSchema, password: z.string().max(4096), snapshot: linkObsSnapshotSchema
-}).strict();
+}).strict().refine(result => !result.snapshot.connectedAddress || result.snapshot.connectedAddress === result.address,
+  'OBS 的实际连接地址与本机程序不一致');
 export type LocalObsConnectionResult = z.infer<typeof localObsConnectionResultSchema>;

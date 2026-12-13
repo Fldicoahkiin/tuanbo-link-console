@@ -9,13 +9,30 @@ import { showGate, type ShowState } from '@tb/core/link';
 function input(patch: Partial<StatusCenterInput> = {}): StatusCenterInput {
   const project = createEmptyLinkProject('状态中心'); project.playbackSource = 'internal';
   return { project, profile: null, method: 'network', local: { status: 'disconnected', error: null },
-    obs: { status: 'connected', obsVersion: '31', webSocketVersion: '5', error: null },
+    obs: { status: 'connected', connectedAddress: 'ws://127.0.0.1:4455', obsVersion: '31', webSocketVersion: '5', error: null },
     processes: { p1: { status: 'stopped' }, ma2: { status: 'stopped' }, ma3d: { status: 'stopped' } },
     midiPorts: [], nativeDevices: { midiOutputs: [] }, nativeDeviceError: null, checks: {},
     network: { state: 'connected', settings: null, passwordSaved: false, version: '3.3.4.3', error: null }, networkError: null,
     player: { status: 'stopped', mtcSending: false, mtcConnectionFailed: false },
     follow: { state: 'unknown', detail: '播放时核对控台在不在跟', misses: 0 }, ...patch };
 }
+it('连接地址无法确认时，旧的成功帧不能让顶栏和预览显示正常', () => {
+  const state = input({ checks: { preview: { state: 'ready', checkedAt: 1, detail: '旧画面' } } });
+  delete state.obs.connectedAddress;
+  const center = statusCenter(state);
+  expect(center.rows.find(row => row.id === 'preview')?.state).toBe('idle');
+  expect(center.overview.find(row => row.name === '视频')?.status?.value).toBe('未确认');
+});
+it.each(['component', 'unsupported'] as const)('使用 OBS 自带视频来源时不把 %s 当作预览故障', videoPositioning => {
+  const state = input();
+  state.obs.videoPositioning = videoPositioning;
+  state.project!.mediaAssets.push({ id: 'v', kind: 'video', name: '视频', relativePath: 'assets/video.mp4', byteLength: 2, sha256: 'a'.repeat(64), folderId: null });
+  const center = statusCenter(state);
+  expect(center.rows.some(row => row.id === 'video-positioning')).toBe(false);
+  expect(center.overview.find(row => row.name === '视频')?.status?.state).toBe('ready');
+  state.checks = { preview: { state: 'error', detail: '未收到画面', checkedAt: 1 } };
+  expect(statusCenter(state).rows.find(row => row.id === 'preview')?.state).toBe('error');
+});
 const lighting = (value: StatusCenterInput) => statusCenter(value).overview.find(entry => entry.name === 'MIDI 触发')!.status!;
 it('有视频的工程在设备和顶栏显示旧集合的升级入口，升级后恢复连接状态', () => {
   const state = input(); state.obs.videoPositioning = 'collection';
@@ -118,7 +135,7 @@ it('S11：控台重新连接后，上一次连接的一键检查结果不再显�
 });
 
 it('S11：onPC 退出又启动后，上一次“已就绪”不再显示；OBS 重连后预览结果也一样', () => {
-  const obs = (connection: number): Partial<StatusCenterInput> => ({ obs: { status: 'connected', obsVersion: '31', webSocketVersion: '5', error: null, connection } });
+  const obs = (connection: number): Partial<StatusCenterInput> => ({ obs: { status: 'connected', connectedAddress: 'ws://127.0.0.1:4455', obsVersion: '31', webSocketVersion: '5', error: null, connection } });
   const started: Record<string, ConnectionCheck> = { 'ma2-app': { state: 'ready', detail: 'MA2 onPC 已运行', checkedAt: 1, basis: 'process:41:' },
     preview: { state: 'ready', detail: '已收到 OBS 预览画面', checkedAt: 1, basis: 'obs:2' } };
   const row = (value: StatusCenterInput, id: string) => statusCenter(value).rows.find(entry => entry.id === id);

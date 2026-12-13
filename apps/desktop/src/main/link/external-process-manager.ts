@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { basename, resolve } from 'node:path';
 import { z } from 'zod';
 import type { ProcessAccess } from './process-identity';
-import { windowsPowerShellExecutable } from './windows-powershell';
+import { runningProcessScript, windowsPowerShellExecutable } from './windows-powershell';
 
 export type ExternalApplicationId = 'obs' | 'p1' | 'ma2' | 'ma3d';
 type MaProgram = 'ma2' | 'ma3d';
@@ -349,13 +349,14 @@ export class WindowsProcessTools implements ExternalProcessTools {
   async findByExecutable(executablePath: string | null, maProgram?: MaProgram): Promise<DetectedProcess[]> {
     const script = [
       processCandidatesScript(executablePath, this.identityHelper, maProgram),
+      runningProcessScript,
       "function Test-TbTarget([string]$path) { return $path -and ([IO.Path]::GetFullPath($path).Equals($target,[StringComparison]::OrdinalIgnoreCase) -or ($maNames -contains [IO.Path]::GetFileName($path))) }",
       "$unidentified='Windows 没有提供 MA 程序的位置，请检查程序的运行账户'",
       "if($maNames -and $hidden.Count -and -not $helper){ throw $unidentified }",
       "function Get-TbVersion([string]$path) { $info=(Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo; $version=if($info.FileVersion){$info.FileVersion}elseif($info.ProductVersion){$info.ProductVersion}else{''}; if(-not $version){$directory=[IO.Path]::GetDirectoryName($path).TrimEnd('\\'); $uninstallEntries=@(Get-ItemProperty -Path 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue); $match=$uninstallEntries | Where-Object { $_.InstallLocation -and [IO.Path]::GetFullPath($_.InstallLocation).TrimEnd('\\').Equals($directory,[StringComparison]::OrdinalIgnoreCase) -and $_.DisplayVersion } | Select-Object -First 1; if($match){$version=[string]$match.DisplayVersion}}; [string]$version }",
-      "$items=@($all | Where-Object { Test-TbTarget $_.ExecutablePath } | ForEach-Object { try { $p=Get-Process -Id $_.ProcessId -ErrorAction Stop } catch { if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){ return }; throw }; [PSCustomObject]@{ pid=[int]$_.ProcessId; processName=$_.Name; executablePath=$_.ExecutablePath; startTime=$p.StartTime.ToUniversalTime().ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $_.ExecutablePath); access='full' } })",
+      "$items=@($all | Where-Object { Test-TbTarget $_.ExecutablePath } | ForEach-Object { $p=Get-TbRunningProcess $_.ProcessId; if(-not $p){ return }; [PSCustomObject]@{ pid=[int]$_.ProcessId; processName=$_.Name; executablePath=$_.ExecutablePath; startTime=$p.StartTime.ToUniversalTime().ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $_.ExecutablePath); access='full' } })",
       // The reader gives a hidden process's real path and creation time; Windows still shares its main window title.
-      "if($helper -and $hidden.Count -gt 0){ foreach($identity in @(Read-TbIdentity)){ if($maNames -and -not $identity.path){ throw $unidentified }; if(-not (Test-TbTarget $identity.path)){ continue }; try { $p=Get-Process -Id ([int]$identity.pid) -ErrorAction Stop } catch { if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){ continue }; throw }; $items+=[PSCustomObject]@{ pid=[int]$identity.pid; processName=[IO.Path]::GetFileName($identity.path); executablePath=[string]$identity.path; startTime=[DateTime]::FromFileTimeUtc([long]$identity.creationTime).ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $identity.path); access='limited' } } }",
+      "if($helper -and $hidden.Count -gt 0){ foreach($identity in @(Read-TbIdentity)){ if($maNames -and -not $identity.path){ throw $unidentified }; if(-not (Test-TbTarget $identity.path)){ continue }; $p=Get-TbRunningProcess $identity.pid; if(-not $p){ continue }; $items+=[PSCustomObject]@{ pid=[int]$identity.pid; processName=[IO.Path]::GetFileName($identity.path); executablePath=[string]$identity.path; startTime=[DateTime]::FromFileTimeUtc([long]$identity.creationTime).ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $identity.path); access='limited' } } }",
       '$items | ConvertTo-Json -Compress'
     ].join(';');
     const output = await runPowerShell(script, 10_000);

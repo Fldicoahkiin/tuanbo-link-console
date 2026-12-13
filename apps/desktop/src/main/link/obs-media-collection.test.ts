@@ -2,7 +2,19 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { EXACT_OBS_VIDEO, originalVideoCollection, prepareOriginalVideoCollection } from './obs-media-collection';
+import { EXACT_OBS_VIDEO, originalVideoCollection, prepareOriginalVideoCollection, supportsOriginalVideo } from './obs-media-collection';
+
+it('只按实际可用的 FFmpeg 组件准备可选解码器', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'obs-decoder-'));
+  try {
+    const program = join(root, 'obs64.exe');
+    await expect(supportsOriginalVideo(program)).resolves.toBe(false);
+    for (const file of ['avcodec-62.dll', 'avformat-62.dll', 'avutil-60.dll', 'avdevice-62.dll', 'SWSCALE-9.DLL']) {
+      await writeFile(join(root, file), '');
+    }
+    await expect(supportsOriginalVideo(program)).resolves.toBe(true);
+  } finally { await rm(root, { force: true, recursive: true }); }
+});
 
 function fixture() {
   const base = '团播联动台·素材·视频·123abcd·来源';

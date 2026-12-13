@@ -392,7 +392,8 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       }
       const profile = await profiles.loadProfile(); assertCurrent();
       if (!profile) throw new Error('本机连接设置还没保存');
-      address = profile.obs.webSocketUrl;
+      const connectedAddress = obs.getSnapshot().connectedAddress ?? profile.obs.webSocketUrl;
+      address = connectedAddress;
       const opening = preload.initialEntries(positionMs, preparationPhase);
       // Selection can warm quietly in sequence. At an explicit cold playback
       // admission, two independent decoders overlap so four layers do not
@@ -435,12 +436,11 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
               const primeSlot = nextPrimeSlot++ % primeTails.length;
               const priming = primeTails[primeSlot]!.then(async () => {
                 assertCurrent();
-                await seek.prepare(profile.obs.webSocketUrl); assertCurrent();
+                await seek.prepare(connectedAddress); assertCurrent();
                 await preload.prime(openingEvent, assertCurrent);
-                // The idle selected-program preparation has no one-second
-                // participation deadline. A cold auto-next song prepares only
-                // its opening here; its successor uses the regular lookahead.
-                if (preparationPhase === 'idle') await preload.primeFollowing(openingEvent, assertCurrent);
+                // All starts can reserve a continuous split. Only an idle
+                // selection has time to physically warm another decoder.
+                await preload.primeFollowing(openingEvent, assertCurrent, preparationPhase);
               });
               // This slot is only a barrier; the owning asset retains the error.
               primeTails[primeSlot] = priming.then(() => undefined, () => undefined);
