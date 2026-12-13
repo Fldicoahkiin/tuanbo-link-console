@@ -3125,3 +3125,33 @@ it('模糊和像素化共用两次缩放，切成动态残影后停用，退回�
   const withTrail = editClipPicturesCommand('song', ['clip-0'], { effect: 'trail', atMs: 0 }).execute(project);
   expect(await oldScenes.relook(new SceneOutputTimeline(withTrail, 'song').at(0).media[0]!)).toContain('更新 OBS 视频组件');
 });
+
+it('四种慢门复用一个滤镜，切换时重置曝光方式，并在结束时关闭', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  await scenes.execute(original, path);
+  const filters = () => obs.filters.get(original.sourceName) ?? [];
+  for (const [effect, rate] of [['slowShutter', 8], ['rearSync', 6], ['lightPaint', 5], ['stepShutter', 4]] as const) {
+    const placed = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(project);
+    const event = new SceneOutputTimeline(placed, 'song').at(0).media[0]!;
+    expect(await scenes.relook(event)).toBeNull();
+    expect(filters()).toMatchObject([{ filterKind: 'tblink_slow_shutter', filterEnabled: true,
+      filterSettings: { exposures_per_second: rate, rear_sync: effect === 'rearSync', light_paint: effect === 'lightPaint' } }]);
+    const writes = obs.filterWrites.length;
+    await scenes.relook(event);
+    expect(obs.filterWrites).toHaveLength(writes);
+  }
+  expect(await scenes.relook(original)).toBeNull();
+  expect(filters()).toMatchObject([{ filterKind: 'tblink_slow_shutter', filterEnabled: false }]);
+});
+
+it('旧版组件即使能播残影也不能冒充慢门，提示检查视频组件', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  obs.unknownFilterKinds.add('tblink_slow_shutter');
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const placed = editClipPicturesCommand('song', ['clip-0'], { effect: 'slowShutter', atMs: 0 }).execute(project);
+  expect(await scenes.relook(new SceneOutputTimeline(placed, 'song').at(0).media[0]!)).toContain('慢门没有生效。请在设备设置中点击“检查并修复组件”');
+});

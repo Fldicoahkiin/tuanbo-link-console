@@ -357,7 +357,11 @@ export const visualLayerSchema = z.object({
 });
 
 export const splitEffectKinds = ['tripleRows', 'tripleColumns', 'doubleRows', 'doubleColumns', 'quad', 'nine'] as const;
-export const detailEffectKinds = ['softBlur', 'defocus', 'streakX', 'streakY', 'pixelate', 'mosaic', 'echo', 'trail'] as const;
+export const shutterEffectKinds = ['slowShutter', 'stepShutter', 'rearSync', 'lightPaint'] as const;
+export function isShutterEffect(kind: string): kind is typeof shutterEffectKinds[number] {
+  return shutterEffectKinds.some(value => value === kind);
+}
+export const detailEffectKinds = ['softBlur', 'defocus', 'streakX', 'streakY', 'pixelate', 'mosaic', 'echo', 'trail', ...shutterEffectKinds] as const;
 export const textureEffectKinds = ['spotlight', 'grain', 'scanlines', 'amberLeak', 'rimLight', 'blueStreak', 'sunShaft', 'mist'] as const;
 const stageGrades = ['indigo', 'mint', 'midnight'] as const;
 export const gradeEffectKinds = ['mono', 'noir', 'sepia', 'ice', 'rose', 'sunset', 'faded', ...stageGrades] as const;
@@ -368,7 +372,7 @@ const stageMotions = [
   'fadeIn', 'fadeOut', 'slideIn', 'slideOut', 'spinOut', 'popIn', 'shrinkOut', 'tvOff',
   'handheld', 'crane', 'pan', 'dutchPush'
 ] as const;
-export const stageEffectKinds = [...detailEffectKinds, ...textureEffectKinds, ...stageGrades, ...stageMotions] as const;
+export const stageEffectKinds = [...shutterEffectKinds, ...textureEffectKinds, ...stageGrades, ...stageMotions] as const;
 export const addedMotionKinds = ['irisClose', 'curtainOpen', 'curtainClose', 'boxOpen', 'boxClose',
   'toMono', 'toColor', 'warmFlash', 'coldFlash', 'push', 'pull', 'orbit', 'stomp', 'tilt', 'snap', ...stageMotions] as const;
 const addedTransitions = ['cutFade', 'cutMono', 'cutWarm', 'cutCold', 'cutNeon', 'cutPunch', 'cutWhip', 'cutLift',

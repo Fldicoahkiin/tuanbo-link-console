@@ -442,6 +442,18 @@ describe('成组剪辑', () => {
     expect(hidden.at(18).media[0]?.transform).toBeUndefined();
   });
 
+  it('慢门只能加到视频上，接到图片时在切点结束', () => {
+    const base = project({ visualLayers: [track('main')], referenceMediaClips: [
+      clip('v', 'video', 0, 30, 'main'), clip('i', 'image', 30, 60, 'main'), clip('b', 'video', 90, 60, 'main')
+    ] });
+    expect(() => editClipPicturesCommand('song', ['i'], { effect: 'slowShutter' }).execute(base)).toThrow('慢门需要连续画面');
+    const placed = editClipPicturesCommand('song', ['v'], { effect: 'slowShutter' }).execute(base);
+    expect(song(placed).referenceMediaClips.map(c => c.effects?.[0]?.durationMs)).toEqual([1000, undefined, undefined]);
+    const timeline = new SceneOutputTimeline(placed, 'song');
+    expect(timeline.at(29).media[0]!.transform?.detail).toBe('slowShutter');
+    expect(timeline.at(30).media[0]!.transform?.detail).toBeUndefined();
+  });
+
   it.each([...gradeEffectKinds, ...splitEffectKinds, ...textureEffectKinds, ...detailEffectKinds])('持续效果 %s 只在边界更新，分割后仍为一段，不改变素材和声音', effect => {
     const base = project({ visualLayers: [track('main')], referenceMediaClips: [clip('v', 'video', 0, 180, 'main')] });
     const placed = parseLinkProject(editClipPicturesCommand('song', ['v'], { effect, atMs: 500 }).execute(base));

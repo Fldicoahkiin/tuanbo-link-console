@@ -1,4 +1,4 @@
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, detailEffectKinds, gradeEffectKinds, isClipTransition, textureEffectKinds, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, detailEffectKinds, gradeEffectKinds, isClipTransition, isShutterEffect, textureEffectKinds, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
 import { firstAfter } from './interval-index';
 import { NEUTRAL_ADJUSTMENT, quarterTurn, withLookParts, type PictureAdjustment } from './media-obs-transform';
 import { millisecondsToFrameNumber, playbackFramesPerSecond } from './mtc-timecode';
@@ -301,6 +301,7 @@ function effectLook(effect: Effect | TransitionSide, base: ReferenceCanvasTransf
     return transitionLook(effect.kind, base, effect.outgoing ? 1 - phase : phase, effect.outgoing);
   }
   if (isClipTransition(effect.kind)) throw new Error('素材转场缺少切点');
+  if (isShutterEffect(effect.kind) && asset.kind !== 'video') return base;
   if (isDetail(effect.kind)) return { ...base, detail: effect.kind };
   if (isTexture(effect.kind)) return { ...base, texture: effect.kind };
   if (isSplit(effect.kind)) return { ...base, split: effect.kind };

@@ -1,5 +1,5 @@
 import {
-  AlignJustify, Camera, Clapperboard, Focus, Ghost, UnfoldHorizontal, UnfoldVertical,
+  AlignJustify, Camera, Clapperboard, Focus, Timer, TimerReset,
   Activity, Aperture, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightLeft, ArrowUp, Axis3D,
   Blend, ChevronsDownUp, ChevronsLeftRight, ChevronsRightLeft, ChevronsUp, Columns2, Columns3, Contrast, Eclipse,
   Film, Flower2, GalleryHorizontalEnd, GalleryVerticalEnd, Grid2X2, Grid3X3, HeartPulse, Maximize, Maximize2,
@@ -12,18 +12,16 @@ import { isClipTransition } from '@tb/schema';
 
 const legacy = {
   close: '特写', inset: '画中画', mirror: '左右镜像', flip: '上下翻转', wide: '宽银幕', haze: '半透明',
-  turn: '右转 90°', reset: '原始画面'
+  turn: '右转 90°', reset: '原始画面',
+  softBlur: '轻柔模糊', defocus: '强力虚化', streakX: '横向拖影', streakY: '纵向拖影',
+  pixelate: '像素化', mosaic: '大块马赛克', echo: '动作残影', trail: '长曝光拖尾'
 };
 type Choice = Exclude<ClipEffect, keyof typeof legacy>;
 export const catalog = {
-  softBlur: ['模糊', '轻柔模糊', Aperture, '轻轻散焦，适合做背景虚化'],
-  defocus: ['模糊', '强力虚化', Blend, '强模糊，保留大块灯光和色彩'],
-  streakX: ['模糊', '横向拖影', UnfoldHorizontal, '沿水平方向拉开画面细节，适合横甩镜头'],
-  streakY: ['模糊', '纵向拖影', UnfoldVertical, '沿上下方向拉开画面细节，适合升降镜头'],
-  pixelate: ['像素', '像素化', Grid3X3, '细小的像素方块，保留主要轮廓'],
-  mosaic: ['像素', '大块马赛克', Grid2X2, '整幅画面变成大色块'],
-  echo: ['残影', '动作残影', Ghost, '运动时叠入短暂的前帧，需新版 OBS 视频组件'],
-  trail: ['残影', '长曝光拖尾', GalleryHorizontalEnd, '运动轨迹逐渐消退，需新版 OBS 视频组件'],
+  slowShutter: ['慢门', '慢门', Timer, '每秒曝光 8 次，甩头和挥手时连成柔和轨迹。请在 OBS 中播放视频查看'],
+  stepShutter: ['慢门', '抽帧慢门', TimerReset, '每秒曝光 4 次，动作带有明显停顿，音乐速度不变。请在 OBS 中播放视频查看'],
+  rearSync: ['慢门', '后帘同步', Camera, '每次慢门曝光结束时叠入清晰的一帧，突出动作落点。请在 OBS 中播放视频查看'],
+  lightPaint: ['慢门', '舞台光轨', Sparkles, '慢门只保留移动的高光，舞台灯划出光线，暗部保持清晰。请在 OBS 中播放视频查看'],
   iris: ['开合', '上下开幕', ScanLine, '从中间向上下展开'],
   irisClose: ['开合', '上下关幕', ChevronsDownUp, '上下向中间合拢，最后完全收起画面'],
   curtainOpen: ['开合', '左右开幕', ChevronsLeftRight, '从中间向两侧拉开'],

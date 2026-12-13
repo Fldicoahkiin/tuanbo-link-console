@@ -54,7 +54,7 @@ type Look = { requests: Requests; after: string | null; edits: number; problem?:
 type FilterState = ({ kind: 'absent'; nextIndex?: number } | { kind: 'ours'; index: number; enabled: boolean; settings: ObsMaterialFilterSettings } | { kind: 'foreign' } | { kind: 'doubt' }) & { layout?: LayoutState };
 /** Why a clip's opacity is not as the project has it: OBS did not take our write, the filter could not be read, or a
  * filter of our name is not ours. */
-export type FilterProblem = { kind: 'set' | 'read' | 'split' | 'texture' | 'detail' | 'trail'; reason: string } | { kind: 'foreign' };
+export type FilterProblem = { kind: 'set' | 'read' | 'split' | 'texture' | 'detail' | 'trail' | 'shutter'; reason: string } | { kind: 'foreign' };
 /** The opacity part of a look (0.5.9 E17): the requests for the decoder's picture filter, sent on their own ahead of the
  * scene item's look, and what the filter is once they ran; why the opacity cannot be set as the clip wants; and
  * whether the filter is only read after the clip is shown (a late clip with no opacity on a decoder not read yet). */
@@ -82,6 +82,7 @@ function filterDelta(before: ObsMaterialFilterSettings, next: ObsMaterialFilterS
 type LookPoint = 'prime' | 'late';
 /** What a filter list says about the picture filter. */
 function layoutProblem(layout: PictureLayout) {
+  if (layout.detail?.shutter) return 'shutter';
   if (layout.detail) return layout.detail.trails ? 'trail' : 'detail';
   return layout.texture ? 'texture' : 'split';
 }
@@ -139,6 +140,7 @@ export function lookFailure(event: Pick<ManagedMediaEvent, 'assetName'>, reason:
 /** The red text of a clip shown without the opacity the project gives it (0.5.9 E17). */
 export function opacityFailure(event: Pick<ManagedMediaEvent, 'assetName'>, problem: FilterProblem): string {
   switch (problem.kind) {
+    case 'shutter': return '素材“' + event.assetName + '”照常在播，但慢门没有生效。请在设备设置中点击“检查并修复组件”，更新 OBS 视频组件并重开 OBS。' + problem.reason;
     case 'trail': return '素材“' + event.assetName + '”照常在播，但残影没有生效。请在设备设置里更新 OBS 视频组件并重开 OBS。' + problem.reason;
     case 'detail': return '素材“' + event.assetName + '”照常在播，但模糊或像素化没有生效。请检查 OBS 的缩放滤镜。' + problem.reason;
     case 'texture': return '素材“' + event.assetName + '”照常在播，但画面纹理设置失败。' + problem.reason + '。请检查 OBS 的图像蒙版滤镜和纹理文件';

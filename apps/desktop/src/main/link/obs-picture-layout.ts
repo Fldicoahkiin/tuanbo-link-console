@@ -10,9 +10,11 @@ const parts = [
   { name: '联动台·画面纹理', kind: 'mask_filter_v2' },
   { name: '联动台·细节取样', kind: 'scale_filter' },
   { name: '联动台·细节还原', kind: 'scale_filter' },
-  { name: '联动台·动作残影', kind: 'tblink_motion_trail' }
+  { name: '联动台·动作残影', kind: 'tblink_motion_trail' },
+  { name: '联动台·慢门', kind: 'tblink_slow_shutter' }
 ] as const;
 export function layoutFilterKind(name: string) {
+  if (name === parts[7].name) return 'shutter';
   if (name === parts[6].name) return 'trail';
   if (name === parts[4].name || name === parts[5].name) return 'detail';
   if (name === parts[3].name) return 'texture';
@@ -38,7 +40,7 @@ export function planLayout(sourceName: string, current: LayoutState, { split, te
     opacity: 1, color: 0xffffff, stretch: true
   } : undefined;
   const desired = [split && !split.grid ? split.tile : undefined, split?.grid ? split.tile : undefined, split?.repeat, surface,
-    detail?.down, detail?.up, detail?.trails];
+    detail?.down, detail?.up, detail?.trails, detail?.shutter];
   for (const [index, { name: filterName, kind: filterKind }] of parts.entries()) {
     const filterSettings = desired[index];
     const found = after.find(f => f.filterName === filterName);
@@ -81,7 +83,7 @@ export function planLayout(sourceName: string, current: LayoutState, { split, te
     for (const other of after) if (other.filterIndex >= filterIndex && other.filterIndex < filter.filterIndex) other.filterIndex++;
     filter.filterIndex = filterIndex;
   };
-  const order = [0, 1, 2, 4, 5, 6, 3].filter(i => desired[i] !== undefined);
+  const order = [0, 1, 2, 4, 5, 6, 7, 3].filter(i => desired[i] !== undefined);
   let next = colorIndex;
   for (const i of order.reverse()) {
     const part = parts[i]!;

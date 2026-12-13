@@ -56,7 +56,9 @@
 
 ## 素材在 OBS 里的样子
 
-2026-12-13 模糊、像素化和方向拖影在 OBS 用两次缩放取样后还原尺寸。动作残影和长曝光拖尾在配套 OBS 视频组件（`tools/obs/media-source/motion-trail.c`）中使用两张交替的显存纹理，按帧间隔衰减，暂停静止后回到原帧。它们依赖实际播放过的画面，仅在 OBS 中播放时可见。旧组件无法添加滤镜时明确提示更新，素材照播。见 `obs-media-preload.test.ts` 和 `content-timeline.test.ts`。
+2026-12-13 慢门只改素材视频的画面。在 `obsMaterialPresentation` 中确定每秒曝光次数和方式。OBS 视频组件的 `tblink_slow_shutter` 在显存中分段累积，每次曝光结束才更新画面。慢门每秒 8 次，抽帧慢门 4 次，后帘同步 6 次且加重收尾帧，舞台光轨 5 次且只保留高光。暂停、定位跳变、撤下特效时不沿用旧曝光。旧组件缺少该滤镜时提示检查并修复组件，素材正常播放。见 `content-timeline.test.ts` 和 `obs-media-preload.test.ts`。
+
+2026-12-13 旧工程中的模糊、像素化和方向拖影在 OBS 用两次缩放取样后还原尺寸。动作残影和长曝光拖尾在配套 OBS 视频组件（`tools/obs/media-source/motion-trail.c`）中使用两张交替的显存纹理，按帧间隔衰减，暂停静止后回到原帧。它们依赖实际播放过的画面，仅在 OBS 中播放时可见。旧组件无法添加滤镜时明确提示更新，素材照播。见 `obs-media-preload.test.ts` 和 `content-timeline.test.ts`。
 
 2026-12-13 舞台光影和质感沿用同一个素材来源。离线预览和 OBS 共用 `apps/desktop/src/renderer/public/effect-textures/` 的全幅纹理，随软件安装，无需手工导入。`obsMaterialPresentation` 决定叠光或正片叠底。`apps/desktop/src/main/link/obs-picture-layout.ts` 先分屏再对整幅画面叠纹理，结束时停用；纹理只在切换时更新。工程里仅保存效果种类和时段。见 `obs-media-preload.test.ts`、`editor-adjustment.browser.spec.ts` 和 `content-timeline.test.ts`。
 

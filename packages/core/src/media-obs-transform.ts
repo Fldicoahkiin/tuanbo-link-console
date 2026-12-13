@@ -1,4 +1,4 @@
-import { canvasTransformHasLookParts, DEFAULT_REFERENCE_CANVAS_TRANSFORM, type ClipFrameTransform, type ReferenceCanvasCrop, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
+import { canvasTransformHasLookParts, isShutterEffect, type shutterEffectKinds, DEFAULT_REFERENCE_CANVAS_TRANSFORM, type ClipFrameTransform, type ReferenceCanvasCrop, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
 
 /*
  * How a clip looks in OBS, and the only place that works it out (0.5.9 E16). The material's own scene item gets it
@@ -75,9 +75,18 @@ function splitFrame(layout: NonNullable<ClipFrameTransform['split']>, source?: O
 }
 export type PictureSplit = ReturnType<typeof splitFrame>;
 
+// One exposure per output step. The OBS filter gathers video frames, independently of song tempo.
+const shutters = {
+  slowShutter: { exposures_per_second: 8, rear_sync: false, light_paint: false },
+  stepShutter: { exposures_per_second: 4, rear_sync: false, light_paint: false },
+  rearSync: { exposures_per_second: 6, rear_sync: true, light_paint: false },
+  lightPaint: { exposures_per_second: 5, rear_sync: false, light_paint: true }
+} satisfies Record<typeof shutterEffectKinds[number], { exposures_per_second: number; rear_sync: boolean; light_paint: boolean }>;
+
 // A two-pass scale keeps the scene item dimensions, position and crop intact. Choose the
 // short-edge sample count so portrait footage and landscape footage get the same block size.
 function pictureDetail(kind: NonNullable<ClipFrameTransform['detail']>, source?: ObsCanvasSize) {
+  if (isShutterEffect(kind)) return { kind, shutter: shutters[kind] } as const;
   if (kind === 'echo' || kind === 'trail') return { kind, trails: { long_trail: kind === 'trail' } } as const;
   if (!source || !(source.width > 0 && source.height > 0)) throw new Error('缺少素材尺寸，请重新导入图片或视频');
   const { width, height } = source;

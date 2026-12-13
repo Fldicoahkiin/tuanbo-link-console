@@ -1,5 +1,5 @@
 import { cropEffects, editEffect, type ClipEffect, type EffectEdit, type TransitionSide } from './clip-effects';
-import { isClipTransition, type ClipTransition } from '@tb/schema';
+import { isClipTransition, isShutterEffect, type ClipTransition } from '@tb/schema';
 export type { ClipEffect, EffectEdit } from './clip-effects';
 import { outputLayers } from './editor-track-layout';
 import { IntervalIndex } from './interval-index';
@@ -492,8 +492,12 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
     const media = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
     const source = 'assetId' in edit ? media.get(edit.assetId) : undefined;
     const locked = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
+    const videoOnly = 'effect' in edit && isShutterEffect(edit.effect);
     const visual = (('transition' in edit && edit.transition) || ('effect' in edit && selected.size === 1))
-      ? item.referenceMediaClips.filter(clip => media.has(clip.assetId) && media.get(clip.assetId)?.kind !== 'audio') : [];
+      ? item.referenceMediaClips.filter(clip => {
+        const kind = media.get(clip.assetId)?.kind;
+        return kind === 'video' || (!videoOnly && kind === 'image');
+      }) : [];
     const junctions = clipJunctions(visual, project.timebase.frameRate);
     const layout = 'effect' in edit && selected.size === 1 ? effectLayout(visual, junctions) : undefined;
     if ('transition' in edit && edit.moveFrom) {
@@ -512,6 +516,7 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
       if (clip.layerId && locked.has(clip.layerId)) assertEditable(item, clip.layerId);
       const current = media.get(clip.assetId);
       if (!current || current.kind === 'audio') throw new Error('请只选择图片或视频片段');
+      if (videoOnly && current.kind !== 'video') throw new Error('慢门需要连续画面，请把特效放到视频片段上');
       if ('effectEdit' in edit) { editEffect(clip, edit.effectEdit); continue; }
       if ('transition' in edit) {
         const existing = clip.effects?.find(effect => isClipTransition(effect.kind));

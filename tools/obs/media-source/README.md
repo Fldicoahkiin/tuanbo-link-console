@@ -19,3 +19,5 @@ node tools/obs/media-source/build.mjs
 上游项目见 [OBS Studio](https://github.com/obsproject/obs-studio/tree/ba2f32bdf791005443988a4955e963663e16b1ed) 和 [OBS Windows 开发包](https://github.com/obsproject/obs-deps/releases/tag/2026-07-15)。
 
 本模块还注册自有的动作残影滤镜 `tblink_motion_trail`，供素材视频使用。短残影和长曝光使用同一对交替更新的 GPU 纹理，同一帧的重复绘制只计算一次。停用、长时间不绘制或移除滤镜时释放缓存，尺寸变化、回退和跳转时不沿用旧画面。滤镜不处理音频。
+
+慢门滤镜 `tblink_slow_shutter` 与旧残影共用渲染代码，使用独立的滤镜名称和编号。每个来源只保留上次完成的曝光和两张交替写入的工作纹理。同一 OBS 帧的多次绘制只累积一次，按帧间隔加权并保留不足一帧的计时余量。后帘同步加重末帧，舞台光轨保留曝光期间最亮的高光。每次曝光都从新画面开始，暂停时显示原视频帧。

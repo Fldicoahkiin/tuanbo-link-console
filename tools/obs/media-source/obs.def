@@ -100,5 +100,6 @@ obs_source_process_filter_end
 obs_source_skip_video_filter
 obs_source_enabled
 obs_source_media_get_time
+obs_source_media_get_state
 obs_get_video_frame_time
 obs_get_base_effect
