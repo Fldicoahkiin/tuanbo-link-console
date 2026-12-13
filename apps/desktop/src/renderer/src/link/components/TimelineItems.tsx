@@ -56,7 +56,7 @@ export const TimelineClip = memo(function TimelineClip(props: ItemProps & { view
   >
     <OffAirParts parts={offAir} />
     <TrimHandle edge="start" title={props.locked ? '图层已锁定' : '拖动修剪片段入点'} />
-    {props.projectPath && props.asset && props.asset.kind !== 'audio' && span.durationMs * props.pixelsPerSecond >= 64000 &&
+    {props.projectPath && props.asset && props.asset.kind !== 'audio' &&
       <TimelineFilmstrip asset={props.asset} projectPath={props.projectPath} playing={props.playing} start={startMs}
         length={span.durationMs} offset={props.clip.sourceOffsetMs ?? 0} scale={props.pixelsPerSecond} left={props.viewLeft} width={props.viewWidth} />}
     <span>{props.clip.label}</span>{props.pending && settled ? <small className="timeline-pending-label">{props.pending.text}</small> : <small>{clipLabel(props.asset, span.durationMs, props.frameRate)}</small>}

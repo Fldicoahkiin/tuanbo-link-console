@@ -20,6 +20,8 @@
 
 2026-12-12 转场和特效沿用机位的单行列表。14 种素材转场可从列表拖到同轨图片或视频的接缝，靠近时显示落点。也可选后一段点击添加。拖动接缝上的转场可换到其他切点，松手提交一次，按 Delete 只移除选中的转场，选机位则列出 OBS 返回的转场。可选 150、300、600、1000 毫秒或手动填写，固定时长由 OBS 决定。特效只列动态效果，可点击添加，也可拖入。分割或修剪素材保留原动画进度，调整特效色块的时长则重新按整段播放。已有工程的静态色块继续生效。见 `editor-resource-sidebar.browser.spec.ts` 和 `content-timeline.test.ts`。
 
+2026-12-13 更新。修剪或分割后，片段显示宽度不足 64 像素也按原素材位置显示缩略图。同一工程可见片段用到同一组帧时共用一次读取，最后一段离开视口时取消排队并释放引用。见 `TimelineItems.test.ts`、`filmstrip.test.ts`、`filmstrip-reader.test.ts`。
+
 2026-12-12 更新。左侧主菜单沿用节目单的单列布局。编辑器的素材页包括视频、音频、图片和文件夹。转场、特效和机位与素材并列。片段内按原素材时间取连续缩略图。只给可见范围排任务，等待期间滚走的任务取消，播放时暂停发起新的视频帧条请求。主进程按文件摘要、采样间隔和起点缓存每组 8 帧。低倍缩放和图片复用单张缩略图。见 `filmstrip.test.ts`、`obs-seek-encoding.test.ts`。正在显示的画面与声音仍由原播放链路处理。见 `editor-resource-sidebar.browser.spec.ts`。
 
 2026-12-12 选择文件、拖入、读取媒体、提取原声和工程迁移共用 `packages/core/src/project-asset-files.ts` 的本地文件类型。范围以 OBS 自带的 [媒体源](https://github.com/obsproject/obs-studio/blob/master/plugins/obs-ffmpeg/obs-ffmpeg-source.c) 和 [图片源](https://github.com/obsproject/obs-studio/blob/master/plugins/image-source/image-source.c) 的文件筛选项为起点，另含常用封装。直播流、播放列表、依赖 VLC 或其他插件的来源不走本地文件导入。
