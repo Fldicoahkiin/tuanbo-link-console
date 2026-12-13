@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { MediaPreparationFailed, SceneOutputTimeline, compileManagedMediaTimeline, materialSceneNames, millisecondsToFrameNumber, playbackFramesPerSecond, type ManagedMediaEvent, type RunningPictureSeek } from '@tb/core/link';
+import { MediaPreparationFailed, SceneOutputTimeline, compileManagedMediaTimeline, materialSceneNames, frameAtMilliseconds, playbackFramesPerSecond, type ManagedMediaEvent, type RunningPictureSeek } from '@tb/core/link';
 import type { LinkProject } from '@tb/schema';
 import { MediaOutOfStepError, failureReason, type ObsMediaScenes } from './obs-media-scenes';
 
@@ -127,7 +127,7 @@ export class ObsMediaPreload {
    * A session starting mid-song locates the visible decoders itself. Reserve those
    * inputs for that seek; a different input due after a camera can still warm up. */
   initialEntries(positionMs: number, phase: ObsPreparationPhase) {
-    const frame = millisecondsToFrameNumber(positionMs, this.frameRate);
+    const frame = frameAtMilliseconds(positionMs, this.frameRate);
     const { cues, media } = this.timeline.at(frame);
     const decoders = new Map<string, ManagedMediaEvent>();
     if (phase === 'reconnect') return { cues, decoders };
@@ -183,6 +183,7 @@ export class ObsMediaPreload {
   register(projectId: string, asset: { id: string; name: string }, path: string, sourceName = materialSceneNames(projectId, asset).sourceName): void {
     // Registering again after OBS reconnects starts the decoder slots over; inputs
     // this session already used are still cleaned up when it stops.
+    this.unavailable.delete(sourceName);
     const previous = this.media.get(sourceName);
     this.media.set(sourceName, { path, current: null, pending: null, following: null, touched: previous?.touched ?? new Map<string, ManagedMediaEvent>(), busy: 0 });
     // The operator reconnected OBS: the picture goes on from the next action, so

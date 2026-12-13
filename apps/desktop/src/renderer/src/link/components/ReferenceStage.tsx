@@ -28,7 +28,7 @@ type Props = {
   scenePreview?: { cueId: string; sceneName: string } | null;
   mutePreviewAudio?: boolean;
   itemTitle: string | null;
-  timelineIndex: Pick<TimelineStateIndex, 'upcomingVisualIds' | 'motionLook'> | null;
+  timelineIndex: Pick<TimelineStateIndex, 'upcomingVisualIds' | 'previewClips' | 'motionLook'> | null;
   timelineState: ResolvedTimelineState | null;
   outputCanvas: OutputCanvas;
   selectedAsset: LinkMediaAsset | null;
@@ -101,9 +101,10 @@ export function ReferenceStage(props: Props): JSX.Element {
   // Clips under a camera stay loaded (hidden), so the camera's end reveals them without reloading.
   const byLayer = useMemo(() => {
     const groups = new Map<string, ResolvedTimelineClip[]>();
-    if (live) return groups;
+    if (live || !props.timelineState) return groups;
     const preload = new Set(upcoming);
-    for (const entry of props.timelineState?.clips ?? []) {
+    const entries = props.timelineIndex?.previewClips(props.timelineState, upcoming) ?? props.timelineState.currentClips;
+    for (const entry of entries) {
       if (props.localMaterial && entry.clip.id !== props.selectedClipId) continue;
       if (!entry.layer || (!entry.visual && !entry.covered && !preload.has(entry.clip.id))) continue;
       const group = groups.get(entry.layer.id);
@@ -111,11 +112,11 @@ export function ReferenceStage(props: Props): JSX.Element {
       else groups.set(entry.layer.id, [entry]);
     }
     return groups;
-  }, [live, props.localMaterial, props.selectedClipId, props.timelineState?.clips, upcoming]);
+  }, [live, props.localMaterial, props.selectedClipId, props.timelineIndex, props.timelineState, upcoming]);
   const activeClipCount = props.timelineState?.activeClipIds.length ?? 0;
   const onAir = (clipId: string): boolean => props.activeMediaClipIds?.has(clipId) === true;
   const audibleClipIds = new Set(props.mutePreviewAudio ? [] : props.timelineState?.activeAudioClipIds.filter(onAir) ?? []);
-  const standaloneAudio = !audibleClipIds.size ? [] : props.timelineState?.clips.filter((entry) => audibleClipIds.has(entry.clip.id) && entry.asset.kind === 'audio') ?? [];
+  const standaloneAudio = !audibleClipIds.size ? [] : props.timelineState?.currentClips.filter((entry) => audibleClipIds.has(entry.clip.id) && entry.asset.kind === 'audio') ?? [];
   const canvas = props.outputCanvas;
   const obsCanvasMatches = props.obsInventory?.videoSettings?.baseWidth === canvas.width
     && props.obsInventory.videoSettings.baseHeight === canvas.height;

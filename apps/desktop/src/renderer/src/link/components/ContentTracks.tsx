@@ -4,7 +4,7 @@ import { TrackWindow } from './track-window';
 import { bladeEvents } from './useBladeTool';
 import { useClipTransitions } from './ClipTransitions';
 import type { PictureRows } from './picture-tracks';
-import { placementProbe, contentTrimBounds, millisecondsToFrameNumber, playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds, type ContentRef, type ResolvedTimelineState, type TimelineSpan } from '@tb/core/link';
+import { placementProbe, contentTrimBounds, frameAtMilliseconds, playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds, type ContentRef, type ResolvedTimelineState, type TimelineSpan } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, LinkProject, MtcFrameRate, ReferenceMediaClip, RundownItem, VisualLayer } from '@tb/schema';
 import { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE, type ObsResource } from './ResourceLibrary';
 import { parseObsResource } from './resource-library-model';
@@ -214,7 +214,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
   const moving = itemDrag.drag?.target.moved === true ? itemDrag.drag : null;
   // Worked out every frame, but the tracks draw again only when what is on air changes, such as at a camera switch.
   const onAirKey = usePlayheadValue(props.playhead, positionMs => [...markedOnAir(props.onAirtime, props.pending,
-    millisecondsToFrameNumber(positionMs, props.frameRate), props.timelineState.activeObsCueIds)].sort().join('\n'));
+    frameAtMilliseconds(positionMs, props.frameRate), props.timelineState.activeObsCueIds)].sort().join('\n'));
   const onAir = useMemo(() => new Set(onAirKey ? onAirKey.split('\n') : []), [onAirKey]);
   const drop = (event: DragEvent<HTMLElement>, layer?: VisualLayer): void => {
     event.preventDefault();

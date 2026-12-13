@@ -196,10 +196,9 @@ describe('跟随 P1 时的画面：同一个画面宿主（0.5.9）', () => {
     // P1 went on meanwhile, past camera B's filter at 2 s; the operator resyncs at 2.6 s.
     manual.picture.reconcileAt(manual.clock('running', 2600, 2), false); await settle();
     await manual.play(2650, 3500, 2);
-    // The pass before stops on its frame (the video paused); this one places camera B of 2.6 s (once as prepared there, once
-    // as it joins where P1 is then: the late rejoin of the program's picture), never B's filter of 2 s; the video, under
-    // B, goes off and back on at 3 s.
-    expect(manual.sent.slice(frozen)).toEqual(['素材pause', '切到机位B', '切到机位B', 'media:stop:dance', 'media:start:dance']);
+    // The old pass pauses. The new one cuts to B once on the P1 clock, without replaying its 2 s filter.
+    // The video under B goes off and back on at 3 s.
+    expect(manual.sent.slice(frozen)).toEqual(['素材pause', '切到机位B', 'media:stop:dance', 'media:start:dance']);
     expect(manual.made).toHaveLength(2);
     // The frame of the pass before stayed until this one's picture was on, then went.
     expect([manual.held, manual.released]).toEqual([['song:dance'], ['song']]);
@@ -215,9 +214,8 @@ describe('跟随 P1 时的画面：同一个画面宿主（0.5.9）', () => {
     expect(f.picture.state).toBeNull();
     f.picture.reconcileAt(f.clock('running', 2600, 2), false); await settle();
     await f.play(2650, 3500, 2);
-    // Camera B of 2.6 s (placed there, and once more as it joins where P1 is: the late rejoin), never camera A, never B's
-    // filter of 2 s; the video under B comes on at 3 s as the timeline goes.
-    expect(f.sent).toEqual(['切到机位B', '切到机位B', 'media:start:dance']);
+    // Only the current camera, once, without replaying the 2 s filter. The video comes on at 3 s.
+    expect(f.sent).toEqual(['切到机位B', 'media:start:dance']);
     expect(f.picture.state).toMatchObject({ itemId: 'song', state: 'running', fault: null });
     // What was made ready at the head is not for 2.6 s: let go once, the song's own made where P1 is, without the music.
     expect(f.made.map(entry => entry.music)).toEqual([false, false]);

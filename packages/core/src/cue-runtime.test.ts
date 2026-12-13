@@ -73,7 +73,7 @@ describe('CueRuntime', () => {
     const gap = runtime.ingest(sample(45, 1500));
     expect(gap).toMatchObject({ state: 'running', missedCueIds: [], rebuild: true });
     expect(gap.dueCues.map(due => [due.cue.id, due.scheduledFrame])).toEqual([['cue-1', 45]]);
-    expect(gap.reason).toBe('播放位置更新中断了 1400 ms，画面已按当前位置恢复，期间的 1 个联动 Cue 现在补发');
+    expect(gap.reason).toBe('播放位置更新中断了 1400 ms，正在按当前位置恢复画面，期间的 1 个联动 Cue 现在补发');
     expect(runtime.ingest(sample(46, 1534)).dueCues).toEqual([]);
     const next = runtime.ingest(sample(60, 2000));
     expect(next).toMatchObject({ state: 'running', missedCueIds: [] });
@@ -87,14 +87,14 @@ describe('CueRuntime', () => {
     const gap = new CueRuntime(value); gap.selectItem('item'); gap.beginPreflight('live'); gap.arm();
     gap.ingest(sample(0, 0)); gap.ingest(sample(27, 900));
     const stalled = gap.ingest(sample(48, 1_600));
-    expect(stalled).toMatchObject({ state: 'running', missedCueIds: [], rebuild: true, reason: '播放位置更新中断了 700 ms，画面已按当前位置恢复' });
+    expect(stalled).toMatchObject({ state: 'running', missedCueIds: [], rebuild: true, reason: '播放位置更新中断了 700 ms，正在按当前位置恢复画面' });
     expect(stalled.dueCues.map(due => [due.cue.id, due.scheduledFrame])).toEqual([['show', 48]]);
     for (let frame = 51; frame <= 117; frame += 3) expect(gap.ingest(sample(frame, 1_600 + (frame - 48) * 1000 / 30)).dueCues).toEqual([]);
     const hidden = gap.ingest(sample(120, 1_600 + 72_000 / 30));
     expect(hidden.dueCues.map(due => [due.cue.id, due.scheduledFrame])).toEqual([['show:duration-end', 120]]);
     const brief = new CueRuntime(value); brief.selectItem('item'); brief.beginPreflight('live'); brief.arm();
     brief.ingest(sample(0, 0)); brief.ingest(sample(27, 900));
-    expect(brief.ingest(sample(130, 4_300))).toMatchObject({ dueCues: [], missedCueIds: [], reason: '播放位置更新中断了 3400 ms，画面已按当前位置恢复' });
+    expect(brief.ingest(sample(130, 4_300))).toMatchObject({ dueCues: [], missedCueIds: [], reason: '播放位置更新中断了 3400 ms，正在按当前位置恢复画面' });
     expect(brief.ingest(sample(133, 4_400)).dueCues).toEqual([]);
     const shown = new CueRuntime(value); shown.selectItem('item'); shown.beginPreflight('live'); shown.arm();
     for (let frame = 0; frame <= 30; frame += 3) shown.ingest(sample(frame, frame * 1000 / 30));

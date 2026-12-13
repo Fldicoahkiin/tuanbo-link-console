@@ -183,14 +183,15 @@ it('开始素材的请求还没发出就停了：会话收到“没发出去”�
   await expectSteps([{ kind: 'withdrawn', reason }], []);
 });
 
-it('素材开始播放后和音乐没对齐：会话收到“失败、已上画面、没对齐”；发出的请求、红字和日志和以前一样（2026-11-11 R3b）', async () => {
+it('素材已经显示但和音乐没对齐，按项提示校正并记录原始错误，不报素材播放失败（2026-11-11 R3b）', async () => {
   watchSteps(); const test = setup(); test.obs.set('behind');
   await test.play(); await until(() => failedStart(test.logs) !== undefined); await test.host.close();
   expect(test.obs.sent).toEqual(['GetMediaInputStatus', STARTED, 'GetMediaInputStatus', STOPPED]);
   const line = failedStart(test.logs)!, reason = line.slice('error 播放素材 · 视频 · failed：'.length);
   expect(reason).toMatch(/^切场景后素材位置对不上：视频，按音乐应该在 5\d{3} ms，OBS 实际在 3\d{3} ms$/u);
   expect(test.logs).toEqual(['error 素材动作失败的请求耗时', line, 'info 停在最后一帧 · succeeded', 'info 停止素材 · 视频 · succeeded']);
-  expect(test.host.status?.fault).toBe(`素材播放失败：视频 · ${reason}`);
+  expect(test.host.status?.items).toContainEqual(expect.objectContaining({ id: 'drift:clip', state: 'not-aligned' }));
+  expect(test.host.status?.fault ?? null).toBeNull();
   expect(test.failures).toEqual([]);
   await expectSteps([{ kind: 'failed', reason, onAir: true, outOfStep: true, sent: true }], [{ kind: 'done' }]);
 });

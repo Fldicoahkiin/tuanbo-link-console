@@ -22,6 +22,10 @@
 
 ## 某一帧该显示什么
 
+2026-12-13，正式输出、预读、编辑器和 P1 用 `frameAtMilliseconds` 取已开始的那一帧。时间比较按原生时钟报告的六位毫秒小数，视频定位保留帧内进度。画面资源交接期间的停止、定位和暂停属于正在交接的节目。准备完成时重新核对节目位置，等待接入播放的画面不能先切到旧机位。回归见 timeline-state.test.ts、obs-program-session-retarget.test.ts、native-obs-host.test.ts 和 p1-picture-output.test.ts。
+
+编辑器播放只取当前片段，加上离线预览接下来两秒的预载素材。被机位覆盖的片段保留在本地画布里。拖动吸附等操作需要完整列表时，按原顺序展开这一次的快照。播放时不再每过一个切点复制整首歌的片段和机位。回归见 timeline-state.test.ts。
+
 2026-12-13 新增开合、运镜、调色、分屏和切点转场。持续分屏和调色只在色块边界更新，动画和切点两侧仍由 `compileClipLooks` 计算。`obsMaterialPresentation` 按素材原尺寸计算分屏，双屏和三分屏取中心横条或竖条，四宫格和九宫格缩小完整画面。编辑器离线预览平铺同一帧。OBS 在联动台自己的素材来源上先取景或缩放，再平铺回原尺寸，之后应用场景项裁剪、镜像和旋转。结束时停用分屏滤镜，预备来源不复制它们。没有额外的解码器或音频。见 `content-timeline.test.ts` 和 `obs-media-preload.test.ts`。
 
 2026-12-13 播放中移动或修剪震屏时，仍用当前素材和歌曲时钟。震幅逐渐减小，持续到色块的最后一帧，结束帧恢复原样。冲击、闪光、旋转等带衰减的特效保留后段变化。停在片段中间预热、迟到后准备、机位让出时都按这一帧对应的文件位置和外观准备。OBS 确认隐藏编辑器预览后才释放它占用的来源，节目临时被遮住时继续保留解码器。见 obs-program-session.test.ts 和 obs-media-preload.test.ts。
@@ -72,6 +76,8 @@
 
 ## 画面失败怎么分级、补不补
 
+2026-12-13，成功接入和恢复记录为成功，只清除对应的恢复故障。已出现但位置未对齐的片段仍按漂移规则核对，实际执行失败照常提示。日志写入失败单独记录、提示，不能改变 OBS 动作结果。回归见 native-obs-host-media.test.ts、obs-program-session.test.ts 和 run-logger-buffered.test.ts。
+
 播放前准备画面和原生播放器都可能上报同一次 OBS 断开。两条通知用同一个原因生成播放提示，一首歌只显示一次。音乐、时间码和灯光各自保留自己的结果。回归见 `native-program-player.test.ts` 和 `lighting-timecode-notice.spec.ts`。
 
 2026-11-17 用户要求恢复后不再留下无从处理的报错：素材晚准备后的补播成功，清除这一项的故障，迟到时长留在运行日志，不再把成功写回 `fault`；其他未恢复的项目照常显示。`ObsMediaPreload.initialEntries` 沿用同一条 `SceneOutputTimeline` 和十秒预备范围，开播前准备每个素材最先会显示的片段，包括被开头机位暂时盖住的视频；不提前显示、不改 Cue 时间。回归见 `obs-program-session.test.ts`、`obs-media-preload.test.ts`。
@@ -79,6 +85,8 @@
 分级只在 `packages/core/src/obs-program-session.ts` 的 `verdictOf`（2026-11-11）：做到了、撤回了、OBS 拒绝了、不确定（没回应，或发出去以后失败）。补不补只由 `packages/core/src/picture-reconcile.ts` 的 `judge` 定：失败的和不确定的都按此刻该有的画面补一次，排练时不补，OBS 断着时不补、不花次数；次数照上一行那张表，发出去那一刻才计数。每一项的状态列在 `NativeObsStatus.items`，状态面板「这首歌的画面」照着显示（`view-models/status-center.ts` 的 `pictureStatus`）。别处不自己重发画面动作（`output-rules.test.ts` 规则 2–4 守着）
 
 ## OBS 断了怎么重连、回来以后怎么恢复画面
+
+2026-12-13，连接再次中断、换歌或停止后，过期的恢复和资源交接结果不能再切画面。重连后重新注册成功的素材清除旧的不可用记录，视频仍需完成预热。恢复上限照旧。回归见 native-obs-host.test.ts、native-obs-host-reconnect.test.ts 和 obs-media-preload.test.ts。
 
 2026-12-13。自动识别保留已选的有效安装位置，跳过联动台测试副本和已退出进程。认证前的临时连接参数不写回设置。重连使用上次成功的目标，本机自动连接还要核实进程和监听端口。主进程给每次状态变更编号，迟到的连接结果不能覆盖断开。顶栏、设置、预览和视频定位使用实际连接地址。自动连接必须具备基本场景读取能力，分组、显示器和应用音频按实际功能分别检查。见 `windows-integration-detector.test.ts`、`local-obs-installation.test.ts`、`obs-websocket-adapter.test.ts`、`startup-obs-connection.test.ts`。
 

@@ -357,7 +357,7 @@ export class CueRuntime {
       now(cue); late += 1;
     }
     this.previousFrame = frame; this.lastSample = sample; this.state = 'running';
-    return { ...this.update(due, `播放位置更新中断了 ${gapMs} ms，画面已按当前位置恢复${late ? `，期间的 ${late} 个联动 Cue 现在补发` : ''}`), rebuild: true };
+    return { ...this.update(due, `播放位置更新中断了 ${gapMs} ms，正在按当前位置恢复画面${late ? `，期间的 ${late} 个联动 Cue 现在补发` : ''}`), rebuild: true };
   }
 
   private markCrossedCuesAsMissed(currentFrame: number): void {

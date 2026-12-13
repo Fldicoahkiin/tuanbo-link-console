@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { millisecondsToFrameNumber, SceneOutputTimeline } from '@tb/core/link';
+import { frameAtMilliseconds, SceneOutputTimeline } from '@tb/core/link';
 import type { LinkProject } from '@tb/schema';
 import type { Airtime } from './timeline-air';
 import { NO_PENDING_PICTURE_EDITS } from '../view-models/pending-picture-edits';
@@ -29,8 +29,8 @@ export function useSceneOutput(project: LinkProject | null, itemId: string | nul
     project: playbackProject, outdated: player.outdated }, current), [itemId, internal, status, playing, pictureTakesEdits, playbackProject, player.outdated, current]);
   const marks = useMemo(() => item ? pictureMarks(onAir, { item, frameRate, airtime }) : NO_MARKS, [onAir, item, frameRate, airtime]);
   // The picture is worked out every frame (cheap), but the editor hears only when it changes (0.5.9 E2).
-  const picture = usePlayheadValue(playhead, positionMs => timeline && !livePicture ? pictureKey(timeline, millisecondsToFrameNumber(positionMs, frameRate)) : null);
-  const preview = useMemo(() => timeline && picture !== null ? resolveScenePreviewOutput(timeline, millisecondsToFrameNumber(playhead.read(), frameRate)) : null,
+  const picture = usePlayheadValue(playhead, positionMs => timeline && !livePicture ? pictureKey(timeline, frameAtMilliseconds(positionMs, frameRate)) : null);
+  const preview = useMemo(() => timeline && picture !== null ? resolveScenePreviewOutput(timeline, frameAtMilliseconds(playhead.read(), frameRate)) : null,
     [timeline, picture, playhead, frameRate]);
   return { airtime, marks, preview };
 }

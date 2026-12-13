@@ -118,6 +118,12 @@ export function playbackFramesPerSecond(frameRate: MtcFrameRate): number {
   return frameRate === '29.97df' ? 30_000 / 1_001 : nominalFramesPerSecond(frameRate);
 }
 
+/** The native clock reports six decimal places of milliseconds. Compare positions
+ * at this same precision so P1, frame fractions and device timestamps agree. */
+export function playbackTick(milliseconds: number): number {
+  return Math.round(milliseconds * 1_000_000);
+}
+
 export function millisecondsToFrameNumber(milliseconds: number, frameRate: MtcFrameRate): number {
   if (!Number.isFinite(milliseconds) || milliseconds < 0) throw new Error('时间必须是非负有限毫秒数');
   return Math.round(milliseconds / 1_000 * playbackFramesPerSecond(frameRate));
