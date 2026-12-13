@@ -579,6 +579,70 @@ describe('素材独立场景播放', () => {
     await scenes.seek(event, 'C:/dance.mp4', native);
     expect(native).toHaveBeenCalledTimes(1);
   });
+  it.each([null, -1])('片头预热后的读数为 %s 时不能把它当成零毫秒的有效画面', async cursor => {
+    const { scenes, client, calls, setMediaState } = fixture();
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    const opening = { ...event, sourceOffsetMs: 0 };
+    await scenes.prime(opening, 'C:/dance.mp4', () => { setMediaState('OBS_MEDIA_STATE_PAUSED', 0); return Promise.resolve(); });
+    calls.length = 0;
+    const call = client.call;
+    let first = true;
+    client.call = (type, data) => {
+      if (first && type === 'GetMediaInputStatus') {
+        first = false;
+        return Promise.resolve({ mediaState: 'OBS_MEDIA_STATE_PAUSED', mediaCursor: cursor, mediaDuration: 5000 });
+      }
+      return call(type, data);
+    };
+    await scenes.execute(opening, 'C:/dance.mp4');
+    expect(calls.filter(entry => JSON.stringify(entry.requestData ?? {}).includes('ACTION_RESTART'))).toHaveLength(1);
+  });
+
+  it('定位缓存旧画面仍在零时只等目标帧，不能擅自播放前面的内容', async () => {
+    vi.useFakeTimers();
+    try {
+      const { scenes, calls, setMediaState } = fixture();
+      await scenes.prepare('project', asset, 'C:/dance.mp4', 'C:/cache/obs-seek-jpeg2000/video.seek-intra.mkv');
+      setMediaState('OBS_MEDIA_STATE_PAUSED', 0);
+      const seek = vi.fn(() => {
+        setTimeout(() => setMediaState('OBS_MEDIA_STATE_PAUSED', event.sourceOffsetMs), 390);
+        return Promise.resolve();
+      });
+      const result = scenes.seek(event, 'C:/dance.mp4', seek);
+      const expected = expect(result).resolves.toBeNull();
+      await vi.advanceTimersByTimeAsync(2200);
+      await expected;
+      expect(seek).toHaveBeenCalledOnce();
+      expect(calls.some(entry => JSON.stringify(entry.requestData ?? {}).includes('ACTION_PLAY'))).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('正在播放的自有解码器返回空位置，接近片头也要等实际画面才能报已跟上', async () => {
+    vi.useFakeTimers();
+    try {
+      const { scenes, responses, calls, setMediaState, client } = fixture();
+      scenes.configureInputKinds(['tblink_media_source']);
+      await scenes.prepare('project', asset, 'C:/dance.mp4');
+      setMediaState('OBS_MEDIA_STATE_PLAYING', 2300);
+      const call = client.call;
+      client.call = (type, data) => {
+        const result = call(type, data);
+        if (type === 'SetMediaInputCursor') responses.set('GetMediaInputStatus', { mediaState: 'OBS_MEDIA_STATE_PLAYING', mediaCursor: null });
+        return result;
+      };
+      const playing = vi.fn();
+      const result = scenes.seek(event, 'C:/dance.mp4', () => Promise.reject(new Error('不应另发定位')), undefined,
+        { sourcePosition: () => 33, playing });
+      await vi.advanceTimersByTimeAsync(120);
+      expect(playing).not.toHaveBeenCalled();
+      responses.set('GetMediaInputStatus', { mediaState: 'OBS_MEDIA_STATE_PLAYING', mediaCursor: 33 });
+      await vi.advanceTimersByTimeAsync(30);
+      await result;
+      expect(playing).toHaveBeenCalledOnce();
+      expect(seekTargets(calls)).toEqual([33]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('长视频停在前一个关键帧时静音向前解码，并核对最终暂停的位置', async () => {
     vi.useFakeTimers();
     try {
