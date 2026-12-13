@@ -17,3 +17,5 @@ node tools/obs/media-source/build.mjs
 本模块以 GNU GPL v2 或更新版本分发，完整文本见同目录的 COPYING。上游媒体来源和播放代码保留原作者的 ISC 许可和版权声明。具体上游版本、地址和校验值见 source-lock.json。源码包中的 upstream/obs/AUTHORS、源文件头和 upstream/deps/licenses/FFmpeg 保留上游署名与许可证。
 
 上游项目见 [OBS Studio](https://github.com/obsproject/obs-studio/tree/ba2f32bdf791005443988a4955e963663e16b1ed) 和 [OBS Windows 开发包](https://github.com/obsproject/obs-deps/releases/tag/2026-07-15)。
+
+本模块还注册自有的动作残影滤镜 `tblink_motion_trail`，供素材视频使用。短残影和长曝光使用同一对交替更新的 GPU 纹理，同一帧的重复绘制只计算一次。停用、长时间不绘制或移除滤镜时释放缓存，尺寸变化、回退和跳转时不沿用旧画面。滤镜不处理音频。

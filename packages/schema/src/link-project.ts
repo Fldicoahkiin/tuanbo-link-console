@@ -357,15 +357,28 @@ export const visualLayerSchema = z.object({
 });
 
 export const splitEffectKinds = ['tripleRows', 'tripleColumns', 'doubleRows', 'doubleColumns', 'quad', 'nine'] as const;
-export const gradeEffectKinds = ['mono', 'noir', 'sepia', 'ice', 'rose', 'sunset', 'faded'] as const;
+export const detailEffectKinds = ['softBlur', 'defocus', 'streakX', 'streakY', 'pixelate', 'mosaic', 'echo', 'trail'] as const;
+export const textureEffectKinds = ['spotlight', 'grain', 'scanlines', 'amberLeak', 'rimLight', 'blueStreak', 'sunShaft', 'mist'] as const;
+const stageGrades = ['indigo', 'mint', 'midnight'] as const;
+export const gradeEffectKinds = ['mono', 'noir', 'sepia', 'ice', 'rose', 'sunset', 'faded', ...stageGrades] as const;
+const stageMotions = [
+  'punchHold', 'pullReveal', 'whipPan', 'glide', 'stageBreath', 'silentFilm', 'crt', 'cinema',
+  'triplePunch', 'monoBeat', 'cameraFlash', 'elasticBeat', 'sideBeat',
+  'splitBurst', 'triplePulse', 'gridCascade', 'splitSwing',
+  'fadeIn', 'fadeOut', 'slideIn', 'slideOut', 'spinOut', 'popIn', 'shrinkOut', 'tvOff',
+  'handheld', 'crane', 'pan', 'dutchPush'
+] as const;
+export const stageEffectKinds = [...detailEffectKinds, ...textureEffectKinds, ...stageGrades, ...stageMotions] as const;
 export const addedMotionKinds = ['irisClose', 'curtainOpen', 'curtainClose', 'boxOpen', 'boxClose',
-  'toMono', 'toColor', 'warmFlash', 'coldFlash', 'push', 'pull', 'orbit', 'stomp', 'tilt', 'snap'] as const;
+  'toMono', 'toColor', 'warmFlash', 'coldFlash', 'push', 'pull', 'orbit', 'stomp', 'tilt', 'snap', ...stageMotions] as const;
 const addedTransitions = ['cutFade', 'cutMono', 'cutWarm', 'cutCold', 'cutNeon', 'cutPunch', 'cutWhip', 'cutLift',
   'cutRoll', 'cutBounce', 'cutTall', 'cutFoldX', 'cutFoldY', 'cutBox', 'cutTV', 'cutSplit'] as const;
-const extendedLooks = new Set<string>([...splitEffectKinds, ...gradeEffectKinds, ...addedMotionKinds, ...addedTransitions]);
+const extendedLooks = new Set<string>([...splitEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...gradeEffectKinds, ...addedMotionKinds, ...addedTransitions]);
 
 // Only the evaluated frame carries a layout. Project clips store the timed effect, never a baked split.
-export const clipFrameTransformSchema = referenceCanvasTransformSchema.extend({ split: z.enum(splitEffectKinds).optional() });
+export const clipFrameTransformSchema = referenceCanvasTransformSchema.extend({
+  detail: z.enum(detailEffectKinds).optional(), split: z.enum(splitEffectKinds).optional(), texture: z.enum(textureEffectKinds).optional()
+});
 export type ClipFrameTransform = z.infer<typeof clipFrameTransformSchema>;
 
 export const clipTransitionKinds = ['cutZoom', 'cutPull', 'cutWhite', 'cutBlack', 'cutGlitch', 'cutShake',
@@ -379,7 +392,7 @@ const pictureEffectSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset',
     'impact', 'shake', 'heartbeat', 'glitch', 'breathe', 'sway', 'spin', 'bounce',
-    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...gradeEffectKinds, ...splitEffectKinds, ...clipTransitionKinds]),
+    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...gradeEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...splitEffectKinds, ...clipTransitionKinds]),
   motionSource: z.object({ offsetMs: z.number().int().nonnegative(), durationMs: z.number().int().positive() }).optional(),
   offsetMs: z.number().int().nonnegative(),
   durationMs: z.number().int().positive(),

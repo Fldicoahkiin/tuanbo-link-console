@@ -1,4 +1,4 @@
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, gradeEffectKinds, isClipTransition, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, detailEffectKinds, gradeEffectKinds, isClipTransition, textureEffectKinds, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
 import { firstAfter } from './interval-index';
 import { NEUTRAL_ADJUSTMENT, quarterTurn, withLookParts, type PictureAdjustment } from './media-obs-transform';
 import { millisecondsToFrameNumber, playbackFramesPerSecond } from './mtc-timecode';
@@ -71,6 +71,9 @@ const grades = {
   ice: { temperature: -85, tint: -14, saturation: -32, contrast: 25 },
   rose: { temperature: 22, tint: 65, saturation: -14, gamma: 22 },
   sunset: { temperature: 100, tint: 18, saturation: 36, contrast: 14 },
+  indigo: { temperature: -73, tint: 92, saturation: 45, contrast: 20, gamma: 12 },
+  mint: { temperature: -54, tint: -85, saturation: -22, contrast: -12, gamma: 29 },
+  midnight: { temperature: -100, tint: 12, saturation: -48, contrast: 28, brightness: -12, gamma: -27 },
   faded: { saturation: -42, contrast: -28, brightness: 5, gamma: 18, temperature: 24 }
 } satisfies Record<typeof gradeEffectKinds[number], Partial<PictureAdjustment>>;
 
@@ -80,7 +83,13 @@ function isSplit(kind: ClipEffect): kind is typeof splitEffectKinds[number] {
 function isGrade(kind: ClipEffect): kind is typeof gradeEffectKinds[number] {
   return Object.hasOwn(grades, kind);
 }
-function isHeld(kind: ClipEffect) { return isSplit(kind) || isGrade(kind); }
+function isDetail(kind: ClipEffect): kind is typeof detailEffectKinds[number] {
+  return detailEffectKinds.some(value => value === kind);
+}
+function isTexture(kind: ClipEffect): kind is typeof textureEffectKinds[number] {
+  return textureEffectKinds.some(value => value === kind);
+}
+function isHeld(kind: ClipEffect) { return isSplit(kind) || isGrade(kind) || isTexture(kind) || isDetail(kind); }
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 function shutter(base: ReferenceCanvasTransform, x: number, y: number, seal = false): ReferenceCanvasTransform {
@@ -97,11 +106,94 @@ const lightLeak = (base: ReferenceCanvasTransform, warm: boolean, amount: number
   gradedLook(base, { temperature: warm ? 100 : -100, tint: warm ? 32 : -20, brightness: 55, gamma: 40 }, amount);
 
 // Absolute progress keeps a seek, playback and a split clip on the same animation. No timers or random state.
-type Motion = (base: ReferenceCanvasTransform, progress: number, seconds: number) => ReferenceCanvasTransform;
+type Motion = (base: ReferenceCanvasTransform, progress: number, seconds: number) => ClipFrameTransform;
 // Keep a visible tail up to the block boundary, including on long stretches.
 // The initial hit still decays faster than the remainder of the motion.
 const release = (t: number, exponent: number) => 0.55 * (1 - t) ** exponent + 0.45 * (1 - t);
+const stepIn = (t: number, start: number) => smooth(clamp((t - start) / 0.1, 0, 1));
+const fade = (base: ReferenceCanvasTransform, fraction: number) =>
+  withLookParts(base, { opacity: (base.opacity ?? 1) * fraction });
+const exits = new Set<ClipEffect>(['irisClose', 'curtainClose', 'boxClose', 'fadeOut', 'slideOut', 'spinOut', 'shrinkOut', 'tvOff']);
 const motions = {
+  punchHold: (base, t) => {
+    const power = 1 - (1 - t) ** 13;
+    return move(base, 1 + 0.5 * power + 0.12 * pulse(t, 0.14, 0.055), 0, 0.055 * power);
+  },
+  pullReveal: (base, t) => {
+    const close = 1 - smooth(clamp((t - 0.22) / 0.35, 0, 1));
+    return move(base, 1 + 0.65 * close + 0.12 * (1 - t), 0, 0.09 * close);
+  },
+  whipPan: (base, t) => {
+    const slide = Math.tanh(12 * (0.5 - t));
+    const speed = 1 - slide ** 2;
+    return move(base, 1.6 + 0.19 * speed, 0.27 * slide, 0, -7 * speed);
+  },
+  glide: (base, t) => {
+    const travel = smooth(t) - 0.5;
+    return move(base, 1.33, -0.25 * travel, 0.17 * travel, 3 * travel);
+  },
+  stageBreath: (base, t) => {
+    const light = wave(t) ** 2;
+    return gradedLook(move(base, 1 + 0.07 * light), { gamma: -37, contrast: 22, saturation: -33 }, 1 - light);
+  },
+  silentFilm: (base, _t, seconds) => {
+    const frame = Math.floor(seconds * 12);
+    const old = move(base, 1.02, 0.003 * wave(frame * 0.34), 0.007 * wave(frame * 0.17));
+    return { ...gradedLook(old, { ...grades.sepia, contrast: 40, brightness: 4 * wave(frame * 0.21) }, 1), texture: 'grain' };
+  },
+  crt: (base, t) => {
+    const tear = pulse(t, 0.18, 0.05) - pulse(t, 0.7, 0.07);
+    return { ...gradedLook(move(base, 1.13, tear * 0.05, wave(3 * t) * 0.012), grades.mint, 0.88), texture: 'scanlines' };
+  },
+  cinema: (base, t) => {
+    const top = 0.24 + 0.76 * (1 - t) ** 5;
+    return { ...shutter(move(base, 1 + smooth(t) * 0.13), 0, top, true), texture: 'spotlight' };
+  },
+  triplePunch: (base, t) => move(base, 1 + 0.17 * stepIn(t, 0.05) + 0.24 * stepIn(t, 0.34) + 0.32 * stepIn(t, 0.63)),
+  monoBeat: (base, t) => {
+    const accent = (1 - (t * 4) % 1) ** 3;
+    return gradedLook(move(base, 1 + 0.22 * accent), grades.noir, accent);
+  },
+  cameraFlash: (base, t) => {
+    const click = pulse(t, 0.28, 0.055);
+    const photo = move(base, 1 + 0.13 * smooth(t) + 0.16 * click, 0, 0, -5 * click);
+    return gradedLook(photo, { ...grades.mono, brightness: 86 * click }, stepIn(t, 0.2) * (1 - smooth(t)));
+  },
+  elasticBeat: (base, t) => {
+    const stretch = wave(4 * t) * (1 - (4 * t) % 1) ** 2;
+    return { ...base, scaleX: clamp(base.scaleX * (1 - 0.24 * stretch), 0.05, 8),
+      scaleY: clamp(base.scaleY * (1 + 0.38 * stretch), 0.05, 8) };
+  },
+  sideBeat: (base, t) => {
+    const side = Math.tanh(4 * wave(t * 2));
+    return move(base, 1.35 + 0.12 * wave(t * 2) ** 2, 0.15 * side, 0, 3 * side);
+  },
+  splitBurst: (base, t) => ({ ...move(base, 1 + 1.6 * t ** 4, 0, 0, 12 * t ** 3), split: 'quad' }),
+  triplePulse: (base, t) => ({ ...move(base, 1 + 0.3 * wave(2 * t) ** 2, 0, 0.06 * wave(4 * t)), split: 'tripleRows' }),
+  gridCascade: (base, t) => {
+    const step = Math.min(3, Math.floor(4 * t));
+    const look = move(base, 1 + 0.24 * (1 - (4 * t) % 1) ** 3);
+    return step === 0 ? look : { ...look, split: step === 1 ? 'doubleColumns' : step === 2 ? 'quad' : 'nine' };
+  },
+  splitSwing: (base, t) => ({
+    ...move(base, 1.12 + 0.14 * Math.abs(wave(t * 2)), 0, 0, 6 * wave(2 * t)), split: Math.floor(4 * t) % 2 ? 'doubleRows' : 'doubleColumns'
+  }),
+  fadeIn: (base, t) => fade(base, smooth(t)),
+  fadeOut: (base, t) => fade(base, 1 - closing(t)),
+  slideIn: (base, t) => fade(move(base, 1, 0, 0.65 * (1 - t) ** 3), smooth(Math.min(1, 2 * t))),
+  slideOut: (base, t) => fade(move(base, 1, 0, 0.65 * t ** 3), 1 - closing(t ** 2)),
+  spinOut: (base, t) => fade(move(base, 1 - 0.9 * t ** 2, 0, 0, 270 * t ** 2), 1 - closing(t ** 2)),
+  popIn: (base, t) => fade(move(base, 1 - 0.93 * (1 - t) ** 5 * Math.cos(4 * Math.PI * t)), stepIn(t, 0)),
+  shrinkOut: (base, t) => fade(move(base, 1 + 0.08 * pulse(t, 0.4, 0.16) - 0.93 * t ** 4), 1 - closing(t ** 3)),
+  tvOff: (base, t) => {
+    const line = gradedLook(base, { ...grades.mono, brightness: 65 * t ** 2 }, t);
+    return fade(shutter(line, smooth(clamp((t - 0.67) / 0.3, 0, 1)), smooth(Math.min(1, t / 0.68))), 1 - stepIn(t, 0.9));
+  },
+  handheld: (base, _t, seconds) => move(base, 1.08, 0.012 * wave(seconds * 0.8) + 0.004 * wave(seconds * 2.3),
+    0.017 * wave(seconds * 0.64) + 0.006 * wave(seconds * 1.9), 1.2 * wave(seconds * 0.51)),
+  crane: (base, t) => move(base, 1.35, 0, (smooth(t) - 0.5) * 0.32),
+  pan: (base, t) => move(base, 1.4, (0.5 - smooth(t)) * 0.37),
+  dutchPush: (base, t) => move(base, 1 + smooth(t) * 0.72, 0, 0, -16 * smooth(t)),
   irisClose: (base, t) => shutter(base, 0, closing(t), true),
   curtainOpen: (base, t) => shutter(base, 1 - smooth(t), 0, true),
   curtainClose: (base, t) => shutter(base, closing(t), 0, true),
@@ -209,13 +301,15 @@ function effectLook(effect: Effect | TransitionSide, base: ReferenceCanvasTransf
     return transitionLook(effect.kind, base, effect.outgoing ? 1 - phase : phase, effect.outgoing);
   }
   if (isClipTransition(effect.kind)) throw new Error('素材转场缺少切点');
+  if (isDetail(effect.kind)) return { ...base, detail: effect.kind };
+  if (isTexture(effect.kind)) return { ...base, texture: effect.kind };
   if (isSplit(effect.kind)) return { ...base, split: effect.kind };
   if (isGrade(effect.kind)) return gradedLook(base, grades[effect.kind], 1);
   if (isMotion(effect.kind)) {
     const time = elapsedMs + (effect.motionSource?.offsetMs ?? 0);
     const duration = effect.motionSource?.durationMs ?? effect.durationMs;
     // A short shutter may have no sample in the final 6%. Seal its last frame, never a cut through the middle.
-    const seal = lastFrame && (effect.kind === 'irisClose' || effect.kind === 'curtainClose' || effect.kind === 'boxClose')
+    const seal = lastFrame && exits.has(effect.kind)
       && (effect.motionSource?.offsetMs ?? 0) + effect.durationMs >= duration;
     return motions[effect.kind](base, seal ? 1 : clamp(time / duration, 0, 1), time / 1000);
   }

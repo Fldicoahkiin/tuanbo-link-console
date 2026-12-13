@@ -2,6 +2,7 @@
 #include <obs-module.h>
 
 extern struct obs_source_info ffmpeg_source;
+extern struct obs_source_info tblink_motion_trail;
 
 const char *obs_module_text(const char *key)
 {
@@ -20,4 +21,5 @@ __declspec(dllexport) void tblink_media_register(void)
     ffmpeg_source.id = "tblink_media_source";
     ffmpeg_source.get_name = source_name;
     obs_register_source(&ffmpeg_source);
+    obs_register_source(&tblink_motion_trail);
 }

@@ -1,6 +1,7 @@
+import { fileURLToPath } from 'node:url';
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { expect, it, vi } from 'vitest';
-import { createEmptyLinkProject, parseLinkProject, type LinkAction, type LinkProject, type ReferenceCanvasTransform } from '@tb/schema';
+import { createEmptyLinkProject, textureEffectKinds, parseLinkProject, type LinkAction, type LinkProject, type ReferenceCanvasTransform } from '@tb/schema';
 import { editClipPicturesCommand, MediaPreparationFailed, ObsProgramSession, SceneOutputTimeline, materialSceneNames, obsMaterialPresentation, type CueExecutionReport, type LinkDesktopApi, type ManagedMediaEvent } from '@tb/core/link';
 import { ObsMediaPreload, ObsPreparationNotNeeded } from './obs-media-preload';
 import { MediaOutOfStepError, ObsMediaScenes, lookFailure, opacityFailure } from './obs-media-scenes';
@@ -3018,4 +3019,109 @@ it('分屏滤镜重名时说明原因，保留已有滤镜和原画面', async (
   await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
   expect(await scenes.relook(new SceneOutputTimeline(edited, 'song').at(0).media[0]!)).toContain('分屏设置失败');
   expect(obs.filters.get(name)).toEqual([{ filterName: '联动台·分屏平铺', filterKind: 'blur', filterEnabled: true, filterSettings: { size: 8 } }]);
+});
+
+const textureDirectory = fileURLToPath(new URL('../../renderer/public/effect-textures/', import.meta.url));
+it('纹理切换时复用同一个 OBS 图像蒙版，分屏后才套纹理。停用和重连不残留，预备来源不复制', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, textureDirectory);
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const event = (project: LinkProject) => new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const original = event(project), name = original.sourceName;
+  const active = () => obs.filters.get(name)?.filter(f => f.filterEnabled) ?? [];
+  await scenes.execute(original, path);
+  for (const effect of textureEffectKinds) {
+    const withTexture = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(project);
+    expect(await scenes.relook(event(withTexture))).toBeNull();
+    expect(active()).toMatchObject([{ filterKind: 'mask_filter_v2', filterSettings: {
+      type: ['spotlight', 'grain', 'scanlines'].includes(effect)
+        ? 'blend_mul_filter.effect' : 'blend_add_filter.effect'
+    } }]);
+    expect(active()[0]?.filterSettings.image_path).toContain(effect + '.png');
+    const writes = obs.filterWrites.length;
+    await scenes.relook(event(withTexture));
+    expect(obs.filterWrites).toHaveLength(writes);
+  }
+  const textured = editClipPicturesCommand('song', ['clip-0'], { effect: 'amberLeak', atMs: 0 }).execute(project);
+  for (const effect of ['tripleRows', 'quad', 'doubleColumns'] as const) {
+    const layered = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(textured);
+    expect(await scenes.relook(event(layered))).toBeNull();
+    expect(active().map(entry => entry.filterKind)).toEqual([effect === 'quad' ? 'scale_filter' : 'crop_filter', 'scroll_filter', 'mask_filter_v2']);
+    expect(active()[2]?.filterSettings.stretch).toBe(true);
+  }
+  const standby = await scenes.prepareStandby(name);
+  await scenes.copyPresentation(name, standby);
+  expect(obs.filters.get(standby) ?? []).toEqual([]);
+  scenes.clear();
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  await scenes.relook(original);
+  expect(active()).toHaveLength(0);
+});
+
+it('已有黑白调色时再加轮廓光和分屏，先平铺再叠光，最后整幅消色', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, textureDirectory);
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  let placed = project;
+  for (const effect of ['mono', 'rimLight', 'tripleRows', 'quad'] as const) {
+    placed = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(placed);
+    const event = new SceneOutputTimeline(placed, 'song').at(0).media[0]!;
+    expect(await scenes.relook(event)).toBeNull();
+    const enabled = obs.filters.get(event.sourceName)?.filter(item => item.filterEnabled).map(item => item.filterKind);
+    expect(enabled?.at(-1)).toBe('color_filter_v2');
+    if (effect === 'quad') expect(enabled).toEqual(['scale_filter', 'scroll_filter', 'mask_filter_v2', 'color_filter_v2']);
+    const writes = obs.filterWrites.length;
+    await scenes.relook(event);
+    expect(obs.filterWrites).toHaveLength(writes);
+  }
+});
+
+it('纹理文件缺失和 OBS 不支持图像蒙版时说明原因，不影响素材播放', async () => {
+  const project = song([[0, 12000]]);
+  const placed = editClipPicturesCommand('song', ['clip-0'], { effect: 'amberLeak', atMs: 0 }).execute(project);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  for (const missing of [true, false]) {
+    const obs = fakeObs();
+    const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, missing ? textureDirectory + 'missing' : textureDirectory);
+    await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+    await scenes.execute(original, path);
+    obs.unknownFilterKinds.add('mask_filter_v2');
+    const failure = await scenes.relook(new SceneOutputTimeline(placed, 'song').at(0).media[0]!);
+    expect(failure).toContain('画面纹理设置失败');
+    expect(failure).toContain(missing ? '缺少画面纹理文件' : '没有这种滤镜：mask_filter_v2');
+    expect(obs.filters.get(original.sourceName) ?? []).toEqual([]);
+  }
+});
+
+it('模糊和像素化共用两次缩放，切成动态残影后停用，退回原尺寸不残留', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, textureDirectory);
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const active = () => obs.filters.get(original.sourceName)?.filter(f => f.filterEnabled) ?? [];
+  await scenes.execute(original, path);
+  for (const effect of ['softBlur', 'defocus', 'streakX', 'streakY', 'pixelate', 'mosaic', 'echo', 'trail'] as const) {
+    const placed = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(project);
+    const event = new SceneOutputTimeline(placed, 'song').at(0).media[0]!;
+    expect(await scenes.relook(event)).toBeNull();
+    if (effect === 'echo' || effect === 'trail') {
+      expect(active()).toMatchObject([{ filterKind: 'tblink_motion_trail', filterSettings: { long_trail: effect === 'trail' } }]);
+    } else {
+      expect(active()).toMatchObject([
+        { filterKind: 'scale_filter', filterSettings: { sampling: 'area' } },
+        { filterKind: 'scale_filter', filterSettings: { resolution: '1920x1080', sampling: ['pixelate', 'mosaic'].includes(effect) ? 'point' : 'bilinear' } }
+      ]);
+    }
+    const writes = obs.filterWrites.length;
+    await scenes.relook(event);
+    expect(obs.filterWrites).toHaveLength(writes);
+  }
+  await scenes.relook(original);
+  expect(active()).toEqual([]);
+  const older = fakeObs();
+  older.unknownFilterKinds.add('tblink_motion_trail');
+  const oldScenes = new ObsMediaScenes(older.client, older.request, operation => operation());
+  await oldScenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const withTrail = editClipPicturesCommand('song', ['clip-0'], { effect: 'trail', atMs: 0 }).execute(project);
+  expect(await oldScenes.relook(new SceneOutputTimeline(withTrail, 'song').at(0).media[0]!)).toContain('更新 OBS 视频组件');
 });

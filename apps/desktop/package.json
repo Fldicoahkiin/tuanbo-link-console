@@ -36,7 +36,8 @@
       "package.json"
     ],
     "asarUnpack": [
-      "node_modules/ffmpeg-static/**"
+      "node_modules/ffmpeg-static/**",
+      "out/renderer/effect-textures/**"
     ],
     "directories": {
       "buildResources": "build"

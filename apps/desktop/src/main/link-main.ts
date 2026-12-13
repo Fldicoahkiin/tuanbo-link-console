@@ -384,7 +384,9 @@ async function bootstrap(): Promise<void> {
   const profileStore = new SecureProfileStore(app.getPath('userData'), safeStorage);
   const obs = new ObsWebSocketAdapter(join(app.getPath('documents'), '团播联动台', 'screenshots'), undefined, undefined,
     new ObsEditorPreview(join(app.getPath('documents'), '团播联动台', 'OBS预览'), locateLocalObs),
-    new FileMaterialOwnLooks(join(app.getPath('userData'), 'link-integrations', 'obs-material-own-looks.json')));
+    new FileMaterialOwnLooks(join(app.getPath('userData'), 'link-integrations', 'obs-material-own-looks.json')),
+    app.isPackaged ? join(process.resourcesPath, 'app.asar.unpacked', 'out', 'renderer', 'effect-textures')
+      : join(__dirname, '../../src/renderer/public/effect-textures'));
   const processManager = new ExternalProcessManager(new WindowsProcessTools(identityHelper), obs, id => {
     if (id === 'obs') checkObsStartupAllowed();
   });

@@ -132,13 +132,27 @@ test('转场和动态特效在窄栏单行显示，锁定和断线时不能误�
   await button('直接切换').click();
   await expect(button('直接切换')).toBeDisabled();
   await button('特效').click();
-  await expect(page.locator('.picture-choice')).toHaveCount(40);
+  await expect(page.locator('.picture-choice')).toHaveCount(88);
+  await page.getByLabel('特效分类').selectOption('新增');
+  await expect(page.locator('.picture-choice')).toHaveCount(48);
+  for (const [name, effect] of [['强力虚化', 'defocus'], ['像素化', 'pixelate'], ['动作残影', 'echo']] as const) {
+    await button(name).click();
+    await expect(page.getByLabel('已添加场景')).toHaveText('effect-' + effect);
+  }
+  await page.getByLabel('搜索特效').fill('急拉');
+  await button('急拉全景').click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('effect-pullReveal');
+  await page.getByLabel('搜索特效').fill('3连');
+  await button('三连推近').click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('effect-triplePunch');
+  await button('清空搜索').click();
+  await page.getByLabel('特效分类').selectOption('');
   await button('上下关幕').click();
   await expect(page.getByLabel('已添加场景')).toHaveText('effect-irisClose');
   await page.getByLabel('特效分类').selectOption('分屏');
-  await expect(page.locator('.picture-choice')).toHaveCount(6);
+  await expect(page.locator('.picture-choice')).toHaveCount(10);
   await page.getByLabel('搜索特效').fill('3分屏');
-  await expect(page.locator('.picture-choice')).toHaveText(['上下三分屏', '左右三分屏']);
+  await expect(page.locator('.picture-choice')).toHaveText(['三分屏脉冲', '上下三分屏', '左右三分屏']);
   await button('左右三分屏').click();
   await expect(page.getByLabel('已添加场景')).toHaveText('effect-tripleColumns');
   await page.getByLabel('搜索特效').fill('黑白');

@@ -80,6 +80,7 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
           {${mode === 'offline'} && <>
             <button onClick={() => execute(editClipPicturesCommand('s', ['p'], { effect: 'impact', atMs: 500 }))}>冲击推近</button>
             <button onClick={() => execute(editClipPicturesCommand('s', ['p'], { effect: 'tripleRows', atMs: 0 }))}>上下三分屏</button>
+            <button onClick={() => execute(editClipPicturesCommand('s', ['p'], { effect: 'amberLeak', atMs: 0 }))}>暖色漏光</button>
             <button onClick={() => execute(editClipPicturesCommand('s', ['p'], { effect: 'mono', atMs: 0 }))}>黑白</button>
             {[500, 1000, 3500].map(ms => <button key={ms} onClick={() => playhead.set(ms)}>{ms} ms</button>)}
           </>}
@@ -103,6 +104,8 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
     bundle: true, write: false, outdir: 'out', format: 'esm', jsx: 'automatic',
     alias: { '@tb/schema': resolve('../../packages/schema/src/index.ts'), '@tb/core/link': resolve('../../packages/core/src/link-public.ts') }
   });
+  await page.route('http://127.0.0.1/effect-textures/amberLeak.png', route =>
+    route.fulfill({ path: resolve('src/renderer/public/effect-textures/amberLeak.png'), contentType: 'image/png' }));
   await page.route('http://127.0.0.1/adjust', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto('http://127.0.0.1/adjust');
@@ -169,11 +172,18 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
     await button('上下三分屏').click();
     await expect(layer.locator('feTile')).toHaveCount(1);
     await expect(layer.locator('feOffset')).toHaveAttribute('height', String(1 / 3));
+    const loaded = page.waitForResponse(response => response.url().endsWith('/amberLeak.png'));
+    await button('暖色漏光').click();
+    expect((await loaded).ok()).toBe(true);
+    await expect(layer.locator('feImage')).toHaveAttribute('preserveAspectRatio', 'none');
     await button('黑白').click();
     await expect(layer.locator('feColorMatrix[type="saturate"]')).toHaveAttribute('values', '0');
     await expect(layer.locator('img')).toHaveCount(1);
     await button('撤销').click();
     await expect(layer.locator('feColorMatrix[type="saturate"]')).toHaveAttribute('values', '1');
+    await expect(layer.locator('feImage')).toHaveAttribute('href', /amberLeak/);
+    await button('撤销').click();
+    await expect(layer.locator('feImage')).toHaveCount(0);
     await expect(layer.locator('feTile')).toHaveCount(1);
     await button('撤销').click();
     await expect(layer.locator('.stage-color')).toHaveCSS('filter', 'none');

@@ -3,7 +3,7 @@ import { AssetSearch } from './AssetSearch';
 import { catalog, cuts, effects, isChoice } from './picture-catalog';
 import { useState, type DragEvent } from 'react';
 import type { ClipEffect } from '@tb/core/link';
-import { isClipTransition, type ClipTransition, type LinkAction } from '@tb/schema';
+import { isClipTransition, stageEffectKinds, type ClipTransition, type LinkAction } from '@tb/schema';
 import { Button, IconButton, Select, WithUnit } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { CUT_DRAG, EFFECT_DRAG, type PictureRows } from './picture-tracks';
@@ -34,15 +34,18 @@ export function selectedPictureTools(target: Pick<PictureTools, 'scene' | 'locke
 }
 
 type Choice = keyof typeof catalog;
+const newEffects = new Set<Choice>(stageEffectKinds);
 
 function usePictureFilter<T extends Choice>(label: string, kinds: readonly T[]) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const groups = [...new Set(kinds.map(kind => catalog[kind][0]))];
-  const text = query.trim().replaceAll('3', '三').replaceAll('2', '双').replaceAll('4', '四').replaceAll('9', '九');
+  const text = query.trim().replaceAll('3', '三').replaceAll('2', '双').replaceAll('4', '四').replaceAll('9', '九')
+    .replaceAll('出场', '退场').replaceAll('进场', '入场');
   const matches = groups.flatMap(group => {
-    if (category && category !== group) return [];
+    if (category && category !== '新增' && category !== group) return [];
     const items = kinds.filter(kind => {
+      if (category === '新增' && !newEffects.has(kind)) return false;
       const [section, name, , help] = catalog[kind];
       return section === group && (!text || [section, name, help].some(value => value.includes(text)));
     });
@@ -52,6 +55,7 @@ function usePictureFilter<T extends Choice>(label: string, kinds: readonly T[]) 
     <AssetSearch label={'搜索' + label} query={query} setQuery={setQuery} />
     <Select width="auto" aria-label={label + '分类'} value={category} onChange={event => setCategory(event.currentTarget.value)}>
       <option value="">全部</option>
+      {kinds.some(kind => newEffects.has(kind)) && <option value="新增">新增</option>}
       {groups.map(group => <option key={group}>{group}</option>)}
     </Select>
   </div></div>;

@@ -93,13 +93,13 @@ const flags = ['cc', '-target', 'x86_64-windows-gnu', '-shared', '-O2', '-s', '-
 run(compiler, [...flags, join(root, 'loader.c'), '-o', join(root, 'tblink-media-source.dll')]);
 const include = [root, join(source, 'libobs'), join(source, 'deps/w32-pthreads'), join(source, 'shared/media-playback'), join(source, decoder), join(deps, 'include')];
 run(compiler, [...flags, '-DPTW32_STATIC_LIB', '-include', join(root, 'compiler-atomics.h'), ...include.flatMap(dir => ['-I', dir]),
-  join(root, 'module.c'), ...['media.c', 'decode.c', 'cache.c', 'media-playback.c'].map(file => join(source, decoder, file)),
+  join(root, 'module.c'), join(root, 'motion-trail.c'), ...['media.c', 'decode.c', 'cache.c', 'media-playback.c'].map(file => join(source, decoder, file)),
   join(source, 'plugins/obs-ffmpeg/obs-ffmpeg-source.c'), ...imports, ...libraries.map(name => join(deps, 'lib', name + '.lib')),
   '-o', join(root, 'tblink-media-ffmpeg62.tbdll')]);
 
 const recipes = join(bundle, 'tools/obs/media-source');
 await mkdir(recipes, { recursive: true });
-const recipeFiles = ['build.mjs', 'source-lock.json', 'loader.c', 'module.c', 'obsconfig.h', 'compiler-atomics.h',
+const recipeFiles = ['build.mjs', 'source-lock.json', 'loader.c', 'module.c', 'motion-trail.c', 'obsconfig.h', 'compiler-atomics.h',
   'obs.def', 'w32-pthreads.def', 'exact-seek.patch', 'README.md', 'COPYING'];
 for (const file of recipeFiles) {
   await cp(join(root, file), join(recipes, file));

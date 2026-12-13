@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, addedMotionKinds, clipTransitionKinds, gradeEffectKinds, linkManagedMediaEventSchema, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, addedMotionKinds, detailEffectKinds, clipTransitionKinds, gradeEffectKinds, linkManagedMediaEventSchema, textureEffectKinds, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
 import {
   editClipPicturesCommand, cutClipsAtCommand, placeClipBundleCommand, contentPlaceTaken, contentTimeRange, contentTrimBounds, impliedSceneEnds, moveContentCommand, normalizeContentTimeline, placeContentCommand,
   removeContentCommand, splitContentCommand, trimContentCommand, withContentTimeline
@@ -426,6 +426,7 @@ describe('成组剪辑', () => {
     const samples = [15, 18, 21, 27, 42, 45, 75, 93].map(frame => {
       const look = atFrame(frame)!;
       const ms = frame / 30 * 1000;
+      expect(linkManagedMediaEventSchema.parse(timeline.at(frame).media[0]).transform).toEqual(look);
       expect(editor.motionLook('video1', ms)).toEqual(look);
       expect(editor.at(ms).clips[0]!.clip.canvasTransform).toEqual(look);
       return JSON.stringify(obsMaterialPresentation(look, canvas, canvas));
@@ -441,7 +442,7 @@ describe('成组剪辑', () => {
     expect(hidden.at(18).media[0]?.transform).toBeUndefined();
   });
 
-  it.each([...gradeEffectKinds, ...splitEffectKinds])('持续效果 %s 只在边界更新，分割后仍为一段，不改变素材和声音', effect => {
+  it.each([...gradeEffectKinds, ...splitEffectKinds, ...textureEffectKinds, ...detailEffectKinds])('持续效果 %s 只在边界更新，分割后仍为一段，不改变素材和声音', effect => {
     const base = project({ visualLayers: [track('main')], referenceMediaClips: [clip('v', 'video', 0, 180, 'main')] });
     const placed = parseLinkProject(editClipPicturesCommand('song', ['v'], { effect, atMs: 500 }).execute(base));
     expect(placed.schemaVersion).toBe(21);
@@ -458,6 +459,11 @@ describe('成组剪辑', () => {
     if (event.transform?.split) {
       expect(picture.split?.repeat).toMatchObject({ cx: 1080, cy: 1920 });
       expect(picture.split?.tileWidth).toBeLessThanOrEqual(1);
+    } else if (event.transform?.detail) {
+      expect(picture.detail?.kind).toBe(effect);
+      if (picture.detail?.down) expect(picture.detail.up.resolution).toBe('1080x1920');
+    } else if (event.transform?.texture) {
+      expect(picture.texture?.file).toBe(effect + '.png');
     } else expect(picture.filterSettings?.saturation).toBeLessThanOrEqual(1);
     const divided = splitContentCommand('song', { kind: 'clip', id: 'v' }, 1500, 'r').execute(placed);
     const halves = song(divided).referenceMediaClips;
@@ -465,7 +471,7 @@ describe('成组剪辑', () => {
     expect(new SceneOutputTimeline(divided, 'song').at(60).media[0]!.transform).toEqual(event.transform);
   });
 
-  it.each(['irisClose', 'curtainClose', 'boxClose'] as const)('短关幕 %s 在最后一帧合拢，分割时不提前收起', effect => {
+  it.each(['irisClose', 'curtainClose', 'boxClose', 'fadeOut', 'slideOut', 'spinOut', 'shrinkOut', 'tvOff'] as const)('短退场 %s 在最后一帧合拢，分割时不提前收起', effect => {
     const base = project({ visualLayers: [track('main')], referenceMediaClips: [clip('v', 'video', 0, 180, 'main')] });
     const placed = editClipPicturesCommand('song', ['v'], { effect, atMs: 0 }).execute(base);
     const id = song(placed).referenceMediaClips[0]!.effects![0]!.id;
@@ -475,6 +481,15 @@ describe('成组剪辑', () => {
     expect(timeline.at(6).media[0]!.transform).toBeUndefined();
     const split = new SceneOutputTimeline(splitContentCommand('song', { kind: 'clip', id: 'v' }, 100, 'right').execute(shortened), 'song');
     for (const frame of [2, 3, 5]) expect(split.at(frame).media[0]!.transform).toEqual(timeline.at(frame).media[0]!.transform);
+  });
+
+  it('递进分屏按色块四等分，途中切开素材仍从相同拍子继续', () => {
+    const base = project({ visualLayers: [track('main')], referenceMediaClips: [clip('v', 'video', 0, 180, 'main')] });
+    const placed = editClipPicturesCommand('song', ['v'], { effect: 'gridCascade', atMs: 0, durationMs: 2000 }).execute(base);
+    const divided = splitContentCommand('song', { kind: 'clip', id: 'v' }, 800, 'right').execute(placed);
+    const timeline = new SceneOutputTimeline(parseLinkProject(divided), 'song');
+    expect([0, 15, 24, 30, 45, 60].map(frame => timeline.at(frame).media[0]!.transform?.split))
+      .toEqual([undefined, 'doubleColumns', 'doubleColumns', 'quad', 'nine', undefined]);
   });
 
   it('上下关幕在原裁剪内合拢，最后完全收起，结束时恢复原样', () => {

@@ -56,6 +56,10 @@
 
 ## 素材在 OBS 里的样子
 
+2026-12-13 模糊、像素化和方向拖影在 OBS 用两次缩放取样后还原尺寸。动作残影和长曝光拖尾在配套 OBS 视频组件（`tools/obs/media-source/motion-trail.c`）中使用两张交替的显存纹理，按帧间隔衰减，暂停静止后回到原帧。它们依赖实际播放过的画面，仅在 OBS 中播放时可见。旧组件无法添加滤镜时明确提示更新，素材照播。见 `obs-media-preload.test.ts` 和 `content-timeline.test.ts`。
+
+2026-12-13 舞台光影和质感沿用同一个素材来源。离线预览和 OBS 共用 `apps/desktop/src/renderer/public/effect-textures/` 的全幅纹理，随软件安装，无需手工导入。`obsMaterialPresentation` 决定叠光或正片叠底。`apps/desktop/src/main/link/obs-picture-layout.ts` 先分屏再对整幅画面叠纹理，结束时停用；纹理只在切换时更新。工程里仅保存效果种类和时段。见 `obs-media-preload.test.ts`、`editor-adjustment.browser.spec.ts` 和 `content-timeline.test.ts`。
+
 2026-12-12 属性栏、右键适应画布和预览统一按 OBS 基础画布及裁剪后的可见尺寸等比居中。连接期间等待实际画布读回。2026-12-13 起，同一工程、同一 OBS 地址和程序的编辑器断线时沿用最近读到的基础画布，避免已适应大画布的素材突然放大。新开工程离线时用工程尺寸。上次的画布只用于编辑，不替代重连后的读回。输出分辨率不参与适应比例计算。720 × 1280 原片适应 2160 × 3840 基础画布时为 300%。属性栏移除会清空工程画面设置的按钮，保留旧工程主动送到 OBS 的入口。见 editor-adjustment.browser.spec.ts 和 media-canvas-transform.test.ts。
 
 2026-12-12 更新。素材位置和颜色共用 `obsMaterialPresentation`，`color_filter_v2` 中的色温和色调通过 RGB 乘色实现，亮度、对比度、饱和度、色相、伽马用同名参数，混合强度按比例缩放。转到只有不透明度的片段时主动还原调色参数，避免串色。素材未在输出或来源、文件、片段不对应时不写。停播状态下拖动参数，`useLookPreview` 只更新临时值，松手提交一次，按撤销也刷新。OBS 预览每次只发一个请求，忙时保留最后值，主进程在队列内再次确认节目未占用。正在播放和原生播放器暂停时沿用原工程版本更新及历史合并，P1 不接收额外指令。

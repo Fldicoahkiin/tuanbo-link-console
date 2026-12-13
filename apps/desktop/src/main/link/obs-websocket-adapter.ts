@@ -126,7 +126,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     private readonly requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     readonly editorPreview?: ObsEditorPreview,
     /** Where the console's material decoders keep their own look in OBS (0.5.9 E16): on this machine in the app. */
-    ownLooks: MaterialOwnLooks = new MemoryMaterialOwnLooks()
+    ownLooks: MaterialOwnLooks = new MemoryMaterialOwnLooks(),
+    textureDirectory?: string
   ) {
     this.client = client;
     this.requests = new ObsRequestScheduler(requestTimeoutMs, error => {
@@ -140,7 +141,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     // Material scenes put the song's picture on air: the `program` tier (OBS 请求谁先发).
     // Prepared inside `preparePlaybackMedia` they stay in `background`.
     this.mediaScenes = new ObsMediaScenes(client, (operation, label) => this.request(operation, label), operation => this.requests.run('program', operation), ownLooks,
-      () => this.markVideoCollectionUpgrade());
+      () => this.markVideoCollectionUpgrade(), textureDirectory);
     for (const event of ['SceneItemCreated', 'SceneItemRemoved', 'SceneItemEnableStateChanged', 'SceneItemListReindexed'] as const) {
       this.client.on(event, ({ sceneName }) => { if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.invalidateLayout(); });
     }
