@@ -363,19 +363,22 @@ export class ObsProgramSession {
   joinNextClock(): void { if (this.prepared && !this.closed && !this.failure && this.runtime.getState() === 'armed') this.joining = true; }
   abort(reason: string): void { this.fail(new Error(reason)); }
 
-  async prepare(positionMs: number): Promise<void> {
+  /** Read the placement after the asynchronous resource preparation. A moving song
+   * can arm without showing an old frame and join on its device clock instead. */
+  async prepare(positionMs: number | (() => number)): Promise<void> {
     if (this.prepared || this.preparing || this.closed) throw new Error('画面会话已准备或关闭');
     this.preparing = true;
     const operation = this.prepareSession(positionMs);
     this.tail = operation.catch(error => { if (!this.closed) this.fail(error); });
     try { await operation; } finally { this.preparing = false; }
   }
-  private async prepareSession(positionMs: number): Promise<void> {
+  private async prepareSession(placement: number | (() => number)): Promise<void> {
     const generation = ++this.generation;
     this.requireUpdate(this.runtime.beginPreflight('live'));
     await this.dependencies.guardOutput(() => generation === this.generation && !this.closed && !this.failure,
       () => this.dependencies.prepareOutputs(() => this.requireCurrent(generation)));
     this.requireCurrent(generation);
+    const positionMs = typeof placement === 'function' ? placement() : placement;
     const sample = this.sample(positionMs);
     this.requireUpdate(this.runtime.arm(positionMs > 0 ? sample : null));
     this.frame = positionMs > 0 ? sample.totalFrames : -1;

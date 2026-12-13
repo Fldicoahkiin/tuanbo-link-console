@@ -253,6 +253,119 @@ it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道�
   }
 }, 10000);
 
+function delayHandover(test: ReturnType<typeof setup>) {
+  const gate = hold(), create = test.outputs.getMockImplementation()!;
+  test.outputs.mockImplementationOnce(async (...args) => {
+    const outputs = await create(...args);
+    await gate.wait();
+    return outputs;
+  });
+  return gate;
+}
+
+it.each(['停止', '定位', '关闭播放器', '声卡已停止'])('画面资源还在交接时%s，旧准备不能切到原来的机位', async command => {
+  const test = setup(), gate = delayHandover(test);
+  test.change({ positionMs: 500 });
+  const preparing = test.host.prepare(test.request);
+  await vi.waitFor(() => expect(gate.reached()).toBe(true));
+  const control = { version: 1, sessionId: test.request.sessionId, generation: 2 } as const;
+  if (command === '关闭播放器') await test.host.close(control.sessionId);
+  else if (command === '声卡已停止') test.observe({ status: 'stopped', generation: 2 }, 10);
+  else test.host.interrupt(command === '停止' ? { ...control, kind: 'stop' } : { ...control, kind: 'seek', positionMs: 1200 });
+  gate.release();
+  await expect(preparing).rejects.toThrow('取消');
+  expect(test.prepareOutputs).not.toHaveBeenCalled();
+  expect(test.execute).not.toHaveBeenCalled();
+  expect(test.releaseOutputs).toHaveBeenCalledOnce();
+  expect(test.host.busy).toBe(false);
+  expect(test.failures).toEqual([]);
+});
+
+it('下一首正在交接资源时，上一首迟到的停止和关闭不会取消下一首', async () => {
+  const test = setup();
+  await test.host.prepare(test.request); await test.host.stop();
+  const gate = delayHandover(test), next = { ...test.song('next', 3), sessionId: crypto.randomUUID() };
+  test.change({ sessionId: next.sessionId, itemId: 'next', generation: 3 });
+  const preparing = test.host.prepare(next);
+  await vi.waitFor(() => expect(gate.reached()).toBe(true));
+  test.host.interrupt({ version: 1, sessionId: test.request.sessionId, generation: 2, kind: 'stop' });
+  await test.host.close(test.request.sessionId);
+  gate.release();
+  await expect(preparing).resolves.toMatchObject({ state: 'ready', itemId: 'next' });
+  expect(test.failures).toEqual([]);
+  await test.host.stop();
+});
+
+it.each(['交接资源', '准备素材'])('从中间播放，在%s时 OBS 断开，即使旧准备成功也只等待，重连后再按当前位置准备', async stage => {
+  const test = setup(), gate = stage === '交接资源' ? delayHandover(test) : hold();
+  if (stage === '准备素材') test.prepareOutputs.mockImplementationOnce(gate.wait);
+  test.change({ positionMs: 500 });
+  const preparing = test.host.prepare(test.request);
+  await vi.waitFor(() => expect(gate.reached()).toBe(true));
+  test.host.disconnect('网络断开');
+  gate.release();
+  await expect(preparing).resolves.toMatchObject({ state: 'ready', items: [{ id: 'obs.connection', state: 'waiting' }] });
+  test.observe({ status: 'playing', generation: 2, positionMs: 1250 }, 750); await flushHost();
+  expect(test.recoveries).toEqual([]);
+  expect(test.execute).not.toHaveBeenCalled();
+  await test.host.reconnected();
+  expect(test.recoveries).toHaveLength(1);
+  test.observe({ positionMs: 1260 }, 760); await flushHost();
+  expect(test.execute.mock.calls.map(([action]) => action.id)).toEqual(['scene-1']);
+  expect(test.host.status?.items).toEqual([]);
+  expect(test.failures).toEqual([]);
+  await test.host.stop();
+});
+
+it('重连重新准备时音乐跨过了切点，不能先切回准备开始时的旧机位', async () => {
+  const test = setup(), gate = hold();
+  test.prepareOutputs.mockImplementationOnce(() => {
+    test.host.disconnect('网络断开');
+    return Promise.reject(new Error('网络断开'));
+  });
+  await test.host.prepare(test.request);
+  test.observe({ status: 'playing', generation: 2, positionMs: 500 }, 500);
+  test.prepareOutputs.mockImplementationOnce(gate.wait);
+  const reconnecting = test.host.reconnected();
+  await vi.waitFor(() => expect(gate.reached()).toBe(true));
+  test.observe({ positionMs: 1200 }, 1200);
+  gate.release(); await reconnecting;
+  test.observe({ positionMs: 1210 }, 1210); await flushHost();
+  expect(test.execute.mock.calls.map(([action]) => action.id)).toEqual(['scene-1']);
+  expect(test.failures).toEqual([]);
+  await test.host.stop();
+});
+
+it('交接资源期间已按暂停，确认前迟到的播放位置不能先切一次机位', async () => {
+  const test = setup(), gate = delayHandover(test);
+  const preparing = test.host.prepare(test.request);
+  await vi.waitFor(() => expect(gate.reached()).toBe(true));
+  test.observe({ status: 'playing', generation: 2, positionMs: 200 }, 200);
+  test.host.interrupt({ version: 1, sessionId: test.request.sessionId, generation: 3, kind: 'pause' });
+  gate.release(); await preparing;
+  test.observe({ positionMs: 210 }, 210); await flushHost();
+  expect(test.execute).not.toHaveBeenCalled();
+  test.observe({ status: 'paused', generation: 3 }, 215);
+  test.observe({ status: 'playing', positionMs: 220, generation: 4 }, 1000); await flushHost();
+  expect(test.execute.mock.calls.map(([action]) => action.id)).toEqual(['scene-0']);
+  expect(test.failures).toEqual([]);
+  await test.host.stop();
+});
+
+it('P1 从中间接入，准备完成先等本次跟随的位置，不抢切准备开始时的机位', async () => {
+  const test = setup();
+  const song = { ...test.audio(), status: 'playing' as const, positionMs: 500 };
+  const source = { owner: 'P1', now: () => song, changed: vi.fn() };
+  await test.host.prepare(test.request, source);
+  expect(test.execute).not.toHaveBeenCalled();
+  song.positionMs = 1200;
+  test.host.observe({ ...clockFromNativeStatus(song, (process.hrtime.bigint() / 100n).toString()), source: 'p1' });
+  await flushHost();
+  expect(test.execute.mock.calls.map(([action]) => action.id)).toEqual(['scene-1']);
+  expect(test.failures).toEqual([]);
+  await test.host.closeSource(source);
+});
+
 it('只接受当前已准备音频的同会话同代数，歌曲名称不能替代身份', async () => {
   const test = setup();
   await expect(test.host.prepare({ ...test.request, generation: 2 })).rejects.toThrow('不是当前这首歌');
@@ -397,6 +510,7 @@ it('从中间播放，画面刚准备好就暂停，继续时只接当前位置�
   test.observe({ status: 'playing', generation: 2, positionMs: 1200 }, 700);
   gate.release();
   await preparing;
+  expect(test.execute).not.toHaveBeenCalled();
   test.host.interrupt({ version: 1, sessionId: test.request.sessionId, generation: 3, kind: 'pause' });
   test.observe({ status: 'paused', generation: 3 }, 710);
   expect(test.host.status?.state).toBe('paused');
@@ -404,7 +518,7 @@ it('从中间播放，画面刚准备好就暂停，继续时只接当前位置�
   await flushHost();
   expect(test.failures).toEqual([]);
   expect(test.host.status?.state).toBe('running');
-  expect(test.execute.mock.calls.map(([action]) => action.id)).toEqual(['scene-0', 'scene-1']);
+  expect(test.execute.mock.calls.map(([action]) => action.id)).toEqual(['scene-1']);
   await test.host.stop();
 });
 
