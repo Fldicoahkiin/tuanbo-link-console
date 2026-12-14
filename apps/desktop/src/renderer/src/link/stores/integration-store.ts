@@ -11,6 +11,8 @@ export type IntegrationStoreState = {
   obs: LinkObsSnapshot;
   inventory: LinkObsInventory | null;
   obsCanvas: OutputCanvas | null;
+  /** Last confirmed base size for offline editing only. Cleared on a new document or OBS target. */
+  lastEditorCanvas: OutputCanvas | null;
   observeCanvas: (width: number, height: number) => void;
   processes: Record<LinkProcessSnapshot['id'], LinkProcessSnapshot>;
   midiPorts: MidiPortSnapshot[];
@@ -44,6 +46,13 @@ const emptyProcess = (id: LinkProcessSnapshot['id']): LinkProcessSnapshot => ({
   error: null
 });
 
+function observedCanvas(state: IntegrationStoreState, width: number, height: number) {
+  if (state.obs.status !== 'connected' || !(width > 0 && height > 0) ||
+    (state.obsCanvas?.width === width && state.obsCanvas.height === height)) return;
+  const canvas = { width, height };
+  return { obsCanvas: canvas, lastEditorCanvas: canvas };
+}
+
 export const useIntegrationStore = create<IntegrationStoreState>((set) => ({
   initialized: false,
   profile: null,
@@ -52,10 +61,8 @@ export const useIntegrationStore = create<IntegrationStoreState>((set) => ({
   obs: { status: 'disconnected', obsVersion: null, webSocketVersion: null, error: null },
   inventory: null,
   obsCanvas: null,
-  observeCanvas: (width, height) => set(state => {
-    if (state.obs.status !== 'connected' || (state.obsCanvas?.width === width && state.obsCanvas.height === height)) return state;
-    return { obsCanvas: { width, height } };
-  }),
+  lastEditorCanvas: null,
+  observeCanvas: (width, height) => set(state => observedCanvas(state, width, height) ?? state),
   processes: {
     obs: emptyProcess('obs'),
     p1: emptyProcess('p1'),
@@ -69,7 +76,11 @@ export const useIntegrationStore = create<IntegrationStoreState>((set) => ({
   nativeDeviceError: null,
   error: null,
   setInitialized: (initialized) => set({ initialized }),
-  setProfile: (profile) => set({ profile }),
+  setProfile: (profile) => set(state => {
+    const before = state.profile?.obs, after = profile?.obs;
+    return before?.webSocketUrl === after?.webSocketUrl && before?.executablePath === after?.executablePath
+      ? { profile } : { profile, lastEditorCanvas: null };
+  }),
   setAppInfo: (appInfo) => set({ appInfo }),
   setSecurityAvailable: (securityAvailable) => set({ securityAvailable }),
   setObs: (obs) => set(state => {
@@ -80,8 +91,7 @@ export const useIntegrationStore = create<IntegrationStoreState>((set) => ({
   }),
   setInventory: (inventory) => set(state => {
     const video = inventory?.videoSettings;
-    return { inventory, ...(state.obs.status === 'connected' && video && video.baseWidth > 0 && video.baseHeight > 0 &&
-      { obsCanvas: { width: video.baseWidth, height: video.baseHeight } }) };
+    return { inventory, ...(video && observedCanvas(state, video.baseWidth, video.baseHeight)) };
   }),
   setProcess: (snapshot) => set((state) => ({
     processes: { ...state.processes, [snapshot.id]: snapshot }

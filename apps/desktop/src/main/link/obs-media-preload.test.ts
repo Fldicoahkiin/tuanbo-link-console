@@ -1015,7 +1015,7 @@ it('按时交接：画面直接从正在播的解码器换到停在入点的预�
     const t = await handover();
     await t.preload.execute(t.events[1]!, path);
     // The new decoder is shown before its sound is set: it is never audible while hidden.
-    expect(t.obs.sent).toEqual(['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备', '切场景', 'PLAY 预备']);
+    expect(t.obs.sent).toEqual(['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备', 'PLAY 预备', '切场景']);
     expect(t.obs.onAir.map(view => `${view.decoder} ${view.state} @${view.cursor}`)).toEqual(['主 PLAYING @100', '预备 PLAYING @100']);
     expect(t.obs.decoder(t.primary)).toMatchObject({ state: 'OBS_MEDIA_STATE_PAUSED', enabled: false, muted: true });
     expect(t.preload.resolveSource(t.primary)).toBe(t.standby);
@@ -1172,18 +1172,20 @@ it.each([['晚到 600 ms', 600], ['按时', 0]])('交接时有三个别的素材
 
 it.each<[string, string, (type: string, data: Record<string, unknown>, standby: string) => boolean, string[]]>([
   ['设置它的声音', 'SetInputMute', (type, data, standby) => type === 'SetInputMute' && data.inputName === standby, ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备']],
-  ['切场景', 'SetCurrentProgramScene', type => type === 'SetCurrentProgramScene', ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备']],
-  ['让它播起来', 'TriggerMediaInputAction', (type, data, standby) => type === 'TriggerMediaInputAction' && data.inputName === standby, ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备', '切场景']]
-])('按时交接时 OBS 显示了新解码器、%s时出错：新解码器算在画面上，记下的解码器就是它；红字写明这一段的画面停在第一帧、原因和后面照常播，不重发', async (_case, request, match, sent) => {
+  ['切场景', 'SetCurrentProgramScene', type => type === 'SetCurrentProgramScene', ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备', 'PLAY 预备']],
+  ['让它播起来', 'TriggerMediaInputAction', (type, data, standby) => type === 'TriggerMediaInputAction' && data.inputName === standby, ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备']]
+])('按时交接时 OBS 显示了新解码器、%s时出错：新解码器算在画面上，记下的解码器就是它；分清停在第一帧和切换未确认，不重发', async (_case, request, match, sent) => {
   vi.useFakeTimers();
   try {
     const t = await handover(), [, second] = t.events;
     t.obs.failOnce((type, data) => match(type, data, t.standby));
     const message = await outcome(t.preload.execute(second!, path));
-    expect(message).toBe(`这一段的画面停在第一帧，没有播起来。原因：${request}：OBS 没能执行 ${request}。后面的素材照常播`);
+    const played = request === 'SetCurrentProgramScene';
+    expect(message).toBe(played ? `已发送播放指令，但没能确认 OBS 切到输出场景。请检查 OBS 当前画面。原因：${request}：OBS 没能执行 ${request}`
+      : `这一段的画面停在第一帧，没有播起来。原因：${request}：OBS 没能执行 ${request}。后面的素材照常播`);
     expect(t.obs.sent).toEqual(sent);
-    expect(t.obs.view()).toMatchObject({ decoder: '预备', state: 'PAUSED' });
-    // The clip's stop, pause, resume and the drift check reach the decoder the audience sees.
+    expect(t.obs.view()).toMatchObject({ decoder: '预备', state: played ? 'PLAYING' : 'PAUSED' });
+    // Cleanup and transport still reach the enabled decoder even if the scene switch failed.
     expect([t.scenes.isActive(t.primary), t.scenes.isActive(t.standby)]).toEqual([false, true]);
     expect(t.preload.onAirSource(t.primary)).toBe(t.standby);
   } finally { vi.useRealTimers(); }
@@ -1683,7 +1685,7 @@ it('接着往下播的这一段晚准备好时，它的预备解码器让给同�
     expect(t.reports).toContain('clip-2 start succeeded');
     expect(t.failures()).toEqual([]);
     // In time from its primed frame: the old decoder off, the new one shown, its sound, its scene, then played.
-    expect(obs.sent.slice(before)).toEqual(['静音 主', '隐藏 主', 'STOP 主', '显示 预备', '静音 预备', '切场景', 'PLAY 预备']);
+    expect(obs.sent.slice(before)).toEqual(['静音 主', '隐藏 主', 'STOP 主', '显示 预备', '静音 预备', 'PLAY 预备', '切场景']);
     expect(obs.view()).toMatchObject({ decoder: '预备', state: 'PLAYING' });
     expect(Math.abs(obs.view().cursor - 20500)).toBeLessThanOrEqual(100);
     await settle(t.session.stop());
@@ -2234,7 +2236,7 @@ it('入点接不上的下一段预热直接失败，上一段在被拒绝时暂�
     expect(unsent(t.logs)).toEqual(notOnAir);
     await t.run(3200, 12500);
     // clip-2 starts on time from its primed frame: shown, its sound, its scene, then played.
-    expect(obs.sent.slice(before)).toEqual(['显示 主', '静音 主', '切场景', 'PLAY 主']);
+    expect(obs.sent.slice(before)).toEqual(['显示 主', '静音 主', 'PLAY 主', '切场景']);
     expect(t.reports).toContain('clip-2 start succeeded');
     expect(obs.view()).toMatchObject({ decoder: '主', state: 'PLAYING' });
     expect(Math.abs(obs.view().cursor - 20500)).toBeLessThanOrEqual(100);

@@ -663,6 +663,67 @@ describe('素材独立场景播放', () => {
     expect(calls.some(call => call.requestType === 'SetMediaInputCursor')).toBe(false);
     expect(calls.at(-1)?.requestType).toBe('GetMediaInputStatus');
   });
+
+  it.each([false, true])('切场景阻塞 600 ms，预热解码器在同批里跟着音乐走，保留原声选择=%s', async sound => {
+    vi.useFakeTimers();
+    try {
+      const { scenes, client, calls, setMediaState } = fixture();
+      const file = 'C:/dance.mp4';
+      await scenes.prepare('project', asset, file);
+      await scenes.prime(event, file, () => {
+        setMediaState('OBS_MEDIA_STATE_PAUSED', event.sourceOffsetMs);
+        return Promise.resolve();
+      });
+      const execute = client.callBatch;
+      const send = vi.spyOn(client, 'callBatch').mockImplementation(async batch => {
+        const results: Awaited<ReturnType<typeof execute>> = [];
+        let playing = false;
+        for (const step of batch) {
+          if (step.requestType === 'TriggerMediaInputAction') playing = true;
+          if (step.requestType === 'SetCurrentProgramScene') {
+            vi.advanceTimersByTime(600);
+            if (playing) setMediaState('OBS_MEDIA_STATE_PLAYING', event.sourceOffsetMs + 600);
+          }
+          results.push(...await execute([step]));
+        }
+        return results;
+      });
+      calls.length = 0;
+      await scenes.execute({ ...event, embeddedAudioEnabled: sound }, file);
+      expect(send).toHaveBeenCalledOnce();
+      expect(send.mock.calls[0]![0]).toEqual([
+        { requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 1, sceneItemEnabled: true } },
+        { requestType: 'SetInputMute', requestData: { inputName: names.sourceName, inputMuted: !sound } },
+        { requestType: 'TriggerMediaInputAction', requestData: { inputName: names.sourceName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY' } },
+        { requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }
+      ]);
+      expect(calls.at(-1)?.requestType).toBe('GetMediaInputStatus');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['TriggerMediaInputAction', 'SetCurrentProgramScene'])('预热后 %s 失败只报一次，区分没播起来和切场景失败，停止时仍可清理', async failed => {
+    const { scenes, client, setMediaState, calls } = fixture();
+    const file = 'C:/dance.mp4';
+    await scenes.prepare('project', asset, file);
+    await scenes.prime(event, file, () => {
+      setMediaState('OBS_MEDIA_STATE_PAUSED', event.sourceOffsetMs);
+      return Promise.resolve();
+    });
+    const execute = client.callBatch;
+    const send = vi.spyOn(client, 'callBatch').mockImplementationOnce(async batch => {
+      const through = batch.findIndex(step => step.requestType === failed);
+      expect(through).toBeGreaterThan(0);
+      return [...await execute(batch.slice(0, through)), { requestType: failed, requestStatus: { result: false, code: 500 } }];
+    });
+    calls.length = 0;
+    await expect(scenes.execute(event, file)).rejects.toThrow(failed === 'TriggerMediaInputAction' ? /停在第一帧/ : /没能确认 OBS 切到输出场景/);
+    expect(send).toHaveBeenCalledOnce();
+    expect(scenes.isActive(names.sourceName)).toBe(true);
+    expect(calls.filter(row => row.requestType === 'TriggerMediaInputAction')).toHaveLength(failed === 'TriggerMediaInputAction' ? 0 : 1);
+    await scenes.execute({ ...event, phase: 'stop' }, file);
+    expect(scenes.isActive(names.sourceName)).toBe(false);
+  });
+
   it('预热素材在 PLAY 前已核对位置；PLAY 后 OBS 报告的超前游标不判为失败', async () => {
     const { scenes, setMediaState } = fixture(false, false, 500);
     await scenes.prepare('project', asset, 'C:/dance.mp4');

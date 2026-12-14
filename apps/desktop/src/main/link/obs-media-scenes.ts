@@ -891,15 +891,19 @@ export class ObsMediaScenes {
         requests.push(...others, ...retiring, ...(lookSent ? [] : look.requests));
         // The new decoder counts as on air once its show ran. It is shown before
         // its sound is set, so a failure in between never leaves it audible while
-        // hidden; a primed decoder stays paused until the last request anyway.
+        // hidden. Only a decoder verified paused at the entry point can play without a restart.
         const reach = requests.length;
         if (event.assetKind !== 'image' && !primed) seekedStart = await this.positionMedia(event.sourceName, () => event.sourceOffsetMs + performance.now() - startedAt, continuing ? MEDIA_DRIFT_TOLERANCE_MS : MOVED_IN_STEP_MS);
         requests.push({ requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: target.sceneItemId, sceneItemEnabled: true } });
         if (event.assetKind !== 'image') requests.push({ requestType: 'SetInputMute', requestData: { inputName: event.sourceName, inputMuted: !event.embeddedAudioEnabled } });
-        requests.push(...await this.materialSwitch(event, replacing && (event.assetKind === 'image' || primed || continuing)));
-        // A primed decoder is shown paused on its first frame and played last.
-        const play = event.assetKind !== 'image' && primed ? requests.length : undefined;
+        // On OBS 33, selecting a large scene can block the rest of a serial
+        // batch for hundreds of ms while OBS rebuilds the sources panel. The
+        // prepared decoder has restart_on_activate off. After showing and
+        // setting its sound, let it follow the music throughout the switch.
+        // Cold RESTART above still requires the scene to be active first.
+        const play = primed ? requests.length : undefined;
         if (play !== undefined) requests.push({ requestType: 'TriggerMediaInputAction', requestData: { inputName: event.sourceName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY' } });
+        requests.push(...await this.materialSwitch(event, replacing && (event.assetKind === 'image' || primed || continuing)));
         await this.startBatch(requests, event, reach, retire(others.length), play);
         if (look.requests.length) this.settleLook(event.sourceName, look);
         // A clip with no opacity was shown without waiting for the filter to be read; read it now (E17).
@@ -1620,6 +1624,9 @@ export class ObsMediaScenes {
       if (error instanceof MediaBatchError) executed = error.executed;
       if (retire && executed >= retire.through && executed <= reach) {
         throw new Error(`上一段的画面已经退下，这一段的画面没能显示出来。原因：${failureReason(error)}。后面的素材照常播`);
+      }
+      if (play !== undefined && executed > play) {
+        throw new Error(`已发送播放指令，但没能确认 OBS 切到输出场景。请检查 OBS 当前画面。原因：${failureReason(error)}`);
       }
       if (play !== undefined && executed > reach && executed <= play) {
         throw new Error(event.assetKind === 'audio' ? `这一段的声音没有播起来。原因：${failureReason(error)}。后面的素材照常播`

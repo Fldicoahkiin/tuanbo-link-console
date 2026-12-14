@@ -84,6 +84,10 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit', 'reopen']) test(mode === '
           }}>离线重开</button>}
           {${mode === 'fit'} && <>
             <button onClick={() => devices.getState().setObs({status:'disconnected'})}>断开</button>
+            <button onClick={() => {
+              desktop.readObsInventory = async () => ({videoSettings:{baseWidth:1440, baseHeight:2560, outputWidth:1080, outputHeight:1920}});
+              devices.getState().setObs({status:'connected',connection:2});
+            }}>重新连接</button>
             <button onClick={() => store.getState().setProject(project, 'C:/other.tblink')}>换工程</button>
           </>}
           {${mode === 'offline'} && <>
@@ -110,7 +114,14 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit', 'reopen']) test(mode === '
           </div></div>
         </>;
       }
-      createRoot(document.querySelector('#root')).render(<Preview/>);
+      function Host() {
+        const [instance, reset] = React.useState(0);
+        return <>
+          {${mode === 'fit'} && <button onClick={() => reset(n => n + 1)}>重新进入编辑器</button>}
+          <Preview key={instance}/>
+        </>;
+      }
+      createRoot(document.querySelector('#root')).render(<Host/>);
     ` },
     bundle: true, write: false, outdir: 'out', format: 'esm', jsx: 'automatic',
     alias: { '@tb/schema': resolve('../../packages/schema/src/index.ts'), '@tb/core/link': resolve('../../packages/core/src/link-public.ts') }
@@ -165,6 +176,14 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit', 'reopen']) test(mode === '
       for (const key of ['x','y','width','height'] as const) expect(Math.abs(frame[key] - layer[key])).toBeLessThan(1);
     }
     await expect(fit).toHaveAttribute('title', '适应画布 2160 × 3840');
+    await page.getByRole('button', { name: '重新进入编辑器' }).click();
+    await expect(fit).toHaveAttribute('title', '适应画布 2160 × 3840');
+    await expect(page.locator('.stage-statusbar strong')).toHaveText('2160×3840');
+    await page.getByRole('button', { name: '重新连接' }).click();
+    await expect(fit).toHaveAttribute('title', '适应画布 1440 × 2560');
+    await page.getByRole('button', { name: '断开', exact: true }).click();
+    await page.getByRole('button', { name: '重新进入编辑器' }).click();
+    await expect(fit).toHaveAttribute('title', '适应画布 1440 × 2560');
     await page.getByRole('button', { name: '换工程' }).click();
     await expect(fit).toHaveAttribute('title', '适应画布 1080 × 1920');
     return;

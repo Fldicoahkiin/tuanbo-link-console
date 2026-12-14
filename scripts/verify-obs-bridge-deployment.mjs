@@ -15,11 +15,12 @@ const root = process.cwd();
 const sourceObs = process.argv[2];
 const sourceDll = process.argv[3];
 const useInstalledPlugin = process.argv.includes('--installed-plugin');
-const checkCuts = process.argv.includes('--verify-cuts');
+const checkVideo = process.argv.includes('--verify-video');
+const checkCuts = checkVideo || process.argv.includes('--verify-cuts');
 const previewMode = process.argv.find(arg => arg.startsWith('--preview='))?.slice('--preview='.length) ?? 'swap';
 if (!['single', 'swap', 'fixed'].includes(previewMode)) throw new Error('Expected --preview=single, swap or fixed');
 const password = randomUUID();
-if (!sourceObs || !sourceDll) throw new Error('Usage: node scripts/verify-obs-bridge-deployment.mjs <OBS directory> <packaged DLL> [--installed-plugin] [--verify-cuts [--preview=single|swap|fixed]]');
+if (!sourceObs || !sourceDll) throw new Error('Usage: node scripts/verify-obs-bridge-deployment.mjs <OBS directory> <packaged DLL> [--installed-plugin] [--verify-cuts|--verify-video [--preview=single|swap|fixed]]');
 const require = createRequire(join(root, 'apps/desktop/package.json'));
 const viteRequire = createRequire(require.resolve('electron-vite/package.json'));
 const { build } = viteRequire('esbuild');
@@ -30,6 +31,11 @@ const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 await mkdir(join(root, 'artifacts'), { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), 'tblink-obs-release-'));
 const obsDirectory = join(directory, 'obs');
+const videoPath = join(directory, 'clock.mp4');
+if (checkVideo) {
+  await run(require('ffmpeg-static'), ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=720x1280:rate=30:duration=12',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '30', '-an', '-n', videoPath], { windowsHide: true });
+}
 console.log(`Isolated deployment: ${directory}`);
 const sourceFolders = await readdir(resolve(sourceObs));
 const obsFolders = ['bin', 'data', ...['obs-plugins', 'core'].filter(name => sourceFolders.includes(name))];
@@ -56,10 +62,11 @@ await writeFile(join(config, 'basic/scenes/Bridge.json'), JSON.stringify({
   scene_order: sceneNames.map(name => ({ name }))
 }));
 await writeFile(join(config, 'plugin_config/obs-websocket/config.json'), JSON.stringify({ alerts_enabled: false, auth_required: true, first_load: false, server_enabled: true, server_password: password, server_port: port }));
-await build({ stdin: { contents: `export { materialSceneNames, MANAGED_OBS_SCENE_NAME } from './packages/core/src/managed-media-timeline'; export { installObsPlugins } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';
+await build({ stdin: { contents: `export { ObsNativeSeek } from './apps/desktop/src/main/link/obs-native-seek';
+export { materialSceneNames, MANAGED_OBS_SCENE_NAME } from './packages/core/src/managed-media-timeline'; export { installObsPlugins } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';
 export { ObsWebSocketAdapter } from './apps/desktop/src/main/link/obs-websocket-adapter'; export { confirmObsWindow, waitForObsEndpoint } from './apps/desktop/src/main/link/obs-startup';
 export { portablePluginEnvironment } from './apps/desktop/src/main/link/obs-portable-plugins'; export { obsPluginFiles } from './apps/desktop/src/main/link/obs-plugin-files'; export { findLocalObsPid } from './apps/desktop/src/main/link/obs-editor-preview';`, resolveDir: root }, tsconfig: join(root, 'tsconfig.base.json'), bundle: true, platform: 'node', format: 'cjs', loader: { '.lua': 'text' }, outfile: join(directory, 'deployment.cjs') });
-const { materialSceneNames, MANAGED_OBS_SCENE_NAME, portablePluginEnvironment, obsPluginFiles, installObsPlugins, ObsLivePreview, ObsWebSocketAdapter, confirmObsWindow, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
+const { ObsNativeSeek, materialSceneNames, MANAGED_OBS_SCENE_NAME, portablePluginEnvironment, obsPluginFiles, installObsPlugins, ObsLivePreview, ObsWebSocketAdapter, confirmObsWindow, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
 const originalProgramData = process.env.ProgramData;
 process.env.ProgramData = join(directory, 'program-data');
 const packaged = dirname(resolve(sourceDll));
@@ -95,6 +102,7 @@ try {
   const exact = (await socket.call('GetInputKindList')).inputKinds.includes('tblink_media_source');
   const expected = Number(status.obsVersion.split('.')[0]) >= 32 && existsSync(join(obsDirectory, 'bin/64bit/avcodec-62.dll'));
   if (exact !== expected) throw new Error('Unexpected exact-video source availability: ' + exact);
+  if (checkVideo) assert(exact, 'Video clock probe requires the exact-video source');
   const cuts = checkCuts ? await verifyCuts(adapter.mediaScenes) : undefined;
   const frames = [];
   for (let i = 0; i < 3; i++) {
@@ -166,6 +174,17 @@ async function firstReturnFrame(start) {
   throw new Error('No visible return from Bridge');
 }
 
+async function enterBridge() {
+  // Let the preceding studio transition finish even on fast machines.
+  // The isolated Bridge scene represents an operator takeover.
+  await delay(500);
+  await query('SetCurrentProgramScene', { sceneName: 'Bridge' });
+  await delay(500);
+  const [blank] = await Promise.all([client.next('ws://127.0.0.1:' + port), delay(150)]);
+  assert(!blank.rgba.some((channel, offset) => offset % 4 !== 3 && channel !== 0), 'Bridge did not reach black');
+  assert.equal((await query('GetCurrentProgramScene')).currentProgramSceneName, 'Bridge');
+}
+
 async function verifyCuts(scenes) {
   const output = MANAGED_OBS_SCENE_NAME;
   const image = await readFile(join(root, 'apps/desktop/build/icon.png'));
@@ -197,12 +216,7 @@ async function verifyCuts(scenes) {
     const asset = assets[(i * 29) % assets.length];
     const names = materialSceneNames('probe', asset);
     if (i === 84) {
-      // The isolated Bridge scene represents an operator takeover.
-      await query('SetCurrentProgramScene', { sceneName: 'Bridge' });
-      await delay(500);
-      const [blank] = await Promise.all([client.next('ws://127.0.0.1:' + port), delay(150)]);
-      assert(!blank.rgba.some((channel, offset) => offset % 4 !== 3 && channel !== 0), 'Bridge did not reach black');
-      assert.equal((await query('GetCurrentProgramScene')).currentProgramSceneName, 'Bridge');
+      await enterBridge();
     }
     const start = performance.now();
     const frame = i === 84
@@ -223,6 +237,7 @@ async function verifyCuts(scenes) {
     }
     await check([names.sourceName]);
   }
+  const video = checkVideo ? await verifyVideo(scenes, check) : undefined;
   const composition = '团播联动台·叠加·校验';
   await scenes.prepareComposition(composition, cameras);
   for (let i = 0; i < 48; i++) {
@@ -231,6 +246,56 @@ async function verifyCuts(scenes) {
     await check(layers);
   }
   acks.sort((a, b) => a - b);
-  return { sources: assets.length, verified: acks.length, composites: 48, previewMode, returnMs, firstVisibleMs,
+  return { sources: assets.length, verified: acks.length, composites: 48, video, previewMode, returnMs, firstVisibleMs,
     ackMedianMs: (acks[63] + acks[64]) / 2, ackP95Ms: acks[121], ackMaxMs: acks.at(-1) };
+}
+
+// Exercise the real priming, switch and cleanup path. Sample the decoder while
+// the batch is still outstanding, so a delayed first PLAY cannot pass just by
+// catching up at the end. The portable profile uses a 30 fps synthetic clip.
+async function verifyVideo(scenes, check) {
+  const input = await readFile(videoPath);
+  const asset = { id: 'clock', name: 'clock.mp4', kind: 'video', durationMs: 12000, folderId: null, relativePath: 'assets/clock.mp4',
+    sha256: createHash('sha256').update(input).digest('hex'), byteLength: input.length, width: 720, height: 1280 };
+  const address = 'ws://127.0.0.1:' + port;
+  const native = new ObsNativeSeek(async () => identity.pid);
+  await native.prepare(address);
+  const event = { ...materialSceneNames('probe', asset), id: 'clock-in', phase: 'start', frameNumber: 0, itemId: 'song',
+    clipId: 'clock', layerId: 'layer', layerIndex: 0, layerCount: 1, assetId: asset.id, assetName: asset.name,
+    assetKind: 'video', relativePath: asset.relativePath, sourceOffsetMs: 0, embeddedAudioEnabled: false };
+  const inputName = event.sourceName;
+  await scenes.prepare('probe', asset, videoPath);
+  await scenes.prime(event, videoPath, restart => native.prime(address, inputName, restart, 'video'));
+  await scenes.prepareOutputLayout();
+  await enterBridge();
+  const start = performance.now();
+  const elapsed = () => performance.now() - start;
+  const samples = [];
+  async function observe() {
+    while (elapsed() < 1600) {
+      await delay(70);
+      const sent = elapsed();
+      const { mediaCursor, mediaState } = await query('GetMediaInputStatus', { inputName });
+      const received = elapsed();
+      assert.equal(mediaState, 'OBS_MEDIA_STATE_PLAYING');
+      assert(Number.isFinite(mediaCursor));
+      const errorMs = Math.max(0, sent - mediaCursor, mediaCursor - received);
+      assert(errorMs <= 100, 'Decoder off by ' + errorMs + ' ms at ' + sent + ' ms');
+      samples.push({ sent, received, mediaCursor, errorMs });
+    }
+    assert(samples.length >= 10, 'Too few decoder samples');
+  }
+  try {
+    const [play, frame, cursor] = await Promise.allSettled([
+      scenes.execute(event, videoPath).then(elapsed), firstReturnFrame(start), observe()
+    ]);
+    for (const result of [play, frame, cursor]) if (result.status === 'rejected') throw result.reason;
+    await check([inputName]);
+    assert.equal((await query('GetInputMute', { inputName })).inputMuted, true);
+    return { returnMs: play.value, firstVisibleMs: frame.value, samples: samples.length,
+      beforeReturn: samples.filter(sample => sample.received < play.value).length, first: samples[0],
+      maxErrorMs: Math.max(...samples.map(sample => sample.errorMs)) };
+  } finally {
+    if (scenes.isActive(inputName)) await scenes.execute({ ...event, phase: 'stop' }, videoPath);
+  }
 }

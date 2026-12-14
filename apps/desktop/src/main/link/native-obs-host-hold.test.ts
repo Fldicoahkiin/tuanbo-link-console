@@ -249,7 +249,7 @@ it('下一首用别的素材：它的画面上了以后才停掉上一首那一�
   test.obs.log.length = 0;
   await test.play('b'); await until(() => count(test.obs.log, '隐藏 主') === 1);
   // b's own decoder is of another material: it plays first, then a's goes.
-  expect(test.obs.log).toEqual(['显示 另一个·主', '节目 素材', 'PLAY 另一个·主', 'STOP 主', '隐藏 主']);
+  expect(test.obs.log).toEqual(['显示 另一个·主', 'PLAY 另一个·主', '节目 素材', 'STOP 主', '隐藏 主']);
   expect(test.obs.blank).toEqual([]);
   expect(test.failures).toEqual([]);
   await test.host.close();
@@ -294,7 +294,7 @@ it('同一首停了又重播、马上又停：第一次停下的那一帧在重�
   await test.host.stop();
   test.obs.log.length = 0;
   await test.play('b'); await until(() => test.obs.log.includes('隐藏 预备'));
-  expect(test.obs.log).toEqual(['显示 主', '节目 素材', 'PLAY 主', 'STOP 预备', '隐藏 预备']);
+  expect(test.obs.log).toEqual(['显示 主', 'PLAY 主', '节目 素材', 'STOP 预备', '隐藏 预备']);
   expect(test.obs.blank).toEqual([]);
   expect(test.failures).toEqual([]);
   await test.host.close();
