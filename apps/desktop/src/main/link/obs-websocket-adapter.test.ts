@@ -1064,6 +1064,45 @@ describe('ObsWebSocketAdapter', () => {
     await expect(adapter.connect('ws://localhost:4444', '')).rejects.toThrow(/确认端口.*5.x/);
   });
 
+  it('启动时端口已能读取，主窗口尚未响应，不能宣布已连接或写入场景', async () => {
+    const client = fakeObsClient();
+    let proceed!: () => void;
+    const probe = vi.fn(() => new Promise<void>(resolve => { proceed = resolve; }));
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket, 2000, undefined, undefined, undefined, probe);
+    const opening = adapter.connect('ws://localhost:4455', '');
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledWith('ws://localhost:4455', 2000));
+    expect(adapter.getSnapshot().status).toBe('connecting');
+    await expect(adapter.execute({ id: 'switch', kind: 'obs.setProgramScene', label: '切换', sceneName: '机位' })).rejects.toThrow('还没连接');
+    expect(client.calls.map(([name]) => name)).toEqual(['GetVersion', 'GetInputKindList']);
+    proceed();
+    await expect(opening).resolves.toMatchObject({ status: 'connected' });
+    await adapter.mediaScenes.switchScene('机位');
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('主窗口无应答时退出连接，不创建场景，不留下成功状态', async () => {
+    const client = fakeObsClient();
+    const probe = vi.fn().mockRejectedValue(new Error('OBS 主窗口没有响应'));
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket, 2000, undefined, undefined, undefined, probe);
+    await expect(adapter.connect('ws://localhost:4455', '')).rejects.toThrow('主窗口没有响应');
+    expect(adapter.getSnapshot().status).toBe('error');
+    expect(adapter.getSnapshot().error).toContain('主窗口没有响应');
+    expect(client.calls.map(([name]) => name)).toEqual(['GetVersion', 'GetInputKindList']);
+    expect(probe).toHaveBeenCalledOnce();
+  });
+
+  it('主窗口检查还在等待时断开连接，旧应答不能把连接恢复成绿色', async () => {
+    const client = fakeObsClient();
+    let proceed!: () => void;
+    const probe = vi.fn(() => new Promise<void>(resolve => { proceed = resolve; }));
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket, 2000, undefined, undefined, undefined, probe);
+    const opening = adapter.connect('ws://localhost:4455', '');
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce());
+    await adapter.disconnect(); proceed();
+    await expect(opening).rejects.toThrow('连接已结束');
+    expect(adapter.getSnapshot().status).toBe('disconnected');
+  });
+
   it('鉴权失败明确进入 error，不吞错', async () => {
     const client = fakeObsClient();
     client.connectError = new Error('Authentication failed');

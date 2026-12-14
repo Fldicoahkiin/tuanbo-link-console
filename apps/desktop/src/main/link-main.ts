@@ -39,7 +39,7 @@ import { localObsConfigDirectory, portableObsCommand, prepareLocalObsConnection,
 import { localObsInstallation, verifyLocalObsTarget } from './link/local-obs-installation';
 import { prepareOriginalVideoCollection, supportsOriginalVideo, type MediaCollectionCopy } from './link/obs-media-collection';
 import { localObsConnectionResultSchema } from '@tb/schema';
-import { localObsConnectFailure, waitForObsEndpoint } from './link/obs-startup';
+import { confirmObsWindow, localObsConnectFailure, waitForObsEndpoint } from './link/obs-startup';
 import { obsLiveEditSchema, obsMediaPreparationSchema } from '@tb/schema';
 import { ObsLivePreview } from './link/obs-live-preview';
 import { ObsNativeSeek } from './link/obs-native-seek';
@@ -388,7 +388,8 @@ async function bootstrap(): Promise<void> {
     new ObsEditorPreview(join(app.getPath('documents'), '团播联动台', 'OBS预览'), locateLocalObs),
     new FileMaterialOwnLooks(join(app.getPath('userData'), 'link-integrations', 'obs-material-own-looks.json')),
     app.isPackaged ? join(process.resourcesPath, 'app.asar.unpacked', 'out', 'renderer', 'effect-textures')
-      : join(__dirname, '../../src/renderer/public/effect-textures'));
+      : join(__dirname, '../../src/renderer/public/effect-textures'),
+    (address, timeoutMs) => confirmObsWindow(address, identityHelper, timeoutMs));
   const processManager = new ExternalProcessManager(new WindowsProcessTools(identityHelper), obs, id => {
     if (id === 'obs') checkObsStartupAllowed();
   });

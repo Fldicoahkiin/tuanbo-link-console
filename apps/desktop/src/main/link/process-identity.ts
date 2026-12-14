@@ -26,6 +26,15 @@ export async function readTcpOwners(helper: string, ports: readonly number[]): P
   return connectionsSchema.parse(JSON.parse(stdout)).filter(row => requested.includes(row.localPort));
 }
 
+const obsWindowSchema = z.object({ status: z.enum(['ready', 'changed', 'unavailable', 'missing', 'denied', 'timeout']) }).strict();
+
+/** Probe the identified OBS main thread once. No activation or input. */
+export async function readObsWindow(helper: string, process: { pid: number; creationTime: string }, timeoutMs: number) {
+  const { stdout } = await run(helper, ['--obs-ui', String(process.pid), process.creationTime, String(timeoutMs)],
+    { windowsHide: true, timeout: timeoutMs + 1000, maxBuffer: 4096, encoding: 'utf8' });
+  return obsWindowSchema.parse(JSON.parse(stdout)).status;
+}
+
 const pidSchema = z.number().int().positive();
 const identitySchema = z.union([
   z.object({ pid: pidSchema, path: z.string().min(1), creationTime: z.string().regex(/^\d{1,20}$/), commandLine: z.string().nullable(),

@@ -4,7 +4,9 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 
 // Always use a fresh profile. Older OBS versions also discover the system plugin directory.
@@ -12,8 +14,10 @@ if (process.platform !== 'win32') throw new Error('Requires native Windows');
 const root = process.cwd();
 const sourceObs = process.argv[2];
 const sourceDll = process.argv[3];
-const useInstalledPlugin = process.argv[4] === '--installed-plugin';
-if (!sourceObs || !sourceDll) throw new Error('Usage: node scripts/verify-obs-bridge-deployment.mjs <OBS directory> <packaged DLL> [--installed-plugin]');
+const useInstalledPlugin = process.argv.includes('--installed-plugin');
+const checkCuts = process.argv.includes('--verify-cuts');
+const password = randomUUID();
+if (!sourceObs || !sourceDll) throw new Error('Usage: node scripts/verify-obs-bridge-deployment.mjs <OBS directory> <packaged DLL> [--installed-plugin] [--verify-cuts]');
 const require = createRequire(join(root, 'apps/desktop/package.json'));
 const viteRequire = createRequire(require.resolve('electron-vite/package.json'));
 const { build } = viteRequire('esbuild');
@@ -38,16 +42,22 @@ await mkdir(join(config, 'basic/profiles/Bridge'), { recursive: true });
 await mkdir(join(config, 'basic/scenes'), { recursive: true });
 await mkdir(join(config, 'plugin_config/obs-websocket'), { recursive: true });
 const port = 19000 + Math.floor(Math.random() * 10000);
-const global = `[General]\nFirstRun=false\nLastVersion=537001986\nEnableAutoUpdates=false\n\n[Basic]\nProfile=Bridge\nProfileDir=Bridge\nSceneCollection=Bridge\nSceneCollectionFile=Bridge\n\n[OBSWebSocket]\nFirstLoad=false\nServerEnabled=true\nServerPort=${port}\nAuthRequired=false\n`;
+const global = `[General]\nFirstRun=false\nLastVersion=537001986\nEnableAutoUpdates=false\n\n[Basic]\nProfile=Bridge\nProfileDir=Bridge\nSceneCollection=Bridge\nSceneCollectionFile=Bridge\n\n[OBSWebSocket]\nFirstLoad=false\nServerEnabled=true\nServerPort=${port}\nAuthRequired=true\nServerPassword=${password}\n`;
 await writeFile(join(config, 'global.ini'), global);
-await writeFile(join(config, 'user.ini'), `${global}\n[BasicWindow]\nPreviewEnabled=true\nSysTrayEnabled=false\n`);
+await writeFile(join(config, 'user.ini'), `${global}\n[BasicWindow]\nPreviewProgramMode=${checkCuts}\nPreviewEnabled=true\nSysTrayEnabled=false\n`);
 await writeFile(join(config, 'basic/profiles/Bridge/basic.ini'), '[General]\nName=Bridge\n[Video]\nBaseCX=640\nBaseCY=360\nOutputCX=640\nOutputCY=360\nFPSType=0\nFPSCommon=30\n[Output]\nMode=Simple\n');
-await writeFile(join(config, 'basic/scenes/Bridge.json'), JSON.stringify({ name: 'Bridge', current_scene: 'Bridge', current_program_scene: 'Bridge', sources: [{ name: 'Bridge', id: 'scene', settings: { items: [] } }], scene_order: [{ name: 'Bridge' }], version: 2 }));
-await writeFile(join(config, 'plugin_config/obs-websocket/config.json'), JSON.stringify({ alerts_enabled: false, auth_required: false, first_load: false, server_enabled: true, server_password: '', server_port: port }));
-await build({ stdin: { contents: `export { installObsPlugins } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';
-export { ObsWebSocketAdapter } from './apps/desktop/src/main/link/obs-websocket-adapter'; export { waitForObsEndpoint } from './apps/desktop/src/main/link/obs-startup';
+const cameras = checkCuts ? ['Camera A', 'Camera B', 'Camera C', 'Camera D'] : [];
+const sceneNames = ['Bridge', ...cameras];
+await writeFile(join(config, 'basic/scenes/Bridge.json'), JSON.stringify({
+  name: 'Bridge', current_scene: 'Bridge', current_program_scene: 'Bridge', version: 2,
+  sources: sceneNames.map(name => ({ name, id: 'scene', settings: { items: [] } })),
+  scene_order: sceneNames.map(name => ({ name }))
+}));
+await writeFile(join(config, 'plugin_config/obs-websocket/config.json'), JSON.stringify({ alerts_enabled: false, auth_required: true, first_load: false, server_enabled: true, server_password: password, server_port: port }));
+await build({ stdin: { contents: `export { materialSceneNames, MANAGED_OBS_SCENE_NAME } from './packages/core/src/managed-media-timeline'; export { installObsPlugins } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';
+export { ObsWebSocketAdapter } from './apps/desktop/src/main/link/obs-websocket-adapter'; export { confirmObsWindow, waitForObsEndpoint } from './apps/desktop/src/main/link/obs-startup';
 export { portablePluginEnvironment } from './apps/desktop/src/main/link/obs-portable-plugins'; export { obsPluginFiles } from './apps/desktop/src/main/link/obs-plugin-files'; export { findLocalObsPid } from './apps/desktop/src/main/link/obs-editor-preview';`, resolveDir: root }, tsconfig: join(root, 'tsconfig.base.json'), bundle: true, platform: 'node', format: 'cjs', loader: { '.lua': 'text' }, outfile: join(directory, 'deployment.cjs') });
-const { portablePluginEnvironment, obsPluginFiles, installObsPlugins, ObsLivePreview, ObsWebSocketAdapter, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
+const { materialSceneNames, MANAGED_OBS_SCENE_NAME, portablePluginEnvironment, obsPluginFiles, installObsPlugins, ObsLivePreview, ObsWebSocketAdapter, confirmObsWindow, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
 const originalProgramData = process.env.ProgramData;
 process.env.ProgramData = join(directory, 'program-data');
 const packaged = dirname(resolve(sourceDll));
@@ -71,17 +81,19 @@ const launch = await ps(`$env:${pluginEnv}_PATH=${quote(pluginPaths[pluginEnv + 
 const identity = JSON.parse(launch.stdout.replace(/^\uFEFF/, ''));
 const client = new ObsLivePreview(() => Promise.resolve(identity.pid));
 const socket = new OBSWebSocket();
-const adapter = new ObsWebSocketAdapter(directory, socket);
+const adapter = new ObsWebSocketAdapter(directory, socket, undefined, undefined, undefined, undefined,
+  (address, timeout) => confirmObsWindow(address, join(root, 'tools/process-identity/bin/tblink-process-identity.exe'), timeout));
 let connected = false;
 try {
   const address = `ws://127.0.0.1:${port}`;
   await waitForObsEndpoint(address, identity.pid, 30000, url => findLocalObsPid(url, join(root, 'tools/process-identity/bin/tblink-process-identity.exe')));
-  const status = await adapter.connect(address, '', 30000);
+  const status = await adapter.connect(address, password, 30000);
   connected = true;
   if (!(await adapter.readInventory()).scenes.includes('Bridge')) throw new Error('Isolated scene inventory missing');
   const exact = (await socket.call('GetInputKindList')).inputKinds.includes('tblink_media_source');
   const expected = Number(status.obsVersion.split('.')[0]) >= 32 && existsSync(join(obsDirectory, 'bin/64bit/avcodec-62.dll'));
   if (exact !== expected) throw new Error('Unexpected exact-video source availability: ' + exact);
+  const cuts = checkCuts ? await verifyCuts(adapter.mediaScenes) : undefined;
   const frames = [];
   for (let i = 0; i < 3; i++) {
     // An idle canvas can skip several seconds before it asks for its next frame.
@@ -99,7 +111,7 @@ try {
     if (present !== (!name.endsWith('.tbdll') || exact)) throw new Error('Unexpected loaded component: ' + installed);
   }
   const loaded = loadedFiles.find(path => basename(path) === 'tblink-realtime-preview.dll');
-  const report = { passed: true, obsVersion: status.obsVersion, exactVideo: exact, webSocketVersion: status.webSocketVersion, executable, plugin: loaded, packagedSha256: createHash('sha256').update(await readFile(resolve(sourceDll))).digest('hex'), frames, scope: useInstalledPlugin ? 'Fresh portable OBS/config with verified system-installed DLL.' : 'Fresh portable OBS/config with isolated packaged DLL.' };
+  const report = { passed: true, cuts, obsVersion: status.obsVersion, exactVideo: exact, webSocketVersion: status.webSocketVersion, executable, plugin: loaded, packagedSha256: createHash('sha256').update(await readFile(resolve(sourceDll))).digest('hex'), frames, scope: useInstalledPlugin ? 'Fresh portable OBS/config with verified system-installed DLL.' : 'Fresh portable OBS/config with isolated packaged DLL.' };
   await writeFile(join(directory, 'result.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
 } catch (error) {
@@ -107,11 +119,12 @@ try {
   throw error;
 } finally {
   client.close();
-  if (!connected) { await socket.connect(`ws://127.0.0.1:${port}`); connected = true; }
-  const stream = await socket.call('GetStreamStatus');
-  const record = await socket.call('GetRecordStatus');
-  assertIdle(stream, record);
-  await socket.disconnect();
+  if (!connected) { await socket.connect(`ws://127.0.0.1:${port}`, password); connected = true; }
+  try {
+    assertIdle(await query('GetStreamStatus'), await query('GetRecordStatus'));
+  } finally {
+    await socket.disconnect();
+  }
   const close = await ps(`$p=Get-Process -Id ${identity.pid} -ErrorAction Stop; if(-not $p.MainModule.FileName.Equals(${quote(executable)},[StringComparison]::OrdinalIgnoreCase) -or $p.StartTime.ToUniversalTime().ToString('o') -ne ${quote(identity.started)}){throw 'Process identity changed'};
 Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public class CloseBridgeTest { public delegate bool E(IntPtr h,IntPtr p); [DllImport("user32.dll")] static extern bool EnumWindows(E e,IntPtr p); [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint p); [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder s,int n); [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l); public static bool Close(uint pid){ bool sent=false;EnumWindows((h,p)=>{uint id;GetWindowThreadProcessId(h,out id);var s=new StringBuilder(512);GetWindowText(h,s,512);if(id==pid && s.ToString().StartsWith("OBS ")){sent=PostMessage(h,16,IntPtr.Zero,IntPtr.Zero);return false;}return true;},IntPtr.Zero);return sent;}}';
 if(-not [CloseBridgeTest]::Close(${identity.pid})){throw 'OBS refused normal close'}; if(-not $p.WaitForExit(15000)){throw 'OBS did not exit; process retained'}`);
@@ -120,4 +133,77 @@ if(-not [CloseBridgeTest]::Close(${identity.pid})){throw 'OBS refused normal clo
 
 function assertIdle(stream, record) {
   if (stream.outputActive || record.outputActive) throw new Error('Isolated OBS output is active; refusing to close');
+}
+
+// Direct readbacks belong to this probe only. Bound them separately so an
+// unresponsive OBS cannot stall the verifier before its normal cleanup.
+async function query(type, data) {
+  let timer;
+  try {
+    return await Promise.race([
+      socket.call(type, data),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(type + ' timed out')), 2000); })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function verifyCuts(scenes) {
+  const output = MANAGED_OBS_SCENE_NAME;
+  const image = await readFile(join(root, 'apps/desktop/build/icon.png'));
+  const sha256 = createHash('sha256').update(image).digest('hex');
+  const assets = Array.from({ length: 256 }, (_, i) => ({
+    id: 'image-' + i, name: 'image-' + i + '.png', folderId: null, relativePath: 'assets/' + i + '.png',
+    kind: 'image', sha256, byteLength: image.length
+  }));
+  const pathFor = asset => join(directory, asset.name);
+  for (const asset of assets) await writeFile(pathFor(asset), image);
+  for (let i = 0; i < assets.length; i += 4) {
+    const group = await Promise.allSettled(assets.slice(i, i + 4).map(async (asset, offset) => {
+      await delay(offset * 6);
+      await scenes.prepare('probe', asset, pathFor(asset));
+    }));
+    for (const result of group) if (result.status === 'rejected') throw result.reason;
+  }
+  await scenes.prepareOutputLayout();
+  const check = async expected => {
+    const items = await query('GetSceneItemList', { sceneName: output });
+    const actual = items.sceneItems.filter(row => row.sceneItemEnabled)
+      .sort((a, b) => b.sceneItemIndex - a.sceneItemIndex).map(row => row.sourceName);
+    assert.deepEqual(actual, expected);
+    assert.equal((await query('GetCurrentProgramScene')).currentProgramSceneName, output);
+  };
+  const acks = [];
+  let returnMs;
+  for (let i = 0; i < 128; i++) {
+    const asset = assets[(i * 29) % assets.length];
+    const names = materialSceneNames('probe', asset);
+    if (i === 84) {
+      // The isolated Bridge scene represents an operator takeover.
+      await query('SetCurrentProgramScene', { sceneName: 'Bridge' });
+      await delay(650);
+      assert.equal((await query('GetCurrentProgramScene')).currentProgramSceneName, 'Bridge');
+    }
+    const start = performance.now();
+    await scenes.execute({
+      ...names, id: 'start-' + i, phase: 'start', frameNumber: i, itemId: 'song', clipId: 'clip-' + i,
+      layerId: 'layer', layerIndex: 0, layerCount: 1, assetId: asset.id, assetName: asset.name,
+      assetKind: asset.kind, relativePath: asset.relativePath, sourceOffsetMs: 0, embeddedAudioEnabled: false
+    }, pathFor(asset));
+    const elapsed = performance.now() - start;
+    acks.push(elapsed);
+    if (i === 84) returnMs = elapsed;
+    await check([names.sourceName]);
+  }
+  const composition = '团播联动台·叠加·校验';
+  await scenes.prepareComposition(composition, cameras);
+  for (let i = 0; i < 48; i++) {
+    const layers = [cameras[i % 4], cameras[(i + 2) % 4]];
+    await scenes.compose(composition, layers);
+    await check(layers);
+  }
+  acks.sort((a, b) => a - b);
+  return { sources: assets.length, verified: acks.length, composites: 48, returnMs,
+    ackMedianMs: (acks[63] + acks[64]) / 2, ackP95Ms: acks[121], ackMaxMs: acks.at(-1) };
 }

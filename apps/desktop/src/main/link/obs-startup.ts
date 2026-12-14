@@ -1,4 +1,24 @@
-import { findLocalObsPid } from './obs-editor-preview';
+import { findLocalObsPid, findLocalObsProcess } from './obs-editor-preview';
+import { readObsWindow } from './process-identity';
+
+/** OBS may accept authenticated reads before its UI has finished connecting
+ * signal handlers. CreateScene during that window can deadlock OBS itself.
+ * Do this once per local connection, never on the audio clock or on a cut. */
+export async function confirmObsWindow(address: string, helper: string, timeoutMs: number,
+  locate = findLocalObsProcess, read = readObsWindow): Promise<void> {
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(address).hostname)) return;
+  const identity = await locate(address, helper);
+  if (!identity) throw new Error('无法确认本机 OBS 的连接，请核对端口后重新连接');
+  const status = await read(helper, identity, timeoutMs);
+  switch (status) {
+    case 'ready': return;
+    case 'changed': throw new Error('本机 OBS 已关闭或更换，请重新连接');
+    case 'missing': throw new Error('还没找到 OBS 主窗口，请等 OBS 打开后重新连接');
+    case 'denied': throw new Error('Windows 拒绝检查 OBS 窗口，请检查两个程序的运行权限');
+    case 'unavailable': throw new Error('无法确认本机 OBS 是否仍在运行，请检查 OBS 后再连接');
+    case 'timeout': throw new Error('OBS 主窗口没有响应。请检查 OBS 是否卡住或有启动提示，恢复后重新连接');
+  }
+}
 
 /** Wait for the owned process to listen before the single WebSocket connect attempt. */
 export async function waitForObsEndpoint(address: string, pid: number, timeoutMs: number, locate = findLocalObsPid, stillRunning?: () => Promise<boolean>): Promise<void> {

@@ -1,7 +1,28 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { toUserErrorMessage } from '@tb/core/link';
-import { localObsConnectFailure, waitForObsEndpoint } from './obs-startup';
+import { confirmObsWindow, localObsConnectFailure, waitForObsEndpoint } from './obs-startup';
 afterEach(() => { vi.useRealTimers(); });
+it('只检查本机监听进程，保留 PID 和创建时间，远程地址不探测本机窗口', async () => {
+  const target = { pid: 142, creationTime: '134095188156123456' };
+  const locate = vi.fn().mockResolvedValue(target), probe = vi.fn().mockResolvedValue('ready');
+  await confirmObsWindow('ws://192.0.2.3:4455', 'helper', 1000, locate, probe);
+  expect(locate).not.toHaveBeenCalled();
+  expect(probe).not.toHaveBeenCalled();
+  await confirmObsWindow('ws://[::1]:4455', 'helper', 850, locate, probe);
+  expect(probe.mock.calls).toEqual([['helper', target, 850]]);
+  locate.mockResolvedValue(null);
+  await expect(confirmObsWindow('ws://localhost:4455', 'helper', 1000, locate, probe)).rejects.toThrow('端口');
+  expect(probe).toHaveBeenCalledTimes(1);
+});
+
+it.each([['missing', '还没找到'], ['denied', '权限'], ['changed', '更换'], ['unavailable', '运行'], ['timeout', '没有响应']])(
+  '窗口检查 %s 时只提示一次，不重发', async (status, message) => {
+    const locate = vi.fn().mockResolvedValue({ pid: 142, creationTime: '134095188156123456' });
+    const probe = vi.fn().mockResolvedValue(status);
+    await expect(confirmObsWindow('ws://127.0.0.1:4455', 'helper', 2000, locate, probe)).rejects.toThrow(message);
+    expect(probe).toHaveBeenCalledOnce();
+  });
+
 it('等待本次启动的进程监听后才允许连接', async () => {
   const locate = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(42);
   await waitForObsEndpoint('ws://127.0.0.1:4455', 42, 2000, locate);

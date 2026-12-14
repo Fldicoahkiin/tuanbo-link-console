@@ -130,7 +130,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     readonly editorPreview?: ObsEditorPreview,
     /** Where the console's material decoders keep their own look in OBS (0.5.9 E16): on this machine in the app. */
     ownLooks: MaterialOwnLooks = new MemoryMaterialOwnLooks(),
-    textureDirectory?: string
+    textureDirectory?: string,
+    private readonly confirmWindow?: (address: string, timeoutMs: number) => Promise<void>
   ) {
     this.client = client;
     this.requests = new ObsRequestScheduler(requestTimeoutMs, error => {
@@ -169,9 +170,12 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.client.on('SceneItemListReindexed', ({ sceneName, sceneItems }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeOrder(sceneItems);
     });
-    for (const event of ['SceneItemCreated', 'SceneItemRemoved'] as const) {
-      this.client.on(event, ({ sceneName }) => { if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.invalidateLayout(); });
-    }
+    this.client.on('SceneItemCreated', ({ sceneName, sceneUuid, sceneItemId, sourceName, sourceUuid }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeCreated(sceneUuid, sourceName, sceneItemId, sourceUuid);
+    });
+    this.client.on('SceneItemRemoved', ({ sceneName }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.invalidateLayout();
+    });
     this.client.on('CurrentSceneCollectionChanging', () => {
       this.changingCollection = true;
       this.mediaScenes.clear();
@@ -181,6 +185,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.changingCollection = false;
     });
     this.client.on('CurrentProgramSceneChanged', ({ sceneName }) => {
+      this.mediaScenes.programChanged();
       for (const listener of this.programListeners) listener(sceneName);
     });
     this.client.on('SceneTransitionStarted', () => { this.transitioning = true; });
@@ -364,9 +369,17 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       checkObsRequests(version.obsVersion, version.availableRequests);
       const kinds = await this.readWhenReady(connection, deadline, () => this.client.call('GetInputKindList'), 'OBS 来源类型检查');
       this.requireCurrentConnection(connection);
+      if (this.confirmWindow) {
+        const remaining = Math.ceil(deadline - performance.now());
+        if (remaining <= 0) throw new Error('等待 OBS 启动超时，请查看 OBS 窗口是否有提示');
+        await withTimeout(this.confirmWindow(url, Math.min(remaining, this.requestTimeoutMs)), remaining, '等待 OBS 主窗口响应');
+        this.requireCurrentConnection(connection);
+      }
       this.availableRequests = new Set(version.availableRequests);
       this.mediaScenes.clear(); this.changingCollection = false;
       this.mediaScenes.configureInputKinds(kinds.inputKinds);
+      this.mediaScenes.configureLocalProgramRead(this.availableRequests.has('GetCurrentProgramScene')
+        && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname));
       this.checkingReadiness = false;
       this.editorPreview?.configure(url);
       this.requests.connect();

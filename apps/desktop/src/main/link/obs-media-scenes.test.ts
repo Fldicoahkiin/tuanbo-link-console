@@ -9,7 +9,7 @@ const names = materialSceneNames('project', asset);
 const event: ManagedMediaEvent = { ...names, id: 'start', phase: 'start', frameNumber: 194, itemId: 'song', clipId: 'clip', layerId: 'layer', layerIndex: 0, layerCount: 1, assetId: asset.id, assetName: asset.name, assetKind: 'video', relativePath: asset.relativePath, sourceOffsetMs: 2300, embeddedAudioEnabled: false };
 
 /** `aheadOnPlay`: OBS's transient cursor right after PLAY, reported ahead of the decoder. */
-function fixture(resetOnSceneSwitch = false, startsNearOrigin = false, aheadOnPlay = 0) {
+function fixture(resetOnSceneSwitch = false, startsNearOrigin = false, aheadOnPlay = 0, created?: (name: string, id: number) => void) {
   const calls: Array<{ requestType: string; requestData?: unknown }> = [];
   const responses = new Map<string, unknown>([
     ['GetSceneList', { scenes: [] }], ['CreateInput', { sceneItemId: 1 }],
@@ -61,6 +61,7 @@ function fixture(resetOnSceneSwitch = false, startsNearOrigin = false, aheadOnPl
     if (type === 'CreateInput' || type === 'CreateSceneItem') {
       const sourceName = String(values.inputName ?? values.sourceName), sceneItemId = items.size + 1;
       items.set(sourceName, { sourceName, sceneItemId, sceneItemIndex: items.size, sceneItemEnabled: values.sceneItemEnabled === true });
+      if (type === 'CreateInput' && created) { created(sourceName, sceneItemId); return { sceneItemId, inputUuid: sourceName }; }
       return { sceneItemId };
     }
     if (type === 'GetPersistentData') return { slotValue: stored.get(String(values.slotName)) ?? null };
@@ -90,6 +91,93 @@ function seekTargets(calls: Array<{ requestType: string; requestData?: unknown }
 async function held<T>(operation: Promise<T>): Promise<T> {
   await vi.advanceTimersByTimeAsync(400); return operation;
 }
+
+describe('批量准备和连续切换自有来源', () => {
+  const output = MANAGED_OBS_SCENE_NAME;
+  const image: LinkMediaAsset = { ...asset, kind: 'image', name: '背景.png', relativePath: 'assets/back.png' };
+  const picture = { ...event, ...materialSceneNames('project', image), assetKind: image.kind, assetName: image.name, relativePath: image.relativePath };
+  const path = 'C:/back.png';
+  const program = { currentProgramSceneName: output, currentProgramSceneUuid: output };
+
+  it.each([true, false])('512 张图的创建事件先到=%s，准备阶段只读一次清单，开播前必须读回全部图层', async early => {
+    const { scenes, calls } = fixture(false, false, 0, (name, id) => {
+      if (early) scenes.observeCreated(output, name, id, name);
+    });
+    const files = Array.from({ length: 512 }, (_, i) => ({ ...image, id: 'file-' + i, sha256: i.toString(16).padStart(64, '0') }));
+    for (let start = 0; start < files.length; start += 4) {
+      await Promise.all(files.slice(start, start + 4).map(async (file, offset) => {
+        await scenes.prepare('project', file, path);
+        const { sourceName } = materialSceneNames('project', file);
+        if (!early) scenes.observeCreated(output, sourceName, start + offset + 1, sourceName);
+      }));
+    }
+    const reads = () => calls.filter(row => row.requestType === 'GetSceneItemList').length;
+    expect(calls.filter(row => row.requestType === 'CreateInput')).toHaveLength(files.length);
+    expect(reads()).toBe(1);
+    await scenes.prepareOutputLayout();
+    await scenes.prepareOutputLayout();
+    expect(reads()).toBe(2);
+    scenes.observeCreated(output, '外部来源', 700, 'other');
+    await scenes.prepareOutputLayout();
+    expect(reads()).toBe(3);
+  });
+
+  it.each(['身份不符', '两个编号', '集合已换'])('拒绝交错到达的创建回执，%s', async reason => {
+    const { scenes, calls } = fixture(false, false, 0, (name, id) => {
+      if (reason === '集合已换') { scenes.clear(); return; }
+      if (reason === '两个编号') scenes.observeCreated(output, name, id + 1, name);
+      scenes.observeCreated(output, name, id, reason === '身份不符' ? 'other' : name);
+      scenes.invalidateLayout();
+    });
+    await expect(scenes.prepare('project', image, path)).rejects.toThrow(/已作废|与读回的来源不一致/);
+    expect(calls.some(row => row.requestType === 'SetSceneItemTransform' || row.requestType === 'SetPersistentData')).toBe(false);
+  });
+
+  it.each([true, false])('旧画面需要保留=%s，只有仍可能遮挡新画面才调整顺序', async keep => {
+    const { scenes, calls } = fixture();
+    const other = { ...image, id: 'other', name: '上一张.png' };
+    const earlier = { ...picture, ...materialSceneNames('project', other), assetId: other.id, assetName: other.name };
+    await scenes.prepare('project', image, path);
+    await scenes.prepare('project', other, path);
+    await scenes.execute(earlier, path);
+    calls.length = 0;
+    await scenes.execute(picture, path, undefined, 'stop', keep ? new Map([[earlier.sourceName, path]]) : undefined);
+    expect(calls.filter(row => row.requestType === 'SetSceneItemIndex')).toHaveLength(keep ? 1 : 0);
+    expect(calls.filter(row => row.requestType === 'SetSceneItemEnabled')).toHaveLength(keep ? 1 : 2);
+  });
+
+  it('只在正式画面和输出编号都读回一致时省去重复选择，切走后和读回中途变化都重选', async () => {
+    const { scenes, calls, responses, client } = fixture();
+    scenes.configureLocalProgramRead(true);
+    await scenes.prepare('project', image, path);
+    const switchCount = () => calls.filter(row => row.requestType === 'SetCurrentProgramScene').length;
+    const cut = () => scenes.execute(picture, path);
+    await cut();
+    expect(switchCount()).toBe(1);
+    responses.set('GetCurrentProgramScene', program);
+    await cut();
+    expect(switchCount()).toBe(1);
+    expect(calls.filter(row => row.requestType === 'SetSceneItemEnabled' && (row.requestData as { sceneItemEnabled: boolean }).sceneItemEnabled)).toHaveLength(2);
+    responses.set('GetCurrentProgramScene', { ...program, currentProgramSceneName: '机位', currentPreviewSceneName: output });
+    await cut();
+    responses.set('GetCurrentProgramScene', { ...program, currentProgramSceneUuid: 'other' });
+    await cut();
+    expect(switchCount()).toBe(3);
+    responses.set('GetCurrentProgramScene', program);
+    const call = client.call;
+    vi.spyOn(client, 'call').mockImplementation((type, data) => {
+      if (type === 'GetCurrentProgramScene') scenes.programChanged();
+      return call(type, data);
+    });
+    await cut();
+    expect(switchCount()).toBe(4);
+    scenes.configureLocalProgramRead(false);
+    calls.length = 0;
+    await cut();
+    expect(switchCount()).toBe(1);
+    expect(calls.some(row => row.requestType === 'GetCurrentProgramScene')).toBe(false);
+  });
+});
 
 describe('素材独立场景播放', () => {
   it('重复准备同一预备来源复用图层清单，仍核对每次的文件和激活重播设置', async () => {
@@ -226,12 +314,20 @@ describe('素材独立场景播放', () => {
       const visible = Array.from({ length: 2 + cut % 7 }, (_, i) => 1 + (cut * 3 + i * 5) % names.length);
       const wanted = visible.map(id => names[id - 1]!);
       const hidden = order.filter(id => !visible.includes(id));
+      // Independent quadratic reference for the minimum move count.
+      const lengths: number[] = [];
+      for (const id of visible) {
+        const before = order.indexOf(id);
+        lengths.push(1 + Math.max(0, ...lengths.filter((_, j) => order.indexOf(visible[j]!) > before)));
+      }
       await scenes.compose(output, wanted);
+      expect(calls.filter(row => row.requestType === 'SetSceneItemIndex')).toHaveLength(visible.length - Math.max(...lengths));
       expect(order.filter(id => visible.includes(id)).reverse()).toEqual(visible);
       expect(order.filter(id => !visible.includes(id))).toEqual(hidden);
       calls.length = 0;
       await scenes.compose(output, wanted);
       expect(calls.map(call => call.requestType)).toEqual(['SetCurrentProgramScene']);
+      calls.length = 0;
     }
   });
 

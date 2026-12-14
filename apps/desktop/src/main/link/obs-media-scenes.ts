@@ -23,7 +23,10 @@ const compositionItemsSchema = z.array(z.object({ sourceName: z.string().min(1),
   sourceUuid: z.string().optional(), sceneItemIndex: z.number().int().nonnegative(), sceneItemEnabled: z.boolean() }));
 type OutputItem = z.infer<typeof compositionItemsSchema>[number] & { observed: number; row: number };
 /** A null entry is ambiguous: OBS allows multiple scene items for one source. */
-type OutputLayout = { byId: Map<number, OutputItem>; byName: Map<string, OutputItem | null>; enabled: Set<OutputItem>; order: OutputItem[] };
+type MaterialItem = Pick<OutputItem, 'sourceName' | 'sceneItemId' | 'sourceUuid'>;
+type CreatingMaterial = { observed?: MaterialItem; conflict?: boolean };
+type MaterialIndex = { byName: Map<string, MaterialItem | null>; ids: Set<number> };
+type OutputLayout = { byId: Map<number, OutputItem>; enabled: Set<OutputItem>; order: OutputItem[] };
 
 function setVisibility(layout: OutputLayout, item: OutputItem, enabled: boolean): void {
   item.sceneItemEnabled = enabled;
@@ -31,23 +34,42 @@ function setVisibility(layout: OutputLayout, item: OutputItem, enabled: boolean)
   else layout.enabled.delete(item);
 }
 
-/** If visible layers already stack correctly the thousands of hidden items
- * need no ordering work. Otherwise move bottom first, preserving all other IDs. */
+/** OBS moves the corresponding UI rows on every reorder. Leave the longest
+ * already-ordered subsequence of visible layers in place. Only insert its
+ * neighbours, preserving the relative order of all other sources. */
 function compositionOrderRequests(sceneName: string, layers: OutputItem[]): Requests {
   if (layers.every((item, index) => !index || item.sceneItemIndex < layers[index - 1]!.sceneItemIndex)) return [];
-  // Placing one layer at a time at the bottom leaves all unplaced items
-  // in their original relative order. Only the first remaining index can
-  // already be at its target. No need to sort or copy the hidden inputs.
-  const placed = new Set<number>();
-  let first = 0;
-  const requests: Requests = [];
-  for (let index = 0; index < layers.length; index++) {
-    const item = layers[layers.length - 1 - index]!;
-    if (item.sceneItemIndex !== first) {
-      requests.push({ requestType: 'SetSceneItemIndex', requestData: { sceneName, sceneItemId: item.sceneItemId, sceneItemIndex: index } });
+  const positions = layers.map(item => item.sceneItemIndex);
+  const tails: number[] = [], previous: number[] = [];
+  for (let i = layers.length - 1; i >= 0; i--) {
+    let low = 0, high = tails.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (positions[tails[mid]!]! < positions[i]!) low = mid + 1;
+      else high = mid;
     }
-    placed.add(item.sceneItemIndex);
-    while (placed.has(first)) first++;
+    previous[i] = tails[low - 1] ?? -1;
+    tails[low] = i;
+  }
+  const top = tails[tails.length - 1]!;
+  const fixed = new Set<number>();
+  for (let i = top; i >= 0; i = previous[i]!) fixed.add(i);
+  const requests: Requests = [];
+  for (let i = 0; i < layers.length; i++) {
+    if (fixed.has(i)) continue;
+    // Layers above the first fixed one go just above it, in top-down
+    // order. After that each goes just below the previous layer. Account
+    // for the old slot being removed before the insertion.
+    const from = positions[i]!, neighbour = positions[i < top ? top : i - 1]!;
+    const to = neighbour + Number(i < top) - Number(from < neighbour);
+    if (from === to) continue;
+    requests.push({ requestType: 'SetSceneItemIndex', requestData: { sceneName, sceneItemId: layers[i]!.sceneItemId, sceneItemIndex: to } });
+    for (let j = 0; j < positions.length; j++) {
+      const current = positions[j]!;
+      if (current > from && current <= to) positions[j] = current - 1;
+      if (current < from && current >= to) positions[j] = current + 1;
+    }
+    positions[i] = to;
   }
   return requests;
 }
@@ -199,6 +221,8 @@ export class ObsMediaScenes {
   private readonly startedClips = new Map<string, { clipId: string; audible: boolean; editor?: boolean; startup?: { cursor: number; until: number } }>();
   private readonly cameraItems = new Map<string, number>();
   private outputItems: OutputLayout | null = null;
+  private materials: MaterialIndex | null = null;
+  private readonly creating = new Map<string, CreatingMaterial>();
   private readingItems: Promise<OutputLayout> | null = null;
   private visibilityRevision = 0;
   private orderRevision = 0;
@@ -209,13 +233,92 @@ export class ObsMediaScenes {
   private readonly savedMaterials = new Map<string, number>();
   private preparingCameras: Promise<void> = Promise.resolve();
   private layoutLayers: readonly string[] = [];
+  private checkLocalProgram = false;
+  private programRevision = 0;
 
-  invalidateLayout(): void { this.outputEpoch++; this.outputItems = null; this.readingItems = null; }
+  configureLocalProgramRead(enabled: boolean): void { this.checkLocalProgram = enabled; }
+  programChanged(): void { this.programRevision++; }
+
+  /** Selecting the same output synchronously blocks on the OBS UI thread even
+   * though only the layers changed. Ask OBS at this cut, never trust the last
+   * command or the preview scene. Explicit switches and seeks always select. */
+  private async materialSwitch(event: ManagedMediaEvent, verify: boolean): Promise<Requests> {
+    if (event.deferSceneSwitch) return [];
+    const uuid = this.outputUuid;
+    if (verify && this.checkLocalProgram && uuid) {
+      const revision = this.programRevision;
+      const actual = await this.request(() => this.client.call('GetCurrentProgramScene'), '核对 OBS 正式画面');
+      if (revision === this.programRevision && this.outputUuid === uuid && actual.currentProgramSceneUuid === uuid
+        && actual.currentProgramSceneName === MANAGED_OBS_SCENE_NAME) return [];
+    }
+    return [{ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }];
+  }
+
+  invalidateLayout(): void {
+    this.outputEpoch++; this.outputItems = null; this.readingItems = null; this.materials = null;
+  }
+
+  /** Creating our own disabled inputs changes the stacking order. Keep only
+   * verified identities for the other files in the preparation batch. Never
+   * use these partial results for a live cut. Events and replies may cross. */
+  observeCreated(sceneUuid: string, sourceName: string, id: number, uuid: string): void {
+    const pending = this.creating.get(sourceName);
+    if (pending && this.outputUuid && sceneUuid === this.outputUuid) {
+      const previous = pending.observed;
+      if (previous && (previous.sceneItemId !== id || previous.sourceUuid !== uuid)) pending.conflict = true;
+      pending.observed = { sourceName, sceneItemId: id, sourceUuid: uuid };
+    }
+    const index = this.materials;
+    if (!index || !this.outputUuid || sceneUuid !== this.outputUuid || !Number.isSafeInteger(id)
+      || typeof uuid !== 'string' || !uuid) { this.invalidateLayout(); return; }
+    const known = index.byName.get(sourceName);
+    if (known?.sceneItemId === id && known.sourceUuid === uuid) return;
+    if (!pending || this.readingItems || known !== undefined || index.ids.has(id)) {
+      if (pending && (known !== undefined || index.ids.has(id))) pending.conflict = true;
+      this.invalidateLayout(); return;
+    }
+    this.outputItems = null;
+    index.byName.set(sourceName, { sourceName, sceneItemId: id, sourceUuid: uuid });
+    index.ids.add(id);
+  }
+
+  private async createHiddenInput(sourceName: string, inputKind: string, inputSettings: Record<string, JsonValue>, label: string) {
+    const token: CreatingMaterial = {};
+    this.creating.set(sourceName, token);
+    try {
+      const created = await this.request(() => this.client.call('CreateInput', {
+        sceneName: MANAGED_OBS_SCENE_NAME, inputName: sourceName, inputKind, inputSettings, sceneItemEnabled: false
+      }), label);
+      if (this.creating.get(sourceName) !== token) throw new Error('OBS 场景集合已更换，旧素材准备已作废');
+      const observed = token.observed ?? this.materials?.byName.get(sourceName);
+      if (token.conflict || observed === null || (observed && (observed.sceneItemId !== created.sceneItemId ||
+        (created.inputUuid && observed.sourceUuid !== created.inputUuid))) ||
+        (!observed && this.materials?.ids.has(created.sceneItemId))) {
+        throw new Error('OBS 新建素材与读回的来源不一致，请重新核对输出场景');
+      }
+      this.observeCreated(this.outputUuid ?? '', sourceName, created.sceneItemId, created.inputUuid);
+      return created;
+    } catch (error) {
+      if (this.creating.get(sourceName) === token) this.invalidateLayout();
+      throw error;
+    } finally {
+      if (this.creating.get(sourceName) === token) this.creating.delete(sourceName);
+    }
+  }
+
+  private async materialItem(sourceName: string): Promise<MaterialItem | undefined> {
+    if (!this.materials) await this.readOutputItems();
+    if (!this.materials) throw new Error('OBS 输出来源已变化，请重新核对素材');
+    const match = this.materials.byName.get(sourceName);
+    if (match === null) throw new Error('输出里有多个同名素材，请在 OBS 核对：' + sourceName);
+    return match;
+  }
 
   /** An OBS event observed during a batch takes precedence over that batch's
    * older request. Unknown entries and membership changes require a full read. */
   observeVisibility(id: number, enabled: boolean): void {
     const layout = this.outputItems, item = layout?.byId.get(id);
+    if (!layout && !this.readingItems && this.materials?.ids.has(id)) return;
     if (!layout || !item || typeof enabled !== 'boolean') { this.invalidateLayout(); return; }
     item.observed = ++this.visibilityRevision;
     setVisibility(layout, item, enabled);
@@ -260,7 +363,8 @@ export class ObsMediaScenes {
     const parsed = compositionItemsSchema.safeParse(response.sceneItems);
     if (!parsed.success) throw new Error('OBS 输出场景项身份无效，请检查来源列表', { cause: parsed.error });
     const items = parsed.data;
-    const layout: OutputLayout = { byId: new Map(), byName: new Map(), enabled: new Set(), order: new Array<OutputItem>(items.length) };
+    const byName: MaterialIndex['byName'] = new Map();
+    const layout: OutputLayout = { byId: new Map(), enabled: new Set(), order: new Array<OutputItem>(items.length) };
     for (const [row, entry] of items.entries()) {
       if (layout.byId.has(entry.sceneItemId) || entry.sceneItemIndex >= items.length || layout.order[entry.sceneItemIndex]) {
         throw new Error('OBS 输出场景项编号或顺序有误，请检查来源列表');
@@ -268,7 +372,7 @@ export class ObsMediaScenes {
       const item = { ...entry, row, observed: 0 };
       layout.order[item.sceneItemIndex] = item;
       layout.byId.set(item.sceneItemId, item);
-      layout.byName.set(item.sourceName, layout.byName.has(item.sourceName) ? null : item);
+      byName.set(item.sourceName, byName.has(item.sourceName) ? null : item);
       if (item.sceneItemEnabled) layout.enabled.add(item);
     }
     if (!this.restoredItemIds && this.outputUuid) {
@@ -285,6 +389,7 @@ export class ObsMediaScenes {
       if (epoch === this.outputEpoch) this.restoredItemIds = true;
     }
     if (epoch !== this.outputEpoch) throw new Error('读取期间 OBS 输出来源已变化，请重新核对素材');
+    this.materials = { byName, ids: new Set(layout.byId.keys()) };
     this.outputItems = layout;
     return layout;
   }
@@ -339,10 +444,10 @@ export class ObsMediaScenes {
     private readonly textureDirectory?: string) {}
   /** OBS disconnected or reconnected: this session's book goes; the material's own looks kept on the machine stay. */
   clear(): void {
-    this.collectionRevision++;
+    this.collectionRevision++; this.programChanged();
     this.invalidateScenes();
     this.creatingOutput = null; this.preparingCameras = Promise.resolve();
-    this.preparingMaterials.clear(); this.prepared.clear(); this.active.clear(); this.startedClips.clear();
+    this.creating.clear(); this.preparingMaterials.clear(); this.prepared.clear(); this.active.clear(); this.startedClips.clear();
     this.cameraItems.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false;
     this.invalidateLayout(); this.layoutLayers = []; this.primed.clear(); this.looks.clear(); this.liveItems.clear();
     this.editorSeeks.clear(); this.liveEdits.clear(); this.openingDecoders.clear(); this.stoppingDecoders.clear(); this.untrusted.clear(); this.filterStates.clear(); this.filterProblems.clear(); this.canvas = null;
@@ -389,8 +494,8 @@ export class ObsMediaScenes {
         || !includesObsMediaPath(primary.playbackPaths, settings.inputSettings.local_file)) throw new Error('准备的素材设置和原来源对不上');
       const playbackPath = settings.inputSettings.local_file, hardwareDecode = settings.inputSettings.hw_decode;
       if (typeof hardwareDecode !== 'boolean') throw new Error('预备素材解码配置无效');
-      const found = (await this.readOutputItems()).byName.get(sourceName);
-      if (found === null) throw new Error(`输出里有多个同名素材，请在 OBS 核对：${sourceName}`);
+      const found = await this.materialItem(sourceName);
+      let sourceUuid = found?.sourceUuid;
       let sceneItemId: number;
       let inputKind = primary.inputKind;
       if (found) {
@@ -410,11 +515,9 @@ export class ObsMediaScenes {
         }
         sceneItemId = found.sceneItemId;
       } else {
-        const created = await this.request(() => this.client.call('CreateInput', {
-          sceneName: MANAGED_OBS_SCENE_NAME, inputName: sourceName, inputKind: primary.inputKind, sceneItemEnabled: false,
-          inputSettings: { ...settings.inputSettings, restart_on_activate: false, close_when_inactive: false, looping: false }
-        }), '创建隐藏预备解码器');
-        this.invalidateLayout();
+        const created = await this.createHiddenInput(sourceName, primary.inputKind,
+          { ...settings.inputSettings, restart_on_activate: false, close_when_inactive: false, looping: false }, '创建隐藏预备解码器');
+        sourceUuid = created.inputUuid;
         sceneItemId = created.sceneItemId;
         this.openingDecoders.set(sourceName, sceneItemId);
         // A new input has no filters at all (E17); the copy below reads it once more all the same.
@@ -426,7 +529,7 @@ export class ObsMediaScenes {
         { requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId, sceneItemEnabled: false } }
       ]);
       await this.copyPresentation(primaryName, sourceName);
-      await this.rememberMaterial(sourceName, sceneItemId, typeof found?.sourceUuid === 'string' ? found.sourceUuid : undefined);
+      await this.rememberMaterial(sourceName, sceneItemId, sourceUuid);
       return sourceName;
     });
   }
@@ -531,8 +634,7 @@ export class ObsMediaScenes {
       if (sceneName !== base.sceneName && !sceneName.startsWith(`${base.sceneName}·轨道·`) || sourceName !== `${sceneName}·来源`) throw new Error('素材场景身份无效');
       let inputKind = asset.kind === 'image' ? 'image_source' : asset.kind === 'video' ? this.videoInputKind : 'ffmpeg_source';
       await this.ensureOutput();
-      const item = (await this.readOutputItems()).byName.get(sourceName);
-      if (item === null) throw new Error(`输出里有多个同名素材，请在 OBS 核对：${sourceName}`);
+      const item = await this.materialItem(sourceName);
       let sourceUuid = item?.sourceUuid;
       const exists = item !== undefined;
       if (!exists && this.legacyScenes.has(sceneName)) throw new Error(`旧素材场景的名称已被占用：${sceneName}。请先打开整理后的场景集合副本`);
@@ -577,12 +679,9 @@ export class ObsMediaScenes {
         try { await this.ownLooks.drop(sourceName); } catch (error) { this.distrust(sourceName, error); }
         this.looks.delete(sourceName); this.looks.delete(`${sourceName}${STANDBY_SUFFIX}`);
         for (const name of [sourceName, `${sourceName}${STANDBY_SUFFIX}`]) { this.filterStates.delete(name); this.filterProblems.delete(name); }
-        const created = await this.request(() => this.client.call('CreateInput', {
-          sceneName: MANAGED_OBS_SCENE_NAME, inputName: sourceName, inputKind, sceneItemEnabled: false,
-          inputSettings: asset.kind === 'image' ? { file: playbackPath, unload: false }
-            : { is_local_file: true, local_file: playbackPath, looping: false, restart_on_activate: false, close_when_inactive: false, hw_decode: hardwareDecode }
-        }), 'CreateInput');
-        this.invalidateLayout(); sourceUuid = created.inputUuid;
+        const created = await this.createHiddenInput(sourceName, inputKind, asset.kind === 'image' ? { file: playbackPath, unload: false }
+            : { is_local_file: true, local_file: playbackPath, looping: false, restart_on_activate: false, close_when_inactive: false, hw_decode: hardwareDecode }, 'CreateInput');
+        sourceUuid = created.inputUuid;
         sceneItemId = created.sceneItemId;
         if (asset.kind !== 'image') this.openingDecoders.set(sourceName, sceneItemId);
         // A new input has no filters at all (E17).
@@ -787,6 +886,7 @@ export class ObsMediaScenes {
             await this.waitForState(event.sourceName, 'OBS_MEDIA_STATE_PLAYING');
           }
         }
+        const replacing = this.layoutLayers.length > 0;
         const others = await this.startLayout(event, target.sceneName, previousSource, held);
         requests.push(...others, ...retiring, ...(lookSent ? [] : look.requests));
         // The new decoder counts as on air once its show ran. It is shown before
@@ -796,7 +896,7 @@ export class ObsMediaScenes {
         if (event.assetKind !== 'image' && !primed) seekedStart = await this.positionMedia(event.sourceName, () => event.sourceOffsetMs + performance.now() - startedAt, continuing ? MEDIA_DRIFT_TOLERANCE_MS : MOVED_IN_STEP_MS);
         requests.push({ requestType: 'SetSceneItemEnabled', requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: target.sceneItemId, sceneItemEnabled: true } });
         if (event.assetKind !== 'image') requests.push({ requestType: 'SetInputMute', requestData: { inputName: event.sourceName, inputMuted: !event.embeddedAudioEnabled } });
-        requests.push(...(event.deferSceneSwitch ? [] : [{ requestType: 'SetCurrentProgramScene' as const, requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }]));
+        requests.push(...await this.materialSwitch(event, replacing && (event.assetKind === 'image' || primed || continuing)));
         // A primed decoder is shown paused on its first frame and played last.
         const play = event.assetKind !== 'image' && primed ? requests.length : undefined;
         if (play !== undefined) requests.push({ requestType: 'TriggerMediaInputAction', requestData: { inputName: event.sourceName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY' } });
@@ -988,8 +1088,16 @@ export class ObsMediaScenes {
     }
     requests.push(...compositionOrderRequests(sceneName, wanted));
     const entering = starting && wanted.length === 1 && wanted[0];
-    if (entering && [...candidates].some(item => item.sceneItemEnabled && item.sceneItemIndex > entering.sceneItemIndex)) {
-      requests.push({ requestType: 'SetSceneItemIndex', requestData: { sceneName, sceneItemId: entering.sceneItemId, sceneItemIndex: inventory.byId.size - 1 } });
+    // Ordinary predecessors are disabled in this batch. A held frame
+    // alone can still cover the new one after the visibility changes.
+    if (entering && held?.size) {
+      let top = entering.sceneItemIndex;
+      for (const item of candidates) {
+        if (item.sceneItemEnabled && item.sourceName !== retiring && held.has(item.sourceName)) top = Math.max(top, item.sceneItemIndex);
+      }
+      if (top > entering.sceneItemIndex) {
+        requests.push({ requestType: 'SetSceneItemIndex', requestData: { sceneName, sceneItemId: entering.sceneItemId, sceneItemIndex: top } });
+      }
     }
     return requests;
   }
