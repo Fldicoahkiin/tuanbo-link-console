@@ -11,6 +11,89 @@ import { NativeObsHost } from './native-obs-host';
 import type { ObsEditorPreview } from './obs-editor-preview';
 
 describe('ObsWebSocketAdapter', () => {
+  it('读回时 OBS 更换场景集合，不能把前一个集合的节目场景算作仍在跟随', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    const send = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementationOnce(async (type, data) => {
+      const reply = await send(type, data);
+      client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '新集合' });
+      return reply;
+    });
+    await expect(adapter.readPicture([])).rejects.toThrow('已作废');
+    client.calls.length = 0;
+    client.emit('CurrentSceneCollectionChanging', { sceneCollectionName: '备用' });
+    await expect(adapter.readPicture([])).rejects.toThrow('正在切换');
+    expect(client.calls).toHaveLength(0);
+    client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '备用' });
+    await expect(adapter.readPicture([])).resolves.toMatchObject({ kind: 'read' });
+  });
+  it('准备期间复用场景清单，场景变动和读取中途的通知都会要求下次重新核对', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    client.responses.set('GetSceneList', { scenes: [{ sceneName: '团播联动台输出', sceneUuid: 'managed' }] });
+    client.calls.length = 0;
+    const send = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementationOnce(async (type, data) => {
+      const reply = await send(type, data);
+      client.emit('SceneListChanged', {});
+      return reply;
+    });
+    const check = () => adapter.mediaScenes.ensureOutput();
+    await check();
+    await check();
+    await check();
+    expect(client.calls.map(([request]) => request)).toEqual(['GetSceneList', 'GetSceneList']);
+    for (const event of ['SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged']) {
+      client.calls.length = 0;
+      client.emit(event, { oldSceneName: '未使用', sceneName: '备用' });
+      await check();
+      await check();
+      expect(client.calls.map(([request]) => request)).toEqual(['GetSceneList']);
+    }
+  });
+  it('切场景指令已发出但回执晚于集合更换，旧回执不能被当成新画面成功', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    const send = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementationOnce(async (type, data) => {
+      const result = await send(type, data);
+      client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '备用' });
+      return result;
+    });
+    await expect(adapter.mediaScenes.switchScene('旧机位')).rejects.toThrow('已作废');
+    await adapter.mediaScenes.switchScene('新机位');
+  });
+  it('转场设置返回前更换了集合，余下操作不发给新集合', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    client.calls.length = 0;
+    const send = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementationOnce(async (type, data) => {
+      const result = await send(type, data);
+      client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '备用' });
+      return result;
+    });
+    await expect(adapter.execute({ id: 'cut', label: '切换', kind: 'obs.setProgramScene',
+      sceneName: '旧机位', transition: { name: '淡入淡出', durationMs: 200 } })).rejects.toThrow('取消');
+    expect(client.calls.map(([name]) => name)).toEqual(['SetCurrentSceneTransition']);
+  });
+  it('切换场景集合期间拒绝切画面，集合就绪后只接受新指令', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    client.calls.length = 0;
+    client.emit('CurrentSceneCollectionChanging', { sceneCollectionName: '备用' });
+    await expect(adapter.mediaScenes.switchScene('旧机位')).rejects.toThrow('正在切换');
+    expect(client.calls).toHaveLength(0);
+    client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '备用' });
+    await adapter.mediaScenes.switchScene('新机位');
+    expect(client.calls).toEqual([['SetCurrentProgramScene', { sceneName: '新机位' }]]);
+  });
   it('只有读到组件且停止输出才进入副本；来源核验失败时回到原集合', async () => {
     const client = fakeObsClient();
     const list = { currentSceneCollectionName: '原集合', sceneCollections: ['原集合', '副本'] };

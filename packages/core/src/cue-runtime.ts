@@ -17,7 +17,7 @@ export type DueCue = {
 export type RuntimeUpdate = {
   state: LinkRuntimeState;
   dueCues: DueCue[];
-  missedCueIds: string[];
+  missedCueIds: readonly string[];
   reason?: string;
   /** Internal clock gap (recovery rule B): outputs rebuild the state at this
    * frame instead of crossing the events in between. */
@@ -42,6 +42,7 @@ export class CueRuntime {
   private lastSample: MtcSample | null = null;
   private readonly executedCueIds = new Set<string>();
   private readonly missedCueIds = new Set<string>();
+  private missedSnapshot: readonly string[] = [];
   private executionOwner: 'local' | 'external' = 'local';
 
   /** `observationGapMs`: on the internal clock, a longer silence between position
@@ -127,7 +128,7 @@ export class CueRuntime {
     this.schedule(compileRundownTimelineCues(item, this.project.timebase.frameRate));
     this.authoredCueIds = new Set(item.cues.map(cue => cue.id));
     this.executedCueIds.clear();
-    this.missedCueIds.clear();
+    this.resetMissed();
     this.previousFrame = currentFrame;
     for (const event of eventsBetween(this.scheduledCues, -1, currentFrame)) {
       if (event.scheduledFrame <= currentFrame) {
@@ -157,7 +158,7 @@ export class CueRuntime {
       return this.fail(`MTC 帧率不一致：应为 ${this.project.timebase.frameRate}，收到的是 ${currentSample.frameRate}`);
     }
     this.executedCueIds.clear();
-    this.missedCueIds.clear();
+    this.resetMissed();
     this.state = 'armed';
     this.pendingEdit = null; this.editSessionId = crypto.randomUUID();
     this.previousFrame = currentSample?.totalFrames ?? -1;
@@ -183,7 +184,7 @@ export class CueRuntime {
     if (this.state !== 'running' || this.executionOwner !== 'local' || sample.frameRate !== this.project.timebase.frameRate)
       return this.fail('无法按新的音频位置继续播放');
     this.pendingEdit = null; this.editSessionId = crypto.randomUUID();
-    this.executedCueIds.clear(); this.missedCueIds.clear();
+    this.executedCueIds.clear(); this.resetMissed();
     this.previousFrame = sample.totalFrames; this.lastSample = sample;
     this.markCuesThroughAsMissed(sample.totalFrames);
     return this.update();
@@ -388,11 +389,18 @@ export class CueRuntime {
     return this.update([], reason);
   }
 
+  private resetMissed(): void {
+    this.missedCueIds.clear();
+    this.missedSnapshot = [];
+  }
+
   private update(dueCues: DueCue[] = [], reason?: string): RuntimeUpdate {
+    // Between passes the missed set only grows. Keep earlier updates immutable.
+    if (this.missedSnapshot.length !== this.missedCueIds.size) this.missedSnapshot = Object.freeze([...this.missedCueIds]);
     return {
       state: this.state,
       dueCues,
-      missedCueIds: [...this.missedCueIds],
+      missedCueIds: this.missedSnapshot,
       ...(reason ? { reason } : {})
     };
   }

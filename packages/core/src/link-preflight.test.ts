@@ -44,6 +44,19 @@ describe('团播联动台预检', () => {
     value.profile.midiPortProfiles.push({ id: 'lights', direction: 'output', portName: 'Missing MA2' });
     expect(runLinkPreflight(value).passed).toBe(false);
   });
+  it('同一轮只读一次大量场景名，下一轮删除或改名仍然逐个报缺失', () => {
+    const value = context(), item = value.project.rundown[0]!, first = item.cues[0]!;
+    item.cues = Array.from({ length: 200 }, (_, i) => ({ ...first, id: 'cue' + i,
+      actions: [{ ...first.actions[0]!, id: 'action' + i }] }));
+    let reads = 0;
+    value.obs.scenes = Array.from({ length: 10000 }, (_, i) => '场景' + i);
+    Object.defineProperty(value.obs.scenes, 9999, { get: () => { reads++; return 'Program'; } });
+    expect(runLinkPreflight(value).passed).toBe(true);
+    expect(reads).toBe(1);
+    value.obs.scenes = ['新场景'];
+    expect(runLinkPreflight(value).checks.filter(check => check.id.startsWith('target.'))).toHaveLength(200);
+  });
+
   it('直播模式所有关键目标就绪时通过', () => {
     const report = runLinkPreflight(context());
     expect(report.passed).toBe(true);

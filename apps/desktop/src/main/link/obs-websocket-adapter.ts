@@ -87,6 +87,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   readonly id = 'obs-websocket-5';
   readonly liveEditor: ObsLiveEditor;
   readonly sources: ObsSourceManager;
+  private changingCollection = false;
   readonly mediaScenes: ObsMediaScenes;
   private readonly client: OBSWebSocket;
   private readonly requests: ObsRequestScheduler;
@@ -142,12 +143,43 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.sources = new ObsSourceManager(client, (operation, label) => this.request(operation, label), operation => this.requests.run('control', operation));
     // Material scenes put the song's picture on air: the `program` tier (OBS 请求谁先发).
     // Prepared inside `preparePlaybackMedia` they stay in `background`.
-    this.mediaScenes = new ObsMediaScenes(client, (operation, label) => this.request(operation, label), operation => this.requests.run('program', operation), ownLooks,
+    this.mediaScenes = new ObsMediaScenes(client, (operation, label) => {
+      if (this.changingCollection) return Promise.reject(new Error('OBS 正在切换场景集合，已取消画面操作'));
+      const current = this.mediaScenes.collectionGuard();
+      return this.requests.guarded(current, () => this.request(operation, label)).then(result => {
+        if (!current()) throw new Error('OBS 场景集合已更换，旧画面操作的结果已作废');
+        return result;
+      });
+    }, operation => this.requests.run('program', () => this.requests.guarded(this.mediaScenes.collectionGuard(), operation)), ownLooks,
       () => this.markVideoCollectionUpgrade(), textureDirectory);
-    for (const event of ['SceneItemCreated', 'SceneItemRemoved', 'SceneItemEnableStateChanged', 'SceneItemListReindexed'] as const) {
+    for (const event of ['SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged'] as const) {
+      this.client.on(event, () => this.mediaScenes.invalidateScenes());
+    }
+    this.client.on('SceneRemoved', ({ sceneName }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.clear();
+    });
+    this.client.on('SceneNameChanged', ({ oldSceneName }) => {
+      if (oldSceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.clear();
+      else this.mediaScenes.invalidateLayout();
+    });
+    this.client.on('InputNameChanged', () => this.mediaScenes.invalidateLayout());
+    this.client.on('SceneItemEnableStateChanged', ({ sceneName, sceneItemId, sceneItemEnabled }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeVisibility(sceneItemId, sceneItemEnabled);
+    });
+    this.client.on('SceneItemListReindexed', ({ sceneName, sceneItems }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeOrder(sceneItems);
+    });
+    for (const event of ['SceneItemCreated', 'SceneItemRemoved'] as const) {
       this.client.on(event, ({ sceneName }) => { if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.invalidateLayout(); });
     }
-    this.client.on('CurrentSceneCollectionChanged', () => this.mediaScenes.clear());
+    this.client.on('CurrentSceneCollectionChanging', () => {
+      this.changingCollection = true;
+      this.mediaScenes.clear();
+    });
+    this.client.on('CurrentSceneCollectionChanged', () => {
+      this.mediaScenes.clear();
+      this.changingCollection = false;
+    });
     this.client.on('CurrentProgramSceneChanged', ({ sceneName }) => {
       for (const listener of this.programListeners) listener(sceneName);
     });
@@ -333,6 +365,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       const kinds = await this.readWhenReady(connection, deadline, () => this.client.call('GetInputKindList'), 'OBS 来源类型检查');
       this.requireCurrentConnection(connection);
       this.availableRequests = new Set(version.availableRequests);
+      this.mediaScenes.clear(); this.changingCollection = false;
       this.mediaScenes.configureInputKinds(kinds.inputKinds);
       this.checkingReadiness = false;
       this.editorPreview?.configure(url);
@@ -393,7 +426,12 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   execute(action: LinkAction): Promise<void> {
     const urgent = action.kind === 'obs.mediaAction' && (action.action === 'stop' || action.action === 'pause');
-    return this.requests.run(urgent ? 'urgent' : 'program', () => this.executeAction(action));
+    if (this.changingCollection) return Promise.reject(new Error('OBS 正在切换场景集合，已取消画面操作'));
+    const current = this.mediaScenes.collectionGuard();
+    return this.requests.run(urgent ? 'urgent' : 'program', () => this.requests.guarded(current, async () => {
+      await this.executeAction(action);
+      if (!current()) throw new Error('OBS 场景集合已更换，旧画面操作的结果已作废');
+    }));
   }
 
   guardPlaybackOperation<T>(canSend: () => boolean, operation: () => Promise<T>, dispatched?: () => void): Promise<T> {
@@ -612,7 +650,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
    * only: the scene on program, each decoder asked about, and, while the music goes through the app's own audio item,
    * whether that scene carries it (remembered per scene until scenes or items change). Changes nothing in OBS. */
   readPicture(decoders: readonly PictureDecoderRead[], layers?: readonly string[]): Promise<PictureReading> {
-    return this.requests.run('control', async () => {
+    if (this.changingCollection) return Promise.reject(new Error('OBS 正在切换场景集合，暂时无法核对画面'));
+    const current = this.mediaScenes.collectionGuard();
+    return this.requests.run('control', () => this.requests.guarded(current, async (): Promise<PictureReading> => {
       this.assertConnected();
       const transitioning = this.transitioning;
       const program = await this.request(() => this.client.call('GetCurrentProgramScene'), 'GetCurrentProgramScene');
@@ -631,8 +671,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
         : this.musicThroughItem ? await this.programMusic(programScene) : { kind: 'not-used' };
       const layout = layers && programScene === MANAGED_OBS_SCENE_NAME
         ? { outputLayersMatch: await this.mediaScenes.checkOutputLayers(layers) } : {};
+      if (!current()) throw new Error('OBS 场景集合已更换，旧画面读回结果已作废');
       return { kind: 'read', programScene, transitioning: transitioning || this.transitioning, decoders: read, music, ...layout };
-    });
+    }));
   }
 
   /** Whether `sceneName` carries the app's audio item, shown, directly or in a nested scene or group shown in it. */

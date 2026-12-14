@@ -3,7 +3,7 @@ import { materialPositionMs } from './picture-follow';
 import { playbackFramesPerSecond } from './mtc-timecode';
 import type { LinkDesktopApi, LinkLogEntryDto } from './link-desktop-contract';
 import type { LinkRunMode } from './cue-runtime';
-import type { LinkAction, LinkCue, LinkProject, RundownItem } from '@tb/schema';
+import type { LinkAction, LinkCue, LinkProject } from '@tb/schema';
 import { SceneOutputTimeline } from './scene-output-timeline';
 
 /** What a media step came to, as the main process's OBS output tells it. `withdrawn`: none of
@@ -53,7 +53,6 @@ export function alignManagedMediaEvent(event: ManagedMediaEvent, original: Manag
 }
 
 export class ManagedOutputRuntime {
-  private selectedItem: RundownItem | null = null;
   private preparedScenes: SceneOutputTimeline | null = null;
   get sceneTimeline(): SceneOutputTimeline | null { return this.preparedScenes; }
   private readonly activeObsSourcesByLayer = new Map<string, Set<string>>();
@@ -65,7 +64,6 @@ export class ManagedOutputRuntime {
   ) {}
 
   selectItem(itemId: string): readonly ManagedMediaEvent[] {
-    this.selectedItem = this.project.rundown.find((item) => item.id === itemId) ?? null;
     const events = compileManagedMediaTimeline(this.project, itemId).events;
     this.preparedScenes = new SceneOutputTimeline(this.project, itemId, events);
     this.resetExecution();
@@ -75,9 +73,8 @@ export class ManagedOutputRuntime {
   /** A newer version of the song's plan while it plays (0.5.9 R9): what is derived from the project is replaced, the
    * run's record of what it showed (its cleanup at the stop) stays. The caller built `scenes` from `project`, so that
    * nothing here can fail half way. */
-  retarget(project: LinkProject, itemId: string, scenes: SceneOutputTimeline): void {
+  retarget(project: LinkProject, scenes: SceneOutputTimeline): void {
     this.project = project;
-    this.selectedItem = project.rundown.find((item) => item.id === itemId) ?? null;
     this.preparedScenes = scenes;
   }
 
@@ -126,7 +123,7 @@ export class ManagedOutputRuntime {
 
   trackVisualActionAttempt(cueId: string, action: LinkAction): void {
     if (action.kind !== 'obs.setSceneItemEnabled' || action.sceneName !== MANAGED_OBS_SCENE_NAME || !action.enabled) return;
-    const layerId = this.selectedItem?.cues.find((cue) => cue.id === cueId)?.layerId;
+    const layerId = this.preparedScenes?.cue(cueId)?.layerId;
     if (layerId) this.addActiveObsSource(layerId, action.sourceName);
   }
 

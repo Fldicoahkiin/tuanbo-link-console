@@ -57,8 +57,8 @@ export type RefusedMediaClip = { clipId: string; reason: string };
 
 /** The playback timeline: refuses the song when any clip cannot be played (preflight
  * reports the reason as a blocking check; playback never starts with it). */
-export function compileManagedMediaTimeline(project: LinkProject, itemId: string): ManagedMediaTimeline {
-  const { refused, ...timeline } = collectManagedMediaTimeline(project, itemId);
+export function compileManagedMediaTimeline(project: LinkProject, itemId: string, assets?: ReadonlyMap<string, LinkMediaAsset>): ManagedMediaTimeline {
+  const { refused, ...timeline } = collectManagedMediaTimeline(project, itemId, assets);
   const first = refused[0];
   if (first) throw new Error(first.reason);
   return timeline;
@@ -67,9 +67,9 @@ export function compileManagedMediaTimeline(project: LinkProject, itemId: string
 /** The one media timeline compiler. The clips the output can play become events; the
  * ones it cannot are listed in `refused` instead of failing the song, for a reader (the
  * editor) that must still show a project the schema accepts while preflight blocks it. */
-export function collectManagedMediaTimeline(project: LinkProject, itemId: string): ManagedMediaTimeline & { refused: RefusedMediaClip[] } {
+export function collectManagedMediaTimeline(project: LinkProject, itemId: string, indexed?: ReadonlyMap<string, LinkMediaAsset>): ManagedMediaTimeline & { refused: RefusedMediaClip[] } {
   const item = requireItem(project, itemId);
-  const assets = new Map(project.mediaAssets.map((asset) => [asset.id, asset]));
+  const assets = indexed ?? new Map(project.mediaAssets.map(asset => [asset.id, asset]));
   const sceneByLayer = additionalTargets(project.projectId, item, assets);
   const baseScenes = new Map<string, ReturnType<typeof materialSceneNames>>();
   const layers = outputLayers(item.visualLayers);

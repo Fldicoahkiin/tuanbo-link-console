@@ -92,6 +92,187 @@ async function held<T>(operation: Promise<T>): Promise<T> {
 }
 
 describe('素材独立场景播放', () => {
+  it('重复准备同一预备来源复用图层清单，仍核对每次的文件和激活重播设置', async () => {
+    const { scenes, responses, calls } = fixture();
+    const standby = names.sourceName + '·预备';
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    responses.set('GetSceneItemList', { sceneItems: [{ sourceName: standby, sceneItemId: 2 }] });
+    scenes.invalidateLayout();
+    const settings = { local_file: 'C:/dance.mp4', hw_decode: true, restart_on_activate: true, close_when_inactive: false, looping: false };
+    responses.set('GetInputSettings', { inputKind: 'ffmpeg_source', inputSettings: settings });
+    responses.set('GetSourceFilterList', { filters: [] });
+    calls.length = 0;
+    await scenes.prepareStandby(names.sourceName);
+    settings.restart_on_activate = false;
+    await scenes.prepareStandby(names.sourceName);
+    expect(calls.filter(entry => entry.requestType === 'GetSceneItemList')).toHaveLength(1);
+    expect(calls.filter(entry => entry.requestType === 'GetInputSettings')).toHaveLength(4);
+    expect(calls.filter(entry => entry.requestType === 'SetInputSettings')).toEqual([{
+      requestType: 'SetInputSettings', requestData: { inputName: standby, inputSettings: { ...settings }, overlay: true }
+    }]);
+  });
+  it('预备来源重复时拒绝改动，避免选中另一个同名来源', async () => {
+    const { scenes, client, responses, calls } = fixture();
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    responses.set('GetInputSettings', { inputKind: 'ffmpeg_source', inputSettings: { local_file: 'C:/dance.mp4', hw_decode: true } });
+    const call = client.call;
+    vi.spyOn(client, 'call').mockImplementation((type, data) => type === 'GetSceneItemList'
+      ? Promise.resolve({ sceneItems: [2, 3].map(sceneItemId => ({ sourceName: names.sourceName + '·预备', sceneItemId,
+        sceneItemEnabled: false, sceneItemIndex: sceneItemId - 2 })) })
+      : call(type, data));
+    scenes.invalidateLayout();
+    calls.length = 0;
+    await expect(scenes.prepareStandby(names.sourceName)).rejects.toThrow('多个同名素材');
+    expect(calls.some(entry => entry.requestType.startsWith('Set') || entry.requestType === 'CreateInput')).toBe(false);
+  });
+  it('切换场景集合后，旧的场景清单不能在新集合创建输出', async () => {
+    const { scenes, client, calls } = fixture();
+    const call = client.call;
+    vi.spyOn(client, 'call').mockImplementationOnce((type, data) => {
+      const result = call(type, data);
+      return result.then(value => { scenes.clear(); return value; });
+    });
+    await expect(scenes.ensureOutput()).rejects.toThrow('已更换');
+    expect(calls.some(entry => entry.requestType === 'CreateScene')).toBe(false);
+    await scenes.ensureOutput();
+    expect(calls.filter(entry => entry.requestType === 'CreateScene')).toHaveLength(1);
+  });
+  it('同一集合里的来源刚被删除，旧列表不能用于修改来源，新的读取仍有效', async () => {
+    const { scenes, client, calls } = fixture();
+    await scenes.ensureOutput();
+    const call = client.call;
+    vi.spyOn(client, 'call').mockImplementationOnce(async (type, data) => {
+      const response = await call(type, data);
+      scenes.invalidateLayout();
+      return response;
+    });
+    calls.length = 0;
+    await expect(scenes.prepare('project', asset, 'C:/dance.mp4')).rejects.toThrow('来源已变化');
+    expect(calls.map(entry => entry.requestType)).toEqual(['GetSceneItemList']);
+    await scenes.prepareOutputLayout();
+    expect(calls.map(entry => entry.requestType)).toEqual(['GetSceneItemList', 'GetSceneItemList']);
+  });
+  it('同一批并行准备三轨共用的视频时，主来源只创建一次', async () => {
+    const { scenes, calls, responses } = fixture();
+    responses.set('GetSourceFilterList', { filters: [] });
+    const tracks = [names.sceneName, ...['b', 'c'].map(id => `${names.sceneName}·轨道·${id}`)];
+    await Promise.all(tracks.map(sceneName => scenes.prepare('project', asset, 'C:/dance.mp4', 'C:/dance.mp4', [],
+      { sceneName, sourceName: `${sceneName}·来源` })));
+    expect(calls.filter(call => call.requestType === 'CreateInput')).toHaveLength(3);
+    expect(calls.filter(call => call.requestType === 'SetSceneItemTransform')).toHaveLength(5);
+  });
+  it('显隐事件不重读所有来源，批量请求在途时的最新读回优先，未知编号重新核对', async () => {
+    const { scenes, calls, responses, client } = fixture();
+    const output = '团播联动台·叠加·显隐';
+    responses.set('GetSceneList', { scenes: [{ sceneName: '机位' }] });
+    await scenes.prepareComposition(output, ['机位']);
+    calls.length = 0;
+    const batch = client.callBatch;
+    vi.spyOn(client, 'callBatch').mockImplementationOnce(requests => {
+      scenes.observeVisibility(1, false);
+      return batch(requests);
+    });
+    await scenes.compose(output, ['机位']);
+    await scenes.compose(output, ['机位']);
+    scenes.observeVisibility(1, true);
+    await scenes.compose(output, ['机位']);
+    expect(calls.filter(call => call.requestType === 'SetSceneItemEnabled')).toHaveLength(2);
+    expect(calls.some(call => call.requestType === 'GetSceneItemList')).toBe(false);
+    scenes.observeVisibility(999, true);
+    await scenes.compose(output, ['机位']);
+    expect(calls.filter(call => call.requestType === 'GetSceneItemList')).toHaveLength(1);
+  });
+
+  it('重排事件按编号和位置核对，在途回执不能覆盖新顺序，残缺或重复的事件重新读取', async () => {
+    const { scenes, client, calls, responses } = fixture();
+    const output = '团播联动台·叠加·换序';
+    responses.set('GetSceneList', { scenes: [{ sceneName: '甲' }, { sceneName: '乙' }] });
+    await scenes.prepareComposition(output, ['甲', '乙']);
+    const order = [{ sceneItemId: 1, sceneItemIndex: 0 }, { sceneItemId: 2, sceneItemIndex: 1 }];
+    const batch = client.callBatch;
+    vi.spyOn(client, 'callBatch').mockImplementationOnce(requests => {
+      scenes.observeOrder([...order].reverse());
+      return batch(requests);
+    });
+    await scenes.compose(output, ['甲', '乙']);
+    calls.length = 0;
+    await scenes.compose(output, ['乙', '甲']);
+    expect(calls.map(call => call.requestType)).toEqual(['SetCurrentProgramScene']);
+    for (const rows of [order.slice(1), [order[0]!, order[0]!], [order[0]!, { sceneItemId: 2, sceneItemIndex: 0 }],
+      [order[0]!, { sceneItemId: 9, sceneItemIndex: 1 }]]) {
+      calls.length = 0;
+      scenes.observeOrder(rows);
+      await scenes.prepareOutputLayout();
+      expect(calls.map(call => call.requestType)).toEqual(['GetSceneItemList']);
+    }
+  });
+  it('图层换序与逐项移动结果相同，隐藏来源保持相对次序，重复切换不重排', async () => {
+    const { scenes, calls, client, responses } = fixture();
+    const output = '团播联动台·叠加·交错';
+    const names = Array.from({ length: 16 }, (_, i) => '机位-' + i);
+    const order = names.map((_, i) => i + 1);
+    responses.set('GetSceneList', { scenes: names.map(sceneName => ({ sceneName })) });
+    await scenes.prepareComposition(output, names);
+    const batch = client.callBatch;
+    vi.spyOn(client, 'callBatch').mockImplementation(requests => {
+      for (const request of requests) if (request.requestType === 'SetSceneItemIndex') {
+        const { sceneItemId, sceneItemIndex } = request.requestData as { sceneItemId: number; sceneItemIndex: number };
+        order.splice(order.indexOf(sceneItemId), 1);
+        order.splice(sceneItemIndex, 0, sceneItemId);
+      }
+      return batch(requests);
+    });
+    for (let cut = 0; cut < 64; cut++) {
+      const visible = Array.from({ length: 2 + cut % 7 }, (_, i) => 1 + (cut * 3 + i * 5) % names.length);
+      const wanted = visible.map(id => names[id - 1]!);
+      const hidden = order.filter(id => !visible.includes(id));
+      await scenes.compose(output, wanted);
+      expect(order.filter(id => visible.includes(id)).reverse()).toEqual(visible);
+      expect(order.filter(id => !visible.includes(id))).toEqual(hidden);
+      calls.length = 0;
+      await scenes.compose(output, wanted);
+      expect(calls.map(call => call.requestType)).toEqual(['SetCurrentProgramScene']);
+    }
+  });
+
+  it('分批准备已有素材共读一次输出列表，每个来源仍核对设置，列表变化后重新核对', async () => {
+    const { scenes, calls, responses } = fixture();
+    const assets = Array.from({ length: 128 }, (_, i) => ({ ...asset, id: 'asset' + i, name: i + '.png', kind: 'image' as const }));
+    const sceneItems = assets.map((file, i) => ({ sourceName: materialSceneNames('project', file).sourceName, sceneItemId: i + 1 }));
+    responses.set('GetSceneItemList', { sceneItems });
+    responses.set('GetInputSettings', { inputKind: 'image_source', inputSettings: { file: 'C:/overlay.png', unload: false } });
+    responses.set('GetSourceFilterList', { filters: [] });
+    for (let offset = 0; offset < assets.length; offset += 8) {
+      await Promise.all(assets.slice(offset, offset + 8).map(file => scenes.prepare('project', file, 'C:/overlay.png')));
+    }
+    expect(calls.filter(call => call.requestType === 'GetInputSettings')).toHaveLength(128);
+    expect(calls.filter(call => call.requestType === 'GetSceneList')).toHaveLength(1);
+    expect(calls.filter(call => call.requestType === 'GetSceneItemList')).toHaveLength(1);
+    expect(calls.filter(call => call.requestType === 'SetPersistentData')).toHaveLength(128);
+    scenes.invalidateLayout();
+    responses.set('GetSceneItemList', { sceneItems: sceneItems.slice(1) });
+    await scenes.prepare('project', assets[0]!, 'C:/overlay.png');
+    expect(calls.filter(call => call.requestType === 'CreateInput')).toHaveLength(1);
+  });
+  it.each([[1, 1, 0, 1], [1, 2, 0, 0], [1, 2, 0, 2]])('清单编号或顺序不可信时不按错误的编号操作素材 %s/%s/%s/%s', async (a, b, first, second) => {
+    const { scenes, calls, responses } = fixture();
+    responses.set('GetSceneItemList', { sceneItems: [
+      { sourceName: names.sourceName, sceneItemId: a, sceneItemIndex: first },
+      { sourceName: '操作员的来源', sceneItemId: b, sceneItemIndex: second }
+    ] });
+    responses.set('GetInputSettings', { inputKind: 'ffmpeg_source', inputSettings: { local_file: 'C:/dance.mp4' } });
+    await expect(scenes.prepare('project', asset, 'C:/dance.mp4')).rejects.toThrow('场景项');
+    expect(calls.some(call => call.requestType.startsWith('Set') || call.requestType === 'CreateInput')).toBe(false);
+  });
+  it('清单里同名来源出现两次时，不写入任何一个来源', async () => {
+    const { scenes, client, calls } = fixture();
+    const call = client.call;
+    vi.spyOn(client, 'call').mockImplementation((type, data) => type === 'GetSceneItemList'
+      ? Promise.resolve({ sceneItems: [1, 2].map(sceneItemId => ({ sourceName: names.sourceName, sceneItemId,
+        sceneItemIndex: sceneItemId - 1, sceneItemEnabled: false })) }) : call(type, data));
+    await expect(scenes.prepare('project', asset, 'C:/dance.mp4')).rejects.toThrow('多个同名素材');
+    expect(calls.some(entry => entry.requestType.startsWith('Set') || entry.requestType === 'CreateInput')).toBe(false);
+  });
   it('OBS 读回已加载原片定位后，仅新视频和其预备来源使用新类型，音频仍用原有来源', async () => {
     const { scenes, calls, responses } = fixture();
     scenes.configureInputKinds(['image_source', 'ffmpeg_source', 'tblink_media_source']);
@@ -117,6 +298,7 @@ describe('素材独立场景播放', () => {
     const standby = `${names.sourceName}·预备`;
     await scenes.prepare('project', asset, 'C:/dance.mp4', currentCache, [oldCache]);
     responses.set('GetSceneItemList', { sceneItems: [{ sourceName: standby, sceneItemId: 2 }] });
+    scenes.invalidateLayout();
     responses.set('GetSourceFilterList', { filters: [] });
     const original = client.call;
     vi.spyOn(client, 'call').mockImplementation((type, data) => {
@@ -181,6 +363,7 @@ describe('素材独立场景播放', () => {
     expect(calls.some(call => call.requestType === 'SetCurrentProgramScene')).toBe(false);
     expect(calls).toContainEqual({ requestType: 'SetInputMute', requestData: { inputName: standby, inputMuted: true } });
     responses.set('GetSceneItemList', { sceneItems: [{ sourceName: standby, sceneItemId: '无效' }] });
+    scenes.invalidateLayout();
     calls.length = 0;
     await expect(scenes.prepareStandby(names.sourceName)).rejects.toThrow('身份无效');
     expect(calls.some(call => call.requestType.startsWith('Set') || call.requestType === 'CreateInput')).toBe(false);

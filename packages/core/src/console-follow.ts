@@ -1,4 +1,5 @@
 import { ma2ObservableSlotSchema, type LinkProject, type Ma2Catalog } from '@tb/schema';
+import { playbackTick } from './mtc-timecode';
 import { ma2MtcRange } from './ma2-mtc-selection';
 import { programTimeOrigin } from './ma2-time-origin';
 import { ma2BindingHold, ma2TimecodeStartMismatch } from './ma2-pairing-state';
@@ -9,6 +10,29 @@ export type ConsoleTrigger = { atMs: number; executor: string; action: 'go' | 'g
 
 /** An executor read back from the console while the song plays. Null: nothing sits on that executor. */
 export type ExecutorObservation = { running: boolean; cue: string; name: string } | null;
+
+// The engine reports milliseconds to six decimal places. Compare at that precision,
+// including when a native MA2 tick is relative to a large song offset.
+const tickAt = (trigger: ConsoleTrigger): number => playbackTick(trigger.atMs);
+
+/** One confirmed show per playback run. Keep source order on ties and trigger
+ * identity across an asynchronous read, even when the tracks are interleaved. */
+export class ConsoleTriggerIndex {
+  readonly ordered: readonly ConsoleTrigger[];
+  constructor(triggers: readonly ConsoleTrigger[]) {
+    this.ordered = [...triggers].sort((a, b) => tickAt(a) - tickAt(b));
+  }
+
+  lastThrough(time: number): number {
+    let low = 0, high = this.ordered.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (tickAt(this.ordered[mid]!) <= time) low = mid + 1;
+      else high = mid;
+    }
+    return low - 1;
+  }
+}
 
 /**
  * What the console should be doing now, to confirm it runs with the timecode (root cause 6 of the
@@ -90,22 +114,18 @@ export function consoleTriggers(project: LinkProject, itemId: string): { trigger
  * started: after a start or a jump the console only fires what it passes), at least `settleMs` ago, and
  * with no later trigger on the same executor still settling.
  */
-export function consoleFollowTarget(triggers: readonly ConsoleTrigger[], positionMs: number, sinceMs: number, settleMs = CONSOLE_FOLLOW_SETTLE_MS): ConsoleFollowTarget {
-  if (!triggers.length) return { kind: 'unknown', reason: '这首歌在控台上没有触发执行器的灯光点' };
-  // The audio engine reports milliseconds to six decimal places. A native MA2 tick converted
-  // relative to the song offset must compare equal to the same instant on that clock.
-  const start = Math.round(sinceMs * 1e6), now = Math.round(positionMs * 1e6), cutoff = now - Math.round(settleMs * 1e6);
-  const settling = new Set<string>();
-  let last: ConsoleTrigger | undefined;
-  let lastTime = -Infinity;
-  for (const trigger of triggers) {
-    const at = Math.round(trigger.atMs * 1e6);
-    if (at < start || at > now) continue;
-    if (at > cutoff) settling.add(trigger.executor);
-    else if (at >= lastTime) { last = trigger; lastTime = at; }
+export function consoleFollowTarget(triggers: readonly ConsoleTrigger[] | ConsoleTriggerIndex, positionMs: number, sinceMs: number, settleMs = CONSOLE_FOLLOW_SETTLE_MS): ConsoleFollowTarget {
+  const index = triggers instanceof ConsoleTriggerIndex ? triggers : new ConsoleTriggerIndex(triggers);
+  const { ordered } = index;
+  if (!ordered.length) return { kind: 'unknown', reason: '这首歌在控台上没有触发执行器的灯光点' };
+  const start = playbackTick(sinceMs), now = playbackTick(positionMs), cutoff = now - playbackTick(settleMs);
+  const latest = index.lastThrough(now);
+  if (latest < 0 || tickAt(ordered[latest]!) < start) return { kind: 'wait', reason: '还没到这次播放的第一个灯光点' };
+  const settled = Math.min(latest, index.lastThrough(cutoff)), last = ordered[settled];
+  if (!last || tickAt(last) < start) return { kind: 'wait', reason: '灯光点刚触发，稍后核对' };
+  for (let i = settled + 1; i <= latest; i++) {
+    if (ordered[i]!.executor === last.executor) return { kind: 'wait', reason: '灯光点刚触发，稍后核对' };
   }
-  if (!last && !settling.size) return { kind: 'wait', reason: '还没到这次播放的第一个灯光点' };
-  if (!last || settling.has(last.executor)) return { kind: 'wait', reason: '灯光点刚触发，稍后核对' };
   const address = EXECUTOR.exec(last.executor);
   if (!address) return { kind: 'unobservable', reason: `这一步的执行器位置“${last.executor}”无法识别` };
   const slot = Number(address[2]);

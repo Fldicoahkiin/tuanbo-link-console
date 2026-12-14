@@ -5,9 +5,30 @@ import { createEmptyLinkProject, textureEffectKinds, parseLinkProject, type Link
 import { editClipPicturesCommand, MediaPreparationFailed, ObsProgramSession, SceneOutputTimeline, materialSceneNames, obsMaterialPresentation, type CueExecutionReport, type LinkDesktopApi, type ManagedMediaEvent } from '@tb/core/link';
 import { ObsMediaPreload, ObsPreparationNotNeeded } from './obs-media-preload';
 import { MediaOutOfStepError, ObsMediaScenes, lookFailure, opacityFailure } from './obs-media-scenes';
-import { pictureDriftCheck, pictureExecutor, pictureSeekStep, pictureUpcoming } from './native-obs-outputs';
+import { pictureDriftCheck, pictureExecutor, pictureSeekStep, pictureUpcoming, verifyPreparedMedia } from './native-obs-outputs';
 import { MemoryMaterialOwnLooks, type MaterialOwnLooks, type OwnLook } from './obs-material-own-looks';
 import { ObsLiveEditor } from './obs-live-editor';
+
+it('接手预备画面前最多四个文件一起核对，尾批不遗漏，替换或取消后不继续', async () => {
+  const id = { size: 1, mtimeMs: 2, ctimeMs: 3, ino: 4 };
+  const files = new Map(Array.from({ length: 101 }, (_, i) => [String(i), id] as const));
+  let active = 0, max = 0;
+  const inspect = vi.fn(async (file: string) => {
+    max = Math.max(max, ++active);
+    await Promise.resolve();
+    active--;
+    return files.get(file)!;
+  });
+  await verifyPreparedMedia(files, vi.fn(), inspect);
+  expect(max).toBe(4);
+  expect(inspect.mock.calls.flat()).toEqual([...files.keys()]);
+  inspect.mockClear().mockResolvedValueOnce({ ...id, ino: 5 });
+  await expect(verifyPreparedMedia(files, vi.fn(), inspect)).rejects.toThrow('素材有变化');
+  expect(inspect).toHaveBeenCalledTimes(4);
+  inspect.mockClear();
+  await expect(verifyPreparedMedia(files, () => { throw new Error('换歌'); }, inspect)).rejects.toThrow('换歌');
+  expect(inspect).toHaveBeenCalledTimes(4);
+});
 
 function mockScenes() {
   const used = new Set<string>();
@@ -48,6 +69,62 @@ it('OBS 重连后素材重新注册成功，旧失败不会挡住已预热的片
   await t.preload.prime(first, current);
   expect(t.preload.clipState(first)).toBe('ready');
 });
+it('播放中从后段跳回空隙，原定后段的预热不能挡住前段，下一段仍按顺序交接', async () => {
+  const t = mocked(song([[3, 1000], [24, 1000]]));
+  expect(await t.preload.upcoming(600, current)).toMatchObject({ clipId: 'clip-1' });
+  t.preload.reposition(30);
+  expect(await t.preload.upcoming(30, current)).toMatchObject({ clipId: 'clip-0' });
+  await t.preload.execute(t.events[0]!, path);
+  expect(await t.preload.upcoming(580, current)).toMatchObject({ clipId: 'clip-1' });
+  expect(t.scenes.execute.mock.calls.map(([event]) => event.clipId)).toEqual(['clip-0']);
+});
+
+it('回拖后仍然是同一段先出画面就保留预热，真实预热失败也不自行重试', async () => {
+  const t = mocked(song([[5, 1000], [15, 1000]]));
+  await t.preload.upcoming(90, current);
+  t.preload.reposition(30);
+  expect(await t.preload.upcoming(30, current)).toBeNull();
+  expect(t.preload.clipState(t.events[0]!)).toBe('ready');
+  await t.preload.execute(t.events[0]!, path);
+  t.native.prime.mockRejectedValueOnce(new Error('没有首帧'));
+  await expect(t.preload.upcoming(200, current)).rejects.toThrow('没有首帧');
+  t.preload.reposition(190);
+  expect(await t.preload.upcoming(190, current)).toBeNull();
+  expect(t.native.prime).toHaveBeenCalledTimes(2);
+});
+
+it('跳回时旧预热还在等解码器，旧结果到达后仍能准备现在需要的片段', async () => {
+  const t = mocked(song([[3, 1000], [24, 1000]]));
+  let finish = (): void => { throw new Error('还没有开始预热'); };
+  t.native.prime.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const old = t.preload.upcoming(600, current);
+  t.preload.reposition(30);
+  finish();
+  expect(await old).toBeNull();
+  expect(await t.preload.upcoming(30, current)).toMatchObject({ clipId: 'clip-0' });
+});
+
+it('回拖定位同一来源要等旧预热退出，其他来源可以立刻定位', async () => {
+  const project = song([[3, 1000], [24, 1000]]);
+  const item = project.rundown[0]!;
+  project.mediaAssets.push({ ...project.mediaAssets[0]!, id: 'other' });
+  item.referenceMediaClips.push({ ...item.referenceMediaClips[0]!, id: 'other-clip', assetId: 'other',
+    startTimecode: { hours: 0, minutes: 0, seconds: 1, frames: 0 } });
+  const t = mocked(project);
+  t.preload.register(project.projectId, project.mediaAssets[1]!, path);
+  let finish = (): void => { throw new Error('还没有开始预热'); };
+  t.native.prime.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const old = t.preload.upcoming(600, current);
+  t.preload.reposition(30);
+  const waiting = t.preload.seek(t.events[1]!, path);
+  await t.preload.seek(t.events[0]!, path);
+  expect(t.scenes.seek.mock.calls.map(([entry]) => entry.clipId)).toEqual(['other-clip']);
+  finish();
+  expect(await old).toBeNull();
+  await waiting;
+  expect(t.scenes.seek.mock.calls.map(([entry]) => entry.clipId)).toEqual(['other-clip', 'clip-0']);
+});
+
 it('开场预热不提前选中下个机位', () => {
   const t = setup(true);
   expect(t.preload.initialEntries(3999, 'playback').cues).toHaveLength(0);
@@ -120,6 +197,19 @@ it.each(['idle', 'playback', 'seek'] as const)('720p 竖屏按 300% 适应画布
   expect(t.native.seek).not.toHaveBeenCalled();
   expect(t.scenes.prepareStandby).not.toHaveBeenCalled();
   expect(t.scenes.copyPresentation).not.toHaveBeenCalled();
+});
+
+it('播放中机位延长，原先露出视频时准备的帧不能拿来接新位置', async () => {
+  const project = song([[0, 12000]], [0, 1]);
+  const t = mocked(project);
+  const first = t.events[0]!;
+  await t.preload.prime(first, current);
+  const next = structuredClone(project);
+  next.rundown[0]!.cues[0]!.durationMs = 3000;
+  t.preload.retarget(next, 'song');
+  expect(t.preload.clipState(first)).toBe('preparing');
+  expect(await t.preload.upcoming(32, current)).toMatchObject({ frameNumber: 90, sourceOffsetMs: 3000 });
+  expect(t.native.seek).toHaveBeenLastCalledWith(first.sourceName, 3000);
 });
 
 it('开头机位很快露出视频：开播前预热实际出现的位置，首个边界直接播放，不临时补播', async () => {

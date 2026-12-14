@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { stat, statfs } from 'node:fs/promises';
-import { obsOutputSceneName, firstTimeWarning, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, SceneOutputTimeline, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies, type RunningPictureSeek } from '@tb/core/link';
+import { obsOutputSceneName, firstTimeWarning, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies, type RunningPictureSeek } from '@tb/core/link';
 import type { LinkProject, NativeObsPrepare } from '@tb/schema';
 import type { ObsWebSocketAdapter } from './obs-websocket-adapter';
 import { MediaOnAirError, MediaOutOfStepError, type ObsMediaScenes } from './obs-media-scenes';
@@ -280,6 +280,31 @@ export function pictureHold(preload: Pick<ObsMediaPreload, 'close' | 'hold' | 'd
   };
 }
 
+type PreparedIdentity = { size: number; mtimeMs: number; ctimeMs: number; ino: number };
+
+/** Keep the final disk check bounded even for thousands of files. A cancelled
+ * or failed batch never starts another batch or proceeds to music capture. */
+export async function verifyPreparedMedia(identities: ReadonlyMap<string, PreparedIdentity>, assertCurrent: () => void,
+  inspect: (file: string) => Promise<PreparedIdentity> = stat): Promise<void> {
+  const batch: Promise<void>[] = [];
+  const verify = async (file: string, identity: PreparedIdentity): Promise<void> => {
+    const actual = await inspect(file);
+    assertCurrent();
+    if (actual.size !== identity.size || actual.mtimeMs !== identity.mtimeMs || actual.ctimeMs !== identity.ctimeMs || actual.ino !== identity.ino) {
+      throw new Error('准备好的素材有变化，请重新导入后再准备节目');
+    }
+  };
+  for (const [file, identity] of identities) {
+    batch.push(verify(file, identity));
+    if (batch.length === 4) {
+      await Promise.all(batch);
+      batch.length = 0;
+    }
+  }
+  await Promise.all(batch);
+  assertCurrent();
+}
+
 /** Per-program adapters. Original documents are neither rewritten nor reread;
  * only this immutable snapshot's referenced resources are prepared. */
 export function createNativeObsOutputs(request: NativeObsPrepare, services: Services, positionMs: number): NativeObsOutputs {
@@ -298,7 +323,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
   let captureNotice: string | null = null;
   /** The scenes our music item was put into for this song (the capture's, then each one a newer plan added). */
   const musicScenes = new Set<string>();
-  const identities = new Map<string, { size: number; mtimeMs: number; ctimeMs: number; ino: number }>();
+  const identities = new Map<string, PreparedIdentity>();
   const preload = new ObsMediaPreload(project, request.snapshot.item.id, obs.mediaScenes, {
     prime: async (name, retained, kind) => { if (!address) throw new Error('画面连接还没准备好'); await seek.prime(address, name, retained, kind); },
     seek: async (name, position) => { if (!address) throw new Error('画面连接还没准备好'); await seek.seek(address, name, position); }
@@ -382,7 +407,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     if (added.length) void prepareAdded(added, settled);
     // Only where the music capture was set up for this song.
     if (!capture) return;
-    const scene = pictureProgramScene(new SceneOutputTimeline(next, itemId).pictureAt(frame).target);
+    const scene = pictureProgramScene(preload.pictureAt(frame).target);
     await music(songScenes(), scene === null ? null : obsOutputSceneName(scene));
   };
   const outputs: NativeObsOutputs = {
@@ -523,7 +548,9 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
           assertCurrent();
         }
       };
-      await prepareStructure(); assertCurrent(); measure('机位结构');
+      await prepareStructure(); assertCurrent();
+      if (materialTargets.length) { await obs.mediaScenes.prepareOutputLayout(); assertCurrent(); }
+      measure('机位结构');
       await logger.record({ level: 'info', category: 'preflight', device: '后台画面', projectId: project.projectId, itemId: request.snapshot.item.id,
         message: '画面准备完成', result: 'succeeded',
         details: { phase: preparationPhase, totalMs: Math.round(performance.now() - started), steps: steps.take(), assets: preparedAssets } });
@@ -535,14 +562,10 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       assertCurrent();
       if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 已断开，准备好的画面不能用了');
       // A prepared decoder must not conceal an edited/deleted source file.
-      for (const [file, identity] of identities) {
-        const actual = await stat(file); assertCurrent();
-        if (actual.size !== identity.size || actual.mtimeMs !== identity.mtimeMs || actual.ctimeMs !== identity.ctimeMs || actual.ino !== identity.ino) {
-          throw new Error('准备好的素材有变化，请重新导入后再准备节目');
-        }
-      }
+      await verifyPreparedMedia(identities, assertCurrent);
       if (services.audioIdentity) await connectMusic(services.audioIdentity(), assertCurrent);
     },
+    repositionPreload: frame => preload.reposition(frame),
     prepareUpcoming: (frame, assertCurrent, spaced) => obs.preparePlaybackMedia(() => upcoming(frame, assertCurrent, spaced)),
     releaseOutputs: () => { released = true; return hold.release(); },
     holdOutputs: clips => { released = true; return hold.hold(clips); },

@@ -6,6 +6,8 @@
 
 ## 开一首歌做什么
 
+2026-12-14，开播检查只在本次检查内按素材编号和 OBS 名称查找，场景项和滤镜仍分别按所属场景或来源核对。接手预备画面时，每批最多核对四个文件的大小、修改时间、变更时间和文件编号。任一文件改变或节目被取消就不开始下一批。播放中已跳过的 Cue 只在清单变化时生成只读副本。见 link-preflight.test.ts、obs-media-preload.test.ts 和 cue-runtime.test.ts。
+
 2026-12-02：在编辑器停止状态点播放会取消尚未完成的画面定位，立即把所选位置交给播放器。已在播放或暂停的节目仍由播放器完成定位，随后按最后一次播放或暂停操作执行。
 
 2026-12-02，首次播放与选歌预读按本机速度完整解码和校验。以前沿用分段监听的八倍读取限速，45 秒的节目在本机首次准备约需 5 秒。分段监听仍按增长中的文件播放。回归见 `native-audio-cache.test.ts`。
@@ -27,6 +29,8 @@
 2026-11-14 修复编辑器入口：只用音乐和灯光的歌，停着时定位不检查 OBS（`runtime/editor-scene-preview.ts` 复用 `itemNeedsObs`）；有画面的歌定位失败仍显示、记录原因，但不能取消定位期间操作员按下的播放（`components/useEditorTransport.ts`）。暂停和停止照旧取消待执行的播放。节目单、编辑器和灯光工作台仍使用同一个后台播放器，不需要 OBS 才能放音乐、发时间码。回归：`apps/desktop/src/renderer/src/link/runtime/link-runtime-coordinator.test.ts`、`apps/desktop/test-e2e/editor-transport.browser.spec.ts`；后台画面失败继续播放由 `apps/desktop/src/renderer/src/link/runtime/native-program-player.test.ts` 守着。
 
 ## 时间码怎么发
+
+2026-12-14，核对控台是否跟上时，每次播放按已确认的灯光点建立一次索引。每次读回前后都按当前声卡位置查询，同一时刻的点保持原顺序，同一执行器刚触发时仍等它稳定。索引只用于核对，不发灯光、不改变时间码。见 console-follow.test.ts。
 
 2026-12-12，起播、定位或中断后，声卡位置还在当前帧的第一个四分之一内时，从这一帧开始发连续时间码。过了这段才等下一整帧，沿用原有 Full Frame 开关。没有预滚，不提前发灯光。见 `tools/playback-engine/signal-test.c`。
 

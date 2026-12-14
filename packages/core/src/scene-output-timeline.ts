@@ -140,6 +140,8 @@ export class SceneOutputTimeline {
       shows: this.index.activeShows.at(frame).sort((a, b) => a.order - b.order).map(entry => entry.show) };
   }
 
+  cue(id: string): LinkCue | undefined { return this.index.cues.get(id); }
+
   /** Structural boundaries only. Animated frames never expand the preload or airtime scans. */
   cutPoints(): readonly number[] { return this.index.cuts; }
   motionAt(frame: number, clipId?: string): boolean {

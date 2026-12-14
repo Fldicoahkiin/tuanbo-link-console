@@ -366,6 +366,39 @@ it('音乐已在播放时，单个原片按推进的声卡位置接回，确认�
   expect(test.faults).toEqual([]);
 });
 
+it('连续定位超过队列上限，只保留最后一个位置，不能丢掉松手的一帧', async () => {
+  const test = setup(videoFixture());
+  await test.session.prepare(0); await test.advance(0, 300);
+  const positions: number[] = [];
+  test.dependencies.seekMedia.mockImplementation((_event, running) => {
+    positions.push(running!.sourcePosition()); running!.playing();
+    return Promise.resolve();
+  });
+  for (let i = 1; i <= 120; i++) test.session.clock(i * 50, 300, true);
+  expect(test.session.pendingCount).toBe(1);
+  await test.session.settled();
+  expect(positions).toEqual([6000]);
+  expect(test.faults).toEqual([]);
+});
+
+it('播放中定位到机位不等上一段预热，旧位置的迟到回执不再生效', async () => {
+  const test = setup(), gate = deferred();
+  let obsolete = false;
+  test.dependencies.prepareUpcoming.mockImplementationOnce(async (_frame, current) => {
+    await gate.promise;
+    try { current(); } catch (error) { obsolete = true; throw error; }
+    return null;
+  });
+  await test.session.prepare(0); await test.advance(0, 300);
+  test.session.clock(2400, 300, true);
+  await test.session.settled();
+  expect(scenes(test).at(-1)).toBe('场景 2');
+  gate.release();
+  await test.session.release();
+  expect(obsolete).toBe(true);
+  expect(test.faults).toEqual([]);
+});
+
 it('播放中定位只解最后一次松手处，向后跳过的点动作不补，回到前面后照常触发', async () => {
   const project = videoFixture();
   project.rundown[0]!.cues = [{ ...fixture().rundown[0]!.cues[1]!, actions: [

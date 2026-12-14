@@ -4,6 +4,19 @@ import { CueRuntime, isMtcSampleContinuous } from './cue-runtime';
 import { frameNumberToTimecode, type MtcSample } from './mtc-timecode';
 
 describe('CueRuntime', () => {
+  it('中途起播的历史只生成一次，定位后用本次跳过的点，旧读数不变', () => {
+    const value = project(), item = value.rundown[0]!, first = item.cues[0]!;
+    item.cues = Array.from({ length: 10000 }, (_, i) => ({ ...first, id: 'c' + i, timecode: frameNumberToTimecode(i, '30') }));
+    const runtime = new CueRuntime(value);
+    runtime.selectItem('item'); runtime.beginPreflight('live');
+    const before = runtime.arm(sample(9998, 0)).missedCueIds;
+    expect(before).toHaveLength(9999);
+    expect(runtime.ingest(sample(9999, 33)).missedCueIds).toBe(before);
+    expect(runtime.seekPlayingMedia(sample(2, 35)).missedCueIds).toEqual(['c0', 'c1', 'c2']);
+    expect(runtime.ingest(sample(3, 68)).dueCues.map(entry => entry.cue.id)).toEqual(['c3']);
+    expect(before.at(-1)).toBe('c9998');
+  });
+
   it('独显轨道时排除其他画面的开关动作和结束点，重选节目后重建索引', () => {
     const value = project(), song = value.rundown[0]!;
     const cue = song.cues[0]!;

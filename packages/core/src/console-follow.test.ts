@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, createLightingDocument, type LightingTrack, type LinkProject, type Ma2Catalog } from '@tb/schema';
 import { reconcileMa2ReadState } from './ma2-pairing-state';
-import { consoleFollowTarget, consoleFollowVerdict, consoleTriggers, nextConsoleFollow, type ConsoleFollow, type ConsoleTrigger } from './console-follow';
+import { ConsoleTriggerIndex, consoleFollowTarget, consoleFollowVerdict, consoleTriggers, nextConsoleFollow, type ConsoleFollow, type ConsoleTrigger } from './console-follow';
 
 const START_MS = 480_000;
 const TICKS = START_MS * 30 / 1000;
@@ -87,6 +87,20 @@ describe('什么时候核对哪个执行器', () => {
     { atMs: 1000, executor: '1.101', action: 'goto', cue: '1', label: '开场' },
     { atMs: 5000, executor: '1000.101', action: 'goto', cue: '3', label: '副歌' },
     { atMs: 5500, executor: '1000.101', action: 'goto', cue: '4', label: '尾声' }];
+
+  it('五万个触发点只在查询区间取值，回拖和同刻触发保留原顺序，读回仍认同一个点', () => {
+    let reads = 0;
+    const points = Array.from({ length: 50000 }, (_, i) => ({
+      ...triggers[i % 2]!, get atMs() { reads++; return Math.floor(i / 2) * 2000; }
+    }));
+    const index = new ConsoleTriggerIndex(points);
+    reads = 0;
+    for (const i of [24999, 0, 1210]) {
+      const target = consoleFollowTarget(index, i * 2000 + 1000, i * 2000);
+      expect(target.kind === 'executor' && target.trigger).toBe(points[i * 2 + 1]);
+    }
+    expect(reads).toBeLessThan(160);
+  });
 
   it('第一个点之前、刚触发不到一秒：先等', () => {
     expect(consoleFollowTarget(triggers, 500, 0)).toMatchObject({ kind: 'wait' });
