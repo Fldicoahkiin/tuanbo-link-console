@@ -1,6 +1,7 @@
 import { MANAGED_OBS_SCENE_NAME, compileManagedMediaTimeline, type ManagedMediaEvent } from './managed-media-timeline';
+import { materialPositionMs } from './picture-follow';
 import { playbackFramesPerSecond } from './mtc-timecode';
-import type { LinkDesktopApi } from './link-desktop-contract';
+import type { LinkDesktopApi, LinkLogEntryDto } from './link-desktop-contract';
 import type { LinkRunMode } from './cue-runtime';
 import type { LinkAction, LinkCue, LinkProject, RundownItem } from '@tb/schema';
 import { SceneOutputTimeline } from './scene-output-timeline';
@@ -25,7 +26,8 @@ export type ManagedMediaExecutionReport = {
 };
 
 /** `executeManagedMediaEvent` either throws, as over IPC, or resolves with the step's outcome. */
-export type ManagedOutputRuntimeDependencies = Pick<LinkDesktopApi, 'recordLog'> & {
+export type ManagedOutputRuntimeDependencies = {
+  recordLog: (entry: Parameters<LinkDesktopApi['recordLog']>[0]) => Promise<LinkLogEntryDto | void>;
   executeManagedMediaEvent: (payload: Parameters<LinkDesktopApi['executeManagedMediaEvent']>[0]) => Promise<ManagedMediaOutcome | void>;
 };
 
@@ -42,10 +44,12 @@ export function mediaTransportActions(action: 'pause' | 'start', sources: readon
 
 /** A clip start moved to `currentFrame`: the compiled start `original`, its source position
  * that far into the clip, with `event`'s scene switch choice. Stops and images are unchanged. */
-export function alignManagedMediaEvent(event: ManagedMediaEvent, original: ManagedMediaEvent, currentFrame: number, frameRate: LinkProject['timebase']['frameRate']): ManagedMediaEvent {
+export function alignManagedMediaEvent(event: ManagedMediaEvent, original: ManagedMediaEvent, currentFrame: number, frameRate: LinkProject['timebase']['frameRate'],
+  positionMs = currentFrame * 1000 / playbackFramesPerSecond(frameRate)): ManagedMediaEvent {
   if (event.phase !== 'start' || event.assetKind === 'image') return event;
-  return { ...original, deferSceneSwitch: event.deferSceneSwitch, sourceOffsetMs: original.sourceOffsetMs
-    + Math.round(Math.max(0, currentFrame - original.frameNumber) * 1000 / playbackFramesPerSecond(frameRate)) };
+  const startMs = original.frameNumber * 1000 / playbackFramesPerSecond(frameRate);
+  return { ...original, deferSceneSwitch: event.deferSceneSwitch,
+    sourceOffsetMs: Math.round(materialPositionMs(original.sourceOffsetMs, startMs, positionMs)) };
 }
 
 export class ManagedOutputRuntime {

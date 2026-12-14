@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SceneOutputTimeline } from './scene-output-timeline';
+import { TimelineRows } from './timeline-snapshot';
 import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, parseLinkProject, type LinkProject, type MtcFrameRate } from '@tb/schema';
-import { frameNumberToTimecode } from './mtc-timecode';
+import { frameNumberToTimecode, playbackFramesPerSecond } from './mtc-timecode';
 import { collectManagedMediaTimeline, compileManagedMediaTimeline } from './managed-media-timeline';
 import {
   compileScheduledTimelineCues,
+  frameAtMilliseconds,
   quantizeTimelineRange,
   resolveTimelineClipSpan,
   resolveTimelineCueSpan,
@@ -13,6 +15,29 @@ import {
 } from './timeline-state';
 
 describe('timeline state', () => {
+  it.each(['24', '25', '29.97df', '30'] as const)('%s 帧：P1 和编辑器的整帧位置一致，前一个采样点还没切换', rate => {
+    const fps = playbackFramesPerSecond(rate);
+    for (const frame of [1, 2, 17, 31, 128, 1001, 17982, 1048573]) {
+      expect(frameAtMilliseconds(frame * 1000 / fps, rate)).toBe(frame);
+      expect(frameAtMilliseconds(Number((frame * 1000 / fps).toFixed(6)), rate)).toBe(frame);
+      expect(frameAtMilliseconds(frame / fps * 1000, rate)).toBe(frame);
+      expect(frameAtMilliseconds(frame * 1000 / fps - 1000 / 48000, rate)).toBe(frame - 1);
+    }
+  });
+
+  it('第 1 帧的声卡读数和精确时间共用同一段画面，回拖一采样点就退出', () => {
+    const value = project(), item = value.rundown[0]!;
+    item.referenceMediaClips[0]!.startTimecode = frameNumberToTimecode(1, '30');
+    const index = new TimelineStateIndex(value, item);
+    const before = 1000 / 30 - 1000 / 48000;
+    for (const ms of [before, 33.333333, 1000 / 30, before]) {
+      const expected = ms === before ? [] : ['video-clip'];
+      expect(index.at(ms).activeVisualClipIds).toEqual(expected);
+      expect(index.upcomingVisualIds(ms, 100)).toEqual(ms === before ? ['video-clip'] : []);
+    }
+    expect(index.at(1600).activeObsCueIds).toEqual(['obs-clip']);
+  });
+
   it('复用索引前进、回退和重新定位仍遵守边界，修改修订后重建索引', () => {
     const value = project();
     const index = new TimelineStateIndex(value, value.rundown[0]!);
@@ -30,6 +55,30 @@ describe('timeline state', () => {
     const next = { ...value.rundown[0]!, visualLayers: value.rundown[0]!.visualLayers.map(layer => ({ ...layer, visible: false })) };
     expect(new TimelineStateIndex(value, next).at(2_000).activeClipIds).toEqual([]);
     expect(index.at(2_000).activeVisualClipIds).toEqual(['video-clip']);
+  });
+
+  it('播放、预载和回退只访问局部片段，编辑吸附仍能按原顺序读完整快照', () => {
+    const value = manyParts(1200);
+    const index = new TimelineStateIndex(value, value.rundown[0]!);
+    const materialized = vi.spyOn(TimelineRows.prototype, 'all');
+    try {
+      const checks = [0, 1, 800, 11234, 342000, 100, 0].map(ms => {
+        const state = index.at(ms);
+        const next = index.upcomingVisualIds(ms, ms + 2000);
+        const entries = index.previewClips(state, [...next, ...state.activeVisualClipIds]);
+        expect(entries.length).toBeLessThan(30);
+        return { state, entries, next };
+      });
+      expect(materialized).not.toHaveBeenCalled();
+      for (const { state, entries, next } of checks) {
+        expect(entries).toEqual(state.clips.filter(entry =>
+          entry.active || entry.visual || entry.covered || next.includes(entry.clip.id)));
+        expect(state.clips).toHaveLength(800);
+        expect(state.clips.map(entry => entry.clip.id)).toEqual(index.geometry.clips.map(entry => entry.clip.id));
+      }
+      expect(checks[0]!.state.clips).toBe(checks[1]!.state.clips);
+      expect(checks[0]!.state).toEqual(checks.at(-1)!.state);
+    } finally { materialized.mockRestore(); }
   });
 
   it('跨越大量边界只换当前记录，回退时保持旧画面快照完整', () => {

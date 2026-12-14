@@ -210,7 +210,7 @@ import { EditorPreviewPicture } from './link/editor-preview-picture';
 import { ObsReconnector } from './link/obs-reconnector';
 import { NativeObsRequests } from './link/native-obs-requests';
 import { NativeObsPreloadPool, ObsPreloadRefused } from './link/native-obs-preload';
-import { createNativeObsOutputs } from './link/native-obs-outputs';
+import { createNativeObsOutputs, pictureLogWriter } from './link/native-obs-outputs';
 import { PreparationSteps, aheadAudioLog, audioErrorLog } from './link/preparation-log';
 import { obsStatusLogEntry } from './link/obs-status-log';
 import { prepareNextObsFiles } from './link/native-obs-files';
@@ -687,10 +687,15 @@ function registerIpc(
     await projectAccess.assetFiles(request.projectPath, [request.snapshot, request.nextFiles?.snapshot].flatMap(snapshot => snapshot
       ? [...snapshot.assets.map(asset => asset.relativePath), ...snapshot.item.referenceAudio ? [snapshot.item.referenceAudio.relativePath] : []] : []));
   };
+  // Setup, inventory and connection checks have no song owner. A logging error must not change their result.
+  const obsSetupLog = pictureLogWriter(logger, (error, notice) => {
+    console.error('OBS 操作日志写入失败', error);
+    sendToRenderer('link:main-process-error', notice);
+  });
   const nativeSeek = new ObsNativeSeek(locateLocalObs, {
     position: (name, position, restart) => obs.mediaScenes.positionWithWebSocket(name, position, restart),
     selected: async () => {
-      await logger.record({ level: 'info', category: 'device', device: 'obs', message: 'OBS 未加载定位组件，本次连接使用 OBS 自带的媒体控制并核对位置' });
+      await obsSetupLog.record({ level: 'info', category: 'device', device: 'obs', message: 'OBS 未加载定位组件，本次连接使用 OBS 自带的媒体控制并核对位置' });
     }
   });
   const programObsListeners = new Set<(status: import('@tb/schema').NativeObsStatus) => void>();
@@ -707,9 +712,9 @@ function registerIpc(
       profiles: profileStore, seek: nativeSeek, logger, seenNotices,
       // A stopped song's last frame, which this song's decoders take over (R14); nativeObs is set below.
       held: { decoders: () => nativeObs?.heldDecoders() ?? new Map<string, string>(), takeOver: (name, reuse) => nativeObs?.takeOver(name, reuse) ?? Promise.resolve() },
-      logFailure: error => {
-        if (nativeObs?.status?.sessionId === request.sessionId) nativeObs.disconnect(error.message);
-        else console.error('已结束画面会话的运行日志未能落盘', error);
+      logFailure: (outputs, error) => {
+        console.error('画面运行日志写入失败', error);
+        nativeObs?.refreshNotice(outputs);
       },
       // A P1 follow's song: P1 plays the music, no music item of ours goes into OBS.
       standbyAudio: music ? () => nativePlayer?.standbyCapture(request.projectPath, request.snapshot.item.id) ?? Promise.resolve(null) : null,
@@ -728,7 +733,7 @@ function registerIpc(
       assertCurrent();
       // A P1 follow's next song: P1 plays its music, no music item of ours (as `outputs`).
       const decoderPrepared = await obs.preparePlaybackMedia(() => obsPreload.prepareNext(request, assertCurrent, source === null));
-      await logger.record({ level: 'info', category: 'preflight', device: '后台画面', projectId: request.snapshot.projectId,
+      await obsSetupLog.record({ level: 'info', category: 'preflight', device: '后台画面', projectId: request.snapshot.projectId,
         itemId: request.nextFiles.snapshot.item.id, message: decoderPrepared ? '下一个节目的画面已准备好' : '下一个节目的文件已准备好，共用的来源等当前节目结束后交接', result: 'succeeded',
         details: { elapsedMs: performance.now() - started, decoderPrepared } });
     },
@@ -825,8 +830,8 @@ function registerIpc(
       const measured = (phase: string, elapsedMs: number): void => audioSteps.add(phase, elapsedMs);
       nativePlayer = new NativePlayerService({
         loadMasterVolume: async () => (await profileStore.loadProfile())?.internalPlayer?.masterVolume ?? 100,
-        checkDeviceHealth: async (recheck) => {
-          const result = await midiHealth.check(recheck);
+        checkDeviceHealth: async (...args) => {
+          const result = await midiHealth.check(...args);
           if (result !== 'ready') throw new Error(midiHealthMessage(result));
         },
         executable: engineExecutable,
@@ -2290,7 +2295,7 @@ function registerIpc(
       connected = await obs.connect(address, password, profile.obs.startupTimeoutMs, error => localObsConnectFailure(address, error,
         async () => (await integrationDetector.detectObs(profile.obs.executablePath)).running, locateLocalObs));
     } catch (error) {
-      if (logFailure) await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed',
+      if (logFailure) await obsSetupLog.record({ level: 'error', category: 'device', device: 'obs', result: 'failed',
         message: `OBS 连接失败：${error instanceof Error ? error.message : String(error)}`, details: { address: profile.obs.webSocketUrl } });
       throw error;
     }
@@ -2305,7 +2310,7 @@ function registerIpc(
     // second playback admission window. Discovery failure does not undo auth.
     if (connected.status === 'connected' && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(profile.obs.webSocketUrl).hostname)) {
       try { await nativeSeek.prepare(profile.obs.webSocketUrl); }
-      catch (error) { await logger.record({ level: 'warning', category: 'device', device: 'OBS 原生媒体',
+      catch (error) { await obsSetupLog.record({ level: 'warning', category: 'device', device: 'OBS 原生媒体',
         message: `OBS 已连接，但联动台的 OBS 媒体组件识别失败：${error instanceof Error ? error.message : String(error)}`, result: 'failed' }); }
     }
     return connected;
@@ -2333,7 +2338,7 @@ function registerIpc(
     const warnings = z.record(z.string(), z.string()).parse(inventory.sourceSizeErrors ?? {});
     const key = JSON.stringify(Object.entries(warnings).sort());
     if (key !== inventoryWarningKey && Object.keys(warnings).length > 0) {
-      await logger.record({ level: 'warning', category: 'device', device: 'obs', result: 'failed',
+      await obsSetupLog.record({ level: 'warning', category: 'device', device: 'obs', result: 'failed',
         message: '部分 OBS 来源读不到尺寸，其他场景已读取，可以继续播放', details: warnings });
     }
     inventoryWarningKey = key;
@@ -2360,7 +2365,7 @@ function registerIpc(
           void logger.record({ level: 'info', category: 'device', device: 'obs', message: `正在准备 OBS 画面：${asset.name}（${index + 1}/${targets.length}）`, result: 'running' })
             .catch((error: unknown) => console.error('定位缓存日志未能写入', error));
         }) : absolutePath;
-      if (generation.startedAt) await logger.record({ level: 'info', category: 'device', device: 'obs', message: `OBS 画面已准备好：${asset.name}`,
+      if (generation.startedAt) await obsSetupLog.record({ level: 'info', category: 'device', device: 'obs', message: `OBS 画面已准备好：${asset.name}`,
         result: 'succeeded', details: { elapsedMs: Math.round(performance.now() - generation.startedAt) } });
       await obs.guardPlaybackOperation(canSend, () => obs.preparePlaybackMedia(() =>
         obs.mediaScenes.prepare(plan.projectId, asset, absolutePath, playbackPath, obsMediaCachePaths(path, asset.sha256), target)));
@@ -2383,7 +2388,7 @@ function registerIpc(
   obs.subscribeProgramScene(sceneName => nativeObs?.programSceneChanged(sceneName));
   handle('link:obs-live-edit', async (_event, value: unknown) => {
     try { await obs.liveEditor.edit(obsLiveEditSchema.parse(value)); }
-    catch (error) { await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) }); throw error; }
+    catch (error) { await obsSetupLog.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) }); throw error; }
   });
   const livePreview = new ObsLivePreview(async address => {
     if (!obs.editorPreview) throw new Error('本机 OBS 预览服务不可用');
@@ -2422,7 +2427,7 @@ function registerIpc(
       await obs.guardPlaybackOperation(canSend, () => obs.mediaScenes.seek(payload.event, absolutePath,
         (name, position) => nativeSeek.seek(address, name, position, canSend), undefined, undefined, 'editor'));
     }
-    catch (error) { await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) }); throw error; }
+    catch (error) { await obsSetupLog.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) }); throw error; }
   });
   handle('link:obs-connect', () => connectObs());
   const obsCommandLine = async (process: ManagedProcessSnapshot) => {
@@ -2495,7 +2500,7 @@ function registerIpc(
           const includeDecoder = await prepareObsComponents(profile.obs.executablePath);
           if (includeDecoder) copy = await collectionPlan(profile, false);
         }
-        catch (error) { await logger.record({ level: 'warning', category: 'device', device: 'obs', message: `OBS 预览组件需要单独修复：${String(error)}` }); }
+        catch (error) { await obsSetupLog.record({ level: 'warning', category: 'device', device: 'obs', message: `OBS 预览组件需要单独修复：${String(error)}` }); }
         const started = await processManager.start('obs', processConfiguration(profile, 'obs'));
         if (started.pid === null) throw new Error('OBS 还没启动');
         targetPid = started.pid;
@@ -2517,7 +2522,7 @@ function registerIpc(
       }
       return localObsConnectionResultSchema.parse({ version: 1, address: local.address, password: local.password, snapshot: obsWithReconnect(obs.getSnapshot()) });
     } catch (error) {
-      await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: `本机 OBS 自动连接失败：${error instanceof Error ? error.message : String(error)}` });
+      await obsSetupLog.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: `本机 OBS 自动连接失败：${error instanceof Error ? error.message : String(error)}` });
       throw error;
     }
   };
@@ -2647,7 +2652,7 @@ function registerIpc(
     repairCopy = null;
     livePreview.close();
     try {
-      await logger.record({ level: 'info', category: 'device', device: 'obs', result: 'running', message: '开始检查 OBS 预览组件：安装、连接和画面验证' });
+      await obsSetupLog.record({ level: 'info', category: 'device', device: 'obs', result: 'running', message: '开始检查 OBS 预览组件：安装、连接和画面验证' });
       bridgeMaintenanceTask = resolveLocalObs(true).then(async installation => {
         const candidate = installation.profile.obs.connectionMethod === 'manual' ? null : await localObsConnection(installation);
         const profile = candidate?.profile ?? installation.profile;
@@ -2665,9 +2670,9 @@ function registerIpc(
         if (candidate && lastConnected === profile) await saveConnectedObs(profile, candidate.local.password);
       });
       await bridgeMaintenanceTask;
-      await logger.record({ level: 'info', category: 'device', device: 'obs', result: 'succeeded', message: 'OBS 组件安装和画面检查都已通过' });
+      await obsSetupLog.record({ level: 'info', category: 'device', device: 'obs', result: 'succeeded', message: 'OBS 组件安装和画面检查都已通过' });
     } catch (error) {
-      await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
+      await obsSetupLog.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
       throw error;
     } finally { bridgeMaintenance = false; bridgeMaintenanceTask = null; verifyVideo = false; upgradeCollection = false; repairCopy = null; repairProfile = null; repairPassword = undefined; }
   });
@@ -2686,7 +2691,7 @@ function registerIpc(
       return await livePreview.next(liveAddress, true, maxEdge);
     }
     catch (error) {
-      await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
+      await obsSetupLog.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
       throw error;
     }
   });
@@ -2741,7 +2746,7 @@ function registerIpc(
       if (profile.obs.executablePath) await processManager.assertNoUnverifiableInstance('obs', profile.obs.executablePath);
       try { await prepareObsComponents(profile.obs.executablePath); }
       catch (error) {
-        await logger.record({ level: 'warning', category: 'device', device: 'obs', result: 'failed',
+        await obsSetupLog.record({ level: 'warning', category: 'device', device: 'obs', result: 'failed',
           message: `OBS 预览组件还没准备好，先继续连接 OBS；预览需要单独修复：${String(error)}` });
       }
     }

@@ -12,7 +12,7 @@ function fixture(cueFrames: readonly number[] = [0]) {
     status: 'ready', positionMs: 0, offsetMs: 480000, sampleRate: 48000, enginePid: 1, engineTitle: '验收',
     mtcPortName: null, mtcSent: 0, audioError: null, mtcError: null, underruns: 0, mtcInterruptions: 0, gain: 1, analysis: null };
   const identity = { sessionId: audio.sessionId, generation: audio.generation, itemId: audio.itemId };
-  const ports = { prepare: vi.fn<() => Promise<void>>(() => Promise.resolve()), send: vi.fn<() => Promise<void>>(() => Promise.resolve()), close: vi.fn<() => Promise<void>>(() => Promise.resolve()) };
+  const ports = { prepare: vi.fn<(ids: readonly string[]) => Promise<void>>(() => Promise.resolve()), send: vi.fn<() => Promise<void>>(() => Promise.resolve()), close: vi.fn<() => Promise<void>>(() => Promise.resolve()) };
   const states: NativeMidiChannelState[] = [], errors: string[] = [], faults: [string, string][] = [], recovered: [ActionMidiRecovery, string][] = [];
   // The failure callback of the latest port session: what a driver helper reports when its port goes away.
   let failed: (error: Error) => void = () => undefined;
@@ -176,6 +176,73 @@ it('接口断开后暂停或停止：不再等待该接口，也不打开端口'
   f.observe({ status: 'paused', generation: 3 });
   await new Promise(resolve => setTimeout(resolve, 1200));
   expect(f.ports.prepare).toHaveBeenCalledOnce(); expect(f.recovered).toEqual([]);
+  await f.host.stop();
+});
+
+it('断线前已改过的动作，恢复时不退回开播版本，连续两次断线都一样', async () => {
+  const f = fixture([0, 60, 90]);
+  await f.host.prepare(f.project, f.identity, 1);
+  f.observe({ status: 'playing', generation: 2, positionMs: 20 });
+  await vi.waitFor(() => expect(f.ports.send).toHaveBeenCalledOnce());
+  f.host.retarget(fixture([0, 120]).project, 'song');
+  f.unplug();
+  await vi.waitFor(() => expect(f.recovered).toHaveLength(1));
+  f.observe({ positionMs: 2010 });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(f.ports.send).toHaveBeenCalledOnce();
+  f.host.retarget(fixture([0, 150]).project, 'song');
+  f.unplug();
+  await vi.waitFor(() => expect(f.recovered).toHaveLength(2));
+  f.observe({ positionMs: 4010 });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(f.ports.send).toHaveBeenCalledOnce();
+  f.observe({ positionMs: 5010 });
+  await vi.waitFor(() => expect(f.ports.send).toHaveBeenCalledTimes(2));
+  expect(f.ports.send).toHaveBeenLastCalledWith('out', [0xc0, 2], 2000);
+  await f.host.stop();
+});
+
+it('断线期间换到未打开的动作接口，恢复时不打开新接口，也不把改过的动作发给原接口', async () => {
+  const f = fixture([0, 30, 60]);
+  await f.host.prepare(f.project, f.identity, 1);
+  f.observe({ status: 'playing', generation: 2, positionMs: 20 });
+  await vi.waitFor(() => expect(f.ports.send).toHaveBeenCalledOnce());
+  const changed = fixture([0, 30, 60]).project;
+  const action = changed.rundown[0]!.cues[1]!.actions[0]!;
+  if (action.kind !== 'midi.programChange') throw new Error('测试动作类型错误');
+  action.portProfileId = 'other';
+  f.unplug();
+  f.host.retarget(changed, 'song');
+  await vi.waitFor(() => expect(f.recovered).toHaveLength(1));
+  expect(f.ports.prepare.mock.calls.map(call => call[0])).toEqual([['out'], ['out']]);
+  expect(f.faults.some(([message]) => message.includes('没打开的接口'))).toBe(true);
+  f.observe({ positionMs: 1010 });
+  f.observe({ positionMs: 2010 });
+  await vi.waitFor(() => expect(f.ports.send).toHaveBeenLastCalledWith('out', [0xc0, 3], 2000));
+  expect(f.ports.send).toHaveBeenCalledTimes(2);
+  await f.host.stop();
+});
+
+it('恢复时旧接口仍在关闭，暂停须取消重开并保留这一遍发过的动作', async () => {
+  const f = fixture([0, 60]);
+  await f.host.prepare(f.project, f.identity, 1);
+  f.observe({ status: 'playing', generation: 2, positionMs: 20 });
+  await vi.waitFor(() => expect(f.ports.send).toHaveBeenCalledOnce());
+  let finishClose: () => void = () => undefined;
+  f.ports.close.mockReturnValueOnce(new Promise<void>(resolve => { finishClose = resolve; }));
+  f.unplug();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  f.host.interrupt({ version: 1, sessionId: f.identity.sessionId, generation: 3, kind: 'pause' });
+  f.observe({ status: 'paused', generation: 3 });
+  finishClose();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  await f.host.stop();
+  expect(f.ports.prepare).toHaveBeenCalledOnce();
+  expect(f.recovered).toEqual([]);
+  await f.host.prepare(fixture([30, 60]).project, { ...f.identity, generation: 3 }, 1);
+  f.observe({ status: 'playing', generation: 4, positionMs: 2010 });
+  await vi.waitFor(() => expect(f.ports.send).toHaveBeenLastCalledWith('out', [0xc0, 2], 2000));
+  expect(f.ports.send).toHaveBeenCalledTimes(2);
   await f.host.stop();
 });
 

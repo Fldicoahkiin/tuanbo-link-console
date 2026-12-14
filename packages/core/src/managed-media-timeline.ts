@@ -7,10 +7,10 @@ import type {
   ClipFrameTransform,
   RundownItem
 } from '@tb/schema';
-import { frameNumberToTimecode, millisecondsToFrameNumber } from './mtc-timecode';
+import { frameNumberToTimecode } from './mtc-timecode';
 import { audioContainsMediaSource } from './audio-edit';
 import { clipObsTransform, needsSourceSize } from './media-obs-transform';
-import { resolveTimelineClipSpan } from './timeline-state';
+import { frameAtMilliseconds, resolveTimelineClipSpan } from './timeline-state';
 
 export const MANAGED_OBS_SCENE_NAME = '团播联动台输出';
 export const MANAGED_OBS_SOURCE_PREFIX = '团播联动台·';
@@ -165,7 +165,7 @@ export function clipOfMaterialSource(project: LinkProject, itemId: string, sourc
   const clips = [...new Set(starts.map(event => event.clipId))];
   if (!clips.length) throw new Error('这个素材不在当前这首歌里，没有记下它的位置。请在这首歌的时间线上调整');
   // The live canvas shows the clip under the editor's playhead; then the selected one; then the only one.
-  const frame = playheadMs === null ? null : millisecondsToFrameNumber(playheadMs, project.timebase.frameRate);
+  const frame = playheadMs === null ? null : frameAtMilliseconds(playheadMs, project.timebase.frameRate);
   const underPlayhead = frame === null ? undefined : starts.find(event => event.frameNumber <= frame && frame < (ends.get(event.clipId) ?? Infinity))?.clipId;
   const chosen = underPlayhead ?? (selectedClipId && clips.includes(selectedClipId) ? selectedClipId : clips.length === 1 ? clips[0]! : null);
   if (!chosen) throw new Error('这个素材在这首歌里有好几段，每段的位置各记各的。请先在时间线上选中要改的那一段，再拖');

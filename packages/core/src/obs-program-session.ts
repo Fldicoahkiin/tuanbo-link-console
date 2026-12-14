@@ -1,7 +1,8 @@
 import type { LinkCue, LinkProject, ObsPictureItem, ObsRecoveryCount, RundownItem } from '@tb/schema';
 import { actionResultLog, CueActionRunner, type CueExecutionReport, type LinkActionExecutor } from './cue-action-runner';
 import { CueRuntime, type DueCue, type RuntimeUpdate } from './cue-runtime';
-import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, type MtcSample } from './mtc-timecode';
+import { frameAtMilliseconds } from './timeline-state';
+import { frameNumberToTimecode, playbackFramesPerSecond, type MtcSample } from './mtc-timecode';
 import { alignManagedMediaEvent, ManagedOutputRuntime, MEDIA_NOT_STARTED, mediaTransportActions, type ManagedMediaExecutionReport, type ManagedMediaOutcome,
   type ManagedOutputRuntimeDependencies } from './managed-output-runtime';
 import { compileManagedMediaTimeline, MANAGED_OBS_SCENE_NAME, obsOutputSceneName, type ManagedMediaEvent } from './managed-media-timeline';
@@ -67,8 +68,8 @@ export type ObsProgramSessionDependencies = ManagedOutputRuntimeDependencies & {
   prepareAgain?: (clipId: string) => void;
   /** Whether OBS is connected now. Nothing is repaired while it is not: that is the connection's failure. */
   connected?: () => boolean;
-  cueReport: (report: CueExecutionReport) => void;
-  mediaReport: (report: ManagedMediaExecutionReport) => void;
+  cueReport: (report: CueExecutionReport, tracked?: boolean) => void;
+  mediaReport: (report: ManagedMediaExecutionReport, verdict?: Verdict) => void;
   state: (update: RuntimeUpdate) => void;
   /** A live output fault: shown in red while the channel keeps running. */
   fault: (message: string) => void;
@@ -181,7 +182,7 @@ function tallyCue(tally: Tally, report: CueExecutionReport): void {
   if (!missed.length) tally.succeeded++;
   for (const result of missed) tally.failed.push({ label: result.action.label, reason: result.error ?? '没有完成' });
 }
-/** The red text for a rebuilt picture (2026-11-09: it never says more came back
+/** The log or fault text for a rebuilt picture (2026-11-09: it never says more came back
  * than did): what happened and what came back, each part that did not with why,
  * then what to do. `reconnect`: rebuilt as OBS reconnected, at the current
  * position; otherwise on the resume after it, at the resumed position. `cause`:
@@ -313,6 +314,7 @@ export class ObsProgramSession {
   private queuedRebuilds = 0;
   /** Why the last restore failed, until the rebuild after it reports it. */
   private restoreFailure: string | null = null;
+  private recoveryFault: string | null = null;
   /** Counts reconnects: a send that started before one does not mark the picture known. */
   private losses = 0;
   private pausedAt = 0;
@@ -368,26 +370,29 @@ export class ObsProgramSession {
   joinNextClock(): void { if (this.prepared && !this.closed && !this.failure && this.runtime.getState() === 'armed') this.joining = true; }
   abort(reason: string): void { this.fail(new Error(reason)); }
 
-  async prepare(positionMs: number, joinPlayingClock?: () => boolean): Promise<void> {
+  /** Read the placement after the asynchronous resource preparation. A moving song
+   * can arm without showing an old frame and join on its device clock instead. */
+  async prepare(positionMs: number | (() => number)): Promise<void> {
     if (this.prepared || this.preparing || this.closed) throw new Error('画面会话已准备或关闭');
     this.preparing = true;
     // Running music supplies its current position after the resources are
     // ready. A stationary seek here would decode the same GOP twice.
-    const operation = this.prepareSession(positionMs, joinPlayingClock);
+    const operation = this.prepareSession(positionMs);
     this.tail = operation.catch(error => { if (!this.closed) this.fail(error); });
     try { await operation; } finally { this.preparing = false; }
   }
-  private async prepareSession(positionMs: number, joinPlayingClock?: () => boolean): Promise<void> {
+  private async prepareSession(placement: number | (() => number)): Promise<void> {
     const generation = ++this.generation;
     this.requireUpdate(this.runtime.beginPreflight('live'));
     await this.dependencies.guardOutput(() => generation === this.generation && !this.closed && !this.failure,
       () => this.dependencies.prepareOutputs(() => this.requireCurrent(generation)));
     this.requireCurrent(generation);
-    if (joinPlayingClock?.()) positionMs = 0;
+    const positionMs = typeof placement === 'function' ? placement() : placement;
     const sample = this.sample(positionMs);
     this.requireUpdate(this.runtime.arm(positionMs > 0 ? sample : null));
     this.frame = positionMs > 0 ? sample.totalFrames : -1;
     if (positionMs > 0) {
+      this.lastClock = { positionMs, observedAt: sample.receivedAtMs };
       // The picture at the start position, as after a position gap: camera first,
       // then the shown sources, then the clips on air located at the music.
       if (this.timeline.hasEffects) this.updateLooks(this.timeline.pictureAt(sample.totalFrames), sample.totalFrames, false);
@@ -448,8 +453,8 @@ export class ObsProgramSession {
         if (!this.advancing && previousFrame >= 0) this.requireUpdate(this.runtime.anchorMediaClock(sample));
         update = this.runtime.ingest(sample);
         this.requireUpdate(update);
-        // A rebuild after stalled position updates is always reported.
-        if (update.state === 'running' && update.reason) this.fault(update.reason);
+        if (update.rebuild && update.reason) this.logInterruption(update.reason);
+        else if (update.state === 'running' && update.reason) this.fault(update.reason);
       }
       this.advancing = true; this.frame = sample.totalFrames;
       if (update.state !== 'running') return;
@@ -522,10 +527,10 @@ export class ObsProgramSession {
       let rebuilt: ObsRecovery | null;
       // Not tried again by itself: the next send is the whole picture then.
       try { rebuilt = await this.restorePicture(); }
-      catch (error) { this.dropQueued(); this.lost = false; this.partial = true; this.fault(`画面动作出错：${errorText(error)}`); return; }
+      catch (error) { this.dropQueued(); this.lost = false; this.partial = true; this.recoveryFailed(`画面动作出错：${errorText(error)}`); return; }
       finally { this.restoring = this.lost; }
       if (!rebuilt) return;
-      this.fault(obsRecoveryText(rebuilt, false));
+      this.reportRecovery(rebuilt);
       if (!this.playing() || this.lost) return;
     }
     const generation = this.generation, losses = this.losses;
@@ -1025,24 +1030,54 @@ export class ObsProgramSession {
     return start?.sourceName === sourceName ? start : this.former.get(formerKey(sourceName, clipId)) ?? start;
   }
 
+  /** A clock gap or a lost connection describes what triggered recovery, not its outcome. */
+  logInterruption(message: string): void {
+    void this.dependencies.recordLog({ level: 'warning', category: 'device', device: 'obs', message,
+      projectId: this.project.projectId, itemId: this.itemId })
+      .catch(error => this.fault(`记录画面中断失败：${errorText(error)}`));
+  }
+
+  recoveryFailed(message: string): void {
+    this.recoveryFault = message;
+    this.fault(message);
+  }
+
+  /** A pause may defer this result until resume. Only withdraw our own previous failure. */
+  reportRecovery(rebuilt: ObsRecovery, cause?: string): void {
+    if (this.closed || this.failure) return;
+    const message = obsRecoveryText(rebuilt, cause !== undefined, cause);
+    if (rebuilt.failed.length || rebuilt.failure !== null) {
+      this.recoveryFailed(message);
+      return;
+    }
+    if (this.recoveryFault) this.dependencies.clearFault?.(this.recoveryFault);
+    this.recoveryFault = null;
+    void this.dependencies.recordLog({ level: 'info', category: 'device', device: 'obs', message,
+      projectId: this.project.projectId, itemId: this.itemId, result: 'succeeded' })
+      .catch(error => this.fault(`记录画面恢复结果失败：${errorText(error)}`));
+  }
+
   /** Recovery rule B after OBS reconnects (R7, design 01 §4.7): from now on what OBS shows is
    * unknown (`invalidate`), and it may have forgotten the owned scenes. Once in-flight decoder
    * preparation settles, `restore` prepares the owned scenes again and the picture is rebuilt
    * at the latest position: while the song plays, as it plays; while it is paused, the clips
    * are located there and kept paused, and the resume plays them. A pause that comes while a
    * playing song's picture is rebuilt cancels it and the resume does it, in that order.
-   * Resolves with what was rebuilt, or null when a pause or stop came first. A restore that
+   * Resolves with what was rebuilt, or null when a newer reconnect, pause or stop came first. A restore that
    * fails is not tried again: the cameras and shown sources are rebuilt anyway and the result
    * says why the scenes were not prepared. The channel keeps running. */
   recover(restore: () => Promise<void>): Promise<ObsRecovery | null> {
     const state = this.runtime.getState();
     if (!this.prepared || this.closed || this.failure || (state !== 'running' && state !== 'paused')) return Promise.resolve({ sent: 0, succeeded: 0, failed: [], failure: null });
-    this.lost = true; this.losses++; this.pendingRestore = restore; this.restoring = true; this.queuedRebuilds++;
+    const losses = ++this.losses;
+    this.lost = true; this.pendingRestore = restore; this.restoreFailure = null; this.restoring = true; this.queuedRebuilds++;
     this.ledger.invalidate('OBS 重新连接');
     const operation = this.tail.then(async () => {
       this.queuedRebuilds--;
+      if (losses !== this.losses) return null;
       try { return await this.restorePicture(state === 'paused'); }
       catch (error) {
+        if (losses !== this.losses) return null;
         // Not tried again by itself: the next send is the whole picture then.
         if (this.lost && !this.pendingRestore) { this.lost = false; this.partial = true; }
         throw error;
@@ -1055,38 +1090,50 @@ export class ObsProgramSession {
     this.tail = operation.then(() => undefined, () => undefined);
     return operation;
   }
+  /** No more restores for this song. A pause or an interrupted preparation must not
+   * let the previous connection's pending rebuild run on the next clock. */
+  cancelRecovery(): void {
+    if (!this.lost) return;
+    this.losses++;
+    this.pendingRestore = null; this.restoreFailure = null;
+    this.lost = false; this.restoring = false;
+  }
   /** Prepares the owned scenes again when a reconnect left that to do, then rebuilds the
    * picture while the song plays, or, `paused`, while it is still paused from the reconnect:
    * the clips located and kept paused. A pause cancels a playing rebuild, a resume a paused
    * one; the step it cancelled starts again once the song plays. A failed restore is
    * reported and not tried again; the picture is still rebuilt. */
   private async restorePicture(paused = false): Promise<ObsRecovery | null> {
+    const losses = this.losses;
     await this.preloadWork;
-    for (;;) {
+    // Pause/resume may change the transport, but only the newest connection owns the restore.
+    while (losses === this.losses && this.online()) {
       const state = this.runtime.getState();
       const holding = paused && state === 'paused';
       if (!this.playing() && !(holding && !this.closed && !this.failure)) return null;
       // A resume ends the paused rebuild: from then on the picture is rebuilt as the song plays.
       if (!holding) paused = false;
       const generation = this.generation;
-      const still = (): boolean => generation === this.generation && !this.closed && !this.failure && this.runtime.getState() === state;
+      const still = (): boolean => losses === this.losses && generation === this.generation && !this.closed && !this.failure && this.runtime.getState() === state;
       const restore = this.pendingRestore;
       if (restore) {
         try { await restore(); }
         catch (error) {
           // A pause or resume came first (the host refuses then): done again in the song's new state.
-          if (!still()) continue;
+          if (!still() || !this.online()) continue;
           this.restoreFailure = errorText(error);
         }
         // Done while the song changed state: done again in its new state, so what OBS holds is the restore's then.
-        if (!still()) continue;
+        // Disconnected before dispatch: wait. Once a cut or hide goes out, its actual failure still counts.
+        if (!still() || !this.online()) continue;
         if (this.pendingRestore === restore) this.pendingRestore = null;
       }
       const rebuilt = await this.rebuildPicture(still, holding);
-      if (rebuilt === null) continue;
+      if (rebuilt === null || losses !== this.losses) continue;
       const failure = this.restoreFailure; this.restoreFailure = null;
       return { ...rebuilt, failure };
     }
+    return null;
   }
   /** The picture at the current position from nothing, like a start from the
    * middle: camera and shown sources first, clips on air located at the music,
@@ -1256,19 +1303,20 @@ export class ObsProgramSession {
     try {
       if (entry.kind === 'cue') {
         if (entry.point) this.sentDue.add(entry.point);
-        const report = await this.cue(entry.cue, canSend);
+        const report = await this.cue(entry.cue, canSend, entry.writes.length > 0);
         this.settle(entry.writes, cueOutcome(report));
         return report;
       }
       const event = entry.event;
       const report = await this.dependencies.guardOutput(canSend, () => absent ? this.managed.skippedMedia(event, MEDIA_NOT_STARTED) : this.managed.sendMedia(event, 'live', canSend));
+      let verdict: Verdict | undefined;
       if (absent && report.status === 'skipped') for (const write of entry.writes) {
         if (write.element === 'decoder') this.ledger.observe({ element: 'decoder', key: write.key, value: write.value }, this.dependencies.now());
-      } else this.settle(entry.writes, report.status === 'succeeded' ? 'ok' : report.status === 'failed'
+      } else verdict = this.settle(entry.writes, report.status === 'succeeded' ? 'ok' : report.status === 'failed'
         ? { failed: report.error ?? '素材动作没有完成', ...(report.outcome ? { step: report.outcome } : {}) } : 'withdrawn');
-      this.dependencies.mediaReport(report);
+      this.dependencies.mediaReport(report, verdict);
       // Refused before any of it went out: started late once its decoder is ready (`startLate`).
-      if (event.phase === 'start' && report.status === 'failed' && verdictOf({ failed: '', ...(report.outcome ? { step: report.outcome } : {}) }).kind === 'failed') this.refusedStarts.add(event.clipId);
+      if (event.phase === 'start' && verdict?.kind === 'failed') this.refusedStarts.add(event.clipId);
       if (entry.lateMs !== null && report.status !== 'skipped') this.lateReady.delete(event.clipId);
       if (entry.lateMs !== null && report.status === 'succeeded') {
         // settle has cleared the repaired part. Keep the missed boundary in the
@@ -1287,7 +1335,7 @@ export class ObsProgramSession {
    * picture all the same (one not in step with the music is left to the drift check, and listed); not sent;
    * refused with nothing of it sent; sent and not known. Each failed or not known part is listed, and the
    * pass after it may repair it once. */
-  private settle(writes: readonly LedgerWrite[], outcome: Outcome): void {
+  private settle(writes: readonly LedgerWrite[], outcome: Outcome): Verdict {
     const now = this.dependencies.now(), verdict = verdictOf(outcome);
     for (const write of writes) {
       const element = pictureElementKey(write);
@@ -1312,6 +1360,7 @@ export class ObsProgramSession {
       const name = this.starts.get(write.value.clipId)?.assetName ?? write.key;
       this.setItem(driftItem(write.value.clipId), 'item', 'not-aligned', `素材“${name}”已经在画面上，但和音乐没对齐。差得多时联动台过几秒会自动按音乐校正，不用处理`);
     }
+    return verdict;
   }
   private known(write: LedgerWrite): Known<unknown> | undefined {
     const state = this.ledger.state();
@@ -1370,11 +1419,13 @@ export class ObsProgramSession {
     this.recovered(element, 'limit', message, [{ row, key: song ? 'song' : key, channel: 'obs', outcome: 'limit', count, limit: OUTPUT_RECOVERY_RULES[row].limit,
       atLimit: OUTPUT_RECOVERY_RULES[row].atLimit, limitText: OUTPUT_RECOVERY_RULES[row].limitText }], 'error');
   }
-  /** One recovery (or its limit) of `item`: in red on this song, in the run log with the channel, the item,
-   * the count and the limit, and in the counts (design 01 §4.6). */
-  private recovered(item: string, state: 'repairing' | 'limit', message: string, results: readonly RecoveryResult[], level: 'warning' | 'error'): void {
-    this.setItem(item, 'item', state, message);
-    this.fault(message);
+  /** The run log keeps each attempt with its count and limit, including successful corrections. */
+  private recovered(item: string, state: 'repairing' | 'corrected' | 'limit', message: string, results: readonly RecoveryResult[], level: 'warning' | 'error'): void {
+    // Successful correction waits for read-back in the item list. It supersedes a previous drift limit.
+    const previous = this.items.get(item);
+    this.setItem(item, 'item', state === 'corrected' ? 'repairing' : state, message);
+    if (state !== 'corrected') this.fault(message);
+    else if (previous?.state === 'limit') this.dependencies.clearFault?.(previous.detail);
     void this.dependencies.recordLog({ level, category: 'device', device: 'obs', message, projectId: this.project.projectId, itemId: this.itemId,
       result: state === 'limit' ? 'failed' : 'succeeded',
       details: { channel: 'obs', item, recoveries: results.map(result => ({ row: result.row, key: result.key, count: result.count, max: rowMax(result.row) })) } })
@@ -1489,7 +1540,8 @@ export class ObsProgramSession {
     return materialPositionMs(start.sourceOffsetMs, start.frameNumber * 1000 / this.fps, clock.positionMs + this.dependencies.now() - clock.observedAt);
   }
   private align(event: ManagedMediaEvent, frame: number): ManagedMediaEvent {
-    return alignManagedMediaEvent(event, this.starts.get(event.clipId) ?? event, frame, this.project.timebase.frameRate);
+    return alignManagedMediaEvent(event, this.starts.get(event.clipId) ?? event, frame, this.project.timebase.frameRate,
+      frame === this.frame ? this.lastClock?.positionMs : undefined);
   }
 
   private settleMedia(frame: number): void {
@@ -1636,7 +1688,7 @@ export class ObsProgramSession {
         return;
       }
       const result = this.recovery.record('picture.drift', event.clipId, this.dependencies.now());
-      this.recovered(driftItem(event.clipId), 'repairing', `素材和音乐差了 ${drift} ms，已按当前位置校正：${event.assetName}`, [result], 'warning');
+      this.recovered(driftItem(event.clipId), 'corrected', `素材和音乐差了 ${drift} ms，已按当前位置校正：${event.assetName}`, [result], 'warning');
     }, () => { this.correcting.delete(event.clipId); });
   }
   /** A clip found out of step again within the minute after its correction: not corrected again, in red once. */
@@ -1813,11 +1865,11 @@ export class ObsProgramSession {
       await operation();
     }).catch(error => this.fault(`画面动作出错：${error instanceof Error ? error.message : String(error)}`)).finally(() => { this.queued--; done?.(); });
   }
-  private async cue(cue: LinkCue, canExecute: () => boolean): Promise<CueExecutionReport> {
+  private async cue(cue: LinkCue, canExecute: () => boolean, tracked = false): Promise<CueExecutionReport> {
     const compiled = this.managed.compileVisualCue(cue);
     for (const action of compiled.actions) this.managed.trackVisualActionAttempt(cue.id, action);
     const report = await this.dependencies.guardOutput(canExecute, () => this.runner.run(compiled, 'live', canExecute));
-    this.managed.applyVisualCueResult(cue, compiled, report.results); this.dependencies.cueReport(report);
+    this.managed.applyVisualCueResult(cue, compiled, report.results); this.dependencies.cueReport(report, tracked);
     return report;
   }
   /** Plays or pauses these decoders as one media action each, unless the song changed
@@ -1850,7 +1902,7 @@ export class ObsProgramSession {
   }
   private sample(positionMs: number, observedAt = this.dependencies.now()): MtcSample {
     if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs >= 86400000) throw new Error('实际音频位置无效');
-    return this.sampleAtFrame(millisecondsToFrameNumber(positionMs, this.project.timebase.frameRate), observedAt);
+    return this.sampleAtFrame(frameAtMilliseconds(positionMs, this.project.timebase.frameRate), observedAt);
   }
   private sampleAtFrame(totalFrames: number, observedAt: number): MtcSample {
     const frameRate = this.project.timebase.frameRate;

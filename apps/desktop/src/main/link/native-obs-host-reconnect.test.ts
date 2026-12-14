@@ -62,7 +62,7 @@ it('OBS 重连时没有暂停：场景重新准备好后，补上断线期间没
   const reconnecting = test.host.reconnected(); await tick();
   test.observe({ positionMs: 1500 }, 1500); await tick();
   test.release(); await reconnecting; await tick();
-  expect(test.shown()).toBe('机位1'); expect(test.fault()).toBe('OBS 已重新连接，画面已按当前位置恢复（1 项）');
+  expect(test.shown()).toBe('机位1'); expect(test.fault() ?? null).toBeNull();
 });
 
 it('OBS 重连后重新准备场景时按了暂停：不算恢复失败，继续时先重新准备场景，再按继续的位置补上当前机位', async () => {
@@ -72,10 +72,10 @@ it('OBS 重连后重新准备场景时按了暂停：不算恢复失败，继续
   test.observe({ positionMs: 1500 }, 1500); await tick();
   test.control('pause', 3); test.observe({ status: 'paused', generation: 3, positionMs: 1500 }, 1510); await tick();
   test.release(); await reconnecting; await tick();
-  expect(test.fault()).toBe('OBS 已重新连接；节目暂停了，继续播放时按当前位置恢复画面');
+  expect(test.fault() ?? null).toBeNull();
   await test.resume(4); await tick();
   expect(test.restoreScenes).toHaveBeenCalledTimes(2);
-  expect(test.shown()).toBe('机位1'); expect(test.fault()).toBe('画面已按继续播放的位置恢复（1 项）');
+  expect(test.shown()).toBe('机位1'); expect(test.fault() ?? null).toBeNull();
   expect(test.host.status?.state).toBe('running');
 });
 
@@ -88,10 +88,10 @@ it('OBS 重连恰好在按下暂停之后、音频报告暂停之前完成：马
   const reconnecting = test.host.reconnected(); await tick();
   test.observe({ status: 'paused', generation: 3, positionMs: 1500 }, 1510); await tick();
   test.release(); await reconnecting; await tick();
-  expect(test.fault()).toBe('OBS 已重新连接，画面已按当前位置恢复（1 项）');
+  expect(test.fault() ?? null).toBeNull();
   expect(test.restoreScenes).toHaveBeenCalledOnce(); expect(test.shown()).toBe('机位1');
   await test.resume(4); await tick();
   expect(test.restoreScenes).toHaveBeenCalledOnce();
-  expect(test.shown()).toBe('机位1'); expect(test.fault()).toBe('OBS 已重新连接，画面已按当前位置恢复（1 项）');
+  expect(test.shown()).toBe('机位1'); expect(test.fault() ?? null).toBeNull();
   expect(test.host.status?.state).toBe('running');
 });

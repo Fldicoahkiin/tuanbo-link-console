@@ -1,6 +1,7 @@
 import { outputLayers } from './editor-track-layout';
 import { audioContainsMediaSource } from './audio-edit';
 import { IntervalIndex } from './interval-index';
+import { TimelineRows, timelineSnapshot } from './timeline-snapshot';
 import { SceneOutputTimeline } from './scene-output-timeline';
 import { collectManagedMediaTimeline } from './managed-media-timeline';
 import type {
@@ -17,6 +18,7 @@ import {
   frameNumberToTimecode,
   millisecondsToFrameNumber,
   playbackFramesPerSecond,
+  playbackTick,
   timecodeToFrameNumber,
   timecodeToMilliseconds
 } from './mtc-timecode';
@@ -64,6 +66,7 @@ export type ResolvedTimelineLayer = {
 export type ResolvedTimelineState = {
   itemId: string;
   playheadMs: number;
+  currentClips: ResolvedTimelineClip[];
   clips: ResolvedTimelineClip[];
   visualObsCues: ResolvedTimelineObsCue[];
   layers: ResolvedTimelineLayer[];
@@ -107,7 +110,7 @@ export class TimelineStateIndex {
   private readonly outsideOutput: ReadonlySet<string>;
   private readonly frameRate: MtcFrameRate;
   private readonly boundaries: number[];
-  private last: { stretch: number; motion: number | null; state: ResolvedTimelineState } | null = null;
+  private last?: { stretch: number; motion: number | null; read: (ms: number) => ResolvedTimelineState };
   constructor(project: LinkProject, private readonly item: RundownItem) {
     const frameRate = project.timebase.frameRate;
     this.frameRate = frameRate;
@@ -163,8 +166,8 @@ export class TimelineStateIndex {
     this.clips = clips;
     this.visualObsCues = visualObsCues;
     this.geometry = { clips, visualObsCues };
-    this.clipTimes = new IntervalIndex(clips.map((entry, value) => ({ start: entry.startMs, end: entry.endMs, value })));
-    this.cueTimes = new IntervalIndex(visualObsCues.map((entry, value) => ({ start: entry.startMs, end: entry.endMs, value })));
+    this.clipTimes = new IntervalIndex(clips.map((entry, value) => ({ start: playbackTick(entry.startMs), end: playbackTick(entry.endMs), value })));
+    this.cueTimes = new IntervalIndex(visualObsCues.map((entry, value) => ({ start: playbackTick(entry.startMs), end: playbackTick(entry.endMs), value })));
     this.inactiveClips = clips.map((entry, index) => {
       this.clipIds.set(entry.clip.id, index);
       return { ...entry, active: false, visible: false, visual: false, audible: false };
@@ -189,12 +192,24 @@ export class TimelineStateIndex {
    * where the picture changes (a camera's start and end, which covers or reveals clips). */
   boundariesMs(): readonly number[] { return this.boundaries; }
 
+  /** Keep document order, even when several layers start together or a
+   * transition already uses a clip inside the preload window. */
+  previewClips(state: ResolvedTimelineState, upcoming: readonly string[]): readonly ResolvedTimelineClip[] {
+    if (!upcoming.length) return state.currentClips;
+    const entries = new Map(state.currentClips.map(entry => [this.clipIds.get(entry.clip.id)!, entry]));
+    for (const id of upcoming) {
+      const index = this.clipIds.get(id);
+      if (index !== undefined && !entries.has(index)) entries.set(index, this.inactiveClips[index]!);
+    }
+    return [...entries].sort(([a], [b]) => a - b).map(([, entry]) => entry);
+  }
+
   /** Prefer the selected picture while it spans this time. A library drop explicitly picks a layer. */
   effectTarget(atMs: number, preferredId?: string, layerId?: string): ResolvedTimelineClip | undefined {
     if (!Number.isFinite(atMs) || atMs < 0) return undefined;
     // Effect fields store integer milliseconds. A cut at 5.86666… s is displayed as 5.867.
     const time = Math.round(atMs) + 0.5;
-    const candidates = this.clipTimes.at(time).map(index => this.clips[index]!).filter(entry => entry.asset.kind !== 'audio');
+    const candidates = this.clipTimes.at(playbackTick(time)).map(index => this.clips[index]!).filter(entry => entry.asset.kind !== 'audio');
     if (layerId !== undefined) return candidates.find(entry => entry.clip.layerId === layerId);
     const preferred = candidates.find(entry => entry.clip.id === preferredId);
     if (preferred) return preferred;
@@ -210,7 +225,7 @@ export class TimelineStateIndex {
       let low = 0, high = starts.length;
       while (low < high) {
         const middle = Math.floor((low + high) / 2);
-        if (starts[middle]!.startMs <= ms) low = middle + 1;
+        if (playbackTick(starts[middle]!.startMs) <= playbackTick(ms)) low = middle + 1;
         else high = middle;
       }
       return low;
@@ -231,17 +246,16 @@ export class TimelineStateIndex {
   /** Reuse static stretches. A motion also needs the frame within the stretch. */
   at(playheadMs: number): ResolvedTimelineState {
     if (!Number.isFinite(playheadMs) || playheadMs < 0) throw new Error('播放头时间必须是非负有限毫秒数');
-    let low = 0, high = this.boundaries.length;
-    while (low < high) { const middle = (low + high) >>> 1; if (this.boundaries[middle]! <= playheadMs) low = middle + 1; else high = middle; }
+    const low = timelineSegmentAt(this.boundaries, playheadMs);
     const last = this.last;
     const frame = frameAtMilliseconds(playheadMs, this.frameRate);
     const motion = this.output.motionAt(frame) ? frame : null;
-    if (last?.stretch === low && last.motion === motion) return last.state.playheadMs === playheadMs ? last.state : { ...last.state, playheadMs };
-    const state = this.resolve(playheadMs);
-    this.last = { stretch: low, motion, state };
-    return state;
+    if (last?.stretch === low && last.motion === motion) return last.read(playheadMs);
+    const read = this.resolve(playheadMs);
+    this.last = { stretch: low, motion, read };
+    return read(playheadMs);
   }
-  private resolve(playheadMs: number): ResolvedTimelineState {
+  private resolve(playheadMs: number): (ms: number) => ResolvedTimelineState {
     const frame = frameAtMilliseconds(playheadMs, this.frameRate);
     const picture = this.output.pictureAt(frame);
     const seen = new Set(picture.clips.map(clip => clip.clipId));
@@ -250,64 +264,51 @@ export class TimelineStateIndex {
     // Reuse immutable inactive records. Each result owns its arrays, so a
     // later seek cannot mutate a previous frame. Include output hits even
     // when the decoder's interval differs from the item's own span.
-    const clipIndices = new Set(this.clipTimes.at(playheadMs));
+    const clipIndices = new Set(this.clipTimes.at(playbackTick(playheadMs)));
     for (const id of [...seen, ...covered]) {
       const index = this.clipIds.get(id);
       if (index !== undefined) clipIndices.add(index);
     }
-    const cueIndices = new Set(this.cueTimes.at(playheadMs));
+    const cueIndices = new Set(this.cueTimes.at(playbackTick(playheadMs)));
     for (const id of shown) {
       const index = this.cueIds.get(id);
       if (index !== undefined) cueIndices.add(index);
     }
-    const clips = this.inactiveClips.slice(), visualObsCues = this.inactiveCues.slice();
-    const resolvedClips = [...clipIndices].sort((a, b) => a - b).map(index => {
+    const clips = new TimelineRows(this.inactiveClips, clipIndices, index => {
       const entry = this.clips[index]!;
       const active = isTimelineSpanActive(entry, playheadMs);
       const visual = entry.visual && (this.outsideOutput.has(entry.clip.id) ? active : seen.has(entry.clip.id));
       const transform = visual && seen.has(entry.clip.id) && this.output.hasEffects ? this.output.mediaAt(entry.clip.id, frame).transform : undefined;
       const clip = transform && transform !== entry.clip.canvasTransform ? { ...entry.clip, canvasTransform: transform } : entry.clip;
-      return clips[index] = { ...entry, clip, active, visible: entry.visual ? visual : active && entry.visible, visual,
+      return { ...entry, clip, active, visible: entry.visual ? visual : active && entry.visible, visual,
         covered: covered.has(entry.clip.id), audible: active && entry.audible };
     });
-    const resolvedCues = [...cueIndices].sort((a, b) => a - b).map(index => {
+    const cues = new TimelineRows(this.inactiveCues, cueIndices, index => {
       const entry = this.visualObsCues[index]!;
-      return visualObsCues[index] = { ...entry, active: entry.active && isTimelineSpanActive(entry, playheadMs), visible: shown.has(entry.cue.id) };
+      return { ...entry, active: entry.active && isTimelineSpanActive(entry, playheadMs), visible: shown.has(entry.cue.id) };
     });
-    const layers = this.item.visualLayers.map((layer, layerIndex): ResolvedTimelineLayer => ({
-      layer,
-      layerIndex,
-      activeVisualClips: [],
-      activeObsCues: []
-    }));
-    for (const entry of resolvedClips) {
-      if (entry.visual && entry.layerIndex !== null) layers[entry.layerIndex]!.activeVisualClips.push(entry);
-    }
-    for (const entry of resolvedCues) {
-      if (entry.visible) layers[entry.layerIndex]!.activeObsCues.push(entry);
-    }
-    const topFirstClips = resolvedClips.sort((a, b) => (a.layerIndex ?? Number.MAX_SAFE_INTEGER) - (b.layerIndex ?? Number.MAX_SAFE_INTEGER));
-    return {
-      itemId: this.item.id,
-      playheadMs,
-      clips,
-      visualObsCues,
-      layers,
-      activeClipIds: topFirstClips.filter((entry) => entry.visible).map((entry) => entry.clip.id),
-      activeVisualClipIds: topFirstClips.filter((entry) => entry.visual).map((entry) => entry.clip.id),
-      activeAudioClipIds: topFirstClips.filter((entry) => entry.audible).map((entry) => entry.clip.id),
-      activeObsCueIds: resolvedCues.filter((entry) => entry.visible).map((entry) => entry.cue.id)
-    };
+    return timelineSnapshot(this.item, clips, cues);
   }
+}
+
+/** First boundary strictly after the playhead, shared by the editor and span cache. */
+export function timelineSegmentAt(boundaries: readonly number[], positionMs: number): number {
+  const tick = playbackTick(positionMs);
+  let low = 0, high = boundaries.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (playbackTick(boundaries[middle]!) <= tick) low = middle + 1; else high = middle;
+  }
+  return low;
 }
 
 /** The frame that holds `milliseconds`: the last frame starting at or before it, so a
  * span read in frames is the same half-open span `isTimelineSpanActive` reads in milliseconds. */
 export function frameAtMilliseconds(milliseconds: number, frameRate: MtcFrameRate): number {
-  let frame = Math.floor(milliseconds / 1_000 * playbackFramesPerSecond(frameRate));
-  while (frame > 0 && frameToMilliseconds(frame, frameRate) > milliseconds) frame -= 1;
-  while (frameToMilliseconds(frame + 1, frameRate) <= milliseconds) frame += 1;
-  return frame;
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) throw new Error('时间必须是非负有限毫秒数');
+  const fps = playbackFramesPerSecond(frameRate);
+  const nearest = Math.round(milliseconds / 1000 * fps);
+  return playbackTick(milliseconds) >= playbackTick(frameToMilliseconds(nearest, frameRate)) ? nearest : nearest - 1;
 }
 
 export function resolveTimelineClipSpan(clip: ReferenceMediaClip, frameRate: MtcFrameRate): TimelineSpan {
@@ -342,7 +343,8 @@ export function resolveTimelineSpan(
 }
 
 export function isTimelineSpanActive(span: Pick<TimelineSpan, 'startMs' | 'endMs'>, playheadMs: number): boolean {
-  return span.startMs <= playheadMs && playheadMs < span.endMs;
+  const tick = playbackTick(playheadMs);
+  return playbackTick(span.startMs) <= tick && tick < playbackTick(span.endMs);
 }
 
 export function findVisualObsShowAction(cue: LinkCue): VisualObsShowAction | null {

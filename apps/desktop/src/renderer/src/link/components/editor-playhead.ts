@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
-import type { ResolvedTimelineState, TimelineStateIndex } from '@tb/core/link';
+import { timelineSegmentAt as segmentAt, type ResolvedTimelineState, type TimelineStateIndex } from '@tb/core/link';
 
 type FrameListener = (positionMs: number) => void;
 
@@ -67,14 +67,7 @@ export function playheadBoundaries(points: Iterable<number>): number[] {
 
 /** Which stretch between the boundaries `positionMs` is in: 0 before the first
  * boundary, k from `boundaries[k - 1]` (inclusive) to the next one. */
-export function segmentAt(boundaries: readonly number[], positionMs: number): number {
-  let low = 0, high = boundaries.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (boundaries[middle]! <= positionMs) low = middle + 1; else high = middle;
-  }
-  return low;
-}
+export { segmentAt };
 
 /** A time inside the stretch `segment`: its start, or 0 before the first boundary. */
 export function segmentStartMs(boundaries: readonly number[], segment: number): number {

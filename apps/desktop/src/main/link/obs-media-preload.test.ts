@@ -39,6 +39,20 @@ function setup(camera = false, kind: 'audio' | 'video' = 'video') {
   preload.register(project.projectId, project.mediaAssets[0]!, path);
   return { project, preload, scenes, native, timeline, events, path };
 }
+it('OBS 重连后素材重新注册成功，旧失败不会挡住已预热的片段', async () => {
+  const t = setup(), first = t.events[0]!;
+  t.preload.unavailableMaterial(first.sourceName, 'OBS 连接中断');
+  expect(t.preload.clipState(first)).toBe('failed');
+  t.preload.register(t.project.projectId, t.project.mediaAssets[0]!, t.path);
+  expect(t.preload.clipState(first)).toBe('preparing');
+  await t.preload.prime(first, current);
+  expect(t.preload.clipState(first)).toBe('ready');
+});
+it('开场预热不提前选中下个机位', () => {
+  const t = setup(true);
+  expect(t.preload.initialEntries(3999, 'playback').cues).toHaveLength(0);
+  expect(t.preload.initialEntries(4000, 'playback').cues).toHaveLength(1);
+});
 const current = (): void => undefined;
 const path = 'C:/shows/assets/video.mp4';
 

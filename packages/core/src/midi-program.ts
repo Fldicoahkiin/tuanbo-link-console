@@ -1,6 +1,6 @@
 import type { LinkAction, LinkProject } from '@tb/schema';
 import { compileRundownTimelineCues } from './timeline-state';
-import { playbackFramesPerSecond } from './mtc-timecode';
+import { playbackFramesPerSecond, playbackTick } from './mtc-timecode';
 import { midiLateVerdict, midiMessageKind, MidiMessageSkipped } from './midi-late-rule';
 import { OutputFailureRecord, type OutputMode } from './output-failure';
 
@@ -71,7 +71,7 @@ type Tick = { missed: string[]; late: { label: string; lateMs: number }[]; refus
 export class MidiProgramSession {
   /** The actions due from `cursor` on, in the version the session follows now (retarget). */
   private events: Event[];
-  private readonly ports: readonly string[];
+  private ports: readonly string[] = [];
   private cursor = 0;
   private position = 0;
   /** The next clock also sends the actions at `position` itself: prepared at the very start, and no clock since. */
@@ -103,7 +103,6 @@ export class MidiProgramSession {
   constructor(project: LinkProject, private readonly itemId: string, private readonly dependencies: MidiProgramDependencies, mode: OutputMode) {
     this.failures = new OutputFailureRecord(mode);
     this.events = this.compile(project);
-    this.ports = [...new Set(this.events.map(event => event.action.portProfileId))];
   }
 
   /** Throws when `itemId`'s actions in `project` cannot be scheduled, as a session or a retarget would (0.5.9 S8b): a
@@ -144,10 +143,14 @@ export class MidiProgramSession {
    * `opening`: the session starts a follow of a song that already plays (P1, 0.5.9 P3d): the actions from `positionMs` up
    * to the first clock go out with it once, as on time; they are not judged late or marked red, and `opening` gets one
    * line on how many there were and how late the latest was. After that first clock the late rule applies unchanged. */
-  async prepare(positionMs: number, passed?: ReadonlySet<string>, opening?: (message: string) => void): Promise<void> {
+  async prepare(positionMs: number, passed?: ReadonlySet<string>, opening?: (message: string) => void, recovery?: MidiProgramSession): Promise<void> {
     if (this.state !== 'new' || !Number.isFinite(positionMs) || positionMs < 0) throw new Error('MIDI 会话准备状态或位置无效');
     this.state = 'preparing'; this.position = positionMs; this.takesPosition = positionMs === 0; this.opening = opening ?? null;
     if (passed) { this.carried = new Set(passed); for (const key of passed) this.handled.add(key); }
+    // A reconnect continues the existing pass. Edits may change its schedule,
+    // but must never cause a new output to be opened during recovery.
+    this.ports = recovery ? recovery.ports : [...new Set(this.events.map(event => event.action.portProfileId))];
+    if (recovery) this.events = this.onPreparedPorts(this.events, () => true);
     // A seek does not replay past actions, including a note release whose
     // corresponding Note On was never sent by this session.
     this.cursor = lowerBound(this.events, positionMs, positionMs > 0);
@@ -162,26 +165,41 @@ export class MidiProgramSession {
    * to this audio position are left out, not reported as missed. Only before the first clock; returns
    * how many actions the outage skipped. */
   resumeFrom(positionMs: number, outageStartMs: number): number {
-    if (this.state !== 'ready' || !Number.isFinite(positionMs) || positionMs < this.position) throw new Error('MIDI 会话恢复位置无效');
+    if (this.state !== 'ready' || !Number.isFinite(positionMs) || positionMs < 0 || playbackTick(positionMs) < playbackTick(this.position)) throw new Error('MIDI 会话恢复位置无效');
     this.position = positionMs; this.takesPosition = false; this.cursor = lowerBound(this.events, positionMs, true);
-    return this.events.filter(event => !event.release && event.atMs >= outageStartMs && event.atMs <= positionMs).length;
+    let skipped = 0;
+    for (let i = lowerBound(this.events, outageStartMs, false); i < this.cursor; i++) {
+      const event = this.events[i]!;
+      if (event.release) continue;
+      // The outage consumed this turn too. Retarget and pause/resume must
+      // not resurrect a missed press when it moves past the playhead.
+      this.handled.add(actionKey(event));
+      skipped++;
+    }
+    return skipped;
   }
 
   clock(positionMs: number, observedAtMs: number): void {
     if (this.state !== 'ready' && this.state !== 'running') return;
     const now = this.dependencies.now(), age = now - observedAtMs;
-    if (!Number.isFinite(positionMs) || positionMs < this.position || !Number.isFinite(age) || age < 0) {
+    if (!Number.isFinite(positionMs) || positionMs < 0 || playbackTick(positionMs) < playbackTick(this.position) || !Number.isFinite(age) || age < 0) {
       this.fail(new Error('MIDI 收到的音频位置倒退或无效，已停止 MIDI 输出，不补发之前的动作')); return;
     }
     this.state = 'running'; this.position = positionMs; this.takesPosition = false;
+    const tickPosition = playbackTick(positionMs);
+    if (this.cursor === this.events.length || playbackTick(this.events[this.cursor]!.atMs) > tickPosition) {
+      this.opening = null;
+      return;
+    }
     const tick: Tick = { missed: [], late: [], refused: [], held: 0 }, epoch = this.epoch;
     const opening = this.opening; this.opening = null;
     let missed = 0, handled = 0, openingLateMs = 0;
-    while (this.cursor < this.events.length && this.events[this.cursor]!.atMs <= positionMs) {
+    while (this.cursor < this.events.length && playbackTick(this.events[this.cursor]!.atMs) <= tickPosition) {
       const event = this.events[this.cursor++]!;
-      if (this.carried.has(actionKey(event))) continue;
+      const key = actionKey(event);
+      if (this.carried.has(key)) continue;
       handled++;
-      if (!event.release) this.handled.add(actionKey(event));
+      if (!event.release) this.handled.add(key);
       // When the device clock says this action was due, on the same clock as `now`; in the opening of a follow, now.
       const scheduledAtMs = observedAtMs - (positionMs - event.atMs);
       if (opening) openingLateMs = Math.max(openingLateMs, now - scheduledAtMs);
@@ -208,7 +226,8 @@ export class MidiProgramSession {
   retarget(project: LinkProject): void {
     if (this.state !== 'preparing' && this.state !== 'ready' && this.state !== 'running') return;
     const fresh = this.compile(project);
-    const due = (event: Event): boolean => event.atMs > this.position || this.takesPosition && event.atMs === this.position;
+    const position = playbackTick(this.position);
+    const due = (event: Event): boolean => this.takesPosition ? playbackTick(event.atMs) >= position : playbackTick(event.atMs) > position;
     // The Note Ons this session sounds or has queued to sound, by token.
     const sounding = new Map(this.sounding);
     for (const notes of this.notes.values()) for (const [token, on] of notes) sounding.set(token, on);
@@ -226,10 +245,8 @@ export class MidiProgramSession {
         if (!oldOffs.has(key)) oldOffs.set(key, event);
       }
     }
-    const unprepared: string[] = [], events: Event[] = [];
-    for (const event of fresh) {
-      if (!due(event)) continue;
-      if (!this.ports.includes(event.action.portProfileId)) { if (!event.release) unprepared.push(event.action.label); continue; }
+    const events: Event[] = [];
+    for (const event of this.onPreparedPorts(fresh, due)) {
       const key = actionKey(event);
       if (!this.handled.has(key)) {
         if (!event.release && endsNote(event.action)) explicitOffs.add(noteKey(event.action)!);
@@ -252,7 +269,18 @@ export class MidiProgramSession {
       if (off && !explicitOffs.has(key)) { events.push(off); explicitOffs.add(key); }
     }
     this.events = events.sort(eventOrder); this.cursor = 0;
+  }
+
+  private onPreparedPorts(events: Event[], due: (event: Event) => boolean): Event[] {
+    const unprepared: string[] = [];
+    const allowed = events.filter(event => {
+      if (!due(event)) return false;
+      if (this.ports.includes(event.action.portProfileId)) return true;
+      if (!event.release) unprepared.push(event.action.label);
+      return false;
+    });
     if (unprepared.length) this.dependencies.missed(`改过的 MIDI 动作用到了这首歌开始时没打开的接口，这一遍不发：${labels(unprepared)}。停下重播这首歌后照常发送`);
+    return allowed;
   }
 
   close(): Promise<void> {
@@ -344,7 +372,7 @@ function scheduledCues(project: LinkProject, itemId: string): ReturnType<typeof 
   return compileRundownTimelineCues(item, project.timebase.frameRate);
 }
 function eventOrder(left: Event, right: Event): number {
-  return left.atMs - right.atMs || left.token - right.token || Number(left.release) - Number(right.release);
+  return playbackTick(left.atMs) - playbackTick(right.atMs) || left.token - right.token || Number(left.release) - Number(right.release);
 }
 /** One action of the song, as each version has it. */
 function actionKey(event: Event): string { return JSON.stringify([event.cueId, event.action.id]); }
@@ -354,8 +382,11 @@ function noteKey(action: MidiAction): string | null {
   return action.kind === 'midi.noteOn' || action.kind === 'midi.noteOff' ? JSON.stringify([action.portProfileId, action.channel, action.note]) : null;
 }
 function lowerBound(events: readonly Event[], position: number, exclusive: boolean): number {
+  const target = playbackTick(position);
   let left = 0, right = events.length;
-  while (left < right) { const middle = (left + right) >>> 1;
-    if (events[middle]!.atMs < position || exclusive && events[middle]!.atMs === position) left = middle + 1; else right = middle; }
+  while (left < right) {
+    const middle = (left + right) >>> 1, at = playbackTick(events[middle]!.atMs);
+    if (at < target || exclusive && at === target) left = middle + 1; else right = middle;
+  }
   return left;
 }

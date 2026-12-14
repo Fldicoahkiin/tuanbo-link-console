@@ -21,21 +21,20 @@ export function midiProbeExecutable(resourcesPath?: string): string {
   return resourcesPath ? join(resourcesPath, 'midi', 'tblink-midi-probe.exe') : resolve(__dirname, '../../../../tools/midi-probe/bin/tblink-midi-probe.exe');
 }
 
-/** Share one probe, retain failures until the operator explicitly checks again
- * (or the timecode port recovery does, while it waits for a lost port). */
+/** A new preparation of a named output can verify a previous timeout.
+ * Other failures stay latched until an explicit check or port recovery. */
 export class WindowsMidiHealth {
   private pending: Promise<MidiHealth> | null = null;
   private result: MidiHealth | null = null;
   constructor(private readonly probe: (recheck: boolean) => Promise<MidiHealth>) {}
 
-  check(recheck = false): Promise<MidiHealth> {
+  check(recheck = false, purpose?: 'selected-output'): Promise<MidiHealth> {
     if (this.pending) return this.pending;
     // A successful startup probe is not a lifetime guarantee: Windows can
     // begin stopping the service while this desktop session remains open.
-    // Recheck at each new MIDI access, but never retry a known failure without
-    // the operator's explicit action. Concurrent access still shares a probe.
-    if (this.result !== null && this.result !== 'ready' && !recheck) return Promise.resolve(this.result);
-    const request = this.probe(recheck).then((result) => {
+    const refresh = recheck || (purpose === 'selected-output' && this.result === 'timeout');
+    if (this.result !== null && this.result !== 'ready' && !refresh) return Promise.resolve(this.result);
+    const request = this.probe(refresh).then((result) => {
       this.result = result;
       return result;
     }).finally(() => { this.pending = null; });

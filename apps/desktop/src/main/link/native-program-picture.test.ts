@@ -68,8 +68,29 @@ function rig(execute: (action: LinkAction) => Promise<void>, admit: () => boolea
   const playTo = async (from: number, to: number): Promise<void> => {
     for (let at = from; at <= to; at += 20) { now = at; emit({ positionMs: at }); await new Promise(resolve => setTimeout(resolve, 0)); }
   };
-  return { open, emit, playTo, errors, notices, state: () => state };
+  return { open, emit, playTo, errors, notices, host, state: () => state };
 }
+
+it('暂停中重连时立即撤回已恢复的画面故障，不等下一帧，也不覆盖动作 MIDI 故障', async () => {
+  const execute = vi.fn<(action: LinkAction) => Promise<void>>(() => Promise.resolve());
+  const t = rig(execute), player = t.open();
+  await player.play('song');
+  await t.playTo(0, 100);
+  await player.pause();
+  t.host.disconnect('网络断开');
+  execute.mockRejectedValueOnce(new Error('切换被拒绝'));
+  await t.host.reconnected();
+  expect(t.state().fault).toContain('切换被拒绝');
+  t.host.disconnect('网络断开');
+  await t.host.reconnected();
+  expect(t.state()).toMatchObject({ status: 'paused', fault: null, pictureItems: [] });
+  const midi = '动作 MIDI 接口已断开';
+  player.reportFault(midi);
+  t.host.disconnect('网络断开');
+  await t.host.reconnected();
+  expect(t.state().fault).toBe(midi);
+  await player.dispose();
+});
 
 // 修复前：画面那边每次发状态都带着它的旧故障（节流后约每 50 毫秒一次），播放器每次都重新报一遍：之后动作 MIDI 断开、
 // 时间码没发出的红字一闪就被顶回去，操作员看到的一直是画面那条。
