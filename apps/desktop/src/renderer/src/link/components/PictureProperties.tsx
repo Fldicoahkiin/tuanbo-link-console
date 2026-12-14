@@ -1,0 +1,83 @@
+import { memo } from 'react';
+import { RotateCcw } from 'lucide-react';
+import { pictureControls, shutterExposureRate, type ClipEffect } from '@tb/core/link';
+import { isClipTransition, isShutterEffect, type PictureTuning } from '@tb/schema';
+import { Button, Select } from '../ui';
+import { Adjustment } from './ClipAdjustment';
+import { catalog, cuts, effects, effectName, isChoice } from './picture-catalog';
+import { type Block, type PictureRows } from './picture-tracks';
+
+type Props = { block: Block; panel: PictureRows };
+const PictureOptions = memo(function PictureOptions({ transition }: { transition: boolean }) {
+  const items = transition ? cuts : effects;
+  return [...new Set(items.map(key => catalog[key][0]))].map(group => <optgroup key={group} label={group}>
+    {items.filter(key => catalog[key][0] === group).map(key => <option key={key} value={key}>{effectName(key)}</option>)}
+  </optgroup>);
+});
+
+export function PictureType({ panel, block, transitions }: Props & { transitions: readonly string[] }) {
+  if ('scene' in block) {
+    const current = block.scene.transition!.name;
+    const names = [...new Set(transitions.filter(name => name.trim()))];
+    return <label>机位转场<Select aria-label="机位转场类型" value={current} disabled={block.locked || !names.length}
+      onChange={event => panel.changeScene(block, event.currentTarget.value)}>
+      {!names.includes(current) && <option value={current}>{current}</option>}
+      {names.map(name => <option key={name} value={name}>{name}</option>)}
+    </Select></label>;
+  }
+  const transition = block.kind === 'transition';
+  const replace = (kind: string) => {
+    if (!isChoice(kind) || kind === block.effect || isClipTransition(kind) !== transition) return;
+    // Retain shared controls (for example the framing and focus when changing ratio).
+    const controls = pictureControls(kind);
+    const tuning: PictureTuning = { ...block.tuning };
+    for (const field of Object.keys(tuning) as (keyof PictureTuning)[]) if (!controls[field]) delete tuning[field];
+    panel.configure(block, kind, tuning);
+  };
+  const label = transition ? '转场类型' : '特效类型';
+  return <label>{label}<Select aria-label={label} value={block.effect} disabled={block.locked} onChange={event => replace(event.currentTarget.value)}>
+    {!isChoice(block.effect) && <option value={block.effect}>{effectName(block.effect)}</option>}
+    <PictureOptions transition={transition} />
+  </Select></label>;
+}
+
+const curves = { normal: '原速', easeIn: '先慢后快', easeOut: '先快后慢', smooth: '两端缓慢' };
+const frames = { hold: '固定裁幅', narrow: '逐渐收窄', open: '逐渐展开', both: '先收后放' };
+
+export function PictureParameters({ panel, block }: Props) {
+  if ('scene' in block) return null;
+  const kind: ClipEffect = block.effect;
+  const controls = pictureControls(kind);
+  const values = block.tuning ?? {};
+  const set = <K extends keyof PictureTuning,>(key: K, value: PictureTuning[K], reset: PictureTuning[K], gesture?: string) => {
+    const next = { ...values };
+    if (value === reset) delete next[key];
+    else next[key] = value;
+    panel.configure(block, kind, next, gesture);
+  };
+  const slider = (key: 'strength' | 'exposures' | 'focus' | 'zoom', label: string, reset: number, min: number, max: number, unit = '%') =>
+    <Adjustment<number> key={key} label={label} value={values[key] ?? reset} min={min} max={max} reset={reset} unit={unit}
+      locked={block.locked} live integer make={n => n} onTransform={(next, gesture) => set(key, next, reset, gesture)} />;
+  return <>
+    {controls.framing && <label>裁幅方式<Select aria-label="裁幅方式" disabled={block.locked} value={values.framing ?? 'hold'}
+      onChange={event => set('framing', event.currentTarget.value as keyof typeof frames, 'hold')}>
+      {Object.entries(frames).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+    </Select></label>}
+    {controls.curve && <label>变速曲线<Select aria-label="变速曲线" disabled={block.locked} value={values.curve ?? 'normal'}
+      onChange={event => set('curve', event.currentTarget.value as keyof typeof curves, 'normal')}>
+      {Object.entries(curves).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+    </Select></label>}
+    {controls.strength && slider('strength', '强度', 100, 0, 100)}
+    {isShutterEffect(kind) && <>
+      {slider('exposures', '曝光频率', shutterExposureRate(kind), 1, 60, '次/秒')}
+      <small>频率越低，动作停留越久。请在 OBS 播放视频查看。</small>
+    </>}
+    {controls.zoom && slider('zoom', '分屏缩放', 100, 100, 200)}
+    {controls.focus && <>
+      {slider('focus', '取景位置', 50, 0, 100)}
+      <small>50% 居中。减小偏上或偏左，增大偏下或偏右。</small>
+    </>}
+    {block.tuning && <Button size="sm" variant="ghost" icon={RotateCcw} disabled={block.locked}
+      onClick={() => panel.configure(block, kind, {})}>重置参数</Button>}
+  </>;
+}

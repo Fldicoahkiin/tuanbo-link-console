@@ -1126,7 +1126,7 @@ export class ObsMediaScenes {
       }
       const kept = own;
       const keptCrop = Object.fromEntries(CROP_FIELDS.flatMap(field => typeof kept[field] === 'number' ? [[field, kept[field]]] : []));
-      const look: Record<string, JsonValue> = { ...presentation.sceneItemTransform, ...(transform.crop ? {} : keptCrop) }, after = JSON.stringify(look);
+      const look: Record<string, JsonValue> = { ...presentation.sceneItemTransform, ...(presentation.sceneItemTransform.cropTop === undefined ? keptCrop : {}) }, after = JSON.stringify(look);
       const filter = await this.filterFor(decoder, presentation.filterSettings, point, presentation);
       return current === after ? { ...KEEP_LOOK, edits, ...filter } : { requests: set(look), after, edits, ...filter };
     } catch (error) {

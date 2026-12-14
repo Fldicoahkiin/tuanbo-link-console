@@ -1,5 +1,5 @@
 import {
-  AlignJustify, Camera, Clapperboard, Focus, Timer, TimerReset,
+  RectangleHorizontal, RectangleVertical, Square, AlignJustify, Camera, Clapperboard, Focus, Timer, TimerReset,
   Activity, Aperture, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightLeft, ArrowUp, Axis3D,
   Blend, ChevronsDownUp, ChevronsLeftRight, ChevronsRightLeft, ChevronsUp, Columns2, Columns3, Contrast, Eclipse,
   Film, Flower2, GalleryHorizontalEnd, GalleryVerticalEnd, Grid2X2, Grid3X3, HeartPulse, Maximize, Maximize2,
@@ -8,7 +8,7 @@ import {
   Tv, Vibrate, Waves, Zap, ZoomIn, ZoomOut, type LucideIcon
 } from 'lucide-react';
 import type { ClipEffect } from '@tb/core/link';
-import { isClipTransition } from '@tb/schema';
+import { frameRatios, type FrameRatio, isClipTransition } from '@tb/schema';
 
 const legacy = {
   close: '特写', inset: '画中画', mirror: '左右镜像', flip: '上下翻转', wide: '宽银幕', haze: '半透明',
@@ -17,11 +17,28 @@ const legacy = {
   pixelate: '像素化', mosaic: '大块马赛克', echo: '动作残影', trail: '长曝光拖尾'
 };
 type Choice = Exclude<ClipEffect, keyof typeof legacy>;
+function ratio(kind: FrameRatio, title: string, icon: LucideIcon): [string, string, LucideIcon, string] {
+  const size = frameRatios[kind];
+  return ['裁幅', size + ' ' + title, icon, '按 ' + size + ' 画幅裁剪，保持原比例。选中色块可调整取景和开合'];
+}
+
 export const catalog = {
   slowShutter: ['慢门', '慢门', Timer, '每秒曝光 8 次，甩头和挥手时连成柔和轨迹。请在 OBS 中播放视频查看'],
   stepShutter: ['慢门', '抽帧慢门', TimerReset, '每秒曝光 4 次，动作带有明显停顿，音乐速度不变。请在 OBS 中播放视频查看'],
   rearSync: ['慢门', '后帘同步', Camera, '每次慢门曝光结束时叠入清晰的一帧，突出动作落点。请在 OBS 中播放视频查看'],
   lightPaint: ['慢门', '舞台光轨', Sparkles, '慢门只保留移动的高光，舞台灯划出光线，暗部保持清晰。请在 OBS 中播放视频查看'],
+  frame1x1: ratio('frame1x1', '方形', Square),
+  frame4x5: ratio('frame4x5', '人像', RectangleVertical),
+  frame3x4: ratio('frame3x4', '竖照', RectangleVertical),
+  frame2x3: ratio('frame2x3', '竖幅', RectangleVertical),
+  frame9x16: ratio('frame9x16', '竖屏', RectangleVertical),
+  frame9x21: ratio('frame9x21', '超长竖屏', RectangleVertical),
+  frame4x3: ratio('frame4x3', '经典', RectangleHorizontal),
+  frame3x2: ratio('frame3x2', '横幅', RectangleHorizontal),
+  frame16x9: ratio('frame16x9', '宽屏', RectangleHorizontal),
+  frame2x1: ratio('frame2x1', '全景', RectangleHorizontal),
+  frame21x9: ratio('frame21x9', '超宽屏', RectangleHorizontal),
+  frame235: ratio('frame235', '电影', RectangleHorizontal),
   iris: ['开合', '上下开幕', ScanLine, '从中间向上下展开'],
   irisClose: ['开合', '上下关幕', ChevronsDownUp, '上下向中间合拢，最后完全收起画面'],
   curtainOpen: ['开合', '左右开幕', ChevronsLeftRight, '从中间向两侧拉开'],

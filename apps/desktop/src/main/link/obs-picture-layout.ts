@@ -38,7 +38,7 @@ export function planLayout(sourceName: string, current: LayoutState, { split, te
   if (texture && !directory) throw new Error('找不到画面纹理目录，请检查安装文件');
   const surface = texture && directory ? {
     image_path: join(directory, texture.file), type: texture.multiply ? 'blend_mul_filter.effect' : 'blend_add_filter.effect',
-    opacity: 1, color: 0xffffff, stretch: true
+    opacity: texture.opacity, color: 0xffffff, stretch: true
   } : undefined;
   const desired = [split && !split.grid ? split.tile : undefined, split?.grid ? split.tile : undefined, split?.repeat, surface,
     detail?.down, detail?.up, detail?.trails, detail?.shutter];

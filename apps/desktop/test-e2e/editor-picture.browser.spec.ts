@@ -106,7 +106,7 @@ test.beforeAll(async () => {
             <PictureLanes panel={panel} scale={100} rate="30" view={{left:0,width:1000}} focus={()=>{}} seek={()=>{}} snapAt={ms=>ms} />
           </div>
           <div className="editor-resource-sidebar" style={{display:'flex',width:440,height:260,gap:12}}>
-          <EffectLibrary tools={selectedPictureTools({locked}, group, transport.playhead, panel, () => {})} />
+          <EffectLibrary tools={selectedPictureTools({locked}, group, transport.playhead, panel, () => undefined)} />
           <output aria-label="特效归属">{item.referenceMediaClips.filter(c=>c.effects?.some(e=>e.kind==='glitch')).map(c=>c.id).join(',')}</output>
           <TransitionLibrary tools={{ clipCount: 0 }} transitions={[]} connected={false} refresh={() => {}} />
           </div>
@@ -389,4 +389,34 @@ test('多选素材不定位、不切机位，整组右键复制、撤销和 Alt 
   await expect(page.getByRole('alert')).toContainText('已粘贴画面属性');
   expect(await page.evaluate('window.pictureCalls()')).toEqual([]);
   expect(await page.evaluate('window.picturePosition()')).toBe(0);
+});
+
+test('视频切点的转场可在属性里直接改类型、强度、变速和启用状态', async ({ page }) => {
+  const lane = page.locator('[data-visual-layer-id=top]');
+  await page.getByRole('button', { name: '快速推近' }).dragTo(lane, { targetPosition: { x: 100, y: 25 } });
+  const cut = lane.locator('.clip-cut');
+  await expect(cut).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('转场类型', { exact: true }).selectOption('cutMono');
+  await expect(cut).toHaveAccessibleName(/黑白切换/);
+  await page.getByLabel('强度数值').fill('35');
+  await page.getByLabel('强度数值').press('Enter');
+  await page.getByLabel('变速曲线').selectOption('smooth');
+  await page.getByText('停用转场', { exact: true }).click();
+  await expect(cut).toHaveAttribute('data-paused', 'true');
+  await page.getByText('启用转场', { exact: true }).click();
+  await expect(cut).toHaveAttribute('data-paused', 'false');
+  await expect(page.getByLabel('强度数值')).toHaveValue('35');
+  await expect(page.getByLabel('变速曲线')).toHaveValue('smooth');
+  const slider = page.getByRole('slider', { name: '强度', exact: true });
+  await slider.scrollIntoViewIfNeeded();
+  const rect = (await slider.boundingBox())!;
+  await page.mouse.move(rect.x + rect.width * 0.35, rect.y + rect.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width * 0.8, rect.y + rect.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(70);
+  await page.getByText('撤销画面编辑').click();
+  await expect(page.getByLabel('强度数值')).toHaveValue('35');
+  await expect(page.getByLabel('变速曲线')).toHaveValue('smooth');
+  await expect(cut).toHaveCount(1);
 });

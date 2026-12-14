@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, addedMotionKinds, detailEffectKinds, clipTransitionKinds, gradeEffectKinds, linkManagedMediaEventSchema, textureEffectKinds, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, frameRatioKinds, frameRatios, type PictureTuning, addedMotionKinds, detailEffectKinds, clipTransitionKinds, gradeEffectKinds, linkManagedMediaEventSchema, textureEffectKinds, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
 import {
   editClipPicturesCommand, cutClipsAtCommand, placeClipBundleCommand, contentPlaceTaken, contentTimeRange, contentTrimBounds, impliedSceneEnds, moveContentCommand, normalizeContentTimeline, placeContentCommand,
   removeContentCommand, splitContentCommand, trimContentCommand, withContentTimeline
 } from './content-timeline';
 import { SceneOutputTimeline } from './scene-output-timeline';
 import { TimelineStateIndex } from './timeline-state';
-import { obsMaterialPresentation } from './media-obs-transform';
+import { obsMaterialPresentation, stagePlacement } from './media-obs-transform';
 import { frameNumberToTimecode } from './mtc-timecode';
 import { setProjectFrameRateCommand, type LinkCommand } from './link-command';
 
@@ -454,7 +454,7 @@ describe('成组剪辑', () => {
     expect(timeline.at(30).media[0]!.transform?.detail).toBeUndefined();
   });
 
-  it.each([...gradeEffectKinds, ...splitEffectKinds, ...textureEffectKinds, ...detailEffectKinds])('持续效果 %s 只在边界更新，分割后仍为一段，不改变素材和声音', effect => {
+  it.each([...frameRatioKinds, ...gradeEffectKinds, ...splitEffectKinds, ...textureEffectKinds, ...detailEffectKinds])('持续效果 %s 只在边界更新，分割后仍为一段，不改变素材和声音', effect => {
     const base = project({ visualLayers: [track('main')], referenceMediaClips: [clip('v', 'video', 0, 180, 'main')] });
     const placed = parseLinkProject(editClipPicturesCommand('song', ['v'], { effect, atMs: 500 }).execute(base));
     expect(placed.schemaVersion).toBe(21);
@@ -474,6 +474,10 @@ describe('成组剪辑', () => {
     } else if (event.transform?.detail) {
       expect(picture.detail?.kind).toBe(effect);
       if (picture.detail?.down) expect(picture.detail.up.resolution).toBe('1080x1920');
+    } else if (event.transform?.frameCrop) {
+      const [w, h] = frameRatios[event.transform.frameCrop.kind].split(':').map(Number);
+      const view = stagePlacement(event.transform, event.sourceSize!, placed.outputCanvas);
+      expect(Math.abs(view.width * placed.outputCanvas.width - view.height * placed.outputCanvas.height * w! / h!)).toBeLessThan(1.2);
     } else if (event.transform?.texture) {
       expect(picture.texture?.file).toBe(effect + '.png');
     } else expect(picture.filterSettings?.saturation).toBeLessThanOrEqual(1);
@@ -596,4 +600,83 @@ it('批量删除同一个跨切点特效和另一个特效，保留其他片段�
   expect(() => remove.execute(locked)).toThrow(/锁/);
   expect(() => remove.execute(after)).toThrow(/变化/);
   expect(song(locked).referenceMediaClips).toEqual(song(split).referenceMediaClips);
+});
+
+describe('片段属性', () => {
+  const base = project({ visualLayers: [track('main')], referenceMediaClips: [
+    clip('v', 'video', 0, 60, 'main'), clip('b', 'video', 60, 90, 'main'), clip('c', 'image', 150, 90, 'main')
+  ] });
+
+  it('画幅跨切点更改比例、取景和开合，保存与定位不重启动画，删除恢复原画面', () => {
+    const add = editClipPicturesCommand('song', ['v'], { effect: 'frame4x5', atMs: 1000, durationMs: 3000 });
+    const touched = add.execute(base);
+    const change = editClipPicturesCommand('song', ['v', 'b'], { effectEdit: { id: add.effectId,
+      change: { kind: 'frame1x1', tuning: { framing: 'both', focus: 25 } } } });
+    const saved = parseLinkProject(JSON.parse(JSON.stringify(change.execute(touched))));
+    const timeline = new SceneOutputTimeline(saved, 'song');
+    const picture = (frame: number) => {
+      const event = timeline.at(frame).media[0]!;
+      return obsMaterialPresentation(event.transform!, canvas, event.sourceSize).sceneItemTransform;
+    };
+    const canvas = { width: 1080, height: 1920 };
+    expect(timeline.motionAt(45)).toBe(true);
+    expect(picture(30).cropTop).toBe(0);
+    expect(picture(40).cropTop).toBeGreaterThan(0);
+    for (const frame of [59, 60, 75, 60]) expect(picture(frame)).toMatchObject({ cropLeft: 0, cropRight: 0, cropTop: 210, cropBottom: 630 });
+    expect(picture(119).cropBottom).toBe(0);
+    expect(timeline.at(120).media[0]?.transform).toBeUndefined();
+    expect(song(saved).referenceMediaClips.slice(0, 2).every(c => c.effects?.[0]?.id === add.effectId)).toBe(true);
+    expect(() => editClipPicturesCommand('song', ['v'], { effectEdit: { id: add.effectId,
+      change: { kind: 'cutWhite', tuning: {} } } }).execute(saved)).toThrow(/不能互换/);
+  });
+
+  it('每个特效只调整自己的参数，分屏、调色和慢门叠加，重置不影响其他色块', () => {
+    const grade = editClipPicturesCommand('song', ['v'], { effect: 'mono', durationMs: 2000 });
+    const shutter = editClipPicturesCommand('song', ['v'], { effect: 'slowShutter', durationMs: 2000 });
+    const split = editClipPicturesCommand('song', ['v'], { effect: 'tripleRows', durationMs: 2000 });
+    const tune = (id: string, kind: 'mono' | 'slowShutter' | 'tripleRows', tuning: PictureTuning) =>
+      editClipPicturesCommand('song', ['v'], { effectEdit: { id, change: { kind, tuning } } });
+    const stack = grade.execute(shutter.execute(split.execute(base)));
+    const s1 = tune(grade.effectId, 'mono', { strength: 37 }).execute(stack);
+    const s2 = tune(shutter.effectId, 'slowShutter', { exposures: 12 }).execute(s1);
+    const s3 = tune(split.effectId, 'tripleRows', { focus: 25, zoom: 120 }).execute(s2);
+    const render = (value: LinkProject) => {
+      const event = linkManagedMediaEventSchema.parse(new SceneOutputTimeline(value, 'song').at(0).media[0]);
+      return obsMaterialPresentation(event.transform!, value.outputCanvas, event.sourceSize);
+    };
+    expect(render(s3)).toMatchObject({ filterSettings: { saturation: -0.37 }, detail: { shutter: { exposures_per_second: 12 } },
+      sceneItemTransform: { scaleX: 1.2, scaleY: 1.2 }, split: { tile: { top: 320 } } });
+    expect(render(tune(shutter.effectId, 'slowShutter', {}).execute(s3))).toMatchObject({
+      filterSettings: { saturation: -0.37 }, detail: { shutter: { exposures_per_second: 8 } } });
+    expect(() => tune(shutter.effectId, 'slowShutter', { exposures: 0 }).execute(s3)).toThrow();
+  });
+
+  it('调节运镜强度和变速，保留属性和时间线色块，旧特效也升级文件格式', () => {
+    const add = editClipPicturesCommand('song', ['v'], { effect: 'impact', durationMs: 2000 });
+    const old = add.execute(base);
+    const updated = editClipPicturesCommand('song', ['v'], { effectEdit: {
+      id: add.effectId, change: { kind: 'impact', tuning: { strength: 50, curve: 'easeIn' } }
+    } }).execute(old);
+    const oldScale = new SceneOutputTimeline(old, 'song').at(15).media[0]!.transform!.scale;
+    expect(updated.schemaVersion).toBe(21);
+    expect(new SceneOutputTimeline(updated, 'song').at(30).media[0]!.transform!.scale).toBeCloseTo(1 + (oldScale - 1) / 2);
+  });
+
+  it.each(clipTransitionKinds)('转场 %s 的两侧共用参数，移动后保留，停用后两侧都恢复', kind => {
+    const added = editClipPicturesCommand('song', ['b'], { transition: kind, durationMs: 600 });
+    const placed = added.execute(base);
+    const tuning = { strength: 40, curve: 'smooth' } as const;
+    const edited = editClipPicturesCommand('song', ['b'], { effectEdit: { id: added.effectId, change: { kind, tuning } } }).execute(placed);
+    const timeline = new SceneOutputTimeline(edited, 'song');
+    for (const [clipId, frame] of [['v', 57], ['b', 62]] as const) {
+      expect(timeline.transitionSides.get(clipId)?.[0]?.tuning).toEqual(tuning);
+      const event = timeline.at(frame).media[0]!;
+      expect(linkManagedMediaEventSchema.parse(event).transform).toEqual(event.transform);
+      expect(event.transform).not.toEqual(new SceneOutputTimeline(placed, 'song').at(frame).media[0]!.transform);
+    }
+    const off = editClipPicturesCommand('song', ['b'], { effectEdit: { id: added.effectId, change: 'toggle' } }).execute(edited);
+    for (const frame of [57, 62]) expect(new SceneOutputTimeline(off, 'song').at(frame).media[0]!.transform).toBeUndefined();
+    const moved = editClipPicturesCommand('song', ['c'], { transition: kind, durationMs: 600, moveFrom: { clipId: 'b', effectId: added.effectId } }).execute(edited);
+    expect(song(moved).referenceMediaClips[2]!.effects?.[0]?.tuning).toEqual(tuning);
+  });
 });

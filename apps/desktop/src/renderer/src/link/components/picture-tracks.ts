@@ -1,12 +1,12 @@
 import { clipEffectOffset, clipJunctions, effectLayout, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef, type TimelineStateIndex } from '@tb/core/link';
-import { isClipTransition, type ClipTransition, type LinkAction, type MtcFrameRate, type RundownItem } from '@tb/schema';
+import { isClipTransition, type ClipTransition, type PictureTuning, type LinkAction, type MtcFrameRate, type RundownItem } from '@tb/schema';
 import type { ClipGroup } from './clip-selection';
 import { effectName } from './picture-catalog';
 import { sceneTransition } from './scene-transition';
 
 type Scene = Extract<LinkAction, { kind: 'obs.setProgramScene' }>;
 export type Block = {
-  key: string; parent: ContentRef; parentName: string; origin: number; limit: number;
+  tuning?: PictureTuning | undefined; key: string; parent: ContentRef; parentName: string; origin: number; limit: number;
   start: number; duration: number; locked: boolean; disabled: boolean; trackHidden: boolean;
 } & ({ kind: 'effect'; id: string; clipIds: string[]; effect: Exclude<ClipEffect, ClipTransition> } | { kind: 'transition'; scene: Scene }
   | { kind: 'transition'; id: string; effect: ClipTransition; before: number; layerId: string | undefined });
@@ -23,6 +23,8 @@ export type PictureRows = {
   hasBlockFocus: boolean; selectedKeys: ReadonlySet<string>; selectEffects: (keys: readonly string[]) => void;
   landing: (atMs: number, block?: Effect, layerId?: string) => Landing | undefined;
   addEffect: (effect: Effect['effect'], atMs: number, layerId?: string) => void;
+  configure: (block: Exclude<Block, { scene: Scene }>, kind: ClipEffect, tuning: PictureTuning, gesture?: string) => void;
+  changeScene: (block: Extract<Block, { scene: Scene }>, name: string) => void;
   change: (block: Block, change: Span | 'remove' | 'toggle') => void;
 };
 export function blockTitle(block: Block): string {
@@ -42,7 +44,7 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
     const origin = timecodeToMilliseconds(clip.startTimecode, rate);
     for (const effect of clip.effects) {
       const common = { key: JSON.stringify([clip.id, effect.id]), parent: { kind: 'clip' as const, id: clip.id }, parentName: clip.label,
-        id: effect.id, duration: effect.durationMs, disabled: !!effect.disabled, trackHidden: !!effect.trackHidden, locked: !!clip.layerId && locks.has(clip.layerId) };
+        tuning: effect.tuning, id: effect.id, duration: effect.durationMs, disabled: !!effect.disabled, trackHidden: !!effect.trackHidden, locked: !!clip.layerId && locks.has(clip.layerId) };
       if (isClipTransition(effect.kind)) {
         const junction = junctions.get(clip.id);
         const duration = Math.min(effect.durationMs, junction?.limit ?? effect.durationMs);
@@ -143,13 +145,22 @@ export function pictureRowActions(rows: Row[], selectedKey: string | readonly st
   });
   return { rows: lanes, inline, selected, select, hasBlockFocus: keys.length > 0, selectedKeys, selectEffects, landing,
     addEffect: (effect, atMs, layerId) => place(effect, atMs, undefined, layerId),
+    configure(block, kind, tuning, gesture) {
+      if (block.locked) return;
+      group.editPicture(block.kind === 'effect' ? block.clipIds : [block.parent.id],
+        { effectEdit: { id: block.id, change: { kind, tuning } } }, gesture);
+    },
+    changeScene(block, name) {
+      if (!block.locked && name) apply(block.parent.id, sceneTransition(block.scene, name));
+    },
     change(block, change) {
       if (block.locked) return;
       if ('scene' in block) {
         if (change !== 'toggle') apply(block.parent.id, sceneTransition(block.scene, change === 'remove' ? '' : blockTitle(block),
           change === 'remove' ? undefined : change.duration));
       } else if (block.kind === 'transition') {
-        if (change !== 'toggle') group.editPicture([block.parent.id], {
+        if (change === 'toggle') group.editPicture([block.parent.id], { effectEdit: { id: block.id, change } });
+        else group.editPicture([block.parent.id], {
           transition: change === 'remove' ? null : block.effect, durationMs: change === 'remove' ? block.duration : Math.round(change.duration)
         });
       } else if (change === 'remove') {

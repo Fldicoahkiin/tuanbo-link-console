@@ -34,6 +34,8 @@
 
 ## 内容时间线的放置、移动、修剪
 
+2026-12-14 选中特效或转场时，属性栏可原位修改类型、时长和参数。素材属性由 `editClipPicturesCommand` 按色块编号修改，跨切点的所有部分一并更新。一趟滑杆拖动共用一个撤销分组。机位转场只选已读到的 OBS 名称，仍通过机位原有动作更改。见 `editor-effects.browser.spec.ts`、`editor-picture.browser.spec.ts`。
+
 2026-12-13 从特效轨空白或下方新轨区拖动可跨行框选。Ctrl 或 Shift 可加选，锁定的不参与。删除时 `editClipPicturesCommand` 一次核对所有片段和特效，再删除跨切点的全部选中部分。原素材、转场和未选中的特效不动。删除后继续预览同一素材，选中其他内容前，再按 Delete 不会删除素材。见 `content-timeline.test.ts` 和 `editor-effects.browser.spec.ts`。
 
 2026-12-12 编辑器把音频、灯光、画面、机位、特效和转场统一为紧凑轨道头。拖类型图标换行，靠近上下边缘自动滚动。useLayerReorder 只在按下时量行，松手由 trackLayoutCommand 提交一次。行序和分组记在节目 editorTracks，画面上下关系仍以 visualLayers 为准。编辑锁连同关联的特效和转场由编辑命令检查，锁定不等于静音。使用新轨道数据时按工程格式 20 保存。见 editor-track-layout.test.ts 和 editor-effects.browser.spec.ts。

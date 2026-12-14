@@ -9,7 +9,7 @@ import type {
 } from '@tb/schema';
 import { frameNumberToTimecode, millisecondsToFrameNumber } from './mtc-timecode';
 import { audioContainsMediaSource } from './audio-edit';
-import { clipObsTransform } from './media-obs-transform';
+import { clipObsTransform, needsSourceSize } from './media-obs-transform';
 import { resolveTimelineClipSpan } from './timeline-state';
 
 export const MANAGED_OBS_SCENE_NAME = '团播联动台输出';
@@ -105,7 +105,7 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
         && !(project.playbackSource === 'internal' && audioContainsMediaSource(item.referenceAudio, asset.id))
         && (project.playbackSource !== 'internal' || project.internalVideoAudio === true)),
       transform: look,
-      ...(look?.crop && asset.width !== undefined && asset.height !== undefined ? { sourceSize: { width: asset.width, height: asset.height } } : {})
+      ...(needsSourceSize(look) && asset.width !== undefined && asset.height !== undefined ? { sourceSize: { width: asset.width, height: asset.height } } : {})
     } as const;
     return [
       { ...base, id: `managed-media:${clip.id}:start`, phase: 'start', frameNumber: span.startFrame },

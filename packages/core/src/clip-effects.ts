@@ -1,11 +1,11 @@
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, detailEffectKinds, gradeEffectKinds, isClipTransition, isShutterEffect, textureEffectKinds, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, detailEffectKinds, gradeEffectKinds, isClipTransition, isFrameRatio, pictureTuningSchema, type PictureTuning, isShutterEffect, textureEffectKinds, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
 import { firstAfter } from './interval-index';
 import { NEUTRAL_ADJUSTMENT, quarterTurn, withLookParts, type PictureAdjustment } from './media-obs-transform';
 import { millisecondsToFrameNumber, playbackFramesPerSecond } from './mtc-timecode';
 
 type Effect = NonNullable<ReferenceMediaClip['effects']>[number];
 export type ClipEffect = Effect['kind'];
-export type EffectEdit = { id: string; change: 'remove' | 'toggle' | { offsetMs: number; durationMs: number } };
+export type EffectEdit = { id: string; change: 'remove' | 'toggle' | { offsetMs: number; durationMs: number } | { kind: ClipEffect; tuning: PictureTuning } };
 
 /** Effect time is relative to its parent, independent of the file's source trim. */
 export function cropEffects(clip: ReferenceMediaClip, deltaMs: number, durationMs: number, splitRight = false): void {
@@ -34,7 +34,13 @@ export function editEffect(clip: ReferenceMediaClip, { id, change }: EffectEdit)
     clip.effects = clip.effects?.filter(entry => entry.id !== id);
     if (!clip.effects?.length) delete clip.effects;
   } else if (change === 'toggle') effect.disabled = !effect.disabled;
-  else {
+  else if ('kind' in change) {
+    if (isClipTransition(effect.kind) !== isClipTransition(change.kind)) throw new Error('特效和转场不能互换');
+    const tuning = pictureTuningSchema.parse(change.tuning);
+    effect.kind = change.kind;
+    if (Object.keys(tuning).length) effect.tuning = tuning;
+    else delete effect.tuning;
+  } else {
     if (!Number.isInteger(change.offsetMs) || !Number.isInteger(change.durationMs) || change.offsetMs < 0 ||
         change.durationMs < 1 || change.offsetMs + change.durationMs > clip.durationMs) throw new Error('特效不能超出所属片段');
     if (effect.durationMs !== change.durationMs) delete effect.motionSource;
@@ -89,7 +95,7 @@ function isDetail(kind: ClipEffect): kind is typeof detailEffectKinds[number] {
 function isTexture(kind: ClipEffect): kind is typeof textureEffectKinds[number] {
   return textureEffectKinds.some(value => value === kind);
 }
-function isHeld(kind: ClipEffect) { return isSplit(kind) || isGrade(kind) || isTexture(kind) || isDetail(kind); }
+function isHeld(kind: ClipEffect) { return isFrameRatio(kind) || isSplit(kind) || isGrade(kind) || isTexture(kind) || isDetail(kind); }
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 function shutter(base: ReferenceCanvasTransform, x: number, y: number, seal = false): ReferenceCanvasTransform {
@@ -254,7 +260,7 @@ function isMotion(kind: ClipEffect): kind is keyof typeof motions {
   return Object.hasOwn(motions, kind);
 }
 
-export type TransitionSide = { kind: ClipTransition; outgoing: boolean; offsetMs: number; durationMs: number; disabled: boolean };
+export type TransitionSide = { kind: ClipTransition; tuning?: PictureTuning | undefined; outgoing: boolean; offsetMs: number; durationMs: number; disabled: boolean };
 
 // The two halves meet at the cut without overlapping decoders or changing the audio.
 function transitionLook(kind: ClipTransition, base: ReferenceCanvasTransform, t: number, outgoing: boolean): ClipFrameTransform {
@@ -295,24 +301,88 @@ function transitionLook(kind: ClipTransition, base: ReferenceCanvasTransform, t:
   }
 }
 
-function effectLook(effect: Effect | TransitionSide, base: ReferenceCanvasTransform, asset: LinkMediaAsset, elapsedMs: number, lastFrame: boolean): ClipFrameTransform {
+export function pictureControls(kind: ClipEffect) {
+  const animated = isClipTransition(kind) || isMotion(kind);
+  return {
+    strength: animated || isGrade(kind) || isTexture(kind), curve: animated,
+    framing: isFrameRatio(kind), exposures: isShutterEffect(kind), zoom: isSplit(kind),
+    focus: isFrameRatio(kind) || (isSplit(kind) && kind !== 'quad' && kind !== 'nine')
+  };
+}
+
+function animatedEffect(effect: Effect | TransitionSide) {
+  return isMotion(effect.kind) || isClipTransition(effect.kind) ||
+    (isFrameRatio(effect.kind) && (effect.tuning?.framing ?? 'hold') !== 'hold');
+}
+
+function timed(t: number, curve: PictureTuning['curve']) {
+  switch (curve) {
+    case 'easeIn': return t * t;
+    case 'easeOut': return t * (2 - t);
+    case 'smooth': return smooth(t);
+    default: return t;
+  }
+}
+
+// Blend against the incoming look, so reducing one effect never weakens an earlier one.
+function blendMotion(base: ClipFrameTransform, next: ClipFrameTransform, amount: number, spin?: number): ClipFrameTransform {
+  if (amount === 1) return next;
+  if (!amount) return base;
+  const mix = (a: number, b: number) => a + (b - a) * amount;
+  const angle = spin ?? (next.rotation - base.rotation + 540) % 360 - 180;
+  let look: ClipFrameTransform = {
+    ...next, x: mix(base.x, next.x), y: mix(base.y, next.y), scale: mix(base.scale, next.scale),
+    scaleX: mix(base.scaleX, next.scaleX), scaleY: mix(base.scaleY, next.scaleY),
+    rotation: (base.rotation + angle * amount + 540) % 360 - 180
+  };
+  if (next.opacity !== base.opacity) look = withLookParts(look, { opacity: mix(base.opacity ?? 1, next.opacity ?? 1) });
+  if (next.crop && next.crop !== base.crop) {
+    const a = base.crop, b = next.crop;
+    look = withLookParts(look, { crop: { top: mix(a?.top ?? 0, b.top), left: mix(a?.left ?? 0, b.left),
+      bottom: mix(a?.bottom ?? 0, b.bottom), right: mix(a?.right ?? 0, b.right) } });
+  }
+  if (next.adjustment && next.adjustment !== base.adjustment) {
+    const adjusted = gradedLook(base, next.adjustment, amount);
+    look.adjustment = adjusted.adjustment;
+  }
+  if (next.texture && next.texture !== base.texture) look.textureStrength = Math.round(amount * 100);
+  return look;
+}
+
+function effectLook(effect: Effect | TransitionSide, base: ClipFrameTransform, asset: LinkMediaAsset, elapsedMs: number, lastFrame: boolean): ClipFrameTransform {
+  const tuning = effect.tuning;
+  const amount = (tuning?.strength ?? 100) / 100;
   if ('outgoing' in effect) {
-    const phase = clamp(elapsedMs / effect.durationMs, 0, 1);
-    return transitionLook(effect.kind, base, effect.outgoing ? 1 - phase : phase, effect.outgoing);
+    const phase = timed(clamp(elapsedMs / effect.durationMs, 0, 1), tuning?.curve);
+    const t = effect.outgoing ? 1 - phase : phase;
+    return blendMotion(base, transitionLook(effect.kind, base, t, effect.outgoing), amount,
+      effect.kind === 'cutRoll' ? (effect.outgoing ? -1 : 1) * 180 * (1 - t) ** 2 : undefined);
   }
   if (isClipTransition(effect.kind)) throw new Error('素材转场缺少切点');
   if (isShutterEffect(effect.kind) && asset.kind !== 'video') return base;
-  if (isDetail(effect.kind)) return { ...base, detail: effect.kind };
-  if (isTexture(effect.kind)) return { ...base, texture: effect.kind };
-  if (isSplit(effect.kind)) return { ...base, split: effect.kind };
-  if (isGrade(effect.kind)) return gradedLook(base, grades[effect.kind], 1);
+  if (isDetail(effect.kind)) return { ...base, detail: effect.kind, exposures: tuning?.exposures };
+  if (isTexture(effect.kind)) return amount ? { ...base, texture: effect.kind, textureStrength: tuning?.strength } : base;
+  if (isSplit(effect.kind)) return { ...(tuning?.zoom ? move(base, tuning.zoom / 100) : base), split: effect.kind, splitFocus: tuning?.focus };
+  if (isGrade(effect.kind)) return amount ? gradedLook(base, grades[effect.kind], amount) : base;
+  const time = elapsedMs + (effect.motionSource?.offsetMs ?? 0);
+  const duration = effect.motionSource?.durationMs ?? effect.durationMs;
+  const t = clamp(time / duration, 0, 1);
+  if (isFrameRatio(effect.kind)) {
+    const end = lastFrame && (effect.motionSource?.offsetMs ?? 0) + effect.durationMs >= duration;
+    const progress = end && time > 0 ? 1 : t;
+    const framing = tuning?.framing;
+    const fraction = framing === 'narrow' ? smooth(progress) : framing === 'open' ? 1 - smooth(progress)
+      : framing === 'both' ? smooth(Math.min(1, Math.min(progress, 1 - progress) * 4)) : 1;
+    return { ...base, frameCrop: { kind: effect.kind, amount: fraction, focus: tuning?.focus ?? 50 } };
+  }
   if (isMotion(effect.kind)) {
-    const time = elapsedMs + (effect.motionSource?.offsetMs ?? 0);
-    const duration = effect.motionSource?.durationMs ?? effect.durationMs;
     // A short shutter may have no sample in the final 6%. Seal its last frame, never a cut through the middle.
     const seal = lastFrame && exits.has(effect.kind)
       && (effect.motionSource?.offsetMs ?? 0) + effect.durationMs >= duration;
-    return motions[effect.kind](base, seal ? 1 : clamp(time / duration, 0, 1), time / 1000);
+    const progress = seal ? 1 : timed(t, tuning?.curve);
+    const seconds = tuning?.curve && tuning.curve !== 'normal' ? progress * duration / 1000 : time / 1000;
+    return blendMotion(base, motions[effect.kind](base, progress, seconds), amount,
+      effect.kind === 'spinOut' ? 270 * progress ** 2 : undefined);
   }
   switch (effect.kind) {
     case 'mirror': return withLookParts(base, { flipX: !base.flipX });
@@ -346,7 +416,7 @@ export function compileClipLooks(clip: ReferenceMediaClip, asset: LinkMediaAsset
     const to = start + millisecondsToFrameNumber(effect.offsetMs + effect.durationMs, rate);
     const range = { start: from, end: Math.max(from + 1, to) };
     bounds.set(index, range);
-    if (isMotion(effect.kind) || isClipTransition(effect.kind)) motionRanges.push(range);
+    if (animatedEffect(effect)) motionRanges.push(range);
     add(from, index, true);
     add(range.end, index, false);
   });
@@ -359,7 +429,7 @@ export function compileClipLooks(clip: ReferenceMediaClip, asset: LinkMediaAsset
     }
     if (!active.size) return undefined;
     const indices = [...active].sort((a, b) => a - b);
-    const dynamic = indices.some(index => isMotion(effects[index]!.kind) || isClipTransition(effects[index]!.kind));
+    const dynamic = indices.some(index => animatedEffect(effects[index]!));
     let lastFrame: number | undefined, transform: ClipFrameTransform;
     return (at: number) => {
       if (lastFrame === undefined || (dynamic && at !== lastFrame)) {

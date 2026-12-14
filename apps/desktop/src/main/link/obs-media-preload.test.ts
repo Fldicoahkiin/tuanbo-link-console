@@ -3155,3 +3155,25 @@ it('旧版组件即使能播残影也不能冒充慢门，提示检查视频组�
   const placed = editClipPicturesCommand('song', ['clip-0'], { effect: 'slowShutter', atMs: 0 }).execute(project);
   expect(await scenes.relook(new SceneOutputTimeline(placed, 'song').at(0).media[0]!)).toContain('慢门没有生效。请在设备设置中点击“安装或更新组件”');
 });
+
+it('临时裁幅和纹理参数送到同一个 OBS 素材，结束恢复原裁剪并停用纹理', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const name = await earlier(project, obs, async source => {
+    const decoder = obs.decoder(source);
+    await obs.client.call('SetSceneItemTransform', { sceneName: decoder.scene, sceneItemId: decoder.item,
+      sceneItemTransform: { cropLeft: 30, cropTop: 12 } });
+  });
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, textureDirectory);
+  const frame = editClipPicturesCommand('song', ['clip-0'], { effect: 'frame1x1' });
+  const texture = editClipPicturesCommand('song', ['clip-0'], { effect: 'grain' });
+  const edited = editClipPicturesCommand('song', ['clip-0'], { effectEdit: { id: texture.effectId,
+    change: { kind: 'grain', tuning: { strength: 30 } } } }).execute(texture.execute(frame.execute(project)));
+  const timeline = new SceneOutputTimeline(edited, 'song');
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  await scenes.execute(timeline.at(0).media[0]!, path);
+  expect(obs.decoder(name).look).toMatchObject({ cropLeft: 420, cropRight: 420, cropTop: 0, cropBottom: 0 });
+  expect(obs.filters.get(name)?.find(filter => filter.filterEnabled)?.filterSettings.opacity).toBe(0.3);
+  expect(await scenes.relook(timeline.at(120).media[0]!)).toBeNull();
+  expect(obs.decoder(name).look).toMatchObject({ cropLeft: 30, cropTop: 12 });
+  expect(obs.filters.get(name)?.some(filter => filter.filterEnabled)).toBe(false);
+});

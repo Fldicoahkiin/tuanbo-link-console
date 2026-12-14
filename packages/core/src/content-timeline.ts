@@ -366,7 +366,7 @@ export function clipTransitionPlan(clips: readonly ReferenceMediaClip[], rate: M
     if (!cut || !isClipTransition(cut.kind)) continue;
     const duration = Math.min(cut.durationMs, limit);
     const before = Math.floor(duration / 2);
-    const shared = { kind: cut.kind, disabled: Boolean(cut.disabled || cut.trackHidden) };
+    const shared = { kind: cut.kind, ...(cut.tuning && { tuning: cut.tuning }), disabled: Boolean(cut.disabled || cut.trackHidden) };
     if (before) add(previous.id, { ...shared, outgoing: true, offsetMs: previous.durationMs - before, durationMs: before });
     add(clip.id, { ...shared, outgoing: false, offsetMs: 0, durationMs: duration - before });
   }
@@ -406,7 +406,7 @@ export function effectLayout(clips: readonly ReferenceMediaClip[], junctions: Re
         const previous = tails.get(part.id);
         const first = previous?.first;
         const join = previous && first?.motionSource && part.motionSource && part.offsetMs === 0 &&
-          first.kind === part.kind && !!first.disabled === !!part.disabled && !!first.trackHidden === !!part.trackHidden &&
+          first.kind === part.kind && JSON.stringify(first.tuning) === JSON.stringify(part.tuning) && !!first.disabled === !!part.disabled && !!first.trackHidden === !!part.trackHidden &&
           first.motionSource.durationMs === part.motionSource.durationMs &&
           first.motionSource.offsetMs + previous.duration === part.motionSource.offsetMs;
         const run = join ? previous : { clips: [], duration: 0, first: part };
@@ -510,6 +510,7 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
       }) : [];
     const junctions = clipJunctions(visual, project.timebase.frameRate);
     const layout = 'effect' in edit && selected.size === 1 ? effectLayout(visual, junctions) : undefined;
+    let movedTransition: EffectPart | undefined;
     if ('transition' in edit && edit.moveFrom) {
       const from = requireClip(item, edit.moveFrom.clipId);
       assertEditable(item, from.layerId);
@@ -517,6 +518,7 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
       if (!edit.transition || selected.size !== 1 || selected.has(from.id) || cut?.kind !== edit.transition || cut.trackHidden || cut.disabled) {
         throw new Error('转场已更改，请重新拖动');
       }
+      movedTransition = cut;
       editEffect(from, { id: cut.id, change: 'remove' });
     }
     let count = 0;
@@ -536,7 +538,14 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
         continue;
       }
       if (videoOnly && current.kind !== 'video') throw new Error('慢门需要连续画面，请把特效放到视频片段上');
-      if ('effectEdit' in edit) { editEffect(clip, edit.effectEdit); continue; }
+      if ('effectEdit' in edit) {
+        const { change } = edit.effectEdit;
+        if (typeof change === 'object' && 'kind' in change && isShutterEffect(change.kind) && current.kind !== 'video') {
+          throw new Error('慢门需要连续画面，请把特效放到视频片段上');
+        }
+        editEffect(clip, edit.effectEdit);
+        continue;
+      }
       if ('transition' in edit) {
         const existing = clip.effects?.find(effect => isClipTransition(effect.kind));
         if (!edit.transition) {
@@ -547,8 +556,14 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
         const junction = junctions?.get(clip.id);
         if (!junction) throw new Error('请将转场拖到同一轨道上两段相接的素材之间');
         const durationMs = Math.min(edit.durationMs, junction.limit);
-        if (existing) Object.assign(existing, { kind: edit.transition, durationMs });
-        else (clip.effects ??= []).push({ kind: edit.transition, id: effectId, durationMs, offsetMs: 0 });
+        if (existing) {
+          if (movedTransition) {
+            if (movedTransition.tuning) existing.tuning = movedTransition.tuning;
+            else delete existing.tuning;
+          }
+          Object.assign(existing, { kind: edit.transition, durationMs });
+        } else (clip.effects ??= []).push({ kind: edit.transition, id: effectId, durationMs, offsetMs: 0,
+          ...(movedTransition?.tuning && { tuning: movedTransition.tuning }) });
         continue;
       }
       if ('effect' in edit) {

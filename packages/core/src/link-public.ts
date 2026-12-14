@@ -20,7 +20,7 @@ export * from './project-asset-files';
 export * from './project-version-change';
 export * from './managed-media-timeline';
 export * from './media-obs-transform';
-export { compileClipLooks } from './clip-effects';
+export { compileClipLooks, pictureControls } from './clip-effects';
 export * from './content-timeline';
 export * from './lighting-shift';
 export * from './song-padding';

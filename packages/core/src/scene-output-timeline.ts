@@ -1,4 +1,5 @@
 import { outputLayers } from './editor-track-layout';
+import { needsSourceSize } from './media-obs-transform';
 import { compileClipLooks } from './clip-effects';
 import { firstAfter, IntervalIndex } from './interval-index';
 export { IntervalIndex } from './interval-index';
@@ -155,7 +156,7 @@ export class SceneOutputTimeline {
   mediaAt(clipId: string, frame: number): ManagedMediaEvent {
     const event = this.event(clipId), looks = this.looks.get(clipId);
     const transform = looks?.at(frame);
-    return transform ? { ...event, transform, sourceSize: transform.crop || transform.split || transform.detail ? looks?.size : undefined } : event;
+    return transform ? { ...event, transform, sourceSize: needsSourceSize(transform) ? looks?.size : undefined } : event;
   }
 
   /** The output work that puts the picture at `frame` on program, from `pictureAt`. */

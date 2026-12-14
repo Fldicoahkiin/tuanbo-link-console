@@ -356,6 +356,26 @@ export const visualLayerSchema = z.object({
   locked: z.boolean().default(false)
 });
 
+// Names used by the effect picker, the evaluator and the document format.
+export const frameRatios = {
+  frame1x1: '1:1', frame4x5: '4:5', frame3x4: '3:4', frame2x3: '2:3', frame9x16: '9:16', frame9x21: '9:21',
+  frame4x3: '4:3', frame3x2: '3:2', frame16x9: '16:9', frame2x1: '2:1', frame21x9: '21:9', frame235: '2.35:1'
+} as const;
+export type FrameRatio = keyof typeof frameRatios;
+export const frameRatioKinds = Object.keys(frameRatios) as FrameRatio[];
+export function isFrameRatio(kind: string): kind is FrameRatio { return Object.hasOwn(frameRatios, kind); }
+const percent = z.number().int().min(0).max(100);
+const exposureRate = z.number().int().min(1).max(60);
+export const pictureTuningSchema = z.object({
+  strength: percent.optional(),
+  curve: z.enum(['normal', 'easeIn', 'easeOut', 'smooth']).optional(),
+  framing: z.enum(['hold', 'narrow', 'open', 'both']).optional(),
+  focus: percent.optional(),
+  zoom: z.number().int().min(100).max(200).optional(),
+  exposures: exposureRate.optional()
+}).strict();
+export type PictureTuning = z.infer<typeof pictureTuningSchema>;
+
 export const splitEffectKinds = ['tripleRows', 'tripleColumns', 'doubleRows', 'doubleColumns', 'quad', 'nine'] as const;
 export const shutterEffectKinds = ['slowShutter', 'stepShutter', 'rearSync', 'lightPaint'] as const;
 export function isShutterEffect(kind: string): kind is typeof shutterEffectKinds[number] {
@@ -372,15 +392,19 @@ const stageMotions = [
   'fadeIn', 'fadeOut', 'slideIn', 'slideOut', 'spinOut', 'popIn', 'shrinkOut', 'tvOff',
   'handheld', 'crane', 'pan', 'dutchPush'
 ] as const;
-export const stageEffectKinds = [...shutterEffectKinds, ...textureEffectKinds, ...stageGrades, ...stageMotions] as const;
+export const stageEffectKinds = [...shutterEffectKinds, ...frameRatioKinds, ...textureEffectKinds, ...stageGrades, ...stageMotions] as const;
 export const addedMotionKinds = ['irisClose', 'curtainOpen', 'curtainClose', 'boxOpen', 'boxClose',
   'toMono', 'toColor', 'warmFlash', 'coldFlash', 'push', 'pull', 'orbit', 'stomp', 'tilt', 'snap', ...stageMotions] as const;
 const addedTransitions = ['cutFade', 'cutMono', 'cutWarm', 'cutCold', 'cutNeon', 'cutPunch', 'cutWhip', 'cutLift',
   'cutRoll', 'cutBounce', 'cutTall', 'cutFoldX', 'cutFoldY', 'cutBox', 'cutTV', 'cutSplit'] as const;
-const extendedLooks = new Set<string>([...splitEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...gradeEffectKinds, ...addedMotionKinds, ...addedTransitions]);
+const extendedLooks = new Set<string>([...frameRatioKinds, ...splitEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...gradeEffectKinds, ...addedMotionKinds, ...addedTransitions]);
 
 // Only the evaluated frame carries a layout. Project clips store the timed effect, never a baked split.
 export const clipFrameTransformSchema = referenceCanvasTransformSchema.extend({
+  frameCrop: z.object({ kind: z.enum(frameRatioKinds), amount: z.number().min(0).max(1), focus: percent }).strict().optional(),
+  splitFocus: percent.optional(),
+  textureStrength: percent.optional(),
+  exposures: exposureRate.optional(),
   detail: z.enum(detailEffectKinds).optional(), split: z.enum(splitEffectKinds).optional(), texture: z.enum(textureEffectKinds).optional()
 });
 export type ClipFrameTransform = z.infer<typeof clipFrameTransformSchema>;
@@ -396,7 +420,8 @@ const pictureEffectSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset',
     'impact', 'shake', 'heartbeat', 'glitch', 'breathe', 'sway', 'spin', 'bounce',
-    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...gradeEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...splitEffectKinds, ...clipTransitionKinds]),
+    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...frameRatioKinds, ...gradeEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...splitEffectKinds, ...clipTransitionKinds]),
+  tuning: pictureTuningSchema.optional(),
   motionSource: z.object({ offsetMs: z.number().int().nonnegative(), durationMs: z.number().int().positive() }).optional(),
   offsetMs: z.number().int().nonnegative(),
   durationMs: z.number().int().positive(),
@@ -646,7 +671,7 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
   if (project.rundown.some(item => item.referenceMediaClips.some(clip =>
-    clip.effects?.some(effect => extendedLooks.has(effect.kind))))) return 21;
+    clip.effects?.some(effect => effect.tuning !== undefined || extendedLooks.has(effect.kind))))) return 21;
   if (project.rundown.some(item => item.editorTracks || item.visualLayers.some(layer => layer.muted || layer.solo) ||
     item.referenceAudio?.timeline?.tracks?.some(track => track.muted || track.solo) ||
     item.referenceMediaClips.some(clip => clip.effects?.length || clip.canvasTransform.adjustment !== undefined) ||

@@ -3,7 +3,7 @@ import type { MtcFrameRate, ReferenceMediaClip, VisualLayer } from '@tb/schema';
 
 export type ClipGroup = {
   selected: ReadonlySet<string>;
-  editPicture: (ids: readonly string[], edit: ClipPictureEdit) => string | void;
+  editPicture: (ids: readonly string[], edit: ClipPictureEdit, gesture?: string) => string | void;
   select: (ids: readonly string[]) => void;
   remove: (ids: readonly string[]) => boolean;
   place: (bundle: ClipBundle, at: number | 'after', operation: 'move' | 'copy') => readonly string[] | null;

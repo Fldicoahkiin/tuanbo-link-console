@@ -7,6 +7,7 @@ import { type MtcFrameRate } from '@tb/schema';
 import { type KeyHandlers } from '../keys/key-router';
 import { Button, IconButton, WithUnit } from '../ui';
 import { TimelineNewLayerDrop, type NewLayerDrop } from './TimelineNewLayerDrop';
+import { PictureParameters, PictureType } from './PictureProperties';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { useFrameValue } from './useFrameValue';
 import { intersects, selectionRectangle, type Point, type Rectangle } from './program-grid-geometry';
@@ -15,7 +16,7 @@ import { useDragSession, useFramedDrag } from './useDragSession';
 import { blockTitle, draggedSpan, type Block, type Edge, type PictureRows, type Span } from './picture-tracks';
 import './picture-tracks.css';
 
-export function PictureInspector({ panel, block }: { panel: PictureRows; block: Block }) {
+export function PictureInspector({ panel, block, transitions = [] }: { panel: PictureRows; block: Block; transitions?: readonly string[] }) {
   const effect = block.kind === 'effect';
   if (effect && panel.selectedKeys.size > 1) return <section className="picture-attributes" aria-label="片段属性">
     <strong>已选 {panel.selectedKeys.size} 个特效</strong>
@@ -24,17 +25,21 @@ export function PictureInspector({ panel, block }: { panel: PictureRows; block: 
   </section>;
   const update = (span: Span) => panel.change(block, span);
   return <section className="picture-attributes" aria-label="片段属性">
-    <strong>{blockTitle(block)}</strong><small>{block.parentName}</small>
+    <small title={block.parentName}>{block.parentName}</small>
+    <PictureType panel={panel} block={block} transitions={transitions} />
     <label>开始位置<WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="开始位置" step={0.001} precision={3}
       value={block.start / 1000} disabled={!effect || block.locked} min={0}
       onCommit={value => update({ start: Math.round(value * 1000), duration: block.duration })} /></WithUnit></label>
     <label>持续时间<WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="持续时间" step={0.001} precision={3}
       value={block.duration / 1000} disabled={block.locked} min={effect ? 0.001 : Math.min(0.05, (block.limit - block.start) / 1000)} max={(block.limit - block.start) / 1000}
       onCommit={value => update({ start: block.start, duration: Math.round(value * 1000) })} /></WithUnit></label>
-    {block.locked ? <small>请先解锁所属轨道。</small> : effect ?
-      <Button size="sm" disabled={block.locked} icon={block.disabled ? Eye : EyeOff} onClick={() => panel.change(block, 'toggle')}>{block.disabled ? '启用特效' : '停用特效'}</Button>
-      : <small>{'scene' in block ? '转场从切入机位时开始。固定时长由 OBS 决定。' :
-        block.before ? '拖动转场可移到其他切点。' : '两段素材未相接，转场已暂停。'}</small>}
+    <PictureParameters key={block.key} panel={panel} block={block} />
+    {block.locked && <small>请先解锁所属轨道。</small>}
+    {block.kind === 'transition' && <small>{'scene' in block
+      ? (transitions.length ? '转场从切入机位时开始。固定时长由 OBS 决定。' : '连接 OBS 并刷新转场列表后可换类型。固定时长由 OBS 决定。')
+      : block.before ? '拖动转场可移到其他切点。' : '两段素材未相接，转场已暂停。'}</small>}
+    {!('scene' in block) && <Button size="sm" disabled={block.locked} icon={block.disabled ? Eye : EyeOff} onClick={() => panel.change(block, 'toggle')}>
+      {block.disabled ? '启用' : '停用'}{effect ? '特效' : '转场'}</Button>}
     <Button variant="secondary" size="sm" icon={Trash2} disabled={block.locked} onClick={() => panel.change(block, 'remove')}>{effect ? '删除特效' : '移除转场'}</Button>
   </section>;
 }

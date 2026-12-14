@@ -280,7 +280,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
     : analysisOpen ? '音乐识别' : audioEditor.selected ? '音频剪辑' : lightingWorkspace ? '属性' : '歌曲设置';
   const inspector = <InspectorPanel title={inspectorTitle} key={lightingSelection ? `track:${lightingSelection.trackId}` : cue?.id ?? clip?.id ?? currentItemId}
     backLabel={lightingWorkspace ? '常用设置' : '返回歌曲设置'} onBack={lightingSelection || cue || clip || analysisOpen || audioEditor.selected ? showCommonProperties : undefined}>
-    {blocks.selected ? <PictureInspector panel={blocks} block={blocks.selected} /> : lightingSelection ? <div className="lighting-inspector-host"><LightingTimelineInspector onOpenTools={openLightingTool} onError={(message) => notify(message, 'error')} preview={lightingPreview} onPreviewChange={setLightingPreview} document={lightingDocument} trackId={lightingSelection.trackId} selectedClipId={lightingSelection.clipId} selectedEventId={lightingSelection.eventId ?? null} selectedEventIds={lightingSelection.eventIds ?? []} onSelect={(trackId, clipId) => setLightingSelection({ trackId, clipId })} onChange={changeLighting} /></div> : cue && item ? <CueInspector canvas={canvas} itemId={item.id} cue={cue} frameRate={project.timebase.frameRate} inventory={inventory} execute={execute} testAction={testAction} /> : clip && selected.size > 1 ? <ClipGroupInspector group={clipGroup} anchor={clip} playhead={playhead} /> : clip && item && selectedAsset ? <ClipInspector
+    {blocks.selected ? <PictureInspector key={blocks.selected.key} panel={blocks} block={blocks.selected} transitions={obs.status === 'connected' ? inventory?.transitions ?? [] : []} /> : lightingSelection ? <div className="lighting-inspector-host"><LightingTimelineInspector onOpenTools={openLightingTool} onError={(message) => notify(message, 'error')} preview={lightingPreview} onPreviewChange={setLightingPreview} document={lightingDocument} trackId={lightingSelection.trackId} selectedClipId={lightingSelection.clipId} selectedEventId={lightingSelection.eventId ?? null} selectedEventIds={lightingSelection.eventIds ?? []} onSelect={(trackId, clipId) => setLightingSelection({ trackId, clipId })} onChange={changeLighting} /></div> : cue && item ? <CueInspector canvas={canvas} itemId={item.id} cue={cue} frameRate={project.timebase.frameRate} inventory={inventory} execute={execute} testAction={testAction} /> : clip && selected.size > 1 ? <ClipGroupInspector group={clipGroup} anchor={clip} playhead={playhead} /> : clip && item && selectedAsset ? <ClipInspector
           clip={clip} group={clipGroup} canvas={canvas} readingCanvas={readingCanvas} asset={selectedAsset} onPreview={previewLook} live={liveLook} locked={item.visualLayers.some(layer => layer.id === clip.layerId && layer.locked)}
           itemId={item.id} notify={notify}
           onTransform={(transform, group) => transformClip(clip.id, transform, group)} onSendLookToObs={() => sendClipLookToObs(clip.id)}
@@ -302,9 +302,8 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
         selectedAssetId={selectedAsset?.id ?? selectedAssetId}
         selectedObsResourceId={selectedObsResource?.id ?? null}
         onImport={(files, folderId) => void importMedia(files, folderId)}
-        pictureTools={selectedPictureTools(pictureTarget, clipGroup, playhead, blocks, action => {
-          if (cue && item) runCommand(replaceActionCommand(item.id, cue.id, action));
-        })}
+        pictureTools={selectedPictureTools(pictureTarget, clipGroup, playhead, blocks, action =>
+          cue && item && runCommand(replaceActionCommand(item.id, cue.id, action)) ? cue.id : undefined)}
         onAddFolder={(name, parentId) => { runCommand(addMediaFolderCommand({ id: crypto.randomUUID(), name, parentId })); }}
         onRenameFolder={(folderId, name) => { runCommand(renameMediaFolderCommand(folderId, name)); }}
         onMoveFolder={(folderId, parentId) => { runCommand(moveMediaFolderCommand(folderId, parentId)); }}

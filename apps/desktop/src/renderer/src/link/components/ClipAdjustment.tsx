@@ -6,19 +6,21 @@ import { referenceCanvasTransformSchema } from '@tb/schema';
 import { Disclosure, IconButton, WithUnit, Button } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
 
-export type LookControls = {
+export type LookControls<T = ReferenceCanvasTransform> = {
   locked: boolean;
   live: boolean;
-  onPreview: (transform: ReferenceCanvasTransform | null) => void;
-  onTransform: (transform: ReferenceCanvasTransform, group?: string) => void;
+  onPreview: (transform: T | null) => void;
+  onTransform: (transform: T, group?: string) => void;
 };
 
 type Gesture = { id: number; group: string; initial: number; frame: number; next: number; written: number };
 
 /** Stopped: ephemeral look, commit once. Native playback: grouped document revisions on the existing live-edit path. */
-export function Adjustment(props: LookControls & {
+export function Adjustment<T = ReferenceCanvasTransform>(props: Omit<LookControls<T>, 'onPreview'> & {
+  onPreview?: LookControls<T>['onPreview'];
   label: string; unit: string; value: number; min: number; max: number; reset: number;
-  make: (value: number) => ReferenceCanvasTransform;
+  make: (value: number) => T;
+  integer?: boolean;
 }) {
   const { label, unit, value, min, max, reset, locked, onPreview } = props;
   const [draft, setDraft] = useState<number | null>(null);
@@ -38,14 +40,14 @@ export function Adjustment(props: LookControls & {
     setDraft(null);
     const final = accept ? drag.next : drag.initial;
     if (final !== drag.written && !current.current.locked) current.current.onTransform(current.current.make(final), drag.group);
-    else onPreview(null);
+    else onPreview?.(null);
   };
   useEffect(() => () => {
     const drag = pointer.current;
     if (drag) {
       cancelAnimationFrame(drag.frame);
       pointer.current = null;
-      onPreview(null);
+      onPreview?.(null);
     }
   }, [onPreview]);
   return <div className="clip-adjust">
@@ -72,12 +74,12 @@ export function Adjustment(props: LookControls & {
           if (view.live) {
             if (drag.written !== drag.next) view.onTransform(view.make(drag.next), drag.group);
             drag.written = drag.next;
-          } else view.onPreview(view.make(drag.next));
+          } else view.onPreview?.(view.make(drag.next));
         });
       }} />
     <WithUnit unit={unit}><PropertyNumberInput className="ui-input" label={label + '数值'} value={draft ?? value}
-      precision={2} step={0.01} min={min} max={max} disabled={locked}
-      onPreview={props.live ? undefined : next => onPreview(next === null ? null : props.make(next))} onCommit={next => commit(next)} /></WithUnit>
+      precision={props.integer ? 0 : 2} step={props.integer ? 1 : 0.01} min={min} max={max} disabled={locked}
+      onPreview={props.live ? undefined : next => onPreview?.(next === null ? null : props.make(next))} onCommit={next => commit(next)} /></WithUnit>
     <IconButton label={'重置' + label} size="sm" icon={RotateCcw} disabled={locked || value === reset} onClick={() => commit(reset)} />
   </div>;
 }

@@ -24,6 +24,8 @@ test.beforeEach(async ({ page }) => {
       import './src/renderer/src/link/link.css';
       import './src/renderer/src/link/timeline-editing.css';
       import './src/renderer/src/link/components/editor-timeline.css';
+      import './src/renderer/src/link/components/inspector.css';
+      import './src/renderer/src/link/components/clip-properties.css';
       const at = seconds => ({ hours: 0, minutes: 0, seconds, frames: 0 });
       const base = parseLinkProject({ ...createEmptyLinkProject('舞台'), obsOutputMode: 'scenes',
         mediaAssets: [{id:'a', name:'舞台', kind:'video', durationMs:10000, folderId:null, relativePath:'assets/a.mp4', byteLength:100, width:1080, height:1920, sha256:'d'.repeat(64)}],
@@ -64,7 +66,7 @@ test.beforeEach(async ({ page }) => {
               {['a:a','lighting','v:v','v:c'].map(id => <div key={id} style={{order:positions.get(id)}}/>)}
               <PictureLanes panel={panel} positions={positions} scale={100} rate="30" view={{left:0,width:1000}}
               focus={()=>container.current.focus({preventScroll:true})} newLayer={{active:false,onDrop:()=>{}}} seek={()=>{}} snapAt={n=>n}/></div></div></div></section>
-          {panel.selected && <div style={{width:280}}><PictureInspector panel={panel} block={panel.selected}/></div>}
+          {panel.selected && <div className="cue-inspector" style={{width:280}}><PictureInspector panel={panel} block={panel.selected} transitions={['滑动','淡出']}/></div>}
           <button onClick={()=>set(previous)}>撤销</button>
           <button onClick={()=>act(editClipPicturesCommand('s',['p'],{effect:'mono',atMs:5000}))}>加黑白</button>
           <button onClick={()=>act(editClipPicturesCommand('s',['p'],{effect:'slowShutter',atMs:2000}))}>加慢门</button>
@@ -272,4 +274,44 @@ test('时间线和轨道头默认左右滚动，Shift 上下滚动，两轴互�
   await page.locator('.timeline-heading-viewport').hover();
   await page.mouse.wheel(0, -32);
   await expect.poll(() => viewport.evaluate(el => [el.scrollLeft, el.scrollTop])).toEqual([96, 64]);
+});
+
+test('从特效属性切换画幅，设置开合、取景和慢门，撤销和重置保留时长', async ({ page }) => {
+  await page.getByText('加慢门').click();
+  await page.locator('.picture-block[aria-label="慢门"]').click();
+  const type = page.getByLabel('特效类型', { exact: true });
+  const input = async (name: string, value: string) => {
+    const field = page.getByLabel(name + '数值', { exact: true });
+    await field.fill(value);
+    await field.press('Enter');
+    await expect(field).toHaveValue(value);
+  };
+  await expect(page.getByLabel('曝光频率数值')).toHaveValue('8');
+  await input('曝光频率', '12');
+  await type.selectOption('frame4x5');
+  await expect(page.getByLabel('曝光频率数值')).toHaveCount(0);
+  await page.getByLabel('裁幅方式').selectOption('both');
+  await input('取景位置', '25');
+  await type.selectOption('frame16x9');
+  await expect(page.getByLabel('取景位置数值')).toHaveValue('25');
+  await expect(page.getByLabel('裁幅方式')).toHaveValue('both');
+  await expect(page.locator('.picture-block[aria-label="16:9 宽屏"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByText('撤销', { exact: true }).click();
+  await expect(type).toHaveValue('frame4x5');
+  await page.getByText('重置参数').click();
+  await expect(page.getByLabel('取景位置数值')).toHaveValue('50');
+  await expect(page.getByLabel('裁幅方式')).toHaveValue('hold');
+  await type.selectOption('shake');
+  await input('强度', '42');
+  await page.getByLabel('变速曲线').selectOption('easeOut');
+  await expect(page.getByLabel('变速曲线')).toHaveValue('easeOut');
+  await type.selectOption('tripleRows');
+  await input('分屏缩放', '125');
+  await expect(page.getByLabel('开始位置')).toHaveValue('2');
+  await expect(page.getByLabel('持续时间')).toHaveValue('3');
+  await page.locator('.picture-block[aria-label="滑动"]').click();
+  await page.getByLabel('机位转场类型').selectOption('淡出');
+  await expect(page.locator('.picture-block[aria-label="淡出"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('持续时间')).toHaveValue('0.5');
+  await expect(page.getByLabel('原始内容')).toHaveText('1|机位一');
 });

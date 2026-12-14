@@ -55,6 +55,7 @@ export function StageColor({ color, split, texture, detail, children }: { color:
               <feComposite in="opaque" in2="texture" operator="arithmetic" k2={1} k3={1} />
               <feComposite in2={surface} operator="in" />
             </>}
+          {texture.opacity < 1 && <feComposite in2={surface} operator="arithmetic" k2={texture.opacity} k3={1 - texture.opacity} />}
         </>}
         <feComponentTransfer>
           <feFuncR type="linear" {...linear} /><feFuncG type="linear" {...linear} /><feFuncB type="linear" {...linear} />

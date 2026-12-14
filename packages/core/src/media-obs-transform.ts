@@ -1,4 +1,4 @@
-import { canvasTransformHasLookParts, isShutterEffect, type shutterEffectKinds, DEFAULT_REFERENCE_CANVAS_TRANSFORM, type ClipFrameTransform, type ReferenceCanvasCrop, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
+import { frameRatios, type FrameRatio, canvasTransformHasLookParts, isShutterEffect, type shutterEffectKinds, DEFAULT_REFERENCE_CANVAS_TRANSFORM, type ClipFrameTransform, type ReferenceCanvasCrop, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
 
 /*
  * How a clip looks in OBS, and the only place that works it out (0.5.9 E16). The material's own scene item gets it
@@ -60,13 +60,13 @@ const layouts = {
 } as const satisfies Record<NonNullable<ClipFrameTransform['split']>, [number, number]>;
 
 // One source, one tile. The repeat filter restores the original dimensions before scene crop and rotation.
-function splitFrame(layout: NonNullable<ClipFrameTransform['split']>, source?: ObsCanvasSize) {
+function splitFrame(layout: NonNullable<ClipFrameTransform['split']>, source?: ObsCanvasSize, focus = 50) {
   if (!source || !(source.width > 0 && source.height > 0)) throw new Error('缺少素材尺寸，无法分屏，请重新导入图片或视频');
   const [columns, rows] = layouts[layout];
   const { width, height } = source;
   const cx = Math.max(1, Math.round(width / columns)), cy = Math.max(1, Math.round(height / rows));
   const grid = rows === columns;
-  const left = grid ? 0 : Math.floor((width - cx) / 2), top = grid ? 0 : Math.floor((height - cy) / 2);
+  const left = grid ? 0 : Math.floor((width - cx) * focus / 100), top = grid ? 0 : Math.floor((height - cy) * focus / 100);
   return {
     grid, tileWidth: cx / width, tileHeight: cy / height, x: left / width, y: top / height,
     tile: grid ? { resolution: cx + 'x' + cy, sampling: 'bicubic' } : { relative: false, left, top, cx, cy },
@@ -83,10 +83,14 @@ const shutters = {
   lightPaint: { exposures_per_second: 5, rear_sync: false, light_paint: true }
 } satisfies Record<typeof shutterEffectKinds[number], { exposures_per_second: number; rear_sync: boolean; light_paint: boolean }>;
 
+export function shutterExposureRate(kind: typeof shutterEffectKinds[number]): number {
+  return shutters[kind].exposures_per_second;
+}
+
 // A two-pass scale keeps the scene item dimensions, position and crop intact. Choose the
 // short-edge sample count so portrait footage and landscape footage get the same block size.
-function pictureDetail(kind: NonNullable<ClipFrameTransform['detail']>, source?: ObsCanvasSize) {
-  if (isShutterEffect(kind)) return { kind, shutter: shutters[kind] } as const;
+function pictureDetail(kind: NonNullable<ClipFrameTransform['detail']>, source?: ObsCanvasSize, exposures?: number) {
+  if (isShutterEffect(kind)) return { kind, shutter: { ...shutters[kind], exposures_per_second: exposures ?? shutterExposureRate(kind) } } as const;
   if (kind === 'echo' || kind === 'trail') return { kind, trails: { long_trail: kind === 'trail' } } as const;
   if (!source || !(source.width > 0 && source.height > 0)) throw new Error('缺少素材尺寸，请重新导入图片或视频');
   const { width, height } = source;
@@ -102,18 +106,55 @@ function pictureDetail(kind: NonNullable<ClipFrameTransform['detail']>, source?:
 }
 export type PictureDetail = ReturnType<typeof pictureDetail>;
 
-function pictureTexture(kind: NonNullable<ClipFrameTransform['texture']>) {
+function pictureTexture(kind: NonNullable<ClipFrameTransform['texture']>, strength = 100) {
   const multiply = kind === 'spotlight' || kind === 'grain' || kind === 'scanlines';
-  return { file: kind + '.png', multiply };
+  return { file: kind + '.png', multiply, opacity: strength / 100 };
 }
 export type PictureTexture = ReturnType<typeof pictureTexture>;
+
+export function needsSourceSize(look: ClipFrameTransform | undefined): boolean {
+  return Boolean(look?.crop || look?.frameCrop || look?.detail || look?.split);
+}
+
+function frameAspect(kind: FrameRatio): number {
+  const [width, height] = frameRatios[kind].split(':');
+  return Number(width) / Number(height);
+}
+
+// Work in visible source pixels after the manual crop. Preserve the scene item's
+// centre and scale, taking at most one canvas of an oversized source. Rotate the
+// viewing direction with quarter turns so "top" remains the top of a portrait.
+function applyFrameCrop(item: ObsMaterialSceneItemTransform, frame: NonNullable<ClipFrameTransform['frameCrop']>,
+  canvas: ObsCanvasSize, source: ObsCanvasSize): void {
+  const turn = (Math.round(item.rotation / 90) + 4) % 4;
+  const sideways = turn % 2 !== 0;
+  const sx = Math.abs(item.scaleX), sy = Math.abs(item.scaleY);
+  const left = item.cropLeft ?? 0, top = item.cropTop ?? 0;
+  const width = Math.max(1, source.width - left - (item.cropRight ?? 0));
+  const height = Math.max(1, source.height - top - (item.cropBottom ?? 0));
+  const aspect = frameAspect(frame.kind);
+  const ratio = sideways ? 1 / aspect : aspect;
+  const w = Math.min(width * sx, sideways ? canvas.height : canvas.width);
+  const h = Math.min(height * sy, sideways ? canvas.width : canvas.height);
+  const keepX = Math.max(1, Math.round(Math.min(w, h * ratio) / sx));
+  const keepY = Math.max(1, Math.round(Math.min(h, w / ratio) / sy));
+  const dx = Math.round((width - keepX) * frame.amount);
+  const dy = Math.round((height - keepY) * frame.amount);
+  const focus = frame.focus / 100;
+  const fx = (turn >= 2) !== (item.scaleX < 0) ? 1 - focus : focus;
+  const fy = (turn === 1 || turn === 2) !== (item.scaleY < 0) ? 1 - focus : focus;
+  item.cropLeft = Math.min(source.width - 1, left + Math.round(dx * fx));
+  item.cropTop = Math.min(source.height - 1, top + Math.round(dy * fy));
+  item.cropRight = source.width - item.cropLeft - width + dx;
+  item.cropBottom = source.height - item.cropTop - height + dy;
+}
 
 export function obsMaterialPresentation(transform: ClipFrameTransform, canvas: ObsCanvasSize, sourceSize?: ObsCanvasSize): {
   sceneItemTransform: ObsMaterialSceneItemTransform; filterSettings?: ObsMaterialFilterSettings; split?: PictureSplit; texture?: PictureTexture; detail?: PictureDetail;
 } {
   if (!(canvas.width > 0) || !(canvas.height > 0)) throw new Error('OBS 画布尺寸无效，没法摆放素材');
   const crop = transform.crop;
-  if (crop && !(sourceSize && sourceSize.width > 0 && sourceSize.height > 0)) throw new Error('不知道素材原来有多大，没法裁剪');
+  if ((crop || transform.frameCrop) && !(sourceSize && sourceSize.width > 0 && sourceSize.height > 0)) throw new Error('不知道素材原来有多大，没法裁剪');
   const sceneItemTransform: ObsMaterialSceneItemTransform = {
     positionX: transform.x * canvas.width,
     positionY: transform.y * canvas.height,
@@ -127,8 +168,9 @@ export function obsMaterialPresentation(transform: ClipFrameTransform, canvas: O
     cropTop: Math.round(crop.top * sourceSize.height), cropRight: Math.round(crop.right * sourceSize.width),
     cropBottom: Math.round(crop.bottom * sourceSize.height), cropLeft: Math.round(crop.left * sourceSize.width)
   });
-  const picture = { sceneItemTransform, ...(transform.detail && { detail: pictureDetail(transform.detail, sourceSize) }),
-    ...(transform.texture && { texture: pictureTexture(transform.texture) }), ...(transform.split && { split: splitFrame(transform.split, sourceSize) }) };
+  if (transform.frameCrop && sourceSize) applyFrameCrop(sceneItemTransform, transform.frameCrop, canvas, sourceSize);
+  const picture = { sceneItemTransform, ...(transform.detail && { detail: pictureDetail(transform.detail, sourceSize, transform.exposures) }),
+    ...(transform.texture && { texture: pictureTexture(transform.texture, transform.textureStrength) }), ...(transform.split && { split: splitFrame(transform.split, sourceSize, transform.splitFocus) }) };
   const opacity = transform.opacity;
   if (transform.adjustment?.strength) return { ...picture, filterSettings: {
     opacity: opacity ?? 1, ...colorCorrection(transform.adjustment)

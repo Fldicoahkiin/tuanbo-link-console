@@ -24,12 +24,24 @@ export type PictureTools = {
 };
 
 export function selectedPictureTools(target: Pick<PictureTools, 'scene' | 'locked' | 'transitionLocked' | 'material' | 'clipName'>,
-  group: ClipGroup, playhead: EditorPlayhead, panel: PictureRows, applyTransition: PictureTools['applyTransition']): PictureTools {
+  group: ClipGroup, playhead: EditorPlayhead, panel: PictureRows, applyScene: (action: Parameters<PictureTools['applyTransition']>[0]) => string | undefined): PictureTools {
   return {
-    ...target, clipCount: group.selected.size, applyTransition,
+    ...target, clipCount: group.selected.size,
+    applyTransition(action) {
+      const id = applyScene(action);
+      if (id && action.transition) panel.select({ parent: { kind: 'cue', id }, key: JSON.stringify([id, action.id]) });
+    },
     applyEffect: effect => group.selected.size > 1 ? group.editPicture([...group.selected], { effect, atMs: playhead.read() })
       : panel.addEffect(effect, playhead.read()),
-    applyMaterial: (transition, durationMs) => group.editPicture([...group.selected], { transition, durationMs })
+    applyMaterial: (transition, durationMs) => {
+      const ids = [...group.selected];
+      const result = group.editPicture(ids, { transition, durationMs });
+      if (transition && result && ids.length === 1) {
+        const clipId = ids[0]!;
+        const key = panel.inline.find(block => block.parent.id === clipId)?.key ?? JSON.stringify([clipId, result]);
+        panel.select({ parent: { kind: 'clip', id: clipId }, key });
+      }
+    }
   };
 }
 
@@ -40,14 +52,15 @@ function usePictureFilter<T extends Choice>(label: string, kinds: readonly T[]) 
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const groups = [...new Set(kinds.map(kind => catalog[kind][0]))];
-  const text = query.trim().replaceAll('3', '三').replaceAll('2', '双').replaceAll('4', '四').replaceAll('9', '九')
+  const raw = query.trim().normalize('NFKC').replace(/(\d)\s*[xX×比:/]\s*(?=\d)/g, '$1:');
+  const text = raw.replaceAll('3', '三').replaceAll('2', '双').replaceAll('4', '四').replaceAll('9', '九')
     .replaceAll('出场', '退场').replaceAll('进场', '入场');
   const matches = groups.flatMap(group => {
     if (category && category !== '新增' && category !== group) return [];
     const items = kinds.filter(kind => {
       if (category === '新增' && !newEffects.has(kind)) return false;
       const [section, name, , help] = catalog[kind];
-      return section === group && (!text || [section, name, help].some(value => value.includes(text)));
+      return section === group && (!text || [section, name, help].some(value => value.includes(raw) || (section !== '裁幅' && value.includes(text))));
     });
     return items.length ? [{ group, items }] : [];
   });
@@ -59,7 +72,7 @@ function usePictureFilter<T extends Choice>(label: string, kinds: readonly T[]) 
       {groups.map(group => <option key={group}>{group}</option>)}
     </Select>
   </div></div>;
-  return { controls, matches, key: category + '/' + text };
+  return { controls, matches, key: category + '/' + raw };
 }
 
 function PictureGroups<T extends Choice>({ matches, render }: {

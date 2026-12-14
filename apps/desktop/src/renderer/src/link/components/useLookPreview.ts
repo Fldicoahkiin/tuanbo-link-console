@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { create } from 'zustand';
-import { compileClipLooks, millisecondsToFrameNumber, type SceneOutputTimeline } from '@tb/core/link';
+import { compileClipLooks, needsSourceSize, millisecondsToFrameNumber, type SceneOutputTimeline } from '@tb/core/link';
 import type { ClipFrameTransform, LinkMediaAsset, LinkProject, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
 import { currentShowGate } from '../stores/show-state-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -62,7 +62,7 @@ export function useLookPreview(context: Context) {
       if (next && transform) draft.setState({ look: { id: selected.id, transform } });
       if (!ctx.connected || next) return;
     }
-    queue.current?.push({ ...event, transform, sourceSize: (transform?.crop || transform?.split || transform?.detail) && asset.width && asset.height
+    queue.current?.push({ ...event, transform, sourceSize: needsSourceSize(transform) && asset.width && asset.height
       ? { width: asset.width, height: asset.height } : undefined });
   }, []);
 

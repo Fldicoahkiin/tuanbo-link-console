@@ -11,6 +11,8 @@
   .picture-attributes > :is(small, strong) { overflow-wrap: anywhere; }
   .picture-attributes > small { color: var(--color-text-secondary); font-size: var(--type-caption); }
   .picture-attributes > label { display: grid; align-items: center; gap: var(--space-1); grid-template-columns: auto minmax(0, 1fr); font-size: var(--type-control); }
+  .picture-attributes .ui-select { min-width: 0; }
+  .picture-attributes .ui-select select { text-overflow: ellipsis; }
   .picture-attributes input { min-width: 0; width: 100%; }
   .picture-edit-buttons { display: flex; align-items: center; gap: var(--space-half); }
   .picture-edit-buttons .ui-icon-button { width: var(--space-4); height: var(--space-4); }
