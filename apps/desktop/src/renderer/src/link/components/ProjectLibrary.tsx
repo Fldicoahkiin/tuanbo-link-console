@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Check, Copy, FileAudio, Film, LayoutGrid, List, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import {
@@ -23,7 +23,7 @@ import { useRuntimeStore } from '../stores/runtime-store';
 import { useShowGate } from '../stores/show-state-store';
 import { Button, IconButton, Menu, MenuItem, MenuSeparator, Select, Switch, TextArea, TextInput } from '../ui';
 import { programContents } from '../view-models/program-contents';
-import { recoverableVideoClips } from './recover-program-audio';
+import { hasRecoverableVideo } from './recover-program-audio';
 import { formatDuration } from './media-utils';
 import { ProgramGrid } from './ProgramGrid';
 import { ProgramPlaylistPane } from './ProgramPlaylistPane';
@@ -73,7 +73,9 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
   const doubleClickPlayback = useIntegrationStore((state) => state.profile?.internalPlayer?.doubleClickPlayback ?? false);
   const [context, setContext] = useState<{ item: RundownItem; x: number; y: number } | null>(null);
   const { project, revision, filteredItems, selectedItem, selectedItemId, selectedPlaylistId, search, currentItemId } = props;
-  const { selected: visibleBatchIds, setSelectedIds: setBatchIds, deleteSelection } = useProgramSelection({ visibleIds: filteredItems.map(item => item.id), scope: JSON.stringify([project.projectId, search, selectedPlaylistId]), locked: props.locked, notify: props.notify });
+  const visibleIds = useMemo(() => filteredItems.map(item => item.id), [filteredItems]);
+  const programIndices = useMemo(() => new Map(project.rundown.map((item, index) => [item.id, index])), [project.rundown]);
+  const { selected: visibleBatchIds, setSelectedIds: setBatchIds, deleteSelection } = useProgramSelection({ visibleIds, scope: JSON.stringify([project.projectId, search, selectedPlaylistId]), locked: props.locked, notify: props.notify });
   const commitText = (input: HTMLInputElement | HTMLTextAreaElement, field: 'title' | 'notes'): void => {
     if (!selectedItem || props.metadataLocked) return;
     const value = field === 'title' ? input.value.trim() : input.value;
@@ -102,7 +104,6 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
   const playlistName = selectedPlaylistId === 'all' ? '全部节目' : programPlaylists(project).find(list => list.id === selectedPlaylistId)?.name ?? '未分组';
   const playHint = props.playItem ? doubleClickPlayback ? '双击节目播放' : '单击节目播放' : '选择节目进行联动';
   // Order is changed among the songs on screen (the playlist shown), so a move never lands between hidden songs.
-  const visibleIds = filteredItems.map(item => item.id);
   // Whether the show lets the order change is showGate's to say, in its words (00-order §2.4); `locked` still covers
   // the rest (an import running, the mirror one change late).
   const reorderGate = useShowGate('rundown.reorder');
@@ -144,9 +145,9 @@ export function ProjectLibrary(props: ProjectLibraryProps): JSX.Element {
         empty={<div className="home-empty"><FileAudio aria-hidden="true" /><strong>{search ? '没有找到匹配的节目' : '添加第一个节目'}</strong><span>{search ? '换个名称试试，或清空搜索' : '点「新建节目」即可安排节目，也可以拖入音乐'}</span></div>}
         renderItem={visibleIndex => {
           const item = filteredItems[visibleIndex]!;
-          const index = project.rundown.findIndex((candidate) => candidate.id === item.id);
+          const index = programIndices.get(item.id) ?? -1;
           const current = item.id === currentItemId;
-          const play = props.playItem && (item.referenceAudio || recoverableVideoClips(project, item).length) ? props.playItem : undefined;
+          const play = props.playItem && (item.referenceAudio || hasRecoverableVideo(project, item)) ? props.playItem : undefined;
           const start = play ?? (props.playItem ? props.onChooseItem : props.onSelectCurrentItem);
           const clickHint = play ? doubleClickPlayback ? '双击播放' : '单击播放' : '单击选中';
           return <article className="home-card" data-program-id={item.id} data-selected={item.id === selectedItemId} data-current={current} data-disabled={!item.enabled} data-batch-selected={visibleBatchIds.includes(item.id)} data-runtime={current ? runtime : 'idle'} title={`${item.title}\n${reorderHint}`} aria-label={`${item.title}，${clickHint}`} key={`${item.id}:${revision}`} tabIndex={0} draggable={false} {...ownKeys(...HOME_OWN_KEYS.programCard)} onClick={() => play && !doubleClickPlayback ? play(item) : props.onChooseItem(item)} onDoubleClick={() => { if (doubleClickPlayback && play) play(item); else if (!props.playItem) props.onSelectCurrentItem(item); }} onContextMenu={(event) => { event.preventDefault(); if (props.locked) return; props.onChooseItem(item); setContext({ item, x: event.clientX, y: event.clientY }); }} onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) { event.preventDefault(); start(item); } }}>

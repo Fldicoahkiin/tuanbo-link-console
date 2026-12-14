@@ -6,7 +6,7 @@ import { createEmptyLinkProject, createLightingDocument, createLightingUserLibra
 import { loadMa2Sequence, storeMa2Sequence } from './ma2-sequence-snapshot';
 import { editReferenceAudioCommand } from '@tb/core/link';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LinkProjectService } from './link-project-service';
+import { LinkProjectService, readProjectText } from './link-project-service';
 import { writeFileAtomically } from './atomic-file';
 import { WaveformService } from './waveform-service';
 import { decodedWaveform, loudest } from './fixtures/decoded-waveform';
@@ -23,6 +23,16 @@ afterEach(async () => {
 });
 
 describe('LinkProjectService', () => {
+  it('按解码后的长度检查大工程，跨块的中文不会误判，拒绝超限后仍能读取原文', async () => {
+    const path = join(await createTestDirectory(), '长文本.tblink');
+    const text = 'a'.repeat(65535) + '节目';
+    await writeFile(path, text);
+    cleanupFiles.push(path);
+    await expect(readProjectText(path, text.length - 1)).rejects.toThrow('工程太大');
+    expect(await readProjectText(path, text.length)).toBe(text);
+    expect(await readProjectText(path)).toBe(text);
+  });
+
   it('已有更新版工程的内容在打开、保存、另存或写恢复副本时都受到保护', async () => {
     const directory = await createTestDirectory();
     const path = join(directory, '现场.tblink');

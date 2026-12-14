@@ -92,7 +92,8 @@ export function ProgramGrid({ itemIds, renderItem, empty, locked, onAddItem, onI
         // Moved, so it is no click: the song is not played on release, wherever that is.
         suppressClick.current = true;
         if (locked || reorder.blocked) { event.currentTarget.setPointerCapture(event.pointerId); setRefused(true); return; }
-        const ids = selectedIds.length > 1 && selectedIds.includes(pressed.id) ? itemIds.filter(id => selectedIds.includes(id)) : [pressed.id];
+        const picked = new Set(selectedIds);
+        const ids = picked.size > 1 && picked.has(pressed.id) ? itemIds.filter(id => picked.has(id)) : [pressed.id];
         session.begin(event, { kind: 'move', pointerId: event.pointerId, ids, target: dropTarget(event.clientX, event.clientY, ids, null) });
         followEdge(event.currentTarget, { x: event.clientX, y: event.clientY });
         return;

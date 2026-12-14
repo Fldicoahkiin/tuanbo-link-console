@@ -42,7 +42,7 @@ function savedSchemaVersion(content: string): number {
 }
 parentPort?.on('message', (value: unknown) => {
   const request = projectDocumentRequestSchema.parse(value);
-  void execute(request).then(response => parentPort?.postMessage(projectDocumentResponseSchema.parse(response)), error => {
+  void execute(request).then(response => parentPort?.postMessage(projectDocumentResponseSchema.parse(response))).catch((error: unknown) => {
     parentPort?.postMessage(projectDocumentResponseSchema.parse({ version: 1, id: request.id, kind: 'error', error: String(error instanceof Error ? error.message : error).slice(0, 8192) }));
   });
 });

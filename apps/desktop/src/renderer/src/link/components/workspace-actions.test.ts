@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, type AudioTrack } from '@tb/schema';
 import { materialSceneNames } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
+import { hasRecoverableVideo } from './recover-program-audio';
 import { createWorkspaceActions } from './workspace-actions';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { setReferenceAudioCommand } from '@tb/core/link';
@@ -16,6 +17,16 @@ vi.mock('../view-models/link-desktop-view-model', () => ({ linkDesktopViewModel:
     return Promise.resolve({ ...rendered, timeline: { source: rendered, segments: [{ id: 'mix', startMs: 0, sourceOffsetMs: 0, durationMs: rendered.durationMs }], tracks } });
   })
 }, linkFileViewModel: { getPathForFile: (file: File) => file.name } }));
+
+it('首页按当前素材清单识别能恢复的视频原声，静音片段和其他类型不参与', () => {
+  fixture(false, false, true);
+  const project = useDocumentStore.getState().project!;
+  const item = project.rundown[0]!;
+  expect(hasRecoverableVideo(project, item)).toBe(true);
+  expect(hasRecoverableVideo(project, { ...item, referenceMediaClips: item.referenceMediaClips.map(clip => ({ ...clip, embeddedAudioEnabled: false })) })).toBe(false);
+  expect(hasRecoverableVideo({ ...project, mediaAssets: [] }, item)).toBe(false);
+  expect(hasRecoverableVideo(project, item)).toBe(true);
+});
 
 function fixture(locked = false, withCue = false, withClip = false) {
   const project = parseLinkProject({ ...createEmptyLinkProject('素材场景'), obsOutputMode: 'scenes',
