@@ -2302,7 +2302,7 @@ function registerIpc(
     if (connected.status === 'connected') {
       lastConnected = profile;
       try { await obs.checkShutter(); }
-      catch (error) { await logger.record({ level: 'warning', category: 'device', device: 'obs',
+      catch (error) { await obsSetupLog.record({ level: 'warning', category: 'device', device: 'obs',
         message: 'OBS 已连接，无法核实慢门组件。' + String(error), result: 'failed' }); }
       connected = obs.getSnapshot();
     }
@@ -2409,7 +2409,7 @@ function registerIpc(
       if (failure) throw new Error(failure);
       return 'applied';
     } catch (error) {
-      await logger.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
+      await obsSetupLog.record({ level: 'error', category: 'device', device: 'obs', result: 'failed', message: String(error) });
       throw error;
     }
   });
@@ -2464,7 +2464,7 @@ function registerIpc(
     const local = await prepareLocalObsConnection({ obs: profile.obs, roamingDirectory: app.getPath('appData'), running, commandLine, obsVersion: installation.version });
     knownSecrets.add(local.password);
     profile = { ...profile, updatedAt: new Date().toISOString(), obs: { ...profile.obs, connectionMethod: 'automatic', webSocketUrl: local.address } };
-    await logger.record({ level: 'info', category: 'device', device: 'obs', message: '已自动读取本机 OBS 连接配置', details: { address: local.address, source: local.configurationPath, changed: local.changed } });
+    await obsSetupLog.record({ level: 'info', category: 'device', device: 'obs', message: '已自动读取本机 OBS 连接配置', details: { address: local.address, source: local.configurationPath, changed: local.changed } });
     return { profile, local };
   };
   const saveConnectedObs = (profile: IntegrationProfile, password: string): Promise<void> => {
@@ -2518,7 +2518,7 @@ function registerIpc(
         else if (running && await collectionPlan(profile, true, commandLine)) obs.markVideoCollectionUpgrade();
       } catch (error) {
         obs.markVideoCollectionUpgrade();
-        await logger.record({ level: 'warning', category: 'device', device: 'obs', result: 'failed', message: `OBS 已连接，原片定位升级未完成：${String(error)}` });
+        await obsSetupLog.record({ level: 'warning', category: 'device', device: 'obs', result: 'failed', message: `OBS 已连接，原片定位升级未完成：${String(error)}` });
       }
       return localObsConnectionResultSchema.parse({ version: 1, address: local.address, password: local.password, snapshot: obsWithReconnect(obs.getSnapshot()) });
     } catch (error) {
@@ -2640,7 +2640,7 @@ function registerIpc(
       check();
       const failure = await shell.openPath(file);
       if (failure) throw new Error('无法打开 OBS 安装程序。' + failure);
-      await logger.record({ level: 'info', category: 'device', device: 'obs', message: '已打开 OBS Studio ' + version + ' 官方安装程序' });
+      await obsSetupLog.record({ level: 'info', category: 'device', device: 'obs', message: '已打开 OBS Studio ' + version + ' 官方安装程序' });
     } finally { installingStudio = false; }
   });
   handle('link:obs-bridge-repair', async (_event, value?: unknown): Promise<void> => {
