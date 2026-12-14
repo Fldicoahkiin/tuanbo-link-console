@@ -34,6 +34,9 @@
   .editor-player .obs-live-container > .obs-live-canvas {
     --live-canvas-width: min(91cqw, calc(91cqh * var(--canvas-ratio)));
   }
+  /* Crop the preview to the output. During a transform, keep the outer
+     handles reachable for a layer larger than the canvas. */
+  .editor-player .stage-frame:not(:has(.stage-media-layer.is-selected)) { overflow: clip; }
   .editor-player .stage-frame { box-shadow: none; outline-color: var(--color-separator); }
   .editor-player .stage-frame::after { border: 0; box-shadow: none; }
   .editor-player[data-grid=true] .stage-frame::after {

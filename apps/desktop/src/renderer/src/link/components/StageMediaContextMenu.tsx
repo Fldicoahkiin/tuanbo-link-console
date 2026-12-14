@@ -9,7 +9,7 @@ export function StageMediaContextMenu(props: {
   context: { clip: ReferenceMediaClip; asset: LinkMediaAsset; x: number; y: number };
   topLayerId: string | null;
   onClose: () => void;
-  onTransform: (transform: ReferenceCanvasTransform) => void;
+  onTransform: (transform: ReferenceCanvasTransform, placement?: 'fit') => void;
   onMoveToTop: () => void;
   onRemove: () => void;
 }): JSX.Element {
@@ -18,11 +18,11 @@ export function StageMediaContextMenu(props: {
   const run = (action: () => void): void => { props.onClose(); action(); };
   const transform = props.context.clip.canvasTransform;
   // A preset only places the picture: its mirror, crop and opacity stay (E17).
-  const place = (placed: ReferenceCanvasTransform): void => props.onTransform({ ...placed, ...lookPartsOf(transform) });
+  const place = (placed: ReferenceCanvasTransform, placement?: 'fit'): void => props.onTransform({ ...placed, ...lookPartsOf(transform) }, placement);
   return <Menu x={props.context.x} y={props.context.y} label="画面素材菜单" title={props.context.clip.label} onClose={props.onClose}>
     <MenuItem icon={RotateCcw} onSelect={() => run(() => place(originalMediaCanvasTransform()))}>原始大小</MenuItem>
     <MenuItem icon={Crosshair} onSelect={() => run(() => props.onTransform(centerMediaCanvasTransform(transform)))}>画布居中</MenuItem>
-    <MenuItem icon={Maximize} onSelect={() => run(() => place(fitMediaCanvasTransform(sourceWidth, sourceHeight, props.canvas, transform.crop)))}>适应画布</MenuItem>
+    <MenuItem icon={Maximize} onSelect={() => run(() => place(fitMediaCanvasTransform(sourceWidth, sourceHeight, props.canvas, transform.crop), 'fit'))}>适应画布</MenuItem>
     <MenuSeparator />
     <MenuItem icon={FlipHorizontal2} onSelect={() => run(() => props.onTransform(withLookParts(transform, { flipX: transform.flipX !== true })))}>{transform.flipX === true ? '取消左右镜像' : '左右镜像'}</MenuItem>
     <MenuItem icon={FlipVertical2} onSelect={() => run(() => props.onTransform(withLookParts(transform, { flipY: transform.flipY !== true })))}>{transform.flipY === true ? '取消上下镜像' : '上下镜像'}</MenuItem>

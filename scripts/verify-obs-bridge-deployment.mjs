@@ -16,8 +16,10 @@ const sourceObs = process.argv[2];
 const sourceDll = process.argv[3];
 const useInstalledPlugin = process.argv.includes('--installed-plugin');
 const checkCuts = process.argv.includes('--verify-cuts');
+const previewMode = process.argv.find(arg => arg.startsWith('--preview='))?.slice('--preview='.length) ?? 'swap';
+if (!['single', 'swap', 'fixed'].includes(previewMode)) throw new Error('Expected --preview=single, swap or fixed');
 const password = randomUUID();
-if (!sourceObs || !sourceDll) throw new Error('Usage: node scripts/verify-obs-bridge-deployment.mjs <OBS directory> <packaged DLL> [--installed-plugin] [--verify-cuts]');
+if (!sourceObs || !sourceDll) throw new Error('Usage: node scripts/verify-obs-bridge-deployment.mjs <OBS directory> <packaged DLL> [--installed-plugin] [--verify-cuts [--preview=single|swap|fixed]]');
 const require = createRequire(join(root, 'apps/desktop/package.json'));
 const viteRequire = createRequire(require.resolve('electron-vite/package.json'));
 const { build } = viteRequire('esbuild');
@@ -44,7 +46,7 @@ await mkdir(join(config, 'plugin_config/obs-websocket'), { recursive: true });
 const port = 19000 + Math.floor(Math.random() * 10000);
 const global = `[General]\nFirstRun=false\nLastVersion=537001986\nEnableAutoUpdates=false\n\n[Basic]\nProfile=Bridge\nProfileDir=Bridge\nSceneCollection=Bridge\nSceneCollectionFile=Bridge\n\n[OBSWebSocket]\nFirstLoad=false\nServerEnabled=true\nServerPort=${port}\nAuthRequired=true\nServerPassword=${password}\n`;
 await writeFile(join(config, 'global.ini'), global);
-await writeFile(join(config, 'user.ini'), `${global}\n[BasicWindow]\nPreviewProgramMode=${checkCuts}\nPreviewEnabled=true\nSysTrayEnabled=false\n`);
+await writeFile(join(config, 'user.ini'), `${global}\n[BasicWindow]\nPreviewProgramMode=${checkCuts && previewMode !== 'single'}\nSwapScenesMode=${previewMode === 'swap'}\nPreviewEnabled=true\nSysTrayEnabled=false\n`);
 await writeFile(join(config, 'basic/profiles/Bridge/basic.ini'), '[General]\nName=Bridge\n[Video]\nBaseCX=640\nBaseCY=360\nOutputCX=640\nOutputCY=360\nFPSType=0\nFPSCommon=30\n[Output]\nMode=Simple\n');
 const cameras = checkCuts ? ['Camera A', 'Camera B', 'Camera C', 'Camera D'] : [];
 const sceneNames = ['Bridge', ...cameras];
@@ -149,6 +151,21 @@ async function query(type, data) {
   }
 }
 
+// In the isolated collection Bridge is black and the only picture is a
+// known bright image. Measure the first visible return in the raw OBS feed,
+// independently of the UI thread and the WebSocket reply. Never time a
+// screenshot request or substitute a cached frame for a missing transition.
+async function firstReturnFrame(start) {
+  while (performance.now() - start < 2000) {
+    const { rgba } = await client.next('ws://127.0.0.1:' + port);
+    const elapsedMs = performance.now() - start;
+    let rgb = 0;
+    for (let i = 0; i < rgba.length; i += 128) rgb += rgba[i] + rgba[i + 1] + rgba[i + 2];
+    if (rgb > 5000) return elapsedMs;
+  }
+  throw new Error('No visible return from Bridge');
+}
+
 async function verifyCuts(scenes) {
   const output = MANAGED_OBS_SCENE_NAME;
   const image = await readFile(join(root, 'apps/desktop/build/icon.png'));
@@ -175,17 +192,22 @@ async function verifyCuts(scenes) {
     assert.equal((await query('GetCurrentProgramScene')).currentProgramSceneName, output);
   };
   const acks = [];
-  let returnMs;
+  let returnMs, firstVisibleMs;
   for (let i = 0; i < 128; i++) {
     const asset = assets[(i * 29) % assets.length];
     const names = materialSceneNames('probe', asset);
     if (i === 84) {
       // The isolated Bridge scene represents an operator takeover.
       await query('SetCurrentProgramScene', { sceneName: 'Bridge' });
-      await delay(650);
+      await delay(500);
+      const [blank] = await Promise.all([client.next('ws://127.0.0.1:' + port), delay(150)]);
+      assert(!blank.rgba.some((channel, offset) => offset % 4 !== 3 && channel !== 0), 'Bridge did not reach black');
       assert.equal((await query('GetCurrentProgramScene')).currentProgramSceneName, 'Bridge');
     }
     const start = performance.now();
+    const frame = i === 84
+      ? firstReturnFrame(start).then(ms => ({ ms }), error => ({ error }))
+      : null;
     await scenes.execute({
       ...names, id: 'start-' + i, phase: 'start', frameNumber: i, itemId: 'song', clipId: 'clip-' + i,
       layerId: 'layer', layerIndex: 0, layerCount: 1, assetId: asset.id, assetName: asset.name,
@@ -193,7 +215,12 @@ async function verifyCuts(scenes) {
     }, pathFor(asset));
     const elapsed = performance.now() - start;
     acks.push(elapsed);
-    if (i === 84) returnMs = elapsed;
+    if (frame) {
+      returnMs = elapsed;
+      const sample = await frame;
+      if ('error' in sample) throw sample.error;
+      firstVisibleMs = sample.ms;
+    }
     await check([names.sourceName]);
   }
   const composition = '团播联动台·叠加·校验';
@@ -204,6 +231,6 @@ async function verifyCuts(scenes) {
     await check(layers);
   }
   acks.sort((a, b) => a - b);
-  return { sources: assets.length, verified: acks.length, composites: 48, returnMs,
+  return { sources: assets.length, verified: acks.length, composites: 48, previewMode, returnMs, firstVisibleMs,
     ackMedianMs: (acks[63] + acks[64]) / 2, ackP95Ms: acks[121], ackMaxMs: acks.at(-1) };
 }

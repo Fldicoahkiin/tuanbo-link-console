@@ -45,7 +45,7 @@ type Props = {
   onSelectClip: (clipId: string) => void;
   onSelectCue: (cueId: string) => void;
   onSelectObsResource: (resource: ObsResource) => void;
-  onTransformClip: (clipId: string, transform: ReferenceCanvasTransform) => void;
+  onTransformClip: (clipId: string, transform: ReferenceCanvasTransform, placement?: 'fit') => void;
   /** The clip an OBS source of ours shows at the playhead (core `clipOfMaterialSource`): null for any other source;
    * throws to refuse. */
   materialClipOf?: ((sourceName: string, playheadMs: number) => string | null) | undefined;
@@ -202,7 +202,7 @@ export function ReferenceStage(props: Props): JSX.Element {
       context={mediaContext} canvas={canvas}
       topLayerId={props.timelineState?.layers[0]?.layer.id ?? null}
       onClose={() => setMediaContext(null)}
-      onTransform={(transform) => props.onTransformClip(mediaContext.clip.id, transform)}
+      onTransform={(transform, placement) => props.onTransformClip(mediaContext.clip.id, transform, placement)}
       onMoveToTop={() => props.onMoveClipToTop(mediaContext.clip.id)}
       onRemove={() => props.onRemoveClip(mediaContext.clip.id)}
     /> : null}

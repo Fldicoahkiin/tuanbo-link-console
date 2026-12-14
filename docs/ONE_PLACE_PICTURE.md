@@ -68,6 +68,8 @@
 
 ## 素材在 OBS 里的样子
 
+2026-12-14，工程的离线画布和手动摆放的片段一起保存。用属性栏或右键菜单适应画布、改位置和大小时，`placeClipPictureCommand` 记录编辑时使用的基础画布，和片段一起撤销。即使缩放没变，再点一次适应画布也能校正旧工程记录的尺寸。仅打开、连接、断开或改颜色和透明度不会改写画布。离线重新打开时沿用工程中保存的尺寸，连接后仍以 OBS 最新读回的基础画布为准。未选中的素材超出边界时裁掉外部画面，选中时仍能拖动外面的控制点。见 `workspace-actions.test.ts` 和 `editor-adjustment.browser.spec.ts`。
+
 2026-12-14 裁幅在 `obsMaterialPresentation` 内按当前素材可见尺寸、缩放、镜像、旋转和基础画布计算，保留位置、已有裁剪和原来的像素比例。只在色块期间裁掉边缘，下面有素材时会露出下层。静态裁幅只更新边界，动态裁幅和其他特效共用 `compileClipLooks` 的时间进度。画面参数随特效或转场保存在格式 21，素材转场的两侧使用同一组设置。见 `content-timeline.test.ts`、`media-obs-transform.test.ts`、`obs-media-preload.test.ts`。
 
 2026-12-13 慢门只改素材视频的画面。在 `obsMaterialPresentation` 中确定每秒曝光次数和方式。OBS 视频组件的 `tblink_slow_shutter` 在显存中分段累积，每次曝光结束才更新画面。慢门每秒 8 次，抽帧慢门 4 次，后帘同步 6 次且加重收尾帧，舞台光轨 5 次且只保留高光。暂停、定位跳变、撤下特效时不沿用旧曝光。旧组件缺少该滤镜时提示「安装或更新组件」，素材正常播放。见 `content-timeline.test.ts` 和 `obs-media-preload.test.ts`。

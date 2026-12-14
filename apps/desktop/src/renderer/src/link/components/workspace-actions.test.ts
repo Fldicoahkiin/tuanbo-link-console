@@ -251,6 +251,35 @@ describe('时间线右键复制机位', () => {
 });
 
 describe('镜像、转 90°、裁剪和不透明度（0.5.9 E17）', () => {
+  it('按大画布摆放视频后离线打开保持同一大小，撤销同时恢复画布和片段', () => {
+    const { actions } = fixture(false, false, true);
+    const before = useDocumentStore.getState().project!;
+    const clip = before.rundown[0]!.referenceMediaClips[0]!;
+    const canvas = { width: 2160, height: 3840 };
+    actions.transformClip('clip', { ...clip.canvasTransform, scale: 2 }, undefined, canvas);
+    const saved = useDocumentStore.getState().project!;
+    expect(saved.outputCanvas).toEqual(canvas);
+    expect(before.outputCanvas).toEqual({ width: 1080, height: 1920 });
+    expect(useDocumentStore.getState().past).toHaveLength(1);
+    useDocumentStore.getState().undo();
+    expect(useDocumentStore.getState().project).toEqual(before);
+    useDocumentStore.getState().setProject(parseLinkProject(JSON.parse(JSON.stringify(saved))), 'C:/test/reopened.tblink');
+    expect(useDocumentStore.getState().project!.outputCanvas).toEqual(canvas);
+    expect(useDocumentStore.getState().project!.rundown[0]!.referenceMediaClips[0]!.canvasTransform.scale).toBe(2);
+  });
+
+  it('只改透明度不改工程尺寸，旧片段再次适应画布即使缩放相同也记录尺寸', () => {
+    const { actions } = fixture(false, false, true);
+    const before = useDocumentStore.getState().project!;
+    const clip = before.rundown[0]!.referenceMediaClips[0]!;
+    const canvas = { width: 2160, height: 3840 };
+    actions.transformClip('clip', { ...clip.canvasTransform, opacity: 0.6 }, undefined, canvas);
+    expect(useDocumentStore.getState().project!.outputCanvas).toEqual(before.outputCanvas);
+    useDocumentStore.getState().undo();
+    actions.transformClip('clip', clip.canvasTransform, undefined, canvas, 'fit');
+    expect(useDocumentStore.getState().project!.outputCanvas).toEqual(canvas);
+  });
+
   it('拖一次不透明度滑块是一步撤销，改了就送到 OBS；锁着的轨道不让改', () => {
     const { actions } = fixture(false, false, true);
     const before = useDocumentStore.getState().project!.rundown[0]!.referenceMediaClips[0]!;

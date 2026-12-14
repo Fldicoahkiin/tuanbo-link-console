@@ -5,9 +5,10 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import ffmpeg from 'ffmpeg-static';
 
-for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '热更新后读取 OBS 竖屏基础画布，720p 素材适应 2160 × 3840 并居中，不受输出分辨率影响' : mode === 'proxy' ? '只能读出音轨的素材使用预览副本，按住滑块可见效果'
+for (const mode of ['offline', 'obs', 'proxy', 'fit', 'reopen']) test(mode === 'reopen' ? '九宫格素材适应 OBS 画布并离线重开后，仍完整显示在竖屏画布内' : mode === 'fit' ? '热更新后读取 OBS 竖屏基础画布，720p 素材适应 2160 × 3840 并居中，不受输出分辨率影响' : mode === 'proxy' ? '只能读出音轨的素材使用预览副本，按住滑块可见效果'
   : mode === 'obs' ? '停播时按住滑块就发出 OBS 画面变化，撤销恢复原样' : '本地预览拖动中就变色、放大，松手只记一次，可撤销', async ({ page }) => {
   const connected = mode === 'obs';
+  const fitCanvas = mode === 'fit' || mode === 'reopen';
   if (mode === 'proxy') {
     const executable = ffmpeg;
     if (!executable) throw new Error('测试缺少 FFmpeg');
@@ -23,11 +24,12 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
     stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
       import React, { useMemo } from 'react';
       import { createRoot } from 'react-dom/client';
-      import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
+      import { createEmptyLinkProject, latestSchemaVersion, parseLinkProject } from '@tb/schema';
       import { TimelineStateIndex, editClipPicturesCommand, replaceReferenceMediaClipCommand } from '@tb/core/link';
       import { useDocumentStore as store } from './src/renderer/src/link/stores/document-store';
       import { useIntegrationStore as devices } from './src/renderer/src/link/stores/integration-store';
       import { subscribeObsSceneSync } from './src/renderer/src/link/obs-scene-sync';
+      import { createWorkspaceActions } from './src/renderer/src/link/components/workspace-actions';
       import { ClipInspector } from './src/renderer/src/link/components/ClipInspector';
       import { EditorPlayer } from './src/renderer/src/link/components/EditorPlayer';
       import { ReferenceStage } from './src/renderer/src/link/components/ReferenceStage';
@@ -44,10 +46,12 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
       import './src/renderer/src/link/properties.css';
       import './src/renderer/src/link/interface.css';
       const project = parseLinkProject({ ...createEmptyLinkProject('样片'), obsOutputMode: 'scenes',
-        mediaAssets: [{id:'a', name:'舞台', kind:'${mode === 'proxy' ? 'video' : 'image'}', durationMs:10000, folderId:null, relativePath:'assets/a.png', byteLength:100, width:${mode === 'fit' ? 720 : 1080}, height:${mode === 'fit' ? 1280 : 1920}, sha256:'d'.repeat(64)}],
+        ...(${mode === 'reopen'} && { schemaVersion: latestSchemaVersion }),
+        mediaAssets: [{id:'a', name:'舞台', kind:'${mode === 'proxy' ? 'video' : 'image'}', durationMs:10000, folderId:null, relativePath:'assets/a.png', byteLength:100, width:${fitCanvas ? 720 : 1080}, height:${fitCanvas ? 1280 : 1920}, sha256:'d'.repeat(64)}],
         rundown:[{id:'s',title:'节目',visualLayers:[{id:'v',name:'视频'}], cues:[],
           referenceMediaClips:[{id:'p',assetId:'a',startTimecode:{hours:0, minutes:0, seconds:0, frames:0},durationMs:10000,label:'舞台',layerId:'v',
-            canvasTransform:${mode === 'fit' ? '{x:0.5,y:0.5,scale:1.5,rotation:0}' : 'undefined'}}]}] });
+            effects:${mode === 'reopen' ? "[{id:'grid',kind:'nine',offsetMs:0,durationMs:3000}]" : 'undefined'},
+            canvasTransform:${fitCanvas ? '{x:0.5,y:0.5,scale:1.5,rotation:0}' : 'undefined'}}]}] });
       store.getState().setProject(project, 'C:/test.tblink');
       const playhead = new EditorPlayhead(500);
       const notify = message => { document.body.dataset.error = message; };
@@ -57,7 +61,7 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
         desktop.ensureMediaPreviewUrl = async () => '/preview.webm';
       }
       desktop.previewManagedLook = async ({ event }) => {document.body.dataset.look = JSON.stringify(event.transform || {});};
-      if (${mode === 'fit'}) {
+      if (${fitCanvas}) {
         desktop.onObsInventoryChanged = () => () => {};
         desktop.readObsInventory = async () => ({videoSettings: {baseWidth:2160, baseHeight:3840, outputWidth:1080, outputHeight:1920}});
         subscribeObsSceneSync(notify);
@@ -68,11 +72,16 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
         const {project, execute, undo, past} = store();
         const canvas = observed ?? project.outputCanvas;
         const item = project.rundown[0], clip = item.referenceMediaClips[0], asset = project.mediaAssets[0];
+        const actions = createWorkspaceActions({ project, item, execute, notify });
         const index = useMemo(() => new TimelineStateIndex(project, item), [project]);
         const preview = useLookPreview({project,projectPath:'C:/test.tblink',clip,asset,output:index.output,
           playhead,connected:${mode !== 'offline'},local:${mode === 'proxy'},playerOwns:false,notify});
         return <>
           <button onClick={undo}>撤销</button><output>{past.length}</output>
+          {${mode === 'reopen'} && <button onClick={() => {
+            devices.getState().setObs({ status:'disconnected' });
+            store.getState().setProject(JSON.parse(JSON.stringify(project)), 'C:/test.tblink');
+          }}>离线重开</button>}
           {${mode === 'fit'} && <>
             <button onClick={() => devices.getState().setObs({status:'disconnected'})}>断开</button>
             <button onClick={() => store.getState().setProject(project, 'C:/other.tblink')}>换工程</button>
@@ -93,7 +102,9 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
             </EditorPlayer>
             <div className="workspace-splitter vertical"/>
             <div className="cue-inspector"><div className="panel-title">画面属性</div><ClipInspector canvas={canvas} clip={clip} asset={asset} itemId="s" live={false} notify={notify}
-              onPreview={preview} onTransform={canvasTransform => execute(replaceReferenceMediaClipCommand('s',{...clip,canvasTransform,obsTransform:'project'}))} /></div>
+              onPreview={preview} onTransform={(canvasTransform, group, placement) => ${mode === 'reopen'}
+                ? actions.transformClip(clip.id, canvasTransform, group, canvas, placement)
+                : execute(replaceReferenceMediaClipCommand('s',{...clip,canvasTransform,obsTransform:'project'}))} /></div>
           </div>
           <div className="workspace-splitter horizontal"/><div className="reference-timeline"/>
           </div></div>
@@ -112,6 +123,27 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit']) test(mode === 'fit' ? '�
   page.on('pageerror', error => console.error(error.message));
   await page.addStyleTag({ content: result.outputFiles.find(file => file.path.endsWith('.css'))!.text });
   await page.addScriptTag({ type: 'module', content: result.outputFiles.find(file => file.path.endsWith('.js'))!.text });
+  if (mode === 'reopen') {
+    await page.setViewportSize({ width: 1540, height: 960 });
+    const fit = page.getByRole('button', { name: '适应画布' });
+    await expect(fit).toHaveAttribute('title', '适应画布 2160 × 3840');
+    await fit.click();
+    await expect(page.getByLabel('位置 X', { exact: true })).toHaveValue('1080');
+    await page.getByRole('button', { name: '离线重开' }).click();
+    await expect(page.locator('.stage-statusbar strong')).toHaveText('2160×3840');
+    await expect(page.locator('.stage-color')).toHaveCSS('filter', /url/);
+    for (const width of [1540, 1280, 1920]) {
+      await page.setViewportSize({ width, height: width === 1540 ? 960 : 900 });
+      const frame = (await page.locator('.stage-frame').boundingBox())!;
+      const layer = (await page.locator('.stage-media-layer').boundingBox())!;
+      const tile = (await page.locator('.stage-color > span').boundingBox())!;
+      expect(frame.width / frame.height).toBeCloseTo(9 / 16, 2);
+      for (const key of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(frame[key] - layer[key])).toBeLessThan(1);
+      expect(Math.abs(tile.width * 3 - frame.width)).toBeLessThan(1);
+      expect(Math.abs(tile.height * 3 - frame.height)).toBeLessThan(1);
+    }
+    return;
+  }
   if (mode === 'fit') {
     await expect(page.getByRole('button', { name: '送到 OBS' })).toBeVisible();
     await expect(page.getByRole('button', { name: '用 OBS 里的样子' })).toHaveCount(0);

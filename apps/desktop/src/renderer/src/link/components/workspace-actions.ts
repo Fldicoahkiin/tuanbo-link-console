@@ -7,6 +7,7 @@ import {
   materialSceneTargets,
   moveContentCommand,
   placeContentCommand,
+  placeClipPictureCommand,
   placementTrack,
   removeContentCommand,
   replaceReferenceMediaClipCommand,
@@ -18,6 +19,7 @@ import {
 } from '@tb/core/link';
 import {
   type LinkAction, type LinkCue, type LinkProject,
+  type OutputCanvas,
   type ReferenceCanvasTransform,
   type ReferenceMediaClip
 } from '@tb/schema';
@@ -207,14 +209,22 @@ function createClipActions(input: WorkspaceActionsInput) {
   const duplicateClip = (clipId: string, startMs: number): void => placeCopy(item => requireClip(item, clipId), startMs, '复制素材片段');
   const pasteClip = (clip: ReferenceMediaClip, startMs: number): void => placeCopy(() => clip, startMs, '粘贴素材片段');
   /** `group`: one gesture of a slider (the opacity, E17): its steps are undone together. */
-  const transformClip = (clipId: string, canvasTransform: ReferenceCanvasTransform, group?: string): void => {
+  const transformClip = (clipId: string, canvasTransform: ReferenceCanvasTransform, group?: string, canvas?: OutputCanvas, placement?: 'fit'): void => {
     if (!input.item) return;
     const item = input.item;
     runMutation(input, () => {
       const clip = requireClip(item, clipId);
       assertClipUnlocked(input, clip);
       // An edit in the editor is the look on air from now on: it goes to OBS when the material is prepared (E16).
-      const command = replaceReferenceMediaClipCommand(item.id, { ...clip, canvasTransform, obsTransform: 'project' });
+      const next = { ...clip, canvasTransform, obsTransform: 'project' as const };
+      const before = clip.canvasTransform;
+      // A repeat of Fit can correct a stale project canvas without changing
+      // the scale. An unrelated colour or opacity edit must not resize it.
+      const placed = before.x !== canvasTransform.x || before.y !== canvasTransform.y
+        || before.scale !== canvasTransform.scale || before.scaleX !== canvasTransform.scaleX || before.scaleY !== canvasTransform.scaleY;
+      const command = canvas && (placed || placement === 'fit')
+        ? placeClipPictureCommand(item.id, next, canvas)
+        : replaceReferenceMediaClipCommand(item.id, next);
       input.execute(group === undefined ? command : { ...command, historyGroup: `clip-look:${clipId}:${group}` });
     });
   };

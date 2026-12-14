@@ -527,6 +527,22 @@ export function removeVisualLayerCommand(itemId: string, layerId: string, now?: 
   }, now);
 }
 
+/** A placed clip stores a pixel scale. Save the base size it was edited
+ * against in the same undo step, never as a side effect of connecting OBS. */
+export function placeClipPictureCommand(
+  itemId: string, clip: ReferenceMediaClip, canvas: OutputCanvas, now?: TimestampProvider
+): LinkCommand {
+  const base = outputCanvasSchema.parse(canvas);
+  const replace = replaceReferenceMediaClipCommand(itemId, clip, now);
+  return {
+    ...replace,
+    execute(project) {
+      return replace.execute(project.outputCanvas.width === base.width && project.outputCanvas.height === base.height
+        ? project : { ...project, outputCanvas: base });
+    }
+  };
+}
+
 export function replaceReferenceMediaClipCommand(
   itemId: string,
   clip: ReferenceMediaClip,

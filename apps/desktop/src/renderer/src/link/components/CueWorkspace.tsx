@@ -271,7 +271,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
     obsInputCount={inventory?.inputs.length ?? 0} obsInventory={inventory}
     playhead={playhead} playing={playing} mutePreviewAudio={local || lightingWorkspace || externalTransport}
     onSelectClip={setSelectedClipId} onSelectCue={setSelectedCueId}
-    onSelectObsResource={setSelectedObsResource} onTransformClip={transformClip}
+    onSelectObsResource={setSelectedObsResource} onTransformClip={(id, transform, placement) => transformClip(id, transform, undefined, canvas, placement)}
     materialClipOf={item ? (sourceName, at) => clipOfMaterialSource(project, item.id, sourceName, selectedClipId, at) : undefined} onMoveClipToTop={moveClipToTop}
     onRemoveClip={removeClip} onDropObsResource={addObsResource} />;
   const inspectorSplitter = <button className="workspace-splitter vertical" aria-label="调整属性面板宽度" {...ownKeys('ArrowLeft', 'ArrowRight')} onPointerDown={(event) => workspaceLayout.beginResize('inspector', event)} onKeyDown={event => workspaceLayout.resizeWithKeyboard('inspector', event)} />;
@@ -283,7 +283,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
     {blocks.selected ? <PictureInspector key={blocks.selected.key} panel={blocks} block={blocks.selected} transitions={obs.status === 'connected' ? inventory?.transitions ?? [] : []} /> : lightingSelection ? <div className="lighting-inspector-host"><LightingTimelineInspector onOpenTools={openLightingTool} onError={(message) => notify(message, 'error')} preview={lightingPreview} onPreviewChange={setLightingPreview} document={lightingDocument} trackId={lightingSelection.trackId} selectedClipId={lightingSelection.clipId} selectedEventId={lightingSelection.eventId ?? null} selectedEventIds={lightingSelection.eventIds ?? []} onSelect={(trackId, clipId) => setLightingSelection({ trackId, clipId })} onChange={changeLighting} /></div> : cue && item ? <CueInspector canvas={canvas} itemId={item.id} cue={cue} frameRate={project.timebase.frameRate} inventory={inventory} execute={execute} testAction={testAction} /> : clip && selected.size > 1 ? <ClipGroupInspector group={clipGroup} anchor={clip} playhead={playhead} /> : clip && item && selectedAsset ? <ClipInspector
           clip={clip} group={clipGroup} canvas={canvas} readingCanvas={readingCanvas} asset={selectedAsset} onPreview={previewLook} live={liveLook} locked={item.visualLayers.some(layer => layer.id === clip.layerId && layer.locked)}
           itemId={item.id} notify={notify}
-          onTransform={(transform, group) => transformClip(clip.id, transform, group)} onSendLookToObs={() => sendClipLookToObs(clip.id)}
+          onTransform={(transform, group, placement) => transformClip(clip.id, transform, group, canvas, placement)} onSendLookToObs={() => sendClipLookToObs(clip.id)}
           onEmbeddedAudioEnabled={(embeddedAudioEnabled) => setClipEmbeddedAudioEnabled(clip.id, embeddedAudioEnabled)}
           onRemove={() => removeClip(clip.id)}
         /> : analysisOpen ? <div className="music-analysis-host" ref={setAnalysisHost} /> : audioEditor.selected ? <AudioInspector editor={audioEditor} playhead={playhead} onRecognise={openMusic} /> : item ? <CommonProperties page={songSettingsPage} onPage={setSongSettingsPage} key={item.id} item={item} document={lightingDocument} disabled={playing || runtimeState !== 'idle'} onChange={changeLighting} notify={notify} /> : <div className="inspector-empty"><FileVideo2 /><h3>先选择节目</h3></div>}

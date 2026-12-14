@@ -48,7 +48,7 @@ export function ClipInspector(props: {
   /** The clip's track is locked: its look is not edited (E17). */
   locked?: boolean;
   /** `group`: one drag of the opacity slider, undone as one step. */
-  onTransform: (transform: ReferenceCanvasTransform, group?: string) => void;
+  onTransform: (transform: ReferenceCanvasTransform, group?: string, placement?: 'fit') => void;
   /** Sends the position adjusted before 0.5.9 to OBS from now on (E16). */
   onSendLookToObs: () => void;
   onEmbeddedAudioEnabled: (enabled: boolean) => void;
@@ -65,7 +65,7 @@ export function ClipInspector(props: {
   const sourceHeight = props.asset.height ?? canvas.height;
   const patch = (values: Partial<ReferenceCanvasTransform>): void => props.onTransform({ ...transform, ...values });
   // A preset only places the picture: its mirror, crop and opacity stay (E17).
-  const place = (placed: ReferenceCanvasTransform): void => props.onTransform({ ...placed, ...lookPartsOf(transform) });
+  const place = (placed: ReferenceCanvasTransform, placement?: 'fit'): void => props.onTransform({ ...placed, ...lookPartsOf(transform) }, undefined, placement);
   const locked = props.locked === true;
   const crop: ReferenceCanvasCrop = transform.crop ?? { top: 0, right: 0, bottom: 0, left: 0 };
   // Opposite sides leave at least 5% of the picture.
@@ -101,7 +101,7 @@ export function ClipInspector(props: {
           <div className="layout-preset-row clip-place">
             <Button variant="secondary" size="sm" icon={RotateCcw} disabled={locked} onClick={() => place(originalMediaCanvasTransform())}>原始大小</Button>
             <Button variant="secondary" size="sm" icon={Crosshair} disabled={locked} onClick={() => props.onTransform(centerMediaCanvasTransform(transform))}>居中</Button>
-            <Button variant="secondary" size="sm" icon={Maximize} disabled={locked || !!props.readingCanvas} title={props.readingCanvas ? '正在读取 OBS 画布' : `适应画布 ${canvas.width} × ${canvas.height}`} onClick={() => place(fitMediaCanvasTransform(sourceWidth, sourceHeight, canvas, transform.crop))}>{props.readingCanvas ? '读取画布中' : '适应画布'}</Button>
+            <Button variant="secondary" size="sm" icon={Maximize} disabled={locked || !!props.readingCanvas} title={props.readingCanvas ? '正在读取 OBS 画布' : `适应画布 ${canvas.width} × ${canvas.height}`} onClick={() => place(fitMediaCanvasTransform(sourceWidth, sourceHeight, canvas, transform.crop), 'fit')}>{props.readingCanvas ? '读取画布中' : '适应画布'}</Button>
             <IconButton size="sm" label="向左转 90°" icon={RotateCcwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, -1))} />
             <IconButton size="sm" label="向右转 90°" icon={RotateCwSquare} disabled={locked} onClick={() => props.onTransform(quarterTurn(transform, 1))} />
           </div>
