@@ -1,7 +1,7 @@
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MANAGED_OBS_SCENE_NAME, materialSceneNames, type ManagedMediaEvent } from '@tb/core/link';
-import type { LinkMediaAsset } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, type LinkMediaAsset } from '@tb/schema';
 import { MediaOnAirError, MediaOutOfStepError, ObsMediaScenes, failureReason } from './obs-media-scenes';
 
 const asset: LinkMediaAsset = { id: 'clip', name: '舞蹈.mp4', kind: 'video', folderId: null, relativePath: 'assets/dance.mp4', sha256: 'a'.repeat(64), byteLength: 10 };
@@ -1125,7 +1125,7 @@ describe('素材独立场景播放', () => {
     expect(completed).toBe(false);
     expect(calls.some(call => call.requestType === 'Sleep')).toBe(true);
     expect(calls.some(call => call.requestType === 'TriggerMediaInputAction'
-      && JSON.stringify(call.requestData).includes('OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY'))).toBe(false);
+      && JSON.stringify(call.requestData ?? {}).includes('OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY'))).toBe(false);
     setMediaState('OBS_MEDIA_STATE_PAUSED', 0);
     await vi.advanceTimersByTimeAsync(40);
     await seek;
@@ -1217,7 +1217,7 @@ describe('素材独立场景播放', () => {
     calls.length = 0; setMediaState('OBS_MEDIA_STATE_PLAYING', 3380);
     await scenes.execute({ ...event, sourceOffsetMs: 3300 }, 'C:/dance.mp4');
     expect(seekTargets(calls)).toEqual([]);
-    expect(calls.some(call => JSON.stringify(call.requestData).includes('ACTION_PAUSE'))).toBe(false);
+    expect(calls.some(call => JSON.stringify(call.requestData ?? {}).includes('ACTION_PAUSE'))).toBe(false);
   });
   it('片尾回到同一片段且音乐对齐时不动，换到同一来源的另一段时等旧播放结束再按音乐定位', async () => {
     vi.useFakeTimers();
@@ -1412,7 +1412,7 @@ describe('素材独立场景播放', () => {
       const starting = scenes.execute({ ...event, id: 'next', clipId: 'next', sourceOffsetMs: 3400 }, 'C:/dance.mp4');
       await vi.advanceTimersByTimeAsync(400);
       await expect(starting).resolves.toBeUndefined();
-      const transport = calls.filter(call => call.requestType === 'SetMediaInputCursor' || JSON.stringify(call.requestData).includes('ACTION_PAUSE'));
+      const transport = calls.filter(call => call.requestType === 'SetMediaInputCursor' || JSON.stringify(call.requestData ?? {}).includes('ACTION_PAUSE'));
       expect(transport.length > 0).toBe(located);
       expect(scenes.isActive(names.sourceName)).toBe(true);
     } finally { vi.useRealTimers(); }
@@ -1601,4 +1601,33 @@ it('重新连接后只撤下上次确认归属的素材，保留操作员放进�
     { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 1, sceneItemEnabled: false },
     { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId: 3, sceneItemEnabled: true }
   ]);
+});
+
+it('机位滤镜只写自有引用，动画帧不反复切场景，结束后可回到无特效的原机位', async () => {
+  const { scenes, calls, responses } = fixture();
+  const output = '团播联动台·叠加·机位测试', camera = '近景', wrapper = '团播联动台·机位特效·近景';
+  responses.set('GetSceneList', { scenes: [{ sceneName: camera }] });
+  responses.set('GetSourceFilterList', { filters: [] });
+  await scenes.prepareCameraLooks([camera]);
+  expect(calls).toContainEqual({ requestType: 'CreateSceneItem', requestData: { sceneName: wrapper, sourceName: camera, sceneItemEnabled: true } });
+  calls.length = 0;
+  const look = { sceneName: camera, transform: { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, detail: 'slowShutter' as const } };
+  await scenes.compose(output, [camera], look);
+  expect(calls.find(call => call.requestType === 'CreateSourceFilter')?.requestData).toMatchObject({ sourceName: wrapper, filterKind: 'tblink_slow_shutter' });
+  expect(calls.some(call => JSON.stringify(call.requestData ?? {}).includes('"sourceName":"近景"'))).toBe(false);
+  scenes.invalidateScenes();
+  scenes.invalidateCamera('无关机位');
+  expect(await scenes.checkOutputLayers([camera])).toBe(true);
+  calls.length = 0;
+  await scenes.compose(output, [camera], { ...look, updateOnly: true, transform: { ...look.transform, scale: 1.2 } });
+  expect(calls.map(call => call.requestType)).toEqual(['SetSceneItemTransform']);
+  await scenes.switchScene(camera);
+  expect(calls.at(-1)).toMatchObject({ requestType: 'SetCurrentProgramScene', requestData: { sceneName: camera } });
+});
+
+it('同名的机位特效场景没有归属记录时拒绝改写', async () => {
+  const { scenes, calls, responses } = fixture();
+  responses.set('GetSceneList', { scenes: [{ sceneName: '近景' }, { sceneName: '团播联动台·机位特效·近景' }] });
+  await expect(scenes.prepareCameraLooks(['近景'])).rejects.toThrow('无法确认');
+  expect(calls.some(call => call.requestType === 'CreateSceneItem' || call.requestType.includes('Filter'))).toBe(false);
 });

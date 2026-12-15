@@ -58,7 +58,7 @@ export function togglePictureTrackCommand(itemId: string, keys: readonly string[
   return createItemContentCommand(disabled ? '隐藏特效或转场' : '显示特效或转场', itemId, item => {
     const targets = new Set(keys);
     const locked = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
-    for (const clip of item.referenceMediaClips) for (const effect of clip.effects ?? []) {
+    for (const clip of [...item.referenceMediaClips, ...item.cues]) for (const effect of clip.effects ?? []) {
       if (!targets.delete(JSON.stringify([clip.id, effect.id]))) continue;
       if (clip.layerId && locked.has(clip.layerId)) throw new Error('请先解锁所属画面轨道');
       effect.trackHidden = disabled;

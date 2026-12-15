@@ -1,4 +1,4 @@
-import { clipEffectOffset, clipJunctions, effectLayout, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef, type TimelineStateIndex } from '@tb/core/link';
+import { cameraPictures, clipEffectOffset, clipJunctions, effectLayout, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef, type TimelineStateIndex } from '@tb/core/link';
 import { isClipTransition, type ClipTransition, type PictureTuning, type LinkAction, type MtcFrameRate, type RundownItem } from '@tb/schema';
 import type { ClipGroup } from './clip-selection';
 import { effectName } from './picture-catalog';
@@ -14,7 +14,7 @@ export type MaterialCut = Extract<Block, { before: number }>;
 export const CUT_DRAG = 'application/x-tblink-transition';
 export const EFFECT_DRAG = 'application/x-tblink-effect';
 type Effect = Extract<Block, { kind: 'effect' }>;
-type Landing = Span & { clipId: string; locked: boolean };
+type Landing = Span & { parent: ContentRef; locked: boolean };
 export type Span = { start: number; duration: number };
 export type Row = { id: string; renderKey?: string; locked: boolean; kind: Block['kind']; blocks: Block[] };
 export type PictureRows = {
@@ -36,14 +36,14 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
   if (!item) return [];
   const locks = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
   const effects: Block[] = [], transitions: Block[] = [];
-  const visual = item.referenceMediaClips.filter(clip => !audioIds.has(clip.assetId));
+  const visual = [...cameraPictures(item), ...item.referenceMediaClips.filter(clip => !audioIds.has(clip.assetId))];
   const junctions = clipJunctions(visual, rate);
   const layout = effectLayout(visual, junctions);
-  for (const clip of item.referenceMediaClips) {
+  for (const clip of visual) {
     if (!clip.effects?.length) continue;
     const origin = timecodeToMilliseconds(clip.startTimecode, rate);
     for (const effect of clip.effects) {
-      const common = { key: JSON.stringify([clip.id, effect.id]), parent: { kind: 'clip' as const, id: clip.id }, parentName: clip.label,
+      const common = { key: JSON.stringify([clip.id, effect.id]), parent: { kind: 'camera' in clip ? 'cue' as const : 'clip' as const, id: clip.id }, parentName: clip.label,
         tuning: effect.tuning, id: effect.id, duration: effect.durationMs, disabled: !!effect.disabled, trackHidden: !!effect.trackHidden, locked: !!clip.layerId && locks.has(clip.layerId) };
       if (isClipTransition(effect.kind)) {
         const junction = junctions.get(clip.id);
@@ -106,22 +106,22 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
 
 export function pictureRowActions(rows: Row[], selectedKey: string | readonly string[] | undefined, select: PictureRows['select'],
   group: ClipGroup, apply: (cueId: string, scene: Scene) => void, timeline: TimelineStateIndex | null,
-  rate: MtcFrameRate, report: (message: string) => void): PictureRows {
+  rate: MtcFrameRate, report: (message: string) => void, selectedCueId?: string | null): PictureRows {
   const landing: PictureRows['landing'] = (atMs, block, layerId) => {
-    const preferred = block?.parent.id ?? group.selected.values().next().value;
+    const preferred = block?.parent.id ?? selectedCueId ?? group.selected.values().next().value;
     const entry = timeline?.effectTarget(atMs, preferred, layerId);
     if (!entry) return;
     const offset = clipEffectOffset(entry.clip, rate, atMs);
-    if (offset !== undefined) return { clipId: entry.clip.id, locked: !!entry.layer?.locked,
+    if (offset !== undefined) return { parent: { kind: 'camera' in entry.clip ? 'cue' : 'clip', id: entry.clip.id }, locked: !!entry.layer?.locked,
       start: Math.round(entry.startMs) + offset, duration: block?.duration ?? 3000 };
   };
   const place = (effect: Effect['effect'], atMs: number, block?: Effect, layerId?: string, durationMs?: number) => {
     const target = landing(atMs, block, layerId);
-    if (!target) return report('这里没有画面，请把特效放在图片或视频片段上');
+    if (!target) return report('这里没有画面，请把特效放在机位、图片或视频片段上');
     if (target.locked) return report('画面轨道已锁定，请先解锁');
-    const id = group.editPicture([target.clipId], { effect, atMs: target.start, ...(durationMs !== undefined && { durationMs }),
+    const id = group.editPicture([target.parent.id], { effect, atMs: target.start, ...(durationMs !== undefined && { durationMs }),
       ...(block && { moveFrom: { clipId: block.parent.id, effectId: block.id } }) });
-    if (id) select({ parent: { kind: 'clip', id: target.clipId }, key: JSON.stringify([target.clipId, id]) });
+    if (id) select({ parent: target.parent, key: JSON.stringify([target.parent.id, id]) });
   };
   const keys = typeof selectedKey === 'string' ? [selectedKey] : selectedKey ?? [];
   const all = new Map(rows.flatMap(row => row.blocks.map(block => [block.key, block] as const)));

@@ -83,7 +83,7 @@ test.beforeAll(async () => {
       const tool = useBladeTool(item.id, cutting);
       const [key, selectBlock] = useState();
       const panel = cutting && pictureRowActions(pictureRows(item, '30'), key, (block, keys) => selectBlock(keys ?? block.key), { ...group, select: next => { selectBlock(undefined); choose(next); } }, () => {},
-        new TimelineStateIndex(project, item), '30', report);
+        new TimelineStateIndex(project, item), '30', report, selected);
       return <><button onClick={() => { useDocumentStore.getState().undo(); choose([]); }}>撤销画面编辑</button>
         {context ? <TimelineContextMenu context={context} clips={item.referenceMediaClips} cues={item.cues} layers={item.visualLayers} frameRate="30" playhead={transport.playhead}
           actions={{ group }} clipboard={null} look={look} onCopyLook={setLook} onClose={() => menu(null)} /> : null}
@@ -107,6 +107,7 @@ test.beforeAll(async () => {
           </div>
           <div className="editor-resource-sidebar" style={{display:'flex',width:440,height:260,gap:12}}>
           <EffectLibrary tools={selectedPictureTools({locked}, group, transport.playhead, panel, () => undefined)} />
+          <output aria-label="机位上的特效">{item.cues.flatMap(c=>c.effects?.map(e=>c.id+'-'+e.kind)??[]).join(',')}</output>
           <output aria-label="特效归属">{item.referenceMediaClips.filter(c=>c.effects?.some(e=>e.kind==='glitch')).map(c=>c.id).join(',')}</output>
           <TransitionLibrary tools={{ clipCount: 0 }} transitions={[]} connected={false} refresh={() => {}} />
           </div>
@@ -419,4 +420,18 @@ test('视频切点的转场可在属性里直接改类型、强度、变速和�
   await expect(page.getByLabel('强度数值')).toHaveValue('35');
   await expect(page.getByLabel('变速曲线')).toHaveValue('smooth');
   await expect(cut).toHaveCount(1);
+});
+
+test('在视频切点下方拖到机位，选中机位再点击也加到机位', async ({ page }) => {
+  const lane = page.locator('[data-visual-layer-id=cameras]');
+  const source = page.getByLabel('画面特效').getByRole('button', { name: '故障错位', exact: true });
+  await source.dragTo(lane, { targetPosition: { x: 250, y: 25 } });
+  await expect(page.getByLabel('机位上的特效')).toHaveText('camera-0-glitch');
+  await expect(page.getByLabel('开始位置')).toHaveValue('2.5');
+  await expect(page.getByLabel('持续时间')).toHaveValue('1.5');
+  await lane.locator('.timeline-cue').first().click({ position: { x: 50, y: 25 } });
+  await page.evaluate('window.rulerPosition(2300)');
+  await source.click();
+  await expect(page.getByLabel('机位上的特效')).toHaveText('camera-0-glitch,camera-0-glitch');
+  await expect(page.getByLabel('特效归属')).toBeEmpty();
 });

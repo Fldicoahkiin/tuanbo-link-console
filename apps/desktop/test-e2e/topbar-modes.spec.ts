@@ -85,13 +85,13 @@ test('点击四项状态定位并短暂强调，重复点击重新滚动', async
       await page.screenshot({ path: info.outputPath(`定位-${name}.png`) });
       await expect(highlight).toHaveCount(0);
     }
-    await page.getByLabel('MA2 连接方式').selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     await overview.getByRole('button', { name: /^MIDI 触发：/ }).click();
     // This song explicitly uses timecode; choosing an editing connection must not reroute its output.
     await expect(page.locator('.settings-location-highlight').getByLabel('灯光 MIDI 输出', { exact: true })).toBeVisible();
     await overview.getByRole('button', { name: /^编辑灯光：/ }).click();
     await expect(page.locator('.settings-location-highlight')).toHaveAttribute('aria-label', 'MA2 连接设置');
-    await page.getByLabel('MA2 连接方式').selectOption('midi');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: 'MIDI（默认）' }).check();
     // Manual navigation clears emphasis; repeated status clicks locate the field again.
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: '音频与 MIDI', exact: true }).click();
     await expect(page.locator('.settings-location-highlight')).toHaveCount(0);

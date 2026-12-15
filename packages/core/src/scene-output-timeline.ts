@@ -9,7 +9,7 @@ import { clipTransitionPlan, impliedSceneEnds, isCameraCue } from './content-tim
 import { playbackFramesPerSecond, timecodeToFrameNumber } from './mtc-timecode';
 import type { RuntimeUpdate } from './cue-runtime';
 import type { CompositionLayer, OnAirPicture, PictureClip, PictureShow, PictureTarget } from './on-air-picture';
-import type { LinkCue, LinkProject } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, type LinkCue, type LinkProject } from '@tb/schema';
 
 type SceneWork = { media: ManagedMediaEvent[]; cues: RuntimeUpdate['dueCues'] };
 /** The camera scene and clips the output shows at `frame`, top first, for a
@@ -55,11 +55,13 @@ type SceneIndex = {
 export class SceneOutputTimeline {
   private readonly index: SceneIndex;
   private readonly fps: number;
+  private readonly frameRate: LinkProject['timebase']['frameRate'];
   private readonly looks = new Map<string, ReturnType<typeof compileClipLooks>>();
   private readonly motions?: IntervalIndex<string>;
   readonly transitionSides: ReturnType<typeof clipTransitionPlan> = new Map();
   constructor(project: LinkProject, itemId: string, events = compileManagedMediaTimeline(project, itemId).events) {
     const frameRate = project.timebase.frameRate;
+    this.frameRate = frameRate;
     this.fps = playbackFramesPerSecond(frameRate);
     const item = project.rundown.find(entry => entry.id === itemId);
     if (!item) throw new Error('定位节目不存在');
@@ -75,6 +77,14 @@ export class SceneOutputTimeline {
     const starts = events.filter(event => event.phase === 'start');
     const effectCuts: number[] = [];
     const motions: (FrameRange & { value: string })[] = [];
+    for (const { cue, start, end } of scenes) {
+      if (!cue.effects?.length) continue;
+      const looks = compileClipLooks({ effects: cue.effects, canvasTransform: DEFAULT_REFERENCE_CANVAS_TRANSFORM },
+        { kind: 'video', ...project.outputCanvas }, start, frameRate);
+      this.looks.set(cue.id, looks);
+      for (const range of looks.motionRanges) motions.push({ ...range, value: cue.id });
+      for (const frame of looks.frames) if (frame < end) effectCuts.push(frame);
+    }
     if (item.referenceMediaClips.some(clip => clip.effects?.length)) {
       const clips = new Map(item.referenceMediaClips.map(clip => [clip.id, clip]));
       const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
@@ -117,17 +127,46 @@ export class SceneOutputTimeline {
       activeShows: new IntervalIndex(shows), showCues: new Set(shows.map(entry => entry.value.show.cueId)) };
   }
 
+  /** A look can start or end inside a camera. The transition belongs to the camera cut only. */
+  cameraCue(id: string | null, frame: number) {
+    const cue = id === null ? undefined : this.index.cues.get(id);
+    if (!cue) return;
+    const inside = cue.effects?.length && timecodeToFrameNumber(cue.timecode, this.frameRate) !== frame;
+    const actions = cue.actions.filter(action => action.kind === 'obs.setProgramScene').map(action => {
+      if (!inside || !action.transition) return action;
+      const redraw = { ...action };
+      delete redraw.transition;
+      return redraw;
+    });
+    return { ...cue, actions };
+  }
+
+  /** Stopped preview and playback must carry the same timed look to OBS. */
+  compositionCue(target: Extract<PictureTarget, { kind: 'composition' }>, picture: OnAirPicture, updateOnly = false): LinkCue {
+    const id = `timeline-composition:${this.index.itemId}`;
+    const camera = target.layers.find(layer => layer.transform);
+    const transition = camera && picture.camera && !updateOnly
+      ? this.cameraCue(picture.camera.cueId, picture.frame)?.actions.find(action => action.sceneName === camera.sceneName)?.transition
+      : undefined;
+    return { id, name: '更新时间线叠加', enabled: true, notes: '', timecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 },
+      actions: [{ id: id + ':scene', label: '按轨道顺序叠加', kind: 'obs.setProgramScene', sceneName: target.sceneName,
+        sceneLayers: target.layers.map(layer => layer.sceneName), ...(transition && { transition }),
+        ...(camera?.transform && { cameraLook: { sceneName: camera.sceneName, transform: camera.transform, ...(updateOnly && { updateOnly }) } }) }] };
+  }
+
   /** The picture OBS should show at `frame`. Interval lookups only, so it can be asked every frame. */
   pictureAt(frame: number): OnAirPicture {
     const { stack, covered, fallback } = stackAt(this.index, frame);
     const picture = stack.some(entry => !isSound(entry));
     // With no picture on any track the last scene stays on program; sound joins it.
     const layered = picture || !fallback ? stack : [...stack, fallback].sort(stackOrder);
-    const layers: CompositionLayer[] = layered.flatMap(entry => sceneNamesOf(entry).map(sceneName => ({ sceneName })));
     const camera = stack.find(isScene);
+    const transform = camera && this.looks.get(camera.cue.id)?.at(frame);
+    const layers: CompositionLayer[] = layered.flatMap(entry => sceneNamesOf(entry).map(sceneName =>
+      transform && entry === camera ? { sceneName, transform } : { sceneName }));
     const held = !picture && !camera ? fallback : undefined;
     const top = layered[0];
-    const target: PictureTarget = layers.length > 1 ? { kind: 'composition', sceneName: compositionScene(this.index.projectId), layers }
+    const target: PictureTarget = layers.length > 1 || transform ? { kind: 'composition', sceneName: compositionScene(this.index.projectId), layers }
       : top && 'media' in top ? { kind: 'clip', sceneName: top.media.sceneName, clipId: top.media.clipId }
         : camera ? { kind: 'scene', sceneName: layers[0]!.sceneName, cueId: camera.cue.id }
           : { kind: 'hold', cueId: held?.cue.id ?? null, sceneName: held ? layers[0]!.sceneName : null };
@@ -163,23 +202,34 @@ export class SceneOutputTimeline {
 
   /** The output work that puts the picture at `frame` on program, from `pictureAt`. */
   at(frame: number): SceneWork {
-    const { target, clips, sounds } = this.pictureAt(frame);
+    const picture = this.pictureAt(frame);
+    const { target, clips, sounds } = picture;
     switch (target.kind) {
       case 'composition': return {
         media: this.inStackOrder([...clips, ...sounds]).map(event => ({ ...this.mediaAt(event.clipId, frame), deferSceneSwitch: true })),
-        cues: [{ scheduledFrame: frame, executionId: crypto.randomUUID(), cue: {
-          id: `timeline-composition:${this.index.itemId}`, name: '更新时间线叠加', enabled: true, notes: '',
-          timecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 },
-          actions: [{ id: `timeline-composition:${this.index.itemId}:scene`, label: '按轨道顺序叠加', kind: 'obs.setProgramScene', sceneName: target.sceneName, sceneLayers: target.layers.map(layer => layer.sceneName) }]
-        } }] };
+        cues: [{ scheduledFrame: frame, executionId: crypto.randomUUID(), cue: this.compositionCue(target, picture) }] };
       case 'clip': return { media: [this.mediaAt(target.clipId, frame)], cues: [] };
       case 'scene':
       case 'hold': {
         // With no underlying clip, retain the last scene, without replaying its nonvisual actions.
-        const cue = target.cueId === null ? undefined : this.index.cues.get(target.cueId);
-        return { media: [], cues: cue ? [{ cue: { ...cue, actions: cue.actions.filter((action) => action.kind === 'obs.setProgramScene') }, scheduledFrame: frame, executionId: crypto.randomUUID() }] : [] };
+        const cue = this.cameraCue(target.cueId, frame);
+        return { media: [], cues: cue ? [{ cue, scheduledFrame: frame, executionId: crypto.randomUUID() }] : [] };
       }
     }
+  }
+
+  /** When editing a stopped song, repaint the camera only if its effect at the cursor changed. */
+  cameraEditAt(previous: SceneOutputTimeline, frame: number) {
+    if (!this.hasEffects && !previous.hasEffects) return;
+    const camera = this.pictureAt(frame).camera;
+    if (!camera || camera.held || previous.pictureAt(frame).camera?.cueId !== camera.cueId) return;
+    const id = camera.cueId;
+    if (JSON.stringify(previous.looks.get(id)?.at(frame)) === JSON.stringify(this.looks.get(id)?.at(frame))) return;
+    const action = this.at(frame).cues[0]?.cue.actions.find(entry => entry.kind === 'obs.setProgramScene');
+    if (!action) return;
+    const redraw = { ...action };
+    delete redraw.transition;
+    return redraw;
   }
 
   /** The preview drawn without OBS: the camera in the picture (or the one held), and every clip in it, top first. */
@@ -228,7 +278,8 @@ export class SceneOutputTimeline {
     let previous = new Set<string>(), current = new Set<string>();
     // Reuse pictureAt without building scene commands or resolving the same look at every cut.
     for (const frame of cuts[0] === 0 ? cuts : [0, ...cuts]) {
-      const { target, clips, sounds } = this.pictureAt(frame);
+      const picture = this.pictureAt(frame);
+    const { target, clips, sounds } = picture;
       const entering: PictureClip[] = [];
       for (const clip of [...clips, ...sounds]) {
         current.add(clip.clipId);

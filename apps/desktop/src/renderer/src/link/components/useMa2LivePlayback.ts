@@ -25,6 +25,7 @@ export function useMa2LivePlayback(page: number, start: number, scope: string, e
   const epoch = useRef(0);
   const pendingRef = useRef(pending);
   const queue = useRef(new Map<number, number>());
+  const sending = useRef<Ma2LiveRequest | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
   const stopped = useRef(false);
@@ -111,6 +112,29 @@ export function useMa2LivePlayback(page: number, start: number, scope: string, e
     if (stopped.current || error || !snapshot) return;
     const next = holdFader(pendingRef.current, slot, value, Date.now()); pendingRef.current = next; setPending(next);
     queue.current.set(slot, value);
+    const context = request.current;
+    if (context?.network.host === 'midi') {
+      if (sending.current === context) return;
+      sending.current = context;
+      const drain = async () => {
+        try {
+          // Keep one move in flight. A new drag replaces only the unsent value for its slot.
+          while (context === request.current && !stopped.current && queue.current.size) {
+            const [target, level] = queue.current.entries().next().value!;
+            queue.current.delete(target);
+            const item = pendingRef.current.get(target);
+            if (!item || item.value !== level) continue;
+            await window.tbLink.inputMa2Live({ ...context, slot: target, action: { kind: 'fader', value: level }, deadlineAt: item.at + 500 });
+          }
+        } catch (cause) {
+          if (context === request.current) lost.current(cause);
+        } finally {
+          if (sending.current === context) sending.current = null;
+        }
+      };
+      void drain();
+      return;
+    }
     if (!timer.current) timer.current = setTimeout(() => {
       timer.current = null;
       for (const [target, level] of queue.current) input(target, { kind: 'fader', value: level });

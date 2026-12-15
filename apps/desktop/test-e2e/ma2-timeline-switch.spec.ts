@@ -46,7 +46,7 @@ test('改了 MTC 起始码，灯光自动换到同起点的控台时间线；控
 
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
-    await page.getByLabel('MA2 连接方式').selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     await page.getByText('歌曲导入与同步', { exact: true }).click();
     await page.getByRole('button', { name: '查看控台时间线', exact: true }).click();
     const browser = page.getByRole('region', { name: '控台时间线与歌曲', exact: true });

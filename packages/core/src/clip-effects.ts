@@ -8,7 +8,7 @@ export type ClipEffect = Effect['kind'];
 export type EffectEdit = { id: string; change: 'remove' | 'toggle' | { offsetMs: number; durationMs: number } | { kind: ClipEffect; tuning: PictureTuning } };
 
 /** Effect time is relative to its parent, independent of the file's source trim. */
-export function cropEffects(clip: ReferenceMediaClip, deltaMs: number, durationMs: number, splitRight = false): void {
+export function cropEffects(clip: Pick<ReferenceMediaClip, 'effects'>, deltaMs: number, durationMs: number, splitRight = false): void {
   if (!clip.effects) return;
   clip.effects = clip.effects.flatMap(effect => {
     if (isClipTransition(effect.kind)) return splitRight ? [] : [{ ...effect, durationMs: Math.min(durationMs, effect.durationMs) }];
@@ -27,7 +27,7 @@ export function cropEffects(clip: ReferenceMediaClip, deltaMs: number, durationM
   if (!clip.effects.length) delete clip.effects;
 }
 
-export function editEffect(clip: ReferenceMediaClip, { id, change }: EffectEdit): void {
+export function editEffect(clip: Pick<ReferenceMediaClip, 'effects' | 'durationMs'>, { id, change }: EffectEdit): void {
   const effect = clip.effects?.find(entry => entry.id === id);
   if (!effect) throw new Error('找不到这个特效，请重新选择');
   if (change === 'remove') {
@@ -349,7 +349,7 @@ function blendMotion(base: ClipFrameTransform, next: ClipFrameTransform, amount:
   return look;
 }
 
-function effectLook(effect: Effect | TransitionSide, base: ClipFrameTransform, asset: LinkMediaAsset, elapsedMs: number, lastFrame: boolean): ClipFrameTransform {
+function effectLook(effect: Effect | TransitionSide, base: ClipFrameTransform, asset: Pick<LinkMediaAsset, 'kind' | 'width' | 'height'>, elapsedMs: number, lastFrame: boolean): ClipFrameTransform {
   const tuning = effect.tuning;
   const amount = (tuning?.strength ?? 100) / 100;
   if ('outgoing' in effect) {
@@ -400,7 +400,7 @@ function effectLook(effect: Effect | TransitionSide, base: ClipFrameTransform, a
 }
 
 /** Compile only effect boundaries. A long animation never allocates one entry per frame. */
-export function compileClipLooks(clip: ReferenceMediaClip, asset: LinkMediaAsset, start: number, rate: MtcFrameRate, sides?: TransitionSide[]) {
+export function compileClipLooks(clip: Pick<ReferenceMediaClip, 'effects' | 'canvasTransform'>, asset: Pick<LinkMediaAsset, 'kind' | 'width' | 'height'>, start: number, rate: MtcFrameRate, sides?: TransitionSide[]) {
   const changes = new Map<number, { index: number; enter: boolean }[]>();
   const add = (frame: number, index: number, enter: boolean) => {
     if (!changes.has(frame)) changes.set(frame, []);

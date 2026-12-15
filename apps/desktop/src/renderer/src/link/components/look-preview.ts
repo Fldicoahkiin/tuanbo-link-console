@@ -1,13 +1,13 @@
 import type { ManagedMediaEvent } from '@tb/core/link';
 
 /** Never put yesterday's pointer positions behind a busy OBS connection. */
-export class LookPreview {
-  private pending: ManagedMediaEvent | null = null;
+export class LookPreview<T = ManagedMediaEvent> {
+  private pending: T | null = null;
   private busy = false;
   private disposed = false;
-  constructor(private readonly send: (event: ManagedMediaEvent) => Promise<void>, private readonly fail: (error: unknown) => void) {}
+  constructor(private readonly send: (event: T) => Promise<void>, private readonly fail: (error: unknown) => void) {}
 
-  push(event: ManagedMediaEvent): void {
+  push(event: T): void {
     if (this.disposed) return;
     if (this.busy) { this.pending = event; return; }
     this.busy = true;

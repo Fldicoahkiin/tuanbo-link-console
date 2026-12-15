@@ -5,7 +5,7 @@
  */
 
 /** One scene of a composition, top first, as `obs.setProgramScene.sceneLayers` lists them. */
-export type CompositionLayer = { sceneName: string };
+export type CompositionLayer = { sceneName: string; transform?: import('@tb/schema').ClipFrameTransform };
 
 /**
  * The scene on program:

@@ -190,8 +190,8 @@ function useWorkspacePicture(project: LinkProject | null, item: LinkProject['run
   const [showObs, setShowObs] = useState(false);
   const local = Boolean(single && !showObs);
   const liveLook = obsConnected && (playing || (held && player.state.itemId === item?.id && player.state.pictureTakesEdits === true));
-  const previewLook = useLookPreview({ project, projectPath, clip, asset, output: timelineIndex?.output, playhead,
-    connected: obsConnected, playerOwns: playing || held, local, notify });
+  const previewLook = useLookPreview({ project, projectPath, clip, asset, itemId: item?.id, output: timelineIndex?.output, playhead,
+    connected: obsConnected && editor, playerOwns: playing || held, local, notify });
   const source = single && <Button className="preview-source" size="sm" variant="ghost" aria-pressed={local}
     title={local ? '当前是素材预览，点击查看 OBS 实际画面' : '当前是 OBS 画面，点击直接预览这段素材'}
     onClick={() => setShowObs(value => !value)}>{local ? '素材预览' : 'OBS 画面'}</Button>;
@@ -260,7 +260,7 @@ export function CueWorkspace({ workspace = 'visual', onIndependent, onOpenProjec
 
   const clipGroup = { ...workspaceActions.clipGroup, selected, select: selectClips };
   const blocks = pictureRowActions(rows, selectedBlocks ?? selectedBlock, selectBlock, clipGroup, (id, scene) => { if (item) runCommand(replaceActionCommand(item.id, id, scene)); },
-    timelineIndex, project.timebase.frameRate, message => notify(message, 'error'));
+    timelineIndex, project.timebase.frameRate, message => notify(message, 'error'), selectedCueId);
   const canvas = obsCanvas ?? project.outputCanvas;
   const stage = <ReferenceStage localMaterial={local && !readingCanvas}
     scenePreview={sceneOutput.preview?.scene ?? null}

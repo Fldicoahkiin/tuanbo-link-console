@@ -84,8 +84,7 @@ export function Ma2Settings({ disabled, notify, onBusy, onNavigate }: Common & {
       {panes.map(entry => <Button key={entry.id} variant="ghost" aria-pressed={pane === entry.id} onClick={() => setPane(entry.id)}>{entry.title}</Button>)}
     </nav>
     <div className={pane === 'songs' ? 'settings-stack' : 'settings-columns'}>
-      <Ma2ConnectionSettings pane={pane} onConnection={() => setPane('connection')} disabled={disabled} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={() => setPane('maintenance')} onAudioSettings={() => onNavigate('audio')} />
-      <div className="settings-stack settings-context" hidden={pane !== 'connection'}>
+      <Ma2ConnectionSettings pane={pane} onConnection={() => setPane('connection')} disabled={disabled} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={() => setPane('maintenance')} onAudioSettings={() => onNavigate('audio')}>
         {method !== 'midi' && <Ma2ReadResults />}
         <Card title="Cue 试听">
           <Switch label="时间线选中 Cue 试听" help="开启后，单击时间线上的 Cue 可以试听。拖动只调整位置。" checked={auditionTimelineCue} onChange={event => {
@@ -93,7 +92,7 @@ export function Ma2Settings({ disabled, notify, onBusy, onNavigate }: Common & {
             catch (error) { notify(`没有保存试听设置：${String(error)}`, 'error'); }
           }} />
         </Card>
-      </div>
+      </Ma2ConnectionSettings>
       <div className="settings-stack settings-context" hidden={pane !== 'maintenance'}>
         {method === 'network' && <div ref={setMaintenanceHost} />}
         <Card title="控台 MIDI 地址"><MscDeviceField disabled={disabled} notify={notify} onBusy={onBusy} /></Card>

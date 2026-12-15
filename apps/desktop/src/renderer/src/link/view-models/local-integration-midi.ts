@@ -132,7 +132,11 @@ function resolveConfiguredOrNamedP1Port(
 
 /** Resolve the primary line once, from this connection attempt's inventory and the intended receiver. */
 export function selectConnectionMidiPorts(profile: IntegrationProfile, project: LinkProject | null, ports: readonly MidiPortSnapshot[],
-  native: NativePlaybackDevices | null, detected: LinkLocalIntegrationDetection | undefined, method: Ma2ConnectionMethod, host: string | undefined) {
+  native: NativePlaybackDevices | null, detected: LinkLocalIntegrationDetection | undefined, method: Ma2ConnectionMethod, host: string | undefined, edit?: { input: string; output: string }) {
+  if (method === 'network' && edit) {
+    ports = ports.filter(port => port.name !== edit[port.direction]);
+    if (native) native = { ...native, midiOutputs: native.midiOutputs.filter(port => port.name !== edit.output) };
+  }
   const internal = !project || project.playbackSource === 'internal';
   const primaryId = internal ? profile.internalPlayer?.mtcOutputPortProfileId ?? 'internal-mtc-output' : profile.p1.mtcInputPortProfileId;
   const previous = portName(profile, primaryId);
@@ -149,7 +153,7 @@ export function selectConnectionMidiPorts(profile: IntegrationProfile, project: 
     const available = native.midiOutputs.map(port => ({ id: String(port.id), name: port.name,
       manufacturer: '', direction: 'output' as const, state: 'connected' as const, connection: 'closed' as const }));
     let preferredOutput = pairedOutput;
-    if (method === 'network' && host && !localConsole && wiring && (!previous || isLocalMidiLoop(previous, wiring))) {
+    if (method === 'network' && host && host !== 'midi' && !localConsole && wiring && (!previous || isLocalMidiLoop(previous, wiring))) {
       const external = available.filter(port => !isLocalMidiLoop(port.name, wiring) && !/Microsoft GS Wavetable Synth/i.test(port.name));
       if (external.length === 1) preferredOutput = external[0]!.name;
       else if (external.length > 1) problem = `找到多个可能通往控台 ${host} 的 MIDI 输出。请在「音频与 MIDI」选择实际接到控台的线。`;

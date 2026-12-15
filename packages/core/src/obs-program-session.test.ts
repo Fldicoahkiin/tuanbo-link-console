@@ -1973,3 +1973,19 @@ describe('画面读回和手动接管（R8，2026-11-10 第 5 题）', () => {
     await test.session.release();
   });
 });
+
+it('机位特效跟随播放位置，动画期间只更新样子，片尾切回原机位', async () => {
+  const project = fixture();
+  const first = project.rundown[0]!.cues[0]!;
+  first.durationMs = 1000;
+  const test = setup(editClipPicturesCommand('song', [first.id], { effect: 'shake', atMs: 100, durationMs: 500 }).execute(project));
+  await test.session.prepare(0);
+  await test.advance(0, 700);
+  const actions = test.actions.filter(action => action.kind === 'obs.setProgramScene');
+  expect(actions[0]?.sceneName).toBe('场景 0');
+  expect(actions[1]?.cameraLook?.sceneName).toBe('场景 0');
+  expect(actions[2]?.cameraLook?.updateOnly).toBe(true);
+  expect(actions.at(-1)?.sceneName).toBe('场景 0');
+  expect(test.faults).toEqual([]);
+  await test.session.release();
+});

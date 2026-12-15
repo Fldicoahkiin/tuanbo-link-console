@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, frameRatioKinds, frameRatios, type PictureTuning, addedMotionKinds, detailEffectKinds, clipTransitionKinds, gradeEffectKinds, linkManagedMediaEventSchema, textureEffectKinds, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, frameRatioKinds, frameRatios, type PictureTuning, addedMotionKinds, detailEffectKinds, clipTransitionKinds, gradeEffectKinds, linkActionSchema, linkManagedMediaEventSchema, textureEffectKinds, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
 import {
   editClipPicturesCommand, cutClipsAtCommand, placeClipBundleCommand, contentPlaceTaken, contentTimeRange, contentTrimBounds, impliedSceneEnds, moveContentCommand, normalizeContentTimeline, placeContentCommand,
   removeContentCommand, splitContentCommand, trimContentCommand, withContentTimeline
@@ -679,4 +679,70 @@ describe('片段属性', () => {
     const moved = editClipPicturesCommand('song', ['c'], { transition: kind, durationMs: 600, moveFrom: { clipId: 'b', effectId: added.effectId } }).execute(edited);
     expect(song(moved).referenceMediaClips[2]!.effects?.[0]?.tuning).toEqual(tuning);
   });
+});
+
+it('机位和素材共用特效落点和动画时钟，切到特效末尾恢复原场景', () => {
+  const base = project({ visualLayers: [track('main'), track('bottom')], cues: [camera('cam', 30, 120, 'main'), instant('point', 0)],
+    referenceMediaClips: [clip('a', 'video', 0, 30, 'main'), clip('b', 'image', 0, 150, 'bottom')] });
+  const index = new TimelineStateIndex(base, song(base));
+  expect(index.effectTarget(1000)?.clip.id).toBe('cam');
+  expect(index.effectTarget(1000, undefined, 'main')?.clip.id).toBe('cam');
+  expect(index.effectTarget(1000, 'b')?.clip.id).toBe('b');
+  expect(index.effectTarget(5000)).toBeUndefined();
+  const add = editClipPicturesCommand('song', ['a'], { effect: 'shake', atMs: 500 });
+  const placed = parseLinkProject(add.execute(base));
+  expect(placed.schemaVersion).toBe(22);
+  expect(() => parseLinkProject({ ...placed, schemaVersion: 21 })).toThrow(/22/);
+  expect(song(placed).cues[0]!.effects).toMatchObject([{ offsetMs: 0, durationMs: 2500, motionSource: { offsetMs: 500, durationMs: 3000 } }]);
+  const timeline = new SceneOutputTimeline(placed, 'song');
+  expect(timeline.motionAt(32, 'cam')).toBe(true);
+  expect(timeline.at(32).cues[0]?.cue.actions[0]).toMatchObject({ sceneLayers: ['机位 cam'], cameraLook: { sceneName: '机位 cam', transform: { scaleX: 1 } } });
+  expect(timeline.pictureAt(33).target).not.toEqual(timeline.pictureAt(32).target);
+  expect(timeline.pictureAt(105).target).toMatchObject({ kind: 'scene', sceneName: '机位 cam' });
+  expect(add.undo(base)).toEqual(base);
+  expect(song(base).cues[0]?.effects).toBeUndefined();
+  const split = splitContentCommand('song', { kind: 'cue', id: 'cam' }, 2000, 'right').execute(placed);
+  expect(song(split).cues[1]!.effects?.[0]?.motionSource?.offsetMs).toBe(1500);
+  const trimmed = trimContentCommand('song', { kind: 'cue', id: 'right' }, 2500, 5000).execute(split);
+  expect(song(trimmed).cues[1]!.effects?.[0]).toMatchObject({ durationMs: 1000, motionSource: { offsetMs: 2000 } });
+  expect(() => editClipPicturesCommand('song', ['point'], { effect: 'shake' }).execute(base)).toThrow();
+});
+
+it('机位慢门只作用于机位，原有叠加画面不受影响，隐藏和删除立即还原', () => {
+  const base = project({ visualLayers: [track('top'), track('cam')], cues: [camera('c', 0, 180, 'cam')],
+    referenceMediaClips: [clip('a', 'image', 0, 150, 'top')] });
+  const add = editClipPicturesCommand('song', ['c'], { effect: 'slowShutter', atMs: 500 });
+  const placed = parseLinkProject(add.execute(base));
+  const first = new SceneOutputTimeline(placed, 'song').at(16);
+  expect(first.cues[0]?.cue.actions[0]).toMatchObject({ cameraLook: { sceneName: '机位 c', transform: { detail: 'slowShutter' } } });
+  expect(first.media[0]?.transform?.detail).toBeUndefined();
+  const preview = new SceneOutputTimeline(placed, 'song');
+  const original = new SceneOutputTimeline(base, 'song');
+  expect(preview.cameraEditAt(original, 16)).toMatchObject({ cameraLook: { sceneName: '机位 c' } });
+  expect(preview.cameraEditAt(original, 0)).toBeUndefined();
+  expect(original.cameraEditAt(preview, 16)?.sceneLayers).toContain('机位 c');
+  const hidden = editClipPicturesCommand('song', ['c'], { effectEdit: { id: add.effectId, change: 'toggle' } }).execute(placed);
+  expect(new SceneOutputTimeline(hidden, 'song').at(16).cues[0]?.cue.actions[0]).not.toHaveProperty('cameraLook');
+  const removed = editClipPicturesCommand('song', ['c'], { removeEffects: [{ clipId: 'c', effectId: add.effectId }] }).execute(placed);
+  expect(song(removed).cues).toEqual(song(base).cues);
+});
+
+it('机位上的各类特效都能进 OBS，机位转场只在开头执行', () => {
+  const cue = camera('scene', 0, 120, 'main');
+  const transition = { name: 'Fade', durationMs: 350 };
+  const action = cue.actions[0]!;
+  if (action.kind !== 'obs.setProgramScene') throw new Error('缺少机位');
+  action.transition = transition;
+  const base = project({ visualLayers: [track('main')], cues: [cue] });
+  for (const effect of ['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset', 'impact', 'shake', 'heartbeat', 'glitch',
+    'breathe', 'sway', 'spin', 'bounce', 'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...frameRatioKinds, ...gradeEffectKinds,
+    ...detailEffectKinds, ...textureEffectKinds, ...splitEffectKinds] as const) {
+    const placed = editClipPicturesCommand('song', ['scene'], { effect, durationMs: 1000 }).execute(base);
+    const timeline = new SceneOutputTimeline(parseLinkProject(placed), 'song');
+    expect(timeline.at(0).cues[0]?.cue.actions[0], effect).toMatchObject({ transition });
+    const frame = linkActionSchema.parse(timeline.at(12).cues[0]?.cue.actions[0]);
+    expect(frame, effect).toMatchObject({ cameraLook: { sceneName: '机位 scene' } });
+    expect(frame).not.toHaveProperty('transition');
+    expect(timeline.at(30).cues[0]?.cue.actions[0]).not.toHaveProperty('transition');
+  }
 });

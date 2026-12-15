@@ -67,7 +67,36 @@
   .settings-page .ui-card-heading { flex: 1 1 12em; }
   .settings-page .ui-notice, .settings-page .ui-card { overflow-wrap: anywhere; }
   .ma2-network-settings, .ma2-connection-feedback { display: grid; gap: var(--space-2); min-width: 0; }
-  .ma2-connection-feedback:empty { display: none; }
+  .ma2-connection-feedback:empty, .ma2-install-result:empty { display: none; }
+  .ma2-install-jump { justify-self: start; }
+  .ma2-install-column:focus-visible { outline: 2px solid var(--color-accent); outline-offset: var(--space-half); }
+  .ma2-methods .ui-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @container settings-card (max-width: 420px) {
+    .ma2-methods .ui-choices { grid-template-columns: minmax(0, 1fr); }
+  }
+  .ma2-network-settings > p { margin: 0; color: var(--color-text-secondary); }
+  .ma2-methods .ui-choice { align-items: center; gap: var(--space-1); padding: var(--space-1); }
+  .ma2-methods .ui-choice:has(input:disabled) { opacity: 1; }
+  .ma2-install-methods, .ma2-install-guide { display: grid; gap: var(--space-1); }
+  .ma2-install-methods > div {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    gap: var(--space-half) var(--space-1);
+  }
+  .ma2-install-methods span, .ma2-install-guide h3 {
+    display: flex; align-items: center; gap: var(--space-1); margin: 0;
+    color: var(--color-text-strong); font: 500 var(--type-control)/1.5 var(--font-ui);
+  }
+  .ma2-install-methods svg { width: var(--space-2); height: var(--space-2); stroke-width: 1.5; flex: none; }
+  .ma2-install-methods p, .ma2-install-guide ol, .ma2-install-result {
+    grid-column: 1 / -1; margin: 0; color: var(--color-text-secondary); font: 400 var(--type-control)/1.5 var(--font-ui);
+  }
+  .ma2-install-guide ol { padding-inline-start: var(--space-3); }
+  .ma2-install-guide li + li { margin-block-start: var(--space-half); }
+  .ma2-install-guide .ui-button { justify-self: start; }
+  .ma2-install-result { color: var(--color-text-strong); user-select: text; overflow-wrap: anywhere; }
+  @container settings-card (max-width: 280px) {
+    .ma2-install-methods > div { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  }
   @container settings-card (min-width: 541px) {
     .ma2-address-actions { margin-inline-start: calc(22% + var(--space-2)); }
   }
@@ -191,6 +220,7 @@
       column-gap: var(--space-6);
     }
     .settings-context { padding-block-start: var(--space-3); }
+    .ma2-install-jump { display: none; }
   }
   @container settings-card (min-width: 560px) {
     .settings-form .ui-card-body > .ui-field[data-layout='row'] {

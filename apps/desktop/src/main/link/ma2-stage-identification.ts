@@ -44,7 +44,7 @@ function stagePlayback(cueCount: number, intervalMs: number, bpm?: number, form?
 
 /** A temporary sequence owns its output. Deleting it releases the contribution without clearing anyone's programmer.
  * The console timer also releases it if the desktop disconnects in the middle of a walk. */
-function selectedPlayback() { return stagePlayback(0,0,60,undefined,'','',true); }
+export function selectedPlayback() { return stagePlayback(0,0,60,undefined,'','',true); }
 
 export class StageIdentification {
   private active: { id: string; save?: (target: SelectedCueDestination) => Promise<SelectedCueReceipt>; tempo?: (bpm: number) => Promise<void>; read: () => Promise<StageIdentifyState>; release: (stopEffect?: boolean) => Promise<StageStopResult> } | null = null;
@@ -163,7 +163,8 @@ export class StageIdentification {
         id,
         ...(typeof directory !== 'string' && { save: async ({page, slot}) => {
           const saved = directory.input.effect+'_'+id.replaceAll('-','').slice(0,12);
-          const reply = await run(`return assert(_G.${label}_save,'试听已结束，请重新试听')(${page},${slot},'${saved}')`);
+          const reply = run.edit ? await run.edit(['selectedsave', label, page, slot, saved])
+            : await run(`return assert(_G.${label}_save,'试听已结束，请重新试听')(${page},${slot},'${saved}')`);
           const [address, number, ...extra] = reply.split('/');
           const sequence = Number(number);
           if (address !== `${page}.${slot}` || extra.length || !number || !/^\d+$/.test(number) || sequence < 1 || sequence > 9999)
@@ -171,11 +172,12 @@ export class StageIdentification {
           return { page, slot, sequence };
         }}),
         ...(bpm && (typeof directory === 'string' || directory.input.destination !== 'programmer') && { tempo: async (value: number) => {
-          const result = await run(`assert(_G.${label}_tempo,'Cue ended');_G.${label}_tempo(${value});return 'changed'`);
+          const result = run.edit ? await run.edit(['selectedtempo', label, value])
+            : await run(`assert(_G.${label}_tempo,'Cue ended');_G.${label}_tempo(${value});return 'changed'`);
           if (result !== 'changed') throw new Error('onPC 没有确认本次调速。');
         } }),
         read: async () => {
-          const result = await releaseRun(bpm
+          const result = releaseRun.edit ? await releaseRun.edit(['selectedread', label]) : await releaseRun(bpm
             ? `local state=_G.${label}_keep and _G.${label}_keep();if state=='finished' then return state end;if state then return 'active' end;return 'released'`
             : `if _G.${label} or gma.show.getobj.handle('Sequence ${label}') then return 'active' end;return 'released'`);
           if (result === 'ended') return 'showChanged';
@@ -186,7 +188,9 @@ export class StageIdentification {
           const call = stopEffect && typeof directory !== 'string' && directory.input.destination === 'programmer'
             ? `assert(_G.${label},'临时效果已结束，请在控台检查')(true);`
             : `if _G.${label} then _G.${label}() end;`;
-          const result = await releaseRun(call + verifyRelease);
+          const result = releaseRun.edit ? await releaseRun.edit(['selectedstop', label,
+            Number(stopEffect && typeof directory !== 'string' && directory.input.destination === 'programmer')])
+            : await releaseRun(call + verifyRelease);
           if (stopEffect && result === 'ended') throw new Error('控台连接或 Show 已变化，无法确认效果已停止。');
           if (result === 'ended') return 'showChanged';
           if (result !== 'released') throw new Error('onPC 没有确认认灯已停止');

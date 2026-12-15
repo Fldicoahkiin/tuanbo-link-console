@@ -114,7 +114,7 @@ test('MA2 连接与工程读取结果随内容宽度分栏', async ({}, info) =>
     await page.getByRole('button', { name: '打开工程', exact: true }).click();
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
     await select(page, 'ma2');
-    await page.getByLabel('MA2 连接方式').selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     const results = page.getByRole('region', { name: '最近读取结果' });
     await expect(results.getByText('已读完', { exact: true })).toHaveCount(2);
     const connect = page.getByRole('region', { name: '控台连接', exact: true });
@@ -409,7 +409,7 @@ test('MA2 三种连接方式、凭证隔离、自动保存与搜索取消', asyn
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
     await select(page, 'ma2');
     await expect(page.getByRole('button', { name: '选择 MIDI 端口' })).toBeVisible();
-    await page.getByLabel('MA2 连接方式').selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     await page.locator('.ma2-network-settings > .ma2-advanced-settings > summary').click();
     await page.getByLabel('MA2 控台 IP', { exact: true }).fill('192.168.0.10');
     await page.getByLabel('MA2 登录密码', { exact: true }).fill('test-only-password');
@@ -420,10 +420,10 @@ test('MA2 三种连接方式、凭证隔离、自动保存与搜索取消', asyn
     await page.getByLabel('MA2 登录密码', { exact: true }).fill('second-target-password');
     await select(page, 'audio'); await select(page, 'ma2');
     await expect(page.getByLabel('MA2 登录密码', { exact: true })).toHaveValue('second-target-password');
-    await page.getByLabel('MA2 连接方式').selectOption('local');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
     await expect(page.getByRole('button', { name: '连接本机 onPC' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('ma2-local.png') });
-    await page.getByLabel('MA2 连接方式').selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     await expect(page.getByLabel('MA2 登录密码', { exact: true })).toHaveValue('');
     expect((await page.evaluate(() => window.tbLink.getMa2NetworkStatus())).settings?.host).toBe('192.168.0.11');
     const main = page.getByRole('navigation', { name: '主要工作区' });
@@ -441,10 +441,10 @@ test('MA2 三种连接方式、凭证隔离、自动保存与搜索取消', asyn
     await select(page, 'ma2');
     await expect(page.getByLabel('MA2 控台 IP')).toHaveValue('192.168.0.12');
     await page.getByRole('button', { name: '搜索控台' }).click();
-    await expect(page.getByLabel('MA2 连接方式')).toBeDisabled();
+    await expect(page.getByRole('radio', { name: 'MIDI（默认）' })).toBeDisabled();
     await page.getByRole('button', { name: '取消搜索', exact: true }).click();
     await expect(page.getByText('没找到开放的远程端口。检查网络和控台 Telnet 设置，或手动填写 IP。')).toBeVisible();
-    await expect(page.getByLabel('MA2 连接方式')).toBeEnabled();
+    await expect(page.getByRole('radio', { name: 'MIDI（默认）' })).toBeEnabled();
     expect(await audit(page)).toMatchObject({ overflow: [], small: [], pageOverflow: false });
     await page.screenshot({ path: info.outputPath('ma2-network.png') });
     await app.evaluate(({ ipcMain }) => {

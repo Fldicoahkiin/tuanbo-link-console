@@ -45,6 +45,7 @@ export const linkActionSchema = z.discriminatedUnion('kind', [
   actionBase.extend({
     kind: z.literal('obs.setProgramScene'),
     sceneName: z.string().min(1),
+    cameraLook: z.object({ updateOnly: z.boolean().optional(), sceneName: z.string().min(1), transform: z.lazy(() => clipFrameTransformSchema) }).strict().optional(),
     sceneLayers: z.array(z.string().min(1)).min(1).max(128).optional(),
     transition: z.object({
       disabled: z.boolean().optional(),
@@ -178,6 +179,7 @@ export const p1StartTriggerSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const linkCueSchema = z.object({
+  effects: z.array(z.lazy(() => pictureEffectSchema)).optional(),
   id: z.string().min(1),
   name: z.string().min(1),
   timecode: smpteTimecodeSchema,
@@ -489,7 +491,7 @@ export const rundownItemSchema = z.object({
 export const rundownItemContentSchema = rundownItemSchema.pick({ editorTracks: true, visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(20), z.literal(21)], { error: issue => newerProjectMessage(issue.input) }),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(20), z.literal(21), z.literal(22)], { error: issue => newerProjectMessage(issue.input) }),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -614,13 +616,13 @@ function isSafeProjectPath(value: string): boolean {
   return !value.split(/[\\/]/).some((segment) => segment === '..');
 }
 
-export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4 | 20 | 21;
+export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4 | 20 | 21 | 22;
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
-export const latestSchemaVersion: LinkProjectSchemaVersion = 21;
+export const latestSchemaVersion: LinkProjectSchemaVersion = 22;
 // Versions 5–19 belong to the separate VJ / light-box project line. This editor cannot round-trip them.
 function newerProjectMessage(version: unknown): string | undefined {
-  if (typeof version === 'number' && version > 4 && version !== 20 && version !== latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
+  if (typeof version === 'number' && version > 4 && version !== 20 && version !== 21 && version !== latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
   return undefined;
 }
 
@@ -670,6 +672,7 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 2: lighting, a console read state or a console material library, which releases before lighting would drop.
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
+  if (project.rundown.some(item => item.cues.some(cue => cue.effects?.length))) return 22;
   if (project.rundown.some(item => item.referenceMediaClips.some(clip =>
     clip.effects?.some(effect => effect.tuning !== undefined || extendedLooks.has(effect.kind))))) return 21;
   if (project.rundown.some(item => item.editorTracks || item.visualLayers.some(layer => layer.muted || layer.solo) ||
@@ -877,6 +880,15 @@ function validateItemContent(frameRate: MtcFrameRate, assetById: MediaAssetsById
     validateDropFrameBoundary(cue.timecode, frameRate, [
       'rundown', itemIndex, 'cues', cueIndex, 'timecode', 'frames'
     ], ctx);
+    if (cue.effects?.length) {
+      const duration = cue.durationMs;
+      if (!duration || !cue.actions.some(action => action.kind === 'obs.setProgramScene') ||
+        new Set(cue.effects.map(effect => effect.id)).size !== cue.effects.length ||
+        cue.effects.some(effect => isClipTransition(effect.kind) || effect.offsetMs + effect.durationMs > duration ||
+          (effect.motionSource && effect.motionSource.offsetMs + effect.durationMs > effect.motionSource.durationMs))) {
+        ctx.addIssue({ code: 'custom', message: '机位特效重复、超出片段或缺少机位', path: ['rundown', itemIndex, 'cues', cueIndex, 'effects'] });
+      }
+    }
     const visualShowActions = cue.actions.filter((action) => action.kind === 'obs.setSceneItemEnabled' && action.enabled);
     const visualShow = visualShowActions.length > 0;
     if (visualShow && visualLayerIds.size > 0 && !cue.layerId) {

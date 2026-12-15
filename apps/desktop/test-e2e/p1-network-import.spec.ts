@@ -63,12 +63,12 @@ for (const scenario of ['complete', 'unavailable', 'partial', 'offset', 'ambiguo
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
-    await page.getByLabel('MA2 连接方式').selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     await page.getByText('歌曲导入与同步', { exact: true }).click();
     await expect(page.getByLabel('MA2 现场节目导入')).toBeVisible();
     if (pluginAvailable) {
       await page.getByRole('button', { name: '连接与试听', exact: true }).click();
-      await page.getByLabel('MA2 连接方式').selectOption('local');
+      await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
       await app.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [directory] }); }, info.outputDir);
       await page.getByRole('button', { name: '程序与维护', exact: true }).click();
       await page.getByRole('button', { name: '导出控台插件', exact: true }).click();
@@ -79,7 +79,7 @@ for (const scenario of ['complete', 'unavailable', 'partial', 'offset', 'ambiguo
       expect(await readFile(join(info.outputDir, directory, 'tblink_bridge.lua'), 'utf8')).toContain('LIST');
       expect(await readFile(join(info.outputDir, directory, 'tblink_bridge.xml'), 'utf8')).toContain('tblink_bridge.lua');
       await page.getByRole('button', { name: '连接与试听', exact: true }).click();
-      await page.getByLabel('MA2 连接方式').selectOption('network');
+      await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
       await page.getByRole('button', { name: '歌曲导入与同步', exact: true }).click();
     }
     await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [file] }); }, p1);

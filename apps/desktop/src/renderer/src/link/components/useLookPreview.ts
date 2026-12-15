@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { create } from 'zustand';
-import { compileClipLooks, needsSourceSize, millisecondsToFrameNumber, type SceneOutputTimeline } from '@tb/core/link';
-import type { ClipFrameTransform, LinkMediaAsset, LinkProject, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
+import { compileClipLooks, frameAtMilliseconds, needsSourceSize, millisecondsToFrameNumber, type SceneOutputTimeline } from '@tb/core/link';
+import type { ClipFrameTransform, LinkAction, LinkMediaAsset, LinkProject, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
 import { currentShowGate } from '../stores/show-state-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import type { EditorPlayhead } from './editor-playhead';
@@ -16,6 +16,7 @@ type Context = {
   projectPath: string | null;
   clip: ReferenceMediaClip | null | undefined;
   asset: LinkMediaAsset | null | undefined;
+  itemId: string | undefined;
   output: SceneOutputTimeline | undefined;
   playhead: EditorPlayhead;
   connected: boolean;
@@ -29,6 +30,7 @@ export function useLookPreview(context: Context) {
   const latest = useRef(context);
   latest.current = context;
   const queue = useRef<LookPreview | null>(null);
+  const cameraQueue = useRef<LookPreview<LinkAction> | null>(null);
   const lastWarning = useRef('');
   const { projectPath, connected, playerOwns, clip, output } = context;
   useLayoutEffect(() => {
@@ -44,6 +46,15 @@ export function useLookPreview(context: Context) {
     queue.current = preview;
     return () => { preview.close(); queue.current = null; };
   }, [connected, projectPath, playerOwns, context.project?.projectId]);
+
+  useLayoutEffect(() => {
+    if (!connected || playerOwns) return;
+    const preview = new LookPreview<LinkAction>(async action => {
+      if (currentShowGate('editor.preview').kind === 'allow') await linkDesktopViewModel.executeObsAction(action, 'editor');
+    }, reason => latest.current.notify(reason instanceof Error ? reason.message : String(reason), 'error'));
+    cameraQueue.current = preview;
+    return () => { preview.close(); cameraQueue.current = null; };
+  }, [connected, playerOwns, context.project?.projectId, context.itemId]);
 
   const draw = useCallback((next: ReferenceCanvasTransform | null) => {
     const ctx = latest.current;
@@ -71,6 +82,13 @@ export function useLookPreview(context: Context) {
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = context;
+    if (cameraQueue.current && context.project && before.project?.projectId === context.project.projectId &&
+        before.itemId === context.itemId && before.output && output && before.output !== output) {
+      // Only the visible camera's look changed. Do not seek the other layers or replay point actions.
+      const frame = frameAtMilliseconds(context.playhead.read(), context.project.timebase.frameRate);
+      const redraw = output.cameraEditAt(before.output, frame);
+      if (redraw) cameraQueue.current.push(redraw);
+    }
     if (before.project?.projectId !== context.project?.projectId || !clip || before.clip?.id !== clip.id) {
       draft.setState({ look: null });
       return;

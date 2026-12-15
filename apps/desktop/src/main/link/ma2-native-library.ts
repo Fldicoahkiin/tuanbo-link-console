@@ -1,4 +1,5 @@
 import { ma2SongDirectory } from '@tb/core/link';
+import { Ma2MidiLine } from './ma2-midi-line';
 import { randomBytes } from 'node:crypto';
 import { ma2EffectLibrarySchema, ma2ObjectDirectorySchema, type Ma2CatalogRequest, type Ma2EffectLibrary, type Ma2ObjectDirectory, type Ma2ReadProgressUpdate } from '@tb/schema';
 import { ma2ResponseLine, type Ma2Telnet } from './ma2-telnet';
@@ -49,7 +50,9 @@ export async function readMa2NativeLibrary(connection: Pick<Ma2Telnet, 'command'
       `local r=table.concat(a,'/');local id='${prefix}';for p=1,#r,700 do gma.echo(id..p..':'..r:sub(p,p+699)) end;gma.echo(id..'END:'..#r)`
     ].join('');
     const command = options.bundled ? `TBLINK_CATALOG_CUES('${prefix}',{${numbers.join(',')}},${offset},${width})` : script;
-    const response = await connection.command(`Lua "${command}"`, text => readNativeCueChunks(text, prefix), gate);
+    const response = connection instanceof Ma2MidiLine
+      ? await connection.direct('C' + prefix.slice(12, -1) + ':' + numbers.join(',') + ':' + offset + ':' + width, gate)
+      : await connection.command(`Lua "${command}"`, text => readNativeCueChunks(text, prefix), gate);
     gate();
     measure?.(Buffer.byteLength(response, 'utf8'));
     if (response.startsWith('error:')) throw new Error(`控台读取序列失败：${Buffer.from(response.slice(6), 'hex').toString('utf8')}`);

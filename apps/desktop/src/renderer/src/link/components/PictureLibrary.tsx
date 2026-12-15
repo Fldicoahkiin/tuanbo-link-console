@@ -134,7 +134,7 @@ export function EffectLibrary({ tools }: { tools: PictureTools }) {
         return <PictureChoice key={kind} name={name} icon={icon} help={help} dragType={EFFECT_DRAG}
           drag={kind} disabled={tools.locked} choose={() => tools.applyEffect(kind)} />;
       }} />
-      <p>可拖到图片或视频的任意位置。拖动色块可跨过同轨切点，拖动两端可调时长。</p>
+      <p>可拖到机位、图片或视频的任意位置。拖动色块可跨过同轨切点，拖动两端可调时长。</p>
     </div>
   </section>;
 }

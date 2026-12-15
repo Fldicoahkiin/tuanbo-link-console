@@ -8,6 +8,7 @@ export function copyRundownItem(source: RundownItem, createId: () => string): Ru
   for (const cue of copy.cues) {
     const previous = cue.id;
     cue.id = createId();
+    for (const effect of cue.effects ?? []) blocks.set(JSON.stringify([previous, effect.id]), JSON.stringify([cue.id, effect.id]));
     for (const action of cue.actions) {
       const key = JSON.stringify([previous, action.id]);
       action.id = createId();

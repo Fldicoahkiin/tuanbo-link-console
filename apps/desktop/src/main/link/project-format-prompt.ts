@@ -14,11 +14,11 @@ const reasonSentences: Record<SchemaVersion3Reason, string> = {
  * `reasons` says why (`schemaVersion3Reasons`); a project that already is schema 3 for something it no longer holds
  * says so in general words.
  */
-export function olderFormatSavePrompt(backupName: string, reasons: readonly SchemaVersion3Reason[], pictureEffects: boolean | 'expanded' = false): { type: 'warning'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: true } {
-  const why = pictureEffects === 'expanded' ? '旧版本无法保留新增的画面特效或素材转场。' : pictureEffects ? '旧版本无法保留这个工程的轨道设置、调色或特效。' : reasons.length ? reasons.map((reason) => reasonSentences[reason]).join('') : '这个工程用到了新版本才有的存法。';
+export function olderFormatSavePrompt(backupName: string, reasons: readonly SchemaVersion3Reason[], pictureEffects: boolean | 'expanded' | 'camera' = false): { type: 'warning'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: true } {
+  const why = pictureEffects === 'camera' ? '旧版本无法保留机位上的画面特效。' : pictureEffects === 'expanded' ? '旧版本无法保留新增的画面特效或素材转场。' : pictureEffects ? '旧版本无法保留这个工程的轨道设置、调色或特效。' : reasons.length ? reasons.map((reason) => reasonSentences[reason]).join('') : '这个工程用到了新版本才有的存法。';
   return {
     type: 'warning', title: '保存工程', noLink: true,
-    message: pictureEffects === 'expanded' ? '保存后，0.5.28 和更早的版本打不开这个工程' : pictureEffects ? '保存后，0.5.27 和更早的版本打不开这个工程' : '保存后，0.5.8 和更早的版本打不开这个工程',
+    message: pictureEffects === 'camera' ? '保存后，0.5.29 和更早的版本打不开这个工程' : pictureEffects === 'expanded' ? '保存后，0.5.28 和更早的版本打不开这个工程' : pictureEffects ? '保存后，0.5.27 和更早的版本打不开这个工程' : '保存后，0.5.8 和更早的版本打不开这个工程',
     detail: `${why}保存前会先把原来的文件另存一份，放在工程文件旁边：「${backupName}」。要退回旧版本时，打开那一份。`,
     buttons: ['保存', '取消'], defaultId: 0, cancelId: 1
   };

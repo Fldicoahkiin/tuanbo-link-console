@@ -13,6 +13,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { ma2NetworkSettingsSchema, ma2NetworkSaveSchema, ma2NetworkCatalogSchema, type Ma2Capabilities, type Ma2NetworkSettings, type Ma2NetworkSave, type Ma2NetworkStatus, type Ma2NetworkTarget, type Ma2ReadProgressUpdate } from '@tb/schema';
 import { SecureProfileStore } from './secure-profile-store';
 import { writeFileAtomically } from './atomic-file';
+import { Ma2MidiLine } from './ma2-midi-line';
+import type { MidiPortBroker } from './midi-port-broker';
 import { Ma2LoginRefusedError, Ma2Telnet, Ma2UnreachableError, ma2ResponseLine, type Ma2ConnectedPeer } from './ma2-telnet';
 import { runMa2GuardedLua } from './ma2-lua-command';
 import { Ma2NetworkWire, ma2UsesLocalFiles } from './ma2-network-wire';
@@ -59,7 +61,7 @@ export class Ma2NetworkManager {
   private profiles: Ma2NetworkSettings[] = [];
   private capabilities: Ma2Capabilities | null = null;
   private settings: Ma2NetworkSettings | null = null;
-  private connection: Ma2Telnet | null = null;
+  private connection: Ma2Telnet | Ma2MidiLine | null = null;
   private closingLine: Promise<void> = Promise.resolve();
   private automaticLogin: Promise<void> | null = null;
   private retireLine(): void {
@@ -287,9 +289,22 @@ export class Ma2NetworkManager {
     if(!connection)throw new Error('请先连接控台');
     return this.layouts().create(connection,bridge,request);
   }
-  constructor(directory: string, private readonly secrets: Pick<SecureProfileStore, 'hasCredential' | 'saveCredential' | 'loadCredential'>, private readonly show: ShowGateReader = () => ({ kind: 'allow' }), private readonly bundledBridge?: string, private readonly resolveLocalAddress: (host: string) => Promise<string | undefined> = () => Promise.resolve(undefined), private readonly validatePeers?: (host: string, peers: readonly Ma2ConnectedPeer[]) => Promise<void>, private readonly awaitListener?: (host: string, port: number) => Promise<void>, private readonly notice?: (level: 'info' | 'warning', message: string) => void, reloginClock?: Ma2ReloginClock) {
+  constructor(directory: string, private readonly secrets: Pick<SecureProfileStore, 'hasCredential' | 'saveCredential' | 'loadCredential'>, private readonly show: ShowGateReader = () => ({ kind: 'allow' }), private readonly bundledBridge?: string, private readonly resolveLocalAddress: (host: string) => Promise<string | undefined> = () => Promise.resolve(undefined), private readonly validatePeers?: (host: string, peers: readonly Ma2ConnectedPeer[]) => Promise<void>, private readonly awaitListener?: (host: string, port: number) => Promise<void>, private readonly notice?: (level: 'info' | 'warning', message: string) => void, reloginClock?: Ma2ReloginClock, private readonly midi?: Pick<MidiPortBroker, 'openMa2'>) {
     this.path = join(directory, 'link-integrations', 'ma2-network.json');
     this.relogin = new Ma2Relogin<Ma2NetworkSettings>(CONSOLE_RELOGIN, settings => this.beginAutomaticLogin(settings), entry => { for (const listener of this.reloginLogs) listener(entry); }, reloginClock);
+  }
+  async withMidiInstaller(target: Ma2NetworkTarget, generation: number, run: (line: Pick<Ma2Telnet, 'command'>, current: () => void) => Promise<string | null>): Promise<string | null> {
+    if (this.busy) throw new Error('正在操作控台，请稍后再安装');
+    const line = this.connection;
+    if (!line || line instanceof Ma2MidiLine) throw new Error('请先用网线连接目标控台');
+    const current = (): void => {
+      this.target(target);
+      if (this.connection !== line || line.state !== 'connected' || this.generation !== generation) throw new Error('控台连接变了，已停止安装');
+    };
+    current();
+    this.busy = true;
+    try { return await run(line, current); }
+    finally { this.busy = false; }
   }
   private target(target: Ma2NetworkTarget): void {
     const settings = this.settings;
@@ -502,7 +517,7 @@ export class Ma2NetworkManager {
       if (connection !== this.connection || bridge !== this.get(target).bridge) throw new Error('控台连接已变化');
     };
     const catalog = await readMa2Catalog(bridge, this.show, undefined, onProgress, signal, { targets, metrics, checkpoint, expectedSource, metadata, inventory,
-      ...(this.bundledBridge ? { readPage: (numbers: number[]) => readMa2CatalogPage(connection, numbers, gate, inventory ? null : async refs => { await metadata(refs, true); }, measure) } : {})
+      ...(this.bundledBridge && !(connection instanceof Ma2MidiLine) ? { readPage: (numbers: number[]) => readMa2CatalogPage(connection, numbers, gate, inventory ? null : async refs => { await metadata(refs, true); }, measure) } : {})
     });
     // The program started before the directory was checked again: what was read stays, marked not yet confirmed.
     const held = sequenceDirectory ? this.show('ma2.sync.read') : null;
@@ -585,7 +600,7 @@ export class Ma2NetworkManager {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
       this.error = 'MA2 网络设置读取失败，请重新保存连接设置'; return;
     }
-    try { this.passwordSaved = await this.secrets.hasCredential(this.credentialId(this.settings)); }
+    try { this.passwordSaved = !this.settings.midi && await this.secrets.hasCredential(this.credentialId(this.settings)); }
     catch { this.error = '读取保存的 MA2 密码失败，请重新保存密码'; return; }
     if (this.settings.autoConnect) await this.connect();
   }
@@ -607,6 +622,9 @@ export class Ma2NetworkManager {
     holdForShow(this.show, 'ma2.connect');
     if (this.busy) throw new Error('MA2 正在连接，请稍后保存');
     const { settings, password } = ma2NetworkSaveSchema.parse(payload);
+    if (settings.midi && password !== undefined) throw new Error('MIDI 编辑连接不需要密码');
+    if (settings.midi && this.profiles.some(p => p.midi && p.username === settings.username &&
+      (p.midi.input !== settings.midi?.input || p.midi.output !== settings.midi?.output))) throw new Error('编辑接口已更换，请重新选择');
     this.busy = true;
     let release:(()=>void)|undefined;
     try {
@@ -621,7 +639,7 @@ export class Ma2NetworkManager {
       this.profiles = profiles;
       if(replaceConnection)this.disconnect();
       this.settings = settings; this.error = null; this.unreachable = null;
-      this.passwordSaved = await this.secrets.hasCredential(id);
+      this.passwordSaved = !settings.midi && await this.secrets.hasCredential(id);
       return this.status();
     } finally { release?.();this.busy = false; }
   }
@@ -665,12 +683,12 @@ export class Ma2NetworkManager {
     const generation = this.generation;
     try {
       const settings = this.settings;
-      const password = this.passwordSaved ? await this.secrets.loadCredential(this.credentialId(settings)) : '';
-      const localAddress = await this.resolveLocalAddress(settings.host);
-      await this.awaitListener?.(settings.host, settings.port);
+      const password = !settings.midi && this.passwordSaved ? await this.secrets.loadCredential(this.credentialId(settings)) : '';
+      const localAddress = settings.midi ? undefined : await this.resolveLocalAddress(settings.host);
+      if (!settings.midi) await this.awaitListener?.(settings.host, settings.port);
       await this.closingLine;
       if (generation !== this.generation) return this.status();
-      const connection = this.line(settings, localAddress);
+      const connection = settings.midi ? this.midiLine(settings.midi) : this.line(settings, localAddress);
       this.connection = connection;
       const version = await connection.connect(settings.username, password);
       if (generation !== this.generation) return this.status();
@@ -742,6 +760,18 @@ export class Ma2NetworkManager {
     const current = () => this.connection === line && this.generation === generation && line.state === 'connected';
     return {
       generation, version: this.version,
+      ...(line instanceof Ma2MidiLine && purpose === 'selection' && {
+        edit: async (fields: readonly (string | number)[], release = false) => {
+          if (release && !current()) return 'ended';
+          const gate = () => {
+            if (!current()) throw new Error('控台连接已变化，请重新选灯');
+            if (!release) holdForShow(this.show, 'ma2.sync.write');
+          };
+          gate();
+          const source = this.identity?.source ?? await readMa2ShowSource(line);
+          return line.work(source, fields, gate);
+        }
+      }),
       // A preview belongs to the login that created it. Its desk timer releases it after contact is lost.
       release: async (script: string) => {
         if (!current()) return 'ended';
@@ -771,7 +801,7 @@ export class Ma2NetworkManager {
     try {
       await this.releaseAbandoned(connection);
       current();
-      if (this.bundledBridge && !await this.prepareBridge(connection, this.bundledBridge)) throw new Error(this.bridgeIssue?.message ?? '请等节目停止后读取控台');
+      if (!(connection instanceof Ma2MidiLine) && this.bundledBridge && !await this.prepareBridge(connection, this.bundledBridge)) throw new Error(this.bridgeIssue?.message ?? '请等节目停止后读取控台');
       current();
       const source = await readMa2ShowSource(connection);
       current();
@@ -785,6 +815,7 @@ export class Ma2NetworkManager {
     const connection = this.connection;
     if (!connection || connection.state !== 'connected') throw new Error('请先连接 MA2 控台');
     if (!this.identity?.source) throw new Error('已登录，请先读取控台');
+    if (connection instanceof Ma2MidiLine) return (await readMa2ShowSource(connection)).show;
     const marker = `TBLINK_SHOW_${randomBytes(16).toString('hex')}`;
     const script = `local s=tostring(gma.show.getvar('SHOWFILE') or '');gma.echo('${marker}:H'..(s:gsub('.',function(b)return string.format('%02x',string.byte(b))end)))`;
     const reply = await connection.command(`Lua "${script}"`, text => ma2ResponseLine(text, `${marker}:`));
@@ -821,7 +852,18 @@ export class Ma2NetworkManager {
   }
   /** One Telnet line to the console. Ending on its own: the idle reconnect while the show is idle, as before; while it is
    * not, logging in again (M5). A line closed here is no longer `this.connection` and says nothing. */
+  private midiLine(pair: { input: string; output: string }): Ma2MidiLine {
+    if (!this.midi) throw new Error('MA2 编辑接口没有准备好');
+    const line = new Ma2MidiLine(this.midi, pair, message => {
+      if (this.connection !== line) return;
+      this.error = message;
+      this.notice?.('warning', message);
+      this.disconnect();
+    });
+    return line;
+  }
   private line(settings: Ma2NetworkSettings, localAddress: string | undefined): Ma2Telnet {
+    if (settings.midi) throw new Error('请在停止播放后重新连接 MA2 编辑接口');
     const connection: Ma2Telnet = new Ma2Telnet({ ...settings, ...(localAddress ? { localAddress } : {}) }, (state, cause) => {
       if (state === 'disconnected' && this.connection === connection) this.lost(cause?.message ?? 'MA2 网络连接断开了');
     }, 5000, this.validatePeers ? peers => this.validatePeers!(settings.host, peers) : undefined);
@@ -838,13 +880,13 @@ export class Ma2NetworkManager {
     this.error = 'MA2 连接已断开，正在恢复；编辑继续保存在本地';
     this.scheduleReconnect();
   }
-  private openServices(connection: Ma2Telnet): void {
+  private openServices(connection: Ma2Telnet | Ma2MidiLine): void {
     if (!this.settings) throw new Error('控台连接已变化');
     const { host, port, monitorPort, username } = this.settings;
     const target = { host, port, monitorPort, username };
-    const wire = new Ma2NetworkWire(connection, ma2UsesLocalFiles(host), this.requestJournal, Boolean(this.bundledBridge), () => {
+    const wire = connection instanceof Ma2MidiLine ? connection : new Ma2NetworkWire(connection, ma2UsesLocalFiles(host), this.requestJournal, Boolean(this.bundledBridge), () => {
       if (this.wire === wire) this.bridgeMissing(connection);
-    }); this.wire = wire;
+    }); this.wire = wire instanceof Ma2MidiLine ? null : wire;
     const bridge = new Ma2OnpcBridge(wire, this.show);
     this.selectorProof = undefined;
     this.mtcSelection?.invalidate();
@@ -862,7 +904,7 @@ export class Ma2NetworkManager {
     this.bridgeIssue = null;
     this.reconnectAllowed = true; this.reconnectDelay = 1000;
   }
-  private async checkSongSelection(network: Ma2NetworkTarget, connection: Ma2Telnet, number: number, source: Pick<Ma2ShowSource, 'show' | 'generation'>, signal?: AbortSignal): Promise<boolean> {
+  private async checkSongSelection(network: Ma2NetworkTarget, connection: Ma2Telnet | Ma2MidiLine, number: number, source: Pick<Ma2ShowSource, 'show' | 'generation'>, signal?: AbortSignal): Promise<boolean> {
     const checked = await this.readCatalog(network, undefined, signal, [], undefined, undefined, [number]);
     if (checked.directory.show !== source.show || checked.directory.generation !== source.generation || this.connection !== connection) {
       throw new Error('控台 Show 或连接已切换，请重新核对当前节目');
@@ -872,7 +914,8 @@ export class Ma2NetworkManager {
     return !checked.needsPlaybackPreparation;
   }
   /** Plugin transactions a dropped line left open, released once on the next login to the same console (a short command each). */
-  private async releaseAbandoned(connection: Ma2Telnet): Promise<void> {
+  private async releaseAbandoned(connection: Ma2Telnet | Ma2MidiLine): Promise<void> {
+    if (connection instanceof Ma2MidiLine) return;
     const abandoned = this.unreleased; this.unreleased = null;
     if (!this.settings) throw new Error('控台连接目标已改变');
     const key = createHash('sha256').update(consoleScope(this.settings)).digest('hex');
@@ -903,6 +946,7 @@ export class Ma2NetworkManager {
    * missing or old, it waits for the show to stop (`installDeferred`). Lights-off and the web remote need no plugin.
    */
   private async loginOnly(settings: Ma2NetworkSettings, resumeReadSession = true): Promise<void> {
+    if (settings.midi) throw new Ma2ReloginStop('请在停止播放后重新连接 MA2 编辑接口');
     this.retireLine();
     this.keepUnreleased();
     this.services = null; this.bridgeIssue = null; this.version = null; this.capabilities = null; this.error = null; this.unreachable = null;
@@ -953,8 +997,8 @@ export class Ma2NetworkManager {
     void this.installDeferred();
   }
   /** The plugin that waited for the show to stop (M5), installed once it has: as the operator's connect would. */
-  private bridgeMissing(connection: Ma2Telnet): void {
-    if (connection !== this.connection || this.bridgeIssue || !this.bundledBridge) return;
+  private bridgeMissing(connection: Ma2Telnet | Ma2MidiLine): void {
+    if (connection instanceof Ma2MidiLine || connection !== this.connection || this.bridgeIssue || !this.bundledBridge) return;
     this.services = null;
     this.bridgeIssue = { wait: true, message: this.show('ma2.connect').kind === 'wait' ? bridgeWaitText('missing') : '控台连接组件已停止，正在恢复连接' };
     this.notice?.('warning', this.bridgeIssue.message);
@@ -983,7 +1027,7 @@ export class Ma2NetworkManager {
   }
   private async installMissingBridge(): Promise<void> {
     const connection = this.connection, issue = this.bridgeIssue, source = this.bundledBridge;
-    if (!issue?.wait || !source || !connection || connection.state !== 'connected' || this.busy || this.show('ma2.connect').kind === 'wait') return;
+    if (connection instanceof Ma2MidiLine || !issue?.wait || !source || !connection || connection.state !== 'connected' || this.busy || this.show('ma2.connect').kind === 'wait') return;
     const generation = this.generation; this.busy = true;
     try {
       if (!await this.prepareBridge(connection, source)) return;

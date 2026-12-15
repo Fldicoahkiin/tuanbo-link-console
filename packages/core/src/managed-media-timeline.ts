@@ -14,6 +14,7 @@ import { frameAtMilliseconds, resolveTimelineClipSpan } from './timeline-state';
 
 export const MANAGED_OBS_SCENE_NAME = '团播联动台输出';
 export const MANAGED_OBS_SOURCE_PREFIX = '团播联动台·';
+export const CAMERA_LOOK_PREFIX = MANAGED_OBS_SOURCE_PREFIX + '机位特效·';
 
 /** Material and composition keys still distinguish timeline layers and decoder ownership.
  * OBS renders all of these keys inside one program scene. Camera names remain literal. */

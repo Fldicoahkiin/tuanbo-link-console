@@ -1,5 +1,7 @@
 # 团播联动台 · 架构说明
 
+双向 MIDI 编辑试用复用 Ma2NetworkManager、Ma2OnpcBridge、原有逐首同步和播放门禁。只有 MidiPortBroker 打开专用接口。Ma2MidiLine 只转发插件约定的操作，禁止将控台命令文本或 Lua 代码经 MIDI 执行。端口只存在本机连接配置，工程不保存端口名。见 [灯光工作流](./LIGHTING_WORKFLOW.md) 和 [安装说明](../tools/ma2/README.md)。
+
 2026-11-12 按 0.5.9 的代码整理。这是一张地图：软件由哪几部分组成，一首歌从按下播放到出声、出画面、出灯走哪条路，每件事归谁管，改代码时按什么步骤来。
 
 规则本身不在这里：最高规范是 [AGENTS.md](../AGENTS.md)，灯光、MA2、时间码和播放以 [LIGHTING_WORKFLOW.md](./LIGHTING_WORKFLOW.md) 为准。这份文档和它们冲突时以它们为准，并把这里改对。

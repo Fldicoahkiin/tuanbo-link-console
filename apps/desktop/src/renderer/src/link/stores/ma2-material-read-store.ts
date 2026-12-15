@@ -120,7 +120,7 @@ async function readMaterialPass(source: Ma2CatalogRequest, retry: boolean, compl
 
 export async function ma2MaterialConnection(connectedOnly = false): Promise<Ma2CatalogRequest> {
   const method = readMa2Method();
-  if (method === 'midi') throw new Error('当前是“仅 MIDI”模式，不读取控台灯光库');
+  if (method === 'midi') throw new Error('要读取灯光库，请在设备设置的控台连接中选择 MIDI 编辑接口或网线');
   const local = useLocalMa2Store.getState();
   if (method === 'local' || (!method && local.status === 'ready')) {
     if (local.status !== 'ready') throw new Error('请先在设备设置里连接本机 onPC');

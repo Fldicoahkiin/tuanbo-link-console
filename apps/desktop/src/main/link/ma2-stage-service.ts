@@ -23,7 +23,14 @@ export function requireStageShowPath(path: string): string {
   return path;
 }
 
-export type StageRun = (script: string, reply?: 'show-file') => Promise<string>;
+export type StageEdit = (fields: readonly (string | number)[], release?: boolean) => Promise<string>;
+export type StageRun = ((script: string, reply?: 'show-file') => Promise<string>) & { edit?: StageEdit };
+
+function selectedRun(run: StageRun, edit?: StageEdit, show?: string): StageRun {
+  const guarded: StageRun = body => run((show ? guard(show) : '') + body);
+  if (edit) guarded.edit = fields => edit(fields);
+  return guarded;
+}
 type Working = { session: StageSession; directory: string; draft: string; generation: number; live?: StageInventory };
 const unique = () => randomUUID().replaceAll('-', '');
 const guard = (name: string) =>
@@ -131,6 +138,7 @@ export class Ma2StageService {
     private readonly connect: (purpose?: 'layout' | 'preview' | 'selection') => {
       version: string;
       run: StageRun;
+      edit?: StageEdit;
       release: StageRun;
       generation: number;
       directory: () => Promise<string>;
@@ -224,24 +232,25 @@ export class Ma2StageService {
     return installedFactoryEffects(await directory());
   }
   createPresetMaterial(request: import('@tb/schema').PresetMaterialRequest) {
-    const { version, run } = this.connect('selection');
-    return this.exclusive(() => this.identify.createMaterial(request, version, body => run(guard(request.show) + body)));
+    const { version, run, edit } = this.connect('selection');
+    return this.exclusive(() => this.identify.createMaterial(request, version, selectedRun(run, edit, request.show)));
   }
   prepareSelected() {
-    const { version, run } = this.connect('selection');
-    return this.identify.prepareSelected(version, run);
+    const { version, run, edit } = this.connect('selection');
+    return this.identify.prepareSelected(version, selectedRun(run, edit));
   }
   selectedCoverage(requirements: string[][]) {
-    const { version, run } = this.connect('selection');
-    return this.identify.selectedCoverage(requirements, version, run);
+    const { version, run, edit } = this.connect('selection');
+    return this.identify.selectedCoverage(requirements, version, selectedRun(run, edit));
   }
   previewSelected(input: import('@tb/schema').SelectedLightRequest) {
     return this.exclusive(async () => {
-      const { run, release, version } = this.connect('selection');
-      const show = await run("return gma.show.getvar('SHOWFILE')");
+      const { run, release, version, edit } = this.connect('selection');
+      const show = edit ? await edit(['selectedshow']) : await run("return gma.show.getvar('SHOWFILE')");
       if (!show) throw new Error('请先在控台打开 Show');
-      return this.identify.startSelected(input,show,body=>run(guard(show)+body),
-        body=>release("if gma.show.getvar('SHOWFILE')~="+ma2LuaString(show)+" then return 'ended' end;"+body),version);
+      const stop: StageRun = body => release("if gma.show.getvar('SHOWFILE')~="+ma2LuaString(show)+" then return 'ended' end;"+body);
+      if (edit) stop.edit = fields => edit(fields, true);
+      return this.identify.startSelected(input, show, selectedRun(run, edit, show), stop, version);
     });
   }
   saveSelected(request: import('@tb/schema').SelectedCueSave) {

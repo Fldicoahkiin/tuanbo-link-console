@@ -23,10 +23,10 @@ function ratio(kind: FrameRatio, title: string, icon: LucideIcon): [string, stri
 }
 
 export const catalog = {
-  slowShutter: ['慢门', '慢门', Timer, '每秒曝光 8 次，甩头和挥手时连成柔和轨迹。请在 OBS 中播放视频查看'],
-  stepShutter: ['慢门', '抽帧慢门', TimerReset, '每秒曝光 4 次，动作带有明显停顿，音乐速度不变。请在 OBS 中播放视频查看'],
-  rearSync: ['慢门', '后帘同步', Camera, '每次慢门曝光结束时叠入清晰的一帧，突出动作落点。请在 OBS 中播放视频查看'],
-  lightPaint: ['慢门', '舞台光轨', Sparkles, '慢门只保留移动的高光，舞台灯划出光线，暗部保持清晰。请在 OBS 中播放视频查看'],
+  slowShutter: ['慢门', '慢门', Timer, '每秒曝光 8 次，甩头和挥手时连成柔和轨迹。请在 OBS 中查看机位或视频'],
+  stepShutter: ['慢门', '抽帧慢门', TimerReset, '每秒曝光 4 次，动作带有明显停顿，音乐速度不变。请在 OBS 中查看机位或视频'],
+  rearSync: ['慢门', '后帘同步', Camera, '每次慢门曝光结束时叠入清晰的一帧，突出动作落点。请在 OBS 中查看机位或视频'],
+  lightPaint: ['慢门', '舞台光轨', Sparkles, '慢门只保留移动的高光，舞台灯划出光线，暗部保持清晰。请在 OBS 中查看机位或视频'],
   frame1x1: ratio('frame1x1', '方形', Square),
   frame4x5: ratio('frame4x5', '人像', RectangleVertical),
   frame3x4: ratio('frame3x4', '竖照', RectangleVertical),

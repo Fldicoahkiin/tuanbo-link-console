@@ -167,6 +167,15 @@ describe('一键连接根据接收端配线', () => {
   }
   const p = profile('', '');
   const external = { ...createEmptyLinkProject('P1 播放'), playbackSource: 'p1' as const };
+  it('一键连接跳过编辑收发口，播放和 P1 不抢占编辑接口', () => {
+    const edit = { input: 'MA2 IN', output: 'MA2 OUT' };
+    const result = selectConnectionMidiPorts(p, null, [], devices(['MA2 OUT', 'MTC OUT']), detected, 'network', 'midi', edit);
+    expect(result.detail).toContain('MTC OUT');
+    const follow = selectConnectionMidiPorts(p, external, [port('input', edit.input), port('input', 'P1 IN')], null, detected, 'network', 'midi', edit);
+    expect(follow.detail).toContain('P1 IN');
+    const only = selectConnectionMidiPorts(p, null, [], devices(['MA2 OUT']), detected, 'network', 'midi', edit);
+    expect(only.profile.midiPortProfiles.some(row => row.portName === edit.output)).toBe(false);
+  });
   it('Windows 回环从 A 到 B，仅 MIDI 且只有本机虚拟线时也识别运行中的 onPC', () => {
     const selected = selectConnectionMidiPorts(p, null, [], devices([onpcInput, partner, ...loopPorts]), detected, 'midi', undefined);
     expect(selected.detail).toContain(`输出已选「${partner}」`); expect(selected.problem).toBeNull();

@@ -23,10 +23,11 @@ class FakeOutput {
   close(): Promise<void> { this.closes += 1; return this.exit?.promise ?? Promise.resolve(); }
 }
 class FakeInput {
+  static opening: Deferred | null = null;
   closes = 0;
   constructor(readonly receive: (message: NativeMidiMessage) => void, readonly failed: (error: Error) => void,
     readonly idle: (at100ns: bigint) => void) {}
-  open(): Promise<void> { return Promise.resolve(); }
+  open(): Promise<void> { return FakeInput.opening?.promise ?? Promise.resolve(); }
   close(): Promise<void> { this.closes += 1; return Promise.resolve(); }
 }
 
@@ -36,7 +37,7 @@ function closedReason(events: readonly MidiPortEvent[], handle: number): string 
 }
 
 let broker: MidiPortBroker | null = null;
-afterEach(async () => { FakeOutput.opening = null; await broker?.dispose(); broker = null; vi.useRealTimers(); });
+afterEach(async () => { FakeInput.opening = null; FakeOutput.opening = null; await broker?.dispose(); broker = null; vi.useRealTimers(); });
 
 function setup(ports = { midiInputs: [{ id: 0, name: 'P1 MTC' }], midiOutputs: [{ id: 0, name: 'USB MIDI Interface' }, { id: 1, name: 'Microsoft GS Wavetable Synth' }] },
   authorize: () => Promise<void> = () => Promise.resolve()) {
@@ -54,6 +55,65 @@ function setup(ports = { midiInputs: [{ id: 0, name: 'P1 MTC' }], midiOutputs: [
   });
   return { broker, outputs, inputs, events, list };
 }
+
+it('MA2 双向同时启动，等待期间断开一端就释放两端，再连不受旧连接关闭影响', async () => {
+  const { broker, inputs, outputs } = setup();
+  FakeInput.opening = deferred();
+  FakeOutput.opening = deferred();
+  const listener = { message: vi.fn(), idle: vi.fn(), closed: vi.fn() };
+  const edit = () => broker.openMa2('P1 MTC', 'USB MIDI Interface', listener);
+  const opening = edit();
+  await vi.waitFor(() => expect(outputs[0]?.opened).toEqual(['USB MIDI Interface']));
+  expect(inputs).toHaveLength(1);
+  FakeInput.opening.resolve();
+  inputs[0]!.failed(new Error('输入断线'));
+  FakeOutput.opening.resolve();
+  await expect(opening).rejects.toThrow('输入断线');
+  expect([inputs[0]!.closes, outputs[0]!.closes]).toEqual([1, 1]);
+  const first = await edit();
+  await first.close();
+  const second = await edit();
+  await first.close();
+  await expect(broker.open('input', 'P1 MTC')).rejects.toThrow('MA2 编辑');
+  inputs.at(-1)!.failed(new Error('回传断线'));
+  await expect(second.send([159, 127, 90])).rejects.toThrow('关闭');
+  expect(outputs.at(-1)!.sent).toHaveLength(0);
+  await second.close();
+});
+
+it('MA2 编辑未获授权时两个端口都不打开', async () => {
+  const { broker, inputs, outputs } = setup(undefined, () => Promise.reject(new Error('授权已过期')));
+  await expect(broker.openMa2('P1 MTC', 'USB MIDI Interface', {
+    message: vi.fn(), idle: vi.fn(), closed: vi.fn()
+  })).rejects.toThrow('授权已过期');
+  expect([...inputs, ...outputs]).toHaveLength(0);
+});
+
+it('MA2 编辑独占空闲接口，窗口重载不打断，正式时间码可以收回输出', async () => {
+  const { broker, outputs, inputs } = setup();
+  const listener = { message: vi.fn(), idle: vi.fn(), closed: vi.fn() };
+  const edit = () => broker.openMa2('P1 MTC', 'USB MIDI Interface', listener);
+  const input = await broker.open('input', 'P1 MTC');
+  await expect(edit()).rejects.toThrow('正在使用');
+  await broker.close(input);
+  const output = await broker.open('output', 'USB MIDI Interface');
+  await expect(edit()).rejects.toThrow('输出不可用');
+  expect(inputs).toHaveLength(1);
+  await broker.close(output);
+  const pair = await edit();
+  await expect(broker.open('output', 'USB MIDI Interface')).rejects.toThrow('MA2 编辑');
+  await expect(broker.open('input', 'P1 MTC')).rejects.toThrow('MA2 编辑');
+  await broker.releaseWindow();
+  await pair.send([0x9f, 127, 90]);
+  expect(outputs.at(-1)?.sent).toHaveLength(1);
+  const formal = await broker.claimFormal('USB MIDI Interface', '时间码');
+  expect(listener.closed).toHaveBeenCalledOnce();
+  await expect(pair.send([0x9f, 127, 90])).rejects.toThrow('关闭');
+  await pair.close();
+  await expect(edit()).rejects.toThrow('时间码');
+  formal.release();
+  await (await edit()).close();
+});
 
 it('待命只借空闲端口，编辑器和正式播放等它放开再使用', async () => {
   const { broker, outputs } = setup();

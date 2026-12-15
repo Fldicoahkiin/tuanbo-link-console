@@ -1,3 +1,5 @@
+import { moveMidiFader, readMidiFaders } from './ma2-midi-faders';
+import { Ma2MidiLine } from './ma2-midi-line';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -144,6 +146,7 @@ export class Ma2LiveService {
     if (relogin && relogin.kind !== 'connected') return relogin;
     if (this.scope !== scope) return { kind: 'idle' };
     if (this.failed) return { kind: 'stopped', reason: ma2ReloginReason(this.faderFailure ?? '实时推杆已停止，请重新连接'), limit: false };
+    if (this.faderRequest?.network.host === 'midi' && this.snapshot) return { kind: 'connected' };
     return this.client?.connected ? { kind: 'connected' } : { kind: 'idle' };
   }
   release(): void {
@@ -170,7 +173,7 @@ export class Ma2LiveService {
     const scope = this.key(request);
     const generation = this.generation;
     // With the console plugin chosen nothing more goes to the console than before M7: no Button session, no read.
-    if (this.channels.chosen() !== 'webRemote') return snapshot;
+    if (request.network.host === 'midi' || this.channels.chosen() !== 'webRemote') return snapshot;
     if (origin === 'operator' || !this.channels.has(scope)) await this.probeButtonArea(request, request, generation);
     else if (this.channels.forKey(scope, 101) === 'webRemote') {
       try { await this.buttonSession(request); }
@@ -184,6 +187,11 @@ export class Ma2LiveService {
     const generation = this.generation;
     await verifyMa2ShowSource(this.telnet(request), request.expectedSource, this.carried);
     if (generation !== this.generation) throw new Error('控台连接已改变');
+    if (request.network.host === 'midi') {
+      this.scope = this.key(request);
+      this.faderRequest = { network: request.network, expectedSource: request.expectedSource, page: request.page };
+      return this.read({ ...this.faderRequest, start: request.start });
+    }
     const client: Ma2LivePlayback = this.faderSocket(request.network.host, reason => this.faderDropped(client, reason)); this.client = client;
     try {
       await client.connect(request.username, request.password);
@@ -247,6 +255,19 @@ export class Ma2LiveService {
       const relogin = this.faderRelogin.view(this.key(request));
       throw new Error(relogin?.kind === 'relogin' ? `网页遥控断了，正在自动重新登录（第 ${relogin.attempt} 次）` : '实时推杆已停止，请重新连接');
     }
+    if (request.network.host === 'midi') {
+      const generation = this.generation, line = this.telnet(request);
+      if (!(line instanceof Ma2MidiLine) || !this.faderRequest || this.scope !== this.key(request)) throw new Error('请先连接 MIDI 推杆');
+      try {
+        this.snapshot = await readMidiFaders(line, request, () => {
+          if (this.generation !== generation || line !== this.telnet(request)) throw new Error('控台连接已改变');
+        });
+        return this.snapshot;
+      } catch (cause) {
+        if (generation === this.generation) { this.failed = true; this.snapshot = null; this.faderFailure = message(cause); }
+        throw cause;
+      }
+    }
     if (!this.client) {
       const generation = this.generation;
       const profile = (await this.profiles()).find(value => value.host === request.network.host);
@@ -280,6 +301,15 @@ export class Ma2LiveService {
     catch (error) { return { kind: 'unavailable', reason: error instanceof Error ? error.message : String(error) }; }
     if (this.observerFailure) throw new Error(this.observerFailure);
     const host = request.network.host;
+    if (host === 'midi') {
+      const line = this.telnet(request);
+      if (!(line instanceof Ma2MidiLine)) throw new Error('MA2 编辑接口已改变');
+      const key = request.page + '.' + request.slot;
+      const item = (await line.executors([key])).get(key);
+      if (!item || item.state === 'unknown') return { kind: 'unavailable', reason: '控台没有提供这个执行器的 Cue 状态' };
+      if (item.state === 'missing') return { kind: 'empty' };
+      return { kind: 'executor', name: item.name, running: item.state !== 'off', cue: item.state === 'off' ? '' : item.state };
+    }
     if (this.observer?.host !== host) {
       this.releaseObserver();
       const client = this.socket(host);
@@ -315,7 +345,9 @@ export class Ma2LiveService {
   async currentCue(input: Ma2CurrentCueRequest): Promise<number | null> {
     const request = ma2CurrentCueRequestSchema.parse(input);
     const address = `Executor ${request.page}.${request.slot}`;
-    const result = await runMa2GuardedLua(this.telnet(request), [
+    const line = this.telnet(request);
+    const key = request.page + '.' + request.slot;
+    const result = line instanceof Ma2MidiLine ? (await line.executors([key])).get(key)?.state : await runMa2GuardedLua(line, [
       'local o=gma.show.getobj;',
       `if not o.handle('${address}') then return 'missing' end;`,
       `local c=o.handle('${address} Cue');if not c then return 'off' end;`,
@@ -343,6 +375,24 @@ export class Ma2LiveService {
    */
   async readBack(network: Ma2NetworkTarget, executors: readonly string[]): Promise<Map<string, LightingReadBack>> {
     const results = new Map<string, LightingReadBack>();
+    if (network.host === 'midi') {
+      const line = this.telnet({ network });
+      if (!(line instanceof Ma2MidiLine)) throw new Error('MA2 编辑接口已改变');
+      for (let i = 0; i < executors.length; i += 64) {
+        const page = executors.slice(i, i + 64);
+        try {
+          const states = await line.executors(page);
+          for (const [key, item] of states) {
+            results.set(key, item.state === 'missing' || item.state === 'unknown'
+              ? { verified: 'unknown', reason: '控台没有提供这个执行器的 Cue 状态', read: true }
+              : { verified: item.state === 'off' ? 'off' : 'running' });
+          }
+        } catch (error) {
+          for (const key of page) results.set(key, { verified: 'unknown', reason: message(error), read: true });
+        }
+      }
+      return results;
+    }
     const fader = this.faderRequest && sameNetwork(this.faderRequest.network, network) ? this.faderRequest : null;
     const scope = fader ? this.key(fader) : null;
     const ranges = new Map<string, { page: number; start: number; buttons: boolean; slots: { executor: string; slot: number }[] }>();
@@ -614,8 +664,17 @@ export class Ma2LiveService {
     if (this.guard) clearTimeout(this.guard);
     this.guard = setTimeout(() => { this.release(); this.failed = true; this.faderFailure = '推杆页按住的键 1.5 秒没有续上，已经松开，推杆页停下了'; this.client?.close(); }, 1500);
   }
-  input(input: Ma2LiveInput): void {
-    const request = ma2LiveInputSchema.parse(input); this.telnet(request);
+  input(input: Ma2LiveInput): void | Promise<void> {
+    const request = ma2LiveInputSchema.parse(input);
+    const line = this.telnet(request);
+    if (line instanceof Ma2MidiLine) {
+      const generation = this.generation;
+      return moveMidiFader(line, request, () => generation === this.generation && !this.failed && this.scope === this.key(request) ? this.snapshot : null)
+        .catch((cause: unknown) => {
+          if (generation === this.generation) { this.failed = true; this.snapshot = null; this.faderFailure = message(cause); }
+          throw cause;
+        });
+    }
     const release = request.action.kind === 'button' && !request.action.pressed;
     const key = request.action.kind === 'button' ? `${request.page}:${request.slot}:${request.action.id}` : '';
     if (release) {

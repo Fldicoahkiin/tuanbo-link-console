@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { stat, statfs } from 'node:fs/promises';
-import { obsOutputSceneName, firstTimeWarning, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies, type RunningPictureSeek } from '@tb/core/link';
+import { MANAGED_OBS_SCENE_NAME, obsOutputSceneName, firstTimeWarning, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies, type RunningPictureSeek } from '@tb/core/link';
 import type { LinkProject, NativeObsPrepare } from '@tb/schema';
 import type { ObsWebSocketAdapter } from './obs-websocket-adapter';
 import { MediaOnAirError, MediaOutOfStepError, type ObsMediaScenes } from './obs-media-scenes';
@@ -337,9 +337,13 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
   const holdMaterials = materialTargets.map(target => ({ sourceName: target.sourceName, image: target.asset.kind === 'image' }));
   const hold = pictureHold(preload, obs.mediaScenes, holdMaterials, services.held, [() => logger.flush(), releaseCapture]);
   /** The scenes the song's plan switches to and its materials' scenes: where our music item goes. */
+  const effectCameras = () => project.rundown.find(entry => entry.id === itemId)?.cues.flatMap(cue =>
+    cue.enabled && cue.effects?.some(effect => !effect.disabled && !effect.trackHidden)
+      ? cue.actions.flatMap(action => action.kind === 'obs.setProgramScene' ? [action.sceneName] : []) : []) ?? [];
   const songScenes = (): string[] => {
     const item = project.rundown.find(entry => entry.id === itemId);
     return [...new Set([...(item?.cues ?? []).filter(cue => cue.enabled).flatMap(cue => cue.actions.flatMap(action => action.kind === 'obs.setProgramScene' ? [action.sceneName] : [])),
+      ...effectCameras().length ? [MANAGED_OBS_SCENE_NAME] : [],
       ...materialTargets.map(target => obsOutputSceneName(target.sceneName))])];
   };
   const connectMusic = async (target: NativePlayerService['audioCaptureIdentity'], assertCurrent: () => void): Promise<void> => {
@@ -542,6 +546,11 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       // The plan as it is now: after a reconnect, a newer one the song took (R9).
       const upcoming = songScenes();
       const prepareStructure = async (): Promise<void> => {
+        const cameras = effectCameras();
+        if (cameras.length) {
+          await obs.mediaScenes.prepareCameraLooks(cameras);
+          assertCurrent();
+        }
         for (const entry of opening.cues) for (const action of entry.cue.actions) {
           if (action.kind !== 'obs.setProgramScene' || !action.sceneLayers) continue;
           await obs.mediaScenes.prepareComposition(action.sceneName, action.sceneLayers, upcoming.filter(name => name !== action.sceneName));

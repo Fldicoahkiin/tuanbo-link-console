@@ -53,7 +53,7 @@ export type WaveformCacheEntry = { peaks: number[]; sourceVerified: boolean };
 
 /** Saving over a file that 0.5.8 and earlier still open, with content they cannot: the operator is asked first
  * (main process link:save-project), and the file is kept beside it under this name. */
-export type OlderFormatFile = { backupName: string; pictureEffects?: boolean | 'expanded' };
+export type OlderFormatFile = { backupName: string; pictureEffects?: boolean | 'expanded' | 'camera' };
 const OLDER_FORMAT_BACKUP = '旧版本可打开的备份';
 const MAX_OLDER_FORMAT_BACKUPS = 99;
 
@@ -137,7 +137,7 @@ export class LinkProjectService {
     return this.withProjectFile(projectPath, async () => {
       const existing = await inspectProjectDestination(projectPath);
       if (schemaVersion >= 20 && existing && existing.version < schemaVersion) {
-        return { backupName: basename(await freeBackupPath(projectPath)), pictureEffects: schemaVersion === 21 ? 'expanded' : true };
+        return { backupName: basename(await freeBackupPath(projectPath)), pictureEffects: schemaVersion === 22 ? 'camera' : schemaVersion === 21 ? 'expanded' : true };
       }
       return schemaVersion === 3 && existing && existing.version <= legacyReadableSchemaVersion
         ? { backupName: basename(await freeBackupPath(projectPath)) } : null;

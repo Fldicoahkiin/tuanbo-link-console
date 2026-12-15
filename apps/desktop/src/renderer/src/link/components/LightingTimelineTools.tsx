@@ -16,7 +16,7 @@ export function LightingTimelineTools(props: Pick<LightingTimelineProps, 'docume
   const [busy, setBusy] = useState(false);
   const close = (): void => { if (!busy) props.onClose(); };
   const body = props.tool === 'sync'
-    ? method === 'midi' ? <p className="lighting-tool-note">当前用 MIDI 时间码同步，不需要扫描或同步控台节目。音频和端口请在设备设置里配置。</p> : <EditorMa2Sync disabled={props.disabled} notify={props.notify} onBusy={setBusy} />
+    ? method === 'midi' ? <p className="lighting-tool-note">当前只发 MIDI 时间码。要同步控台节目，请在设备设置的控台连接中选择 MIDI 编辑接口或网线。</p> : <EditorMa2Sync disabled={props.disabled} notify={props.notify} onBusy={setBusy} />
     : <fieldset disabled={props.disabled} className="lighting-tool-fields">{props.tool === 'tempo' ? <LightingArrangementSettings document={props.document} onChange={props.onChange} /> : <LightingFileActions document={props.document} onChange={props.onChange} notify={props.notify} />}</fieldset>;
   // In the lighting workbench the tool takes the library's place; in the editor it is a window.
   if (props.inline) return <section className="lighting-tool-panel" aria-label={titles[props.tool]}>

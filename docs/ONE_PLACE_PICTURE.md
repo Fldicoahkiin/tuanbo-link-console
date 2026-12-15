@@ -24,6 +24,8 @@
 
 ## 某一帧该显示什么
 
+2026-12-15 机位特效只在生效区间将机位作为叠加画面中的一层。SceneOutputTimeline.pictureAt 用 compileClipLooks 计算同一帧的样子，停播预览和正式播放共用 compositionCue。动画帧只更新变换和滤镜，机位被上层覆盖时不出画。结束、隐藏或删除色块后继续按当前图层出画。见 content-timeline.test.ts 与 obs-program-session.test.ts。
+
 2026-12-14，播放中连续定位，只保留尚未执行的最后一次定位。声卡确认后废弃旧位置的预热结果，按当前位置重新检查下一段。复用同一来源要等过期的预热退出，机位和别的素材可以先切。改机位长度后，底下的视频要按新露出的帧预热。预热只检查仍占着解码器的片段。回归见 obs-program-session.test.ts 和 obs-media-preload.test.ts。
 
 2026-12-13，OBS 33 的视频在末帧仍可能报播放中，随后位置回到 0 或 45 毫秒才报结束。在这段时间暂停定位会卡在片头。编辑器和节目定位、正在显示的同一来源换段时，OBS 自带的视频来源在片尾等旧一遍结束，按新的播放位置定位。已经跟上音乐的片段保持播放。定位超时仍停在片头时，此次明确失败，不重发。下次独立定位才重新打开该解码器，正常暂停在片头不重开。见 obs-media-scenes.test.ts。
@@ -74,7 +76,7 @@
 
 2026-12-14 裁幅在 `obsMaterialPresentation` 内按当前素材可见尺寸、缩放、镜像、旋转和基础画布计算，保留位置、已有裁剪和原来的像素比例。只在色块期间裁掉边缘，下面有素材时会露出下层。静态裁幅只更新边界，动态裁幅和其他特效共用 `compileClipLooks` 的时间进度。画面参数随特效或转场保存在格式 21，素材转场的两侧使用同一组设置。见 `content-timeline.test.ts`、`media-obs-transform.test.ts`、`obs-media-preload.test.ts`。
 
-2026-12-13 慢门只改素材视频的画面。在 `obsMaterialPresentation` 中确定每秒曝光次数和方式。OBS 视频组件的 `tblink_slow_shutter` 在显存中分段累积，每次曝光结束才更新画面。慢门每秒 8 次，抽帧慢门 4 次，后帘同步 6 次且加重收尾帧，舞台光轨 5 次且只保留高光。暂停、定位跳变、撤下特效时不沿用旧曝光。旧组件缺少该滤镜时提示「安装或更新组件」，素材正常播放。见 `content-timeline.test.ts` 和 `obs-media-preload.test.ts`。
+2026-12-13 慢门只改机位或视频的画面。在 `obsMaterialPresentation` 中确定每秒曝光次数和方式。OBS 视频组件的 `tblink_slow_shutter` 在显存中分段累积，每次曝光结束才更新画面。慢门每秒 8 次，抽帧慢门 4 次，后帘同步 6 次且加重收尾帧，舞台光轨 5 次且只保留高光。暂停、定位跳变、撤下特效时不沿用旧曝光。旧组件缺少该滤镜时提示「安装或更新组件」，素材正常播放。见 `content-timeline.test.ts` 和 `obs-media-preload.test.ts`。
 
 2026-12-13 旧工程中的模糊、像素化和方向拖影在 OBS 用两次缩放取样后还原尺寸。动作残影和长曝光拖尾在配套 OBS 视频组件（`tools/obs/media-source/motion-trail.c`）中使用两张交替的显存纹理，按帧间隔衰减，暂停静止后回到原帧。它们依赖实际播放过的画面，仅在 OBS 中播放时可见。旧组件无法添加滤镜时明确提示更新，素材照播。见 `obs-media-preload.test.ts` 和 `content-timeline.test.ts`。
 

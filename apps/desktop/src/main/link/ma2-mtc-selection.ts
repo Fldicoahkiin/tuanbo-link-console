@@ -1,3 +1,4 @@
+import { Ma2MidiLine } from './ma2-midi-line';
 import { randomBytes } from 'node:crypto';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { z } from 'zod';
@@ -104,22 +105,27 @@ export function ma2NativeSelectorWrite(target: number, commands: readonly string
     || commands.some(command => !selectorCommand.test(command) || command.includes('\n'))) throw new Error('选曲序列编号或步骤无效');
   const parts = commands.map(selectorParts);
   const file = 'tblink_selector_check_' + randomBytes(12).toString('hex');
+  return `local targetNumber,stepCount,checkFile,stepText=${target},${commands.length},'${file}',${ma2SelectorXmlLiteral(parts.map(row => row.join('|')).join('\n'))};` + nativeSelectorBody(checkTarget);
+}
+
+/** Both transports install and verify the same draft before copying it to the marked selector. */
+export function nativeSelectorBody(checkTarget: string): string {
   return `
     local o,p=gma.show.getobj,gma.show.property
-    local target='Sequence ${target}'
+    local target='Sequence '..targetNumber
     local draft
     for n=9989,1,-1 do
-      if n~=${target} and not o.handle('Sequence '..n) then draft='Sequence '..n;break end
+      if n~=targetNumber and not o.handle('Sequence '..n) then draft='Sequence '..n;break end
     end
     assert(draft,'No free Sequence for selector preparation')
     local created
     local ok,err=pcall(function()
-      gma.cmd('Store '..draft..' Cue 1 Thru ${commands.length} /values=false /valuetimes=false /effects=false /keepactive /nc')
+      gma.cmd('Store '..draft..' Cue 1 Thru '..stepCount..' /values=false /valuetimes=false /effects=false /keepactive /nc')
       created=assert(o.handle(draft),'Selector Cue creation failed')
-      assert(o.amount(created)==${commands.length + 1},'Selector Cue count differs')
+      assert(o.amount(created)==stepCount+1,'Selector Cue count differs')
       local index=0
       local expected={}
-      for line in (${ma2SelectorXmlLiteral(parts.map(row => row.join('|')).join('\n'))}):gmatch('[^'..string.char(10)..']+') do
+      for line in stepText:gmatch('[^'..string.char(10)..']+') do
         index=index+1
         local cue=draft..' Cue '..index
         local part=0
@@ -132,9 +138,9 @@ export function ma2NativeSelectorWrite(target: number, commands: readonly string
         end
         assert(o.amount(assert(o.handle(cue)))==part,'Selector part count differs')
       end
-      assert(index==${commands.length},'Missing selector command')
-      gma.cmd('Export '..draft..' ${file} /o')
-      local f=assert(io.open(gma.show.getvar('PATH')..'/importexport/${file}.xml','rb'))
+      assert(index==stepCount,'Missing selector command')
+      gma.cmd('Export '..draft..' '..checkFile..' /o')
+      local f=assert(io.open(gma.show.getvar('PATH')..'/importexport/'..checkFile..'.xml','rb'))
       local xml=f:read('*a');f:close()
       assert(not xml:find('<CueDatas',1,true),'Unexpected fixture data in selector')
       local count=0
@@ -151,7 +157,7 @@ export function ma2NativeSelectorWrite(target: number, commands: readonly string
       gma.cmd('Label '..target..' "${selectorName}"')
       assert(o.label(h)=='${selectorName}','Selector name not confirmed')
     end)
-    os.remove(gma.show.getvar('PATH')..'/importexport/${file}.xml')
+    os.remove(gma.show.getvar('PATH')..'/importexport/'..checkFile..'.xml')
     if created and o.handle(draft)==created then
       gma.cmd('Delete '..draft..' /nc')
       assert(not o.handle(draft),'Temporary selector Sequence was not removed')
@@ -470,7 +476,8 @@ export class Ma2MtcSelectionService {
         ? new Map(known.entries.map(entry => [entry.target, entry])) : null;
       if (source.show !== ranges.show || (ranges.generation && ranges.generation !== source.generation)) throw new Error('控台 Show 已切换，没有准备选曲');
       const guard = `assert(gma.show.getvar('SHOWFILE')==${ma2LuaString(source.show)} and TBLINK_BRIDGE_GENERATION==${ma2LuaString(source.generation)},'Show or session changed');`;
-      const run = (body: string) => runMa2GuardedLua(connection, guard + body, gate);
+      const run = (body: string, fields: (string | number)[]) => connection instanceof Ma2MidiLine
+        ? connection.work(source, fields, gate, task?.signal) : runMa2GuardedLua(connection, guard + body, gate);
       // Marker belongs to the native Show, so another computer reuses the same selector.
       stage('正在查找控台上负责按时间码选歌的序列');
       const markers = new Set<number>();
@@ -491,7 +498,7 @@ export class Ma2MtcSelectionService {
       }
       const points = selectionPoints(candidates, ranges.afterRollSeconds), numbers = candidates.map(entry => entry.target);
       const commands = points.map(point => numbers.length ? ma2MtcSelectionCommand(numbers, point.timecode) : `Off Timecode ${owned}`);
-      const position = positionSchema.parse(JSON.parse(await run(`local o=gma.show.getobj;local n=${owned};local exists=n>0 and o.handle('Sequence '..n)~=nil;if exists then assert(o.label(o.handle('Sequence '..n))=='${selectorName}','Selector sequence changed') elseif n==0 then for i=9900,99999 do if not o.handle('Sequence '..i) and not o.handle('Timecode '..i) then n=i;break end end;assert(n>0,'No free selector object') end;return '{"number":'..n..',"exists":'..tostring(exists)..'}'`)));
+      const position = positionSchema.parse(JSON.parse(await run(`local o=gma.show.getobj;local n=${owned};local exists=n>0 and o.handle('Sequence '..n)~=nil;if exists then assert(o.label(o.handle('Sequence '..n))=='${selectorName}','Selector sequence changed') elseif n==0 then for i=9900,99999 do if not o.handle('Sequence '..i) and not o.handle('Timecode '..i) then n=i;break end end;assert(n>0,'No free selector object') end;return '{"number":'..n..',"exists":'..tostring(exists)..'}'`, ['selector', owned])));
       const context = { network, expectedSource: { show: source.show, generation: source.generation, version: source.version } };
       let currentSequence: string | null = null;
       if (position.exists) {
@@ -513,11 +520,14 @@ export class Ma2MtcSelectionService {
         const check = currentSequence === null ? `assert(not gma.show.getobj.handle('Sequence ${position.number}'),'Selector position occupied');`
           : `local h=gma.show.getobj.handle('Sequence ${position.number}');assert(h and gma.show.property.get(h,'Info')=='${MA2_MTC_SELECTOR_MARK}','Selector ownership changed');gma.cmd('Export Sequence ${position.number} ${file} /o'..${ma2ExchangePath});assert(canonical(read('${file}'))==canonical(${ma2SelectorXmlLiteral(currentSequence)}),'Selector changed during write');`;
         const read = `local p=gma.show.getvar('PATH')..'/importexport/';local function read(n)local f=assert(io.open(p..n..'.xml','rb'));local s=f:read('*a');f:close();return s end;local function canonical(s)return s:gsub('<Info[^>]*/>',''):gsub('>[%s]+<','><') end;`;
-        if (/^3\.3\.4(?:\.|$)/.test(source.version)) {
-          await run(ma2NativeSelectorWrite(position.number, commands, read + check));
+        if (connection instanceof Ma2MidiLine) {
+          await connection.work(source, ['selectwrite', position.number, file.slice(15), currentSequence ?? '',
+            ...commands.map(command => selectorParts(command).join('|'))], gate, task?.signal);
+        } else if (/^3\.3\.4(?:\.|$)/.test(source.version)) {
+          await runMa2GuardedLua(connection, guard + ma2NativeSelectorWrite(position.number, commands, read + check), gate);
         } else {
           const desiredSequence = ma2MtcSelectorSequence(position.number, source.version, commands);
-          await run(`${read}${check}local f=assert(io.open(p..'${file}_desired.xml','wb'));assert(f:write(${ma2SelectorXmlLiteral(desiredSequence)}));assert(f:close());gma.cmd('Import ${file}_desired.xml At Sequence ${position.number} /o /nc'..${ma2ExchangePath});return 'written'`);
+          await runMa2GuardedLua(connection, guard + `${read}${check}local f=assert(io.open(p..'${file}_desired.xml','wb'));assert(f:write(${ma2SelectorXmlLiteral(desiredSequence)}));assert(f:close());gma.cmd('Import ${file}_desired.xml At Sequence ${position.number} /o /nc'..${ma2ExchangePath});return 'written'`, gate);
         }
         if (currentSequence) await this.backups.record(bridge, { console: endpoint, object: `Sequence ${position.number}`, files: [file] });
         const actual = await bridge.request('SEQUENCE', position.number);
@@ -532,12 +542,12 @@ export class Ma2MtcSelectionService {
       const present = source.entries.some(entry => entry.target === position.number);
       let current: string;
       if (present) {
-        if (await run(`return tostring(gma.show.property.get(gma.show.getobj.handle('Timecode ${position.number}'),'Info'))`) !== MA2_MTC_SELECTOR_MARK) throw new Error('控台选曲时间线的位置被其他内容占用，没有覆盖');
+        if (await run(`return tostring(gma.show.property.get(gma.show.getobj.handle('Timecode ${position.number}'),'Info'))`, ['info', position.number]) !== MA2_MTC_SELECTOR_MARK) throw new Error('控台选曲时间线的位置被其他内容占用，没有覆盖');
         current = await bridge.request('READ', position.number);
       } else {
         changed = true;
         current = await bridge.request('CREATE', position.number, '', createMa2TimecodeXml(position.number, selectorName, source.version));
-        await run(`gma.cmd('Assign Timecode ${position.number} /Info="${MA2_MTC_SELECTOR_MARK}"');return 'marked'`);
+        await run(`gma.cmd('Assign Timecode ${position.number} /Info="${MA2_MTC_SELECTOR_MARK}"');return 'marked'`, ['mark', position.number]);
         current = await bridge.request('READ', position.number);
       }
       const selector = ma2MtcPlaybackSettings(ma2SongTimecodeXml(current, position.number, { name: selectorName, startMs: 0, executor: executor,
@@ -605,7 +615,7 @@ export class Ma2MtcSelectionService {
       if (changed) {
         const off = `Off Timecode ${[position.number, ...numbers].join(' + ')}`;
         const lines = /^3\.3\.4(?:\.|$)/.test(source.version) ? selectorParts(off) : [off];
-        await run(lines.map(command => `gma.cmd('${command}');`).join('') + "return 'prepared'");
+        await run(lines.map(command => `gma.cmd('${command}');`).join('') + "return 'prepared'", ['off', ...lines]);
       }
       const latestSongs = latest.entries.filter(entry => !entry.internal && entry.slot === MA2_SONG_TIMECODE_SLOT);
       const latestNumbers = new Set(latestSongs.map(entry => entry.target));

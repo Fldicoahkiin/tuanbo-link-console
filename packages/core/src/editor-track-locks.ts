@@ -16,9 +16,9 @@ export function assertAudioTrackLocks(item: RundownItem, next: ReferenceAudio | 
 
 function lockedBlocks(content: RundownItemContent, keys: Set<string>): Map<string, string> {
   const blocks = new Map<string, string>();
-  for (const clip of content.referenceMediaClips) for (const effect of clip.effects ?? []) {
+  for (const clip of [...content.referenceMediaClips, ...content.cues]) for (const effect of clip.effects ?? []) {
     const key = JSON.stringify([clip.id, effect.id]);
-    if (keys.has(key)) blocks.set(key, JSON.stringify([clip.startTimecode, effect]));
+    if (keys.has(key)) blocks.set(key, JSON.stringify(['timecode' in clip ? clip.timecode : clip.startTimecode, effect]));
   }
   for (const cue of content.cues) for (const action of cue.actions) {
     if (action.kind !== 'obs.setProgramScene' || !action.transition) continue;

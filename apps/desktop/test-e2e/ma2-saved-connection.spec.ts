@@ -22,7 +22,7 @@ test('已保存控台直接连接，失败保持布局并显示具体端口', as
     });
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
-    await page.getByLabel('MA2 连接方式', { exact: true }).selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     await page.getByRole('button', { name: /^(连接控台|读取 Cue)$/ }).click();
     await expect(page.locator('.ma2-network-settings > .ma2-advanced-settings')).not.toHaveAttribute('open');
     await page.getByLabel('MA2 控台 IP', { exact: true }).scrollIntoViewIfNeeded();

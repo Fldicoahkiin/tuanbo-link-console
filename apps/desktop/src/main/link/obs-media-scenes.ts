@@ -2,12 +2,13 @@ import { layoutFilterKind, planLayout, type LayoutState, type PictureLayout } fr
 import type { ObsOperationRunner } from './obs-request-scheduler';
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { EXACT_OBS_VIDEO } from './obs-media-collection';
-import type { LinkMediaAsset } from '@tb/schema';
-import { MANAGED_OBS_SCENE_NAME, materialSceneNames, obsOutputSceneName, OBS_PICTURE_FILTER_KIND, obsMaterialPresentation, PICTURE_DRIFT_TOLERANCE_MS, type ManagedMediaEvent, type ObsMaterialFilterSettings, type RunningPictureSeek } from '@tb/core/link';
+import type { LinkAction, LinkMediaAsset } from '@tb/schema';
+import { CAMERA_LOOK_PREFIX, MANAGED_OBS_SCENE_NAME, materialSceneNames, obsOutputSceneName, OBS_PICTURE_FILTER_KIND, obsMaterialPresentation, PICTURE_DRIFT_TOLERANCE_MS, type ManagedMediaEvent, type ObsMaterialFilterSettings, type RunningPictureSeek } from '@tb/core/link';
 import { z } from 'zod';
 import { includesObsMediaPath, sameObsMediaPath, verifyRelocatedObsMediaPath } from './obs-media-paths';
 import { MemoryMaterialOwnLooks, ownLookOf, type MaterialOwnLooks } from './obs-material-own-looks';
 
+type CameraLook = NonNullable<Extract<LinkAction, { kind: 'obs.setProgramScene' }>['cameraLook']>;
 type Request = <T>(operation: () => Promise<T>, label: string) => Promise<T>;
 type MediaState = { mediaState: string; mediaDuration: number; mediaCursor: number };
 // OBS can send null despite the WebSocket declaration. The owned decoder
@@ -219,6 +220,8 @@ export class ObsMediaScenes {
    * sound plays. A start of the same clip continues it; a scene switch back to the
    * decoder's scene gives it that sound again. */
   private readonly startedClips = new Map<string, { clipId: string; audible: boolean; editor?: boolean; startup?: { cursor: number; until: number } }>();
+  // Filters on an OBS scene affect every use of that scene. Isolate them on a nested scene we own.
+  private readonly cameraLooks = new Map<string, string>();
   private readonly cameraItems = new Map<string, number>();
   private outputItems: OutputLayout | null = null;
   private materials: MaterialIndex | null = null;
@@ -448,7 +451,7 @@ export class ObsMediaScenes {
     this.invalidateScenes();
     this.creatingOutput = null; this.preparingCameras = Promise.resolve();
     this.creating.clear(); this.preparingMaterials.clear(); this.prepared.clear(); this.active.clear(); this.startedClips.clear();
-    this.cameraItems.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false;
+    this.cameraItems.clear(); this.cameraLooks.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false;
     this.invalidateLayout(); this.layoutLayers = []; this.primed.clear(); this.looks.clear(); this.liveItems.clear();
     this.editorSeeks.clear(); this.liveEdits.clear(); this.openingDecoders.clear(); this.stoppingDecoders.clear(); this.untrusted.clear(); this.filterStates.clear(); this.filterProblems.clear(); this.canvas = null;
   }
@@ -582,7 +585,22 @@ export class ObsMediaScenes {
 
   /** Input changes do not change the list of scenes. A scene event while
    * GetSceneList is pending must leave the next check outstanding. */
-  invalidateScenes(): void { this.sceneRevision++; }
+  invalidateScenes(): void {
+    this.sceneRevision++;
+  }
+
+  /** Unrelated SceneCreated/ListChanged notifications must not invalidate the on-air camera. */
+  invalidateCamera(name: string, itemId?: number): void {
+    if (itemId !== undefined && this.cameraItems.get(name) !== itemId) return;
+    this.cameraItems.delete(name);
+    for (const [camera, wrapper] of this.cameraLooks) {
+      if (name !== camera && name !== wrapper) continue;
+      this.cameraLooks.delete(camera);
+      this.looks.delete(wrapper);
+      this.filterStates.delete(wrapper);
+      this.filterProblems.delete(wrapper);
+    }
+  }
 
   /** Concurrent material preparations share the existence check and the one create. */
   ensureOutput(): Promise<void> {
@@ -598,7 +616,7 @@ export class ObsMediaScenes {
       const uuid = output?.sceneUuid ?? (!output ? (await this.request(() => this.client.call('CreateScene', { sceneName: MANAGED_OBS_SCENE_NAME }), '创建联动台输出')).sceneUuid : null);
       if (!current()) throw new Error('OBS 场景集合已更换，旧输出已作废');
       if (typeof uuid === 'string' && this.outputUuid !== uuid) {
-        this.outputUuid = uuid; this.openingDecoders.clear(); this.stoppingDecoders.clear(); this.cameraItems.clear(); this.savedMaterials.clear(); this.restoredItemIds = false; this.invalidateLayout();
+        this.outputUuid = uuid; this.openingDecoders.clear(); this.stoppingDecoders.clear(); this.cameraItems.clear(); this.cameraLooks.clear(); this.savedMaterials.clear(); this.restoredItemIds = false; this.invalidateLayout();
       }
       if (typeof uuid === 'string') this.checkedScenes = revision;
     }).finally(() => { if (this.creatingOutput === pending) this.creatingOutput = null; });
@@ -1056,7 +1074,10 @@ export class ObsMediaScenes {
         if (this.savedMaterials.get(item.sourceName) === item.sceneItemId) return [item.sourceName.replace(/·来源(?:·预备)?$/u, '')];
         return this.cameraItems.get(item.sourceName) === item.sceneItemId ? [item.sourceName] : [];
       });
-    return wanted.length === layers.length && wanted.every((name, index) => name === layers[index]);
+    return wanted.length === layers.length && wanted.every((name, index) => {
+      const expected = this.cameraLooks.get(name);
+      return (expected && this.layoutLayers[index] === expected ? expected : name) === layers[index];
+    });
   }
 
   /** Select and stack only items owned by the console. Audio capture and user items are outside this set. */
@@ -1106,10 +1127,79 @@ export class ObsMediaScenes {
     return requests;
   }
 
-  async compose(sceneName: string, layers: string[]): Promise<void> {
+  /** Build an isolated reference before the cut. Never adopt a scene based on its name alone. */
+  async prepareCameraLooks(names: readonly string[]): Promise<void> {
+    if (!names.length) return;
+    return this.run(async () => {
+      await this.ensureOutput();
+      for (const name of new Set(names)) await this.cameraLookScene(name);
+    });
+  }
+
+  private async cameraLookScene(name: string): Promise<string> {
+    if (name === MANAGED_OBS_SCENE_NAME || name.startsWith(CAMERA_LOOK_PREFIX) || name.startsWith(MATERIAL_SCENE_PREFIX))
+      throw new Error('请为机位选择原有 OBS 场景，不能选择联动台输出');
+    const known = this.cameraLooks.get(name);
+    if (known) return known;
+    const inventory = await this.request(() => this.client.call('GetSceneList'), '读取特效机位');
+    const camera = inventory.scenes.find(scene => scene.sceneName === name)?.sceneUuid;
+    if (typeof camera !== 'string' || !camera) throw new Error(`OBS 中找不到机位「${name}」`);
+    const sceneName = CAMERA_LOOK_PREFIX + camera;
+    const existing = inventory.scenes.find(scene => scene.sceneName === sceneName);
+    const key = { realm: 'OBS_WEBSOCKET_DATA_REALM_GLOBAL', slotName: 'tblink.cameraLook.' + camera };
+    if (existing) {
+      const saved = await this.request(() => this.client.call('GetPersistentData', key), '核对机位特效场景归属');
+      if (typeof existing.sceneUuid !== 'string' || existing.sceneUuid !== saved.slotValue)
+        throw new Error(`无法确认「${sceneName}」属于联动台，请检查 OBS 中的同名场景`);
+      const response = await this.request(() => this.client.call('GetSceneItemList', { sceneName }), '检查特效机位');
+      const items = compositionItemsSchema.parse(response.sceneItems);
+      if (items.length !== 1 || items[0]?.sourceUuid !== camera || !items[0].sceneItemEnabled)
+        throw new Error(`「${sceneName}」中的机位已变化，请检查 OBS 场景`);
+    } else {
+      const created = await this.request(() => this.client.call('CreateScene', { sceneName }), '创建机位特效场景');
+      if (!created.sceneUuid) throw new Error('OBS 没有返回机位特效场景编号，请检查 OBS 版本');
+      await this.request(() => this.client.call('CreateSceneItem', { sceneName, sourceName: name, sceneItemEnabled: true }), '引用原机位');
+      await this.request(() => this.client.call('SetPersistentData', { ...key, slotValue: created.sceneUuid }), '记住机位特效场景');
+    }
+    await this.prepareCameras([sceneName]);
+    this.cameraLooks.set(name, sceneName);
+    return sceneName;
+  }
+
+  private async applyCameraLook(name: string, look: CameraLook): Promise<void> {
+    const sceneItemId = this.cameraItems.get(name);
+    if (sceneItemId === undefined) throw new Error('联动台输出里没有找到特效机位，请重新连接 OBS');
+    const canvas = await this.canvasSize();
+    const presentation = obsMaterialPresentation(look.transform, canvas, canvas);
+    const filter = await this.filterFor(name, presentation.filterSettings, 'prime', presentation);
+    const problem = await this.sendFilter(name, { ...KEEP_LOOK, ...filter });
+    if (problem) {
+      const advice = problem.kind === 'foreign' ? '存在同名滤镜，请检查机位特效场景中的滤镜'
+        : problem.kind === 'shutter' || problem.kind === 'trail' ? '请在设备设置中更新 OBS 视频组件并重开 OBS。' + problem.reason
+          : '请检查 OBS 中的机位特效场景。' + problem.reason;
+      throw new Error('机位「' + look.sceneName + '」的特效未能应用。' + advice);
+    }
+    const sceneItemTransform = { cropTop: 0, cropLeft: 0, cropRight: 0, cropBottom: 0, ...presentation.sceneItemTransform };
+    const after = JSON.stringify(sceneItemTransform);
+    if (this.looks.get(name) !== after) {
+      await this.sendLook(name, { ...KEEP_LOOK, after, requests: [{ requestType: 'SetSceneItemTransform',
+        requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId, sceneItemTransform } }] });
+    }
+  }
+
+  async compose(sceneName: string, layers: string[], look?: CameraLook): Promise<void> {
     return this.run(async () => {
       this.checkComposition(sceneName, layers);
       if (!this.outputUuid) await this.ensureOutput();
+      if (look) {
+        if (!layers.includes(look.sceneName)) throw new Error('当前画面不包含指定机位，请重新选择');
+        const name = await this.cameraLookScene(look.sceneName);
+        layers = layers.map(layer => layer === look.sceneName ? name : layer);
+        await this.applyCameraLook(name, look);
+        // Animation ticks must not restart a transition or undo a manual scene switch.
+        if (look.updateOnly && layers.length === this.layoutLayers.length &&
+          layers.every((layer, index) => layer === this.layoutLayers[index])) return;
+      }
       await this.prepareCameras(layers);
       const visible = new Set(layers);
       const requests = await this.layerRequests(layers);

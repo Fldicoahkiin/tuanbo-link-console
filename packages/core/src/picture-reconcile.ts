@@ -281,7 +281,7 @@ export function pictureProgram(target: OnAirPicture['target']): ProgramState | n
 /** The wanted program's signature: its scene and, for a camera, its Cue. */
 export function programSignature(program: ProgramState): string { return JSON.stringify([program.sceneName, program.cueId]); }
 export function decoderTarget(clipId: string, mode: DecoderState['mode']): string { return `${clipId}:${mode}`; }
-export function compositionSignature(layers: readonly CompositionLayer[]): string { return JSON.stringify(layers.map(layer => layer.sceneName)); }
+export function compositionSignature(layers: readonly CompositionLayer[]): string { return JSON.stringify(layers.map(layer => layer.transform ? [layer.sceneName, layer.transform] : layer.sceneName)); }
 
 function judge<T>(element: string, target: string, known: Known<T> | undefined, matches: (value: T) => boolean, context: ReconcileContext, fresh: OpReason): Verdict {
   if (!known) return { send: fresh };

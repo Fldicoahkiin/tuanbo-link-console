@@ -59,7 +59,7 @@ export function useMa2ConsoleLive({ scope, shown, fader, buttonRows, channel, op
   const webRemote = ma2ConsoleWebRemote({ wanted, connecting: faderLive.connecting, error: faderLive.error, session: faderLive.session, snapshot: faderLive.snapshot !== null });
   const buttonKeys = channel ? ma2KeyChannelLabel(channel, 101) : { text: '按键：还不知道走哪条', tone: 'normal' as const };
   return {
-    band, show, actions: ma2ConsolePageActions(show), banner: ma2ConsoleBanner(show), footer: ma2ConsoleFooter(webRemote, buttonKeys),
+    band, show, actions: ma2ConsolePageActions(show), banner: ma2ConsoleBanner(show), footer: ma2ConsoleFooter(webRemote, buttonKeys, project?.ma2MaterialLibrary?.source.startsWith('midi:')),
     // A read kept while the session logs in again shows, but moves wait until it is connected again (C2).
     connecting: faderLive.connecting, faderReady: faderRow.kind === 'read' && !faderLive.error,
     setFader: faderLive.setFader,

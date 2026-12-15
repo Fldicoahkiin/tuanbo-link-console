@@ -7,6 +7,7 @@ import type { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import type { Ma2Telnet } from './ma2-telnet';
 import { inspectMa2CueAttributes, inspectMa2CueFixtures, inspectMa2SequenceXml, ma2SequenceCueFingerprints, referencedMa2Sequences } from './ma2-timecode-xml';
 import { ma2LuaString, runMa2GuardedLua } from './ma2-lua-command';
+import { Ma2MidiLine } from './ma2-midi-line';
 import deleteScript from './ma2-cue-delete.lua?raw';
 
 type Bridge = Pick<Ma2OnpcBridge, 'request' | 'exchange'>;
@@ -122,7 +123,7 @@ export class Ma2CueDeleteService {
         await writeFile(localFile, xml, { encoding:'utf8', flag:'wx' }); backups.push(localFile);
         snapshots.set(sequence,xml);
       }
-      const installed = await runMa2GuardedLua(connection, `return type(_G.${deleteTool})`, () => this.guard());
+      const installed = connection instanceof Ma2MidiLine ? 'function' : await runMa2GuardedLua(connection, `return type(_G.${deleteTool})`, () => this.guard());
       if (installed === 'nil') {
         const ready = await runMa2GuardedLua(connection, `_G.${deleteTool}=(function() ${deleteScript} end)();return 'ready'`, () => this.guard());
         if (ready !== 'ready') throw new Error('控台没有准备好删除操作');
@@ -136,7 +137,9 @@ export class Ma2CueDeleteService {
         const source = request.expectedSource;
         const body = `return ${deleteTool}(${ma2LuaString(source.show)},${ma2LuaString(source.generation)},${ma2LuaString(source.version)},${sequence},'${nativeFiles.get(sequence)!}','${selected.map(item=>item.cue).join(',')}')`;
         attempted = true;
-        const result = await runMa2GuardedLua(connection,body,() => this.guard());
+        const result = connection instanceof Ma2MidiLine
+          ? await connection.work(source, ['deleteempty', sequence, nativeFiles.get(sequence)!, ...selected.map(item => item.cue)], () => this.guard())
+          : await runMa2GuardedLua(connection,body,() => this.guard());
         if (result !== 'deleted' && result !== 'sequence-removed') throw new Error('控台没有确认删除');
         const current = await this.directory(bridge,request,String(sequence));
         if (current.entries.some(entry => entry.target === sequence) !== (result === 'deleted')) throw new Error('删除后序列在控台上有变化，请检查控台和备份');

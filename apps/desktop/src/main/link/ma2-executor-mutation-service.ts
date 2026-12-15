@@ -7,6 +7,7 @@ import type { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import type { Ma2Telnet } from './ma2-telnet';
 import { listMa2ExecutorPages, readMa2ExecutorPage } from './ma2-executor-page';
 import { inspectMa2ExecutorPageXml, ma2ExecutorNativeBlocks } from './ma2-timecode-xml';
+import { Ma2MidiLine } from './ma2-midi-line';
 import { ma2ExchangePath, ma2LuaString, runMa2GuardedLua } from './ma2-lua-command';
 
 type Item = Ma2ExecutorPage['items'][number];
@@ -88,7 +89,11 @@ export class Ma2ExecutorMutationService {
       }
       const retained = item.sequence ? `assert(gma.show.getobj.handle('Sequence ${item.sequence}')==sequence,'Assigned Sequence changed');` : '';
       attempted = true;
-      if (await runMa2GuardedLua(connection, `${guard}${capture}${compare}${preserve}${guard}${command}${retained}return 'verified'`, stopped) !== 'verified') throw new Error('控台没有确认执行器修改');
+      const result = connection instanceof Ma2MidiLine
+        ? await connection.work(request.expectedSource, ['executor', request.page, item.slot, item.sequence ?? 0, id, action.kind,
+          transfer ? action.page : 0, transfer ? action.slot : 0, destination ? 1 : 0, action.kind === 'rename' ? action.name : '', ...expectedBlocks], stopped)
+        : await runMa2GuardedLua(connection, `${guard}${capture}${compare}${preserve}${guard}${command}${retained}return 'verified'`, stopped);
+      if (result !== 'verified') throw new Error('控台没有确认执行器修改');
       const after = await readMa2ExecutorPage(bridge, { ...base, page: request.page });
       const pages = destinationPage === request.page ? [after] : [after, await readMa2ExecutorPage(bridge, { ...base, page: destinationPage })];
       if (transfer) {

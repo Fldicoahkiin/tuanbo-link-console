@@ -68,6 +68,8 @@ test.beforeEach(async ({ page }) => {
               focus={()=>container.current.focus({preventScroll:true})} newLayer={{active:false,onDrop:()=>{}}} seek={()=>{}} snapAt={n=>n}/></div></div></div></section>
           {panel.selected && <div className="cue-inspector" style={{width:280}}><PictureInspector panel={panel} block={panel.selected} transitions={['滑动','淡出']}/></div>}
           <button onClick={()=>set(previous)}>撤销</button>
+          <button onClick={()=>panel.addEffect('slowShutter',5500,'c')}>机位应用慢门</button>
+          <output aria-label="机位特效">{song.cues[0].effects?.[0]?.kind ?? '无'}</output>
           <button onClick={()=>act(editClipPicturesCommand('s',['p'],{effect:'mono',atMs:5000}))}>加黑白</button>
           <button onClick={()=>act(editClipPicturesCommand('s',['p'],{effect:'slowShutter',atMs:2000}))}>加慢门</button>
           <button onClick={()=>act(splitContentCommand('s',{kind:'clip',id:'p'},6033,'end'))}>切开</button>
@@ -314,4 +316,20 @@ test('从特效属性切换画幅，设置开合、取景和慢门，撤销和�
   await expect(page.locator('.picture-block[aria-label="淡出"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('持续时间')).toHaveValue('0.5');
   await expect(page.getByLabel('原始内容')).toHaveText('1|机位一');
+});
+
+test('机位在其他素材下方也能添加慢门、调节时长、删除和撤销', async ({ page }) => {
+  await page.getByText('机位应用慢门', { exact: true }).click();
+  await expect(page.getByLabel('机位特效', { exact: true })).toHaveText('slowShutter');
+  await expect(page.getByLabel('开始位置')).toHaveValue('5.5');
+  await page.getByLabel('持续时间').fill('1.5');
+  await page.getByLabel('持续时间').press('Enter');
+  const effect = page.locator('.picture-block[aria-label="慢门"]');
+  await expect(effect).toHaveCSS('width', '150px');
+  await effect.click();
+  await page.keyboard.press('Delete');
+  await expect(page.getByLabel('机位特效', { exact: true })).toHaveText('无');
+  await expect(page.getByLabel('原始内容')).toHaveText('1|机位一');
+  await page.getByText('撤销', { exact: true }).click();
+  await expect(effect).toHaveCSS('width', '150px');
 });

@@ -233,7 +233,7 @@ export type LinkDesktopApi = {
   openPurchasePayment(localId: string): Promise<void>;
   copyPurchaseCode(localId: string, licenseId: string): Promise<void>;
   requireOutputLicense(): Promise<void>;
-  exportMa2Plugin: () => Promise<string | null>;
+  exportMa2Plugin: (target?: import('@tb/schema').Ma2PluginInstall) => Promise<string | null>;
   /** The local onPC data directory the main process recorded; only the folder dialog or detection set it. */
   getMa2DataDirectory(): Promise<string | null>;
   pickMa2DataDirectory(): Promise<string | null>;

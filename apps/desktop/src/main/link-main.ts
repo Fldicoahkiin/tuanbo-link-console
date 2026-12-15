@@ -68,9 +68,13 @@ import { Ma2NetworkSetup } from './link/ma2-network-setup';
 import { ma2NetworkSetupRequestSchema } from '@tb/schema';
 import { Ma2NetworkManager } from './link/ma2-network-manager';
 import { Ma2ConsoleBackups } from './link/ma2-console-backups';
-import { ma2PlaybackRequestSchema, ma2NetworkSaveSchema, ma2LiveConnectSchema, ma2LiveInputSchema, ma2LiveRequestSchema, ma2ExecutorObserveRequestSchema, ma2ButtonLiveRequestSchema } from '@tb/schema';
+import { ma2PluginInstallSchema, ma2PlaybackRequestSchema, ma2NetworkSaveSchema, ma2LiveConnectSchema, ma2LiveInputSchema, ma2LiveRequestSchema, ma2ExecutorObserveRequestSchema, ma2ButtonLiveRequestSchema } from '@tb/schema';
 import { ma2CurrentCueRequestSchema } from '@tb/schema';
 import ma2PluginLua from '../../../../tools/ma2/tblink_bridge.lua?raw';
+import ma2MidiSetup from '../../../../tools/ma2/tblink_midi_setup.lua?raw';
+import ma2MidiLua from '../../../../tools/ma2/tblink_midi.lua?raw';
+import { installMidiPlugin } from './link/ma2-midi-install';
+import { ma2MidiFiles } from './link/ma2-midi-plugin';
 import ma2PluginXml from '../../../../tools/ma2/tblink_bridge.xml?raw';
 import ma2PluginInstructions from '../../../../tools/ma2/README.md?raw';
 import { assignMa2PoolSequence } from './link/ma2-pool-route';
@@ -1011,12 +1015,13 @@ function registerIpc(
     if (selected.canceled || !directory) return null;
     return recordMa2DataDirectory(directory, '选择');
   });
-  handle('link:detect-ma2-data-directory', async () => {
+  const detectOnpcDirectory = async (): Promise<string> => {
     const programData = process.env.ProgramData;
     if (!programData) throw new Error('无法读取 ProgramData 位置，请点“选择”手动指定 onPC 数据目录');
     const onpc = (await integrationDetector.detect()).applications.ma2;
-    return recordMa2DataDirectory(await detectMa2DataDirectory(join(programData, 'MA Lighting Technologies', 'grandma'), onpc?.version ?? null), '识别');
-  });
+    return detectMa2DataDirectory(join(programData, 'MA Lighting Technologies', 'grandma'), onpc?.version ?? null);
+  };
+  handle('link:detect-ma2-data-directory', async () => recordMa2DataDirectory(await detectOnpcDirectory(), '识别'));
   const loopMidiService = new LoopMidiService();
   // Changing a Windows adapter needs the operator's answer to the main process's own dialog.
   const ma2NetworkSetup = new Ma2NetworkSetup(join(app.getPath('userData'), 'ma2-network-addresses.json'), async change => {
@@ -1047,7 +1052,7 @@ function registerIpc(
       message: `MA2 onPC 远程端口 ${port} 已就绪`, details: { pid: selected.pid, waitedMs: Math.round(performance.now() - started) } });
   }, (level, message) => {
     void logger.record({ level, category: 'device', device: 'MA2', message }).catch((error: unknown) => console.error('MA2 连接提示日志未能保存', error));
-  });
+  }, undefined, midiPortBroker);
   const ma2Reads = new Map<string, { senderId: number; controller: AbortController; passive: boolean }>();
   const hasForegroundRead = (): boolean => Array.from(ma2Reads.values()).some(read => !read.passive);
   ma2Network.setCueDeletionProjectReader(path => projectService.open(path));
@@ -1351,12 +1356,34 @@ function registerIpc(
   handle('link:native-program-document', (_event, value: unknown) => nativeProgram!.document(value, async (projectPath, files) => {
     await projectAccess.assetFiles(projectPath, files);
   }), 'listener');
-  handle('link:ma2-export-plugin', async () => {
+  handle('link:ma2-export-plugin', async (_event, payload: unknown) => {
+    if (payload !== undefined) {
+      try {
+        const target = ma2PluginInstallSchema.parse(payload);
+        const result = await installMidiPlugin(target, ma2MidiFiles(ma2PluginLua, ma2PluginXml, ma2MidiLua, ma2MidiSetup), {
+          guard: () => holdForShow(showGateNow, 'ma2.connect'), manager: ma2Network, localDirectory: detectOnpcDirectory,
+          selectDrive: async () => {
+            const picked = await dialog.showOpenDialog({ title: '选择 U 盘最外层，将写入 gma2 下的 plugins 文件夹', properties: ['openDirectory'] });
+            return picked.canceled ? null : picked.filePaths[0] ?? null;
+          },
+          confirm: async message => (await dialog.showMessageBox(mainWindow!, {
+            type: 'warning', title: '安装 MIDI 插件到控台', message, noLink: true, defaultId: 0, cancelId: 0,
+            detail: '请确认控台已停播且打开的是测试副本。将写入插件文件并导入两个空闲插件位。不会运行插件、修改 MIDI Remote 或保存 Show。',
+            buttons: ['取消', '确认安装到此副本']
+          })).response === 1
+        });
+        if (result) await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: result, result: 'succeeded' });
+        return result;
+      } catch (error) {
+        await logger.record({ level: 'error', category: 'device', device: 'MA2', message: '安装 MIDI 插件失败：' + String(error), result: 'failed' });
+        throw error;
+      }
+    }
     const selected = await dialog.showOpenDialog({ title: '选择 MA2 插件导出位置', properties: ['openDirectory', 'createDirectory'] });
     if (selected.canceled || !selected.filePaths[0]) return null;
     const directory = await mkdtemp(join(selected.filePaths[0], 'TBLINK-MA2-Bridge-'));
     try {
-      for (const [name, content] of [['tblink_bridge.lua', ma2PluginLua], ['tblink_bridge.xml', ma2PluginXml], ['安装说明.md', ma2PluginInstructions]]) {
+      for (const [name, content] of [['tblink_bridge.lua', ma2PluginLua], ['tblink_bridge.xml', ma2PluginXml], ['安装说明.md', ma2PluginInstructions], ...ma2MidiFiles(ma2PluginLua, ma2PluginXml, ma2MidiLua, ma2MidiSetup)]) {
         if (!name || content === undefined) throw new Error('MA2 插件文件缺失，请重新安装联动台');
         await writeFile(join(directory, name), content, { flag: 'wx' });
       }
@@ -1384,7 +1411,7 @@ function registerIpc(
       return status;
     };
     await logger.record({ level: 'info', category: 'device', device: 'MA2', message: '开始登录控台', details: { host: initial.settings?.host } });
-    const result = request ? await ma2NetworkSetup.connectFromForm(request, login,
+    const result = request && !initial.settings?.midi ? await ma2NetworkSetup.connectFromForm(request, login,
       () => { checkTarget(); holdForShow(showGateNow, 'ma2.networkSetup'); },
       async plan => { await logger.record({ level: 'info', category: 'device', device: 'MA2', message: '连接时准备电脑网卡', details: { host: plan.host, adapter: plan.adapter.name, address: plan.address, prefix: plan.prefix, needsChange: plan.needsChange, previousError: ma2Network.status().error } }); }
     ) : await login();
@@ -1551,7 +1578,7 @@ function registerIpc(
     catch (error) { await recordMa2Failure('读取执行器页面目录', `读取执行器页面目录失败：${String(error)}`, error); throw error; }
   });
   handle('link:ma2-live-connect', async (_event, value: unknown) => {
-    const request = ma2LiveConnectSchema.parse(value); knownSecrets.add(request.password);
+    const request = ma2LiveConnectSchema.parse(value); if (request.network.host !== 'midi') knownSecrets.add(request.password);
     try {
       const snapshot = await ma2Network.live().connect(request);
       const channel = ma2Network.live().buttonChannel(request);
@@ -1566,7 +1593,7 @@ function registerIpc(
     catch (error) { await logger.record({ level: 'error', category: 'device', device: 'MA2', message: `实时推杆读取失败：${String(error)}`, result: 'failed' }); throw error; }
   });
   handle('link:ma2-live-input', async (_event, value: unknown) => {
-    try { ma2Network.live().input(ma2LiveInputSchema.parse(value)); }
+    try { await ma2Network.live().input(ma2LiveInputSchema.parse(value)); }
     catch (error) { await logger.record({ level: 'error', category: 'device', device: 'MA2', message: `推杆操作未完成：${String(error)}`, result: 'failed' }); throw error; }
   });
   handle('link:ma2-live-release', () => ma2Network.live().release());

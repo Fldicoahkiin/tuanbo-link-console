@@ -654,10 +654,8 @@ export class ObsProgramSession {
       steps.push(repairs.length ? { ...entry, repairs } : entry);
     } };
     const composition = plan.ops.find(op => op.kind === 'composition.update');
-    const compositionCue = (writes: LedgerWrite[]): Entry | null => target.kind !== 'composition' ? null : this.cueEntry('program', {
-      id: `timeline-composition:${this.itemId}`, name: '更新时间线叠加', enabled: true, notes: '', timecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 },
-      actions: [{ id: `timeline-composition:${this.itemId}:scene`, label: '按轨道顺序叠加', kind: 'obs.setProgramScene', sceneName: target.sceneName, sceneLayers: target.layers.map(layer => layer.sceneName) }]
-    }, writes, target.layers.map(layer => layer.sceneName));
+    const compositionCue = (writes: LedgerWrite[]): Entry | null => target.kind !== 'composition' ? null : this.cueEntry('program', this.timeline.compositionCue(target, picture,
+      !writes.some(write => write.element === 'program')), writes, target.layers.map(layer => layer.sceneName));
     for (const op of plan.ops) {
       switch (op.kind) {
         case 'decoder.pause': case 'decoder.resume': break;
@@ -686,8 +684,8 @@ export class ObsProgramSession {
               actions: [{ id: `timeline-selection:${this.itemId}:scene`, label: '恢复底层画面', kind: 'obs.setProgramScene', sceneName: op.sceneName }] }, [op.write]), op);
           } else {
             // The camera's switch only; its other actions are point actions, sent once when crossed.
-            const cue = target.cueId === null ? undefined : this.timeline.cue(target.cueId);
-            if (cue) entries.push(this.cueEntry('program', { ...cue, actions: cue.actions.filter(action => action.kind === 'obs.setProgramScene') }, [op.write]), op);
+            const cue = this.timeline.cameraCue(target.cueId, picture.frame);
+            if (cue) entries.push(this.cueEntry('program', cue, [op.write]), op);
           }
           break;
         }

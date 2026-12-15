@@ -1,3 +1,4 @@
+import { cameraPictures, type PictureClipOwner } from './content-timeline';
 import { outputLayers } from './editor-track-layout';
 import { audioContainsMediaSource } from './audio-edit';
 import { IntervalIndex } from './interval-index';
@@ -98,6 +99,7 @@ export class TimelineStateIndex {
   private readonly clips: ResolvedTimelineClip[];
   private readonly visualObsCues: ResolvedTimelineObsCue[];
   readonly geometry: Pick<ResolvedTimelineState, 'clips' | 'visualObsCues'>;
+  private readonly cameraTimes: IntervalIndex<{ clip: PictureClipOwner; startMs: number; layer: VisualLayer | null }>;
   private readonly clipTimes: IntervalIndex<number>;
   private readonly cueTimes: IntervalIndex<number>;
   private readonly clipIds = new Map<string, number>();
@@ -116,6 +118,11 @@ export class TimelineStateIndex {
     this.frameRate = frameRate;
     const assetById = new Map(project.mediaAssets.map((asset) => [asset.id, asset]));
     const layerById = new Map(outputLayers(item.visualLayers).map((layer, layerIndex) => [layer.id, { layer, layerIndex }]));
+    this.cameraTimes = new IntervalIndex(cameraPictures(item).map(clip => {
+      const { startMs, endMs } = resolveTimelineSpan(clip.startTimecode, clip.durationMs, frameRate);
+      return { start: playbackTick(startMs), end: playbackTick(endMs),
+        value: { clip, startMs, layer: clip.layerId ? layerById.get(clip.layerId)?.layer ?? null : null } };
+    }));
     const clips = item.referenceMediaClips.map((clip): ResolvedTimelineClip => {
       const asset = assetById.get(clip.assetId);
       if (!asset) throw new Error(`媒体素材不存在：${clip.assetId}`);
@@ -205,16 +212,18 @@ export class TimelineStateIndex {
   }
 
   /** Prefer the selected picture while it spans this time. A library drop explicitly picks a layer. */
-  effectTarget(atMs: number, preferredId?: string, layerId?: string): ResolvedTimelineClip | undefined {
+  effectTarget(atMs: number, preferredId?: string, layerId?: string): { clip: PictureClipOwner; layer: VisualLayer | null; startMs: number } | undefined {
     if (!Number.isFinite(atMs) || atMs < 0) return undefined;
     // Effect fields store integer milliseconds. A cut at 5.86666… s is displayed as 5.867.
     const time = Math.round(atMs) + 0.5;
-    const candidates = this.clipTimes.at(playbackTick(time)).map(index => this.clips[index]!).filter(entry => entry.asset.kind !== 'audio');
+    const candidates = [...this.cameraTimes.at(playbackTick(time)),
+      ...this.clipTimes.at(playbackTick(time)).map(index => this.clips[index]!).filter(entry => entry.asset.kind !== 'audio')];
     if (layerId !== undefined) return candidates.find(entry => entry.clip.layerId === layerId);
     const preferred = candidates.find(entry => entry.clip.id === preferredId);
     if (preferred) return preferred;
-    const top = this.output.pictureAt(frameAtMilliseconds(time, this.frameRate)).clips[0];
-    return candidates.find(entry => entry.clip.id === top?.clipId);
+    const { clips, camera } = this.output.pictureAt(frameAtMilliseconds(time, this.frameRate));
+    const top = clips[0]?.clipId ?? (camera?.held ? undefined : camera?.cueId);
+    return candidates.find(entry => entry.clip.id === top);
   }
 
   /** Offline preview preloads pictures starting in (positionMs, endMs]. Live OBS has its own decoder. */

@@ -16,7 +16,7 @@ export type MidiClaimOwner = '时间码' | '动作 MIDI' | '接口检查';
 export type MidiClaim = { readonly owner: MidiClaimOwner; release(): void; others(): MidiClaimOwner[] };
 /** What the main process takes an input for itself (design 03 §4.1.5): P1's MTC, which P1 follow reads in the main
  * process. Windows inputs are single-client, so the window cannot open it meanwhile. */
-export type MidiInputClaimOwner = 'P1 时间码';
+export type MidiInputClaimOwner = 'P1 时间码' | 'MA2 编辑';
 /** Everything of a claimed input: its messages and the helper's heartbeat on the interface's clock, and `closed`
  * when it ended without being released (unplugged, or the helper failed). It is not opened again by itself. */
 export type MidiInputListener = { message(message: NativeMidiMessage): void; idle(at100ns: bigint): void; closed(reason: string): void };
@@ -85,6 +85,51 @@ export class MidiPortBroker {
     return listing;
   }
 
+  /** A dedicated pair. Never evict a window, P1 or a running program to edit lights. */
+  async openMa2(input: string, output: string, listener: MidiInputListener): Promise<{
+    send(bytes: readonly number[]): Promise<void>; close(): Promise<void>;
+  }> {
+    const ports = await this.listPorts(true);
+    if (ports.inputs.filter(p => p.name === input).length !== 1 || ports.outputs.filter(p => p.name === output).length !== 1) {
+      throw new Error('找不到唯一的 MA2 编辑接口，请检查 MIDI 输入和输出');
+    }
+    await this.dependencies.authorize();
+    if (this.disposed) throw new Error('MIDI 服务已关闭');
+    // Reserve both directions in the same turn, before either helper starts opening.
+    this.requireFree(output);
+    if (this.channels.has('output:' + output) || this.standby.has(output)) throw new Error('MA2 编辑输出不可用');
+    if (this.channels.has('input:' + input)) throw new Error('MA2 编辑输入正在使用');
+    this.reserveInput(input, 'MA2 编辑');
+    const pair: Channel[] = [];
+    const start = async (direction: Direction, name: string) => {
+      const channel = this.start(direction, name, listener);
+      pair.push(channel);
+      await channel.ready;
+      return channel;
+    };
+    let closing: Promise<void> | undefined;
+    const close = (): Promise<void> => {
+      if (!closing) {
+        this.inputClaims.delete(input);
+        closing = Promise.all(pair.map(channel => this.shut(channel, null))).then(() => undefined);
+      }
+      return closing;
+    };
+    try {
+      const [incoming, outgoing] = await Promise.all([start('input', input), start('output', output)]);
+      if (incoming.closed || outgoing.closed || this.disposed) {
+        throw new Error(incoming.reason ?? outgoing.reason ?? 'MA2 编辑接口已关闭');
+      }
+      return {
+        send: async bytes => {
+          if (incoming.closed || outgoing.closed || !outgoing.output) throw new Error('MA2 编辑接口已关闭');
+          await outgoing.output.send(bytes, this.now100ns() + sendWindow100ns);
+        },
+        close
+      };
+    } catch (error) { await close(); throw error; }
+  }
+
   async open(direction: Direction, name: string): Promise<number> {
     if (this.disposed) throw new Error('MIDI 服务已关闭');
     // The page that asks can reload or exit while this waits. Its releaseWindow has then let go of all it held, and
@@ -105,6 +150,8 @@ export class MidiPortBroker {
     // The channel was in use when the page went, so releaseWindow shut it too: nothing of the gone page stays open.
     if (this.page !== page) throw new Error(pageGoneMessage(name));
     if (channel.closed || this.disposed) throw new Error(channel.reason ?? `MIDI 接口「${name}」已关闭`);
+    if (direction === 'output') this.requireFree(name);
+    else this.requireInputFree(name);
     const handle = ++this.nextHandle;
     channel.handles.add(handle); this.handles.set(handle, channel);
     return handle;
@@ -165,15 +212,13 @@ export class MidiPortBroker {
    * stays closed: only a new claim opens it again (the 2026-10-24 port recovery covers outputs, not this input). */
   async claimInput(name: string, owner: MidiInputClaimOwner, listener: MidiInputListener): Promise<MidiInputClaim> {
     if (this.disposed) throw new Error('MIDI 服务已关闭');
-    const held = this.inputClaims.get(name);
-    if (held) throw new Error(`MIDI 接口「${name}」已经在用作${held}`);
-    // Reserved before anything is awaited: from here a window open of this input is refused.
-    this.inputClaims.set(name, owner);
+    this.reserveInput(name, owner);
     let channel: Channel | null = null;
     try {
       await this.dependencies.authorize();
       if (this.disposed) throw new Error('MIDI 服务已关闭');
       const window = this.channels.get(`input:${name}`);
+      if (window && !window.closed && owner === 'MA2 编辑') throw new Error('MA2 编辑输入正在使用');
       if (window && !window.closed) await this.shut(window, inputTakenMessage(name, owner));
       const opened = channel = this.start('input', name, listener);
       await opened.ready;
@@ -214,6 +259,14 @@ export class MidiPortBroker {
   private requireFree(name: string): void {
     const owners = [...this.formal.get(name)?.values() ?? []];
     if (owners.length) throw new Error(busyMessage(name, owners));
+    if (this.channels.get('output:' + name)?.claim) throw new Error('MIDI 输出已用于 MA2 编辑');
+  }
+
+  private reserveInput(name: string, owner: MidiInputClaimOwner): void {
+    const held = this.inputClaims.get(name);
+    if (held) throw new Error(`MIDI 接口「${name}」已经在用作${held}`);
+    // Reserved before anything is awaited: from here a window open of this input is refused.
+    this.inputClaims.set(name, owner);
   }
 
   private requireInputFree(name: string): void {

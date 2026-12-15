@@ -158,10 +158,11 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     }
     this.client.on('SceneRemoved', ({ sceneName }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.clear();
+      else this.mediaScenes.invalidateCamera(sceneName);
     });
     this.client.on('SceneNameChanged', ({ oldSceneName }) => {
       if (oldSceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.clear();
-      else this.mediaScenes.invalidateLayout();
+      else { this.mediaScenes.invalidateCamera(oldSceneName); this.mediaScenes.invalidateLayout(); }
     });
     this.client.on('InputNameChanged', () => this.mediaScenes.invalidateLayout());
     this.client.on('SceneItemEnableStateChanged', ({ sceneName, sceneItemId, sceneItemEnabled }) => {
@@ -173,8 +174,11 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.client.on('SceneItemCreated', ({ sceneName, sceneUuid, sceneItemId, sourceName, sourceUuid }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeCreated(sceneUuid, sourceName, sceneItemId, sourceUuid);
     });
-    this.client.on('SceneItemRemoved', ({ sceneName }) => {
-      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.invalidateLayout();
+    this.client.on('SceneItemRemoved', ({ sceneName, sceneItemId, sourceName }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) {
+        this.mediaScenes.invalidateCamera(sourceName, sceneItemId);
+        this.mediaScenes.invalidateLayout();
+      }
     });
     this.client.on('CurrentSceneCollectionChanging', () => {
       this.changingCollection = true;
@@ -459,23 +463,27 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     if (this.snapshot.status !== 'connected') throw new Error('OBS WebSocket 还没连接');
 
     switch (action.kind) {
-      case 'obs.setProgramScene':
-        if (action.sceneLayers) { await this.mediaScenes.compose(action.sceneName, action.sceneLayers); return; }
+      case 'obs.setProgramScene': {
+        const sceneName = action.sceneLayers ? MANAGED_OBS_SCENE_NAME : action.sceneName;
+        const present = () => action.sceneLayers
+          ? this.mediaScenes.compose(action.sceneName, action.sceneLayers, action.cameraLook)
+          : this.mediaScenes.switchScene(action.sceneName);
         if (action.transition && !action.transition.disabled) {
           const desiredTransition = action.transition;
           await this.request(() => this.client.call('SetCurrentSceneTransition', { transitionName: desiredTransition.name }), 'SetCurrentSceneTransition');
           const transition = await this.request(() => this.client.call('GetCurrentSceneTransition'), 'GetCurrentSceneTransition');
           if (!transition.transitionFixed) await this.request(() => this.client.call('SetCurrentSceneTransitionDuration', { transitionDuration: desiredTransition.durationMs }), 'SetCurrentSceneTransitionDuration');
-          const override = await this.request(() => this.client.call('GetSceneSceneTransitionOverride', { sceneName: action.sceneName }), 'GetSceneSceneTransitionOverride');
+          const override = await this.request(() => this.client.call('GetSceneSceneTransitionOverride', { sceneName }), 'GetSceneSceneTransitionOverride');
           if (override.transitionName) {
-            await this.request(() => this.client.call('SetSceneSceneTransitionOverride', { sceneName: action.sceneName, transitionName: '', transitionDuration: 0 }), 'SetSceneSceneTransitionOverride');
-            try { await this.mediaScenes.switchScene(action.sceneName); }
-            finally { await this.request(() => this.client.call('SetSceneSceneTransitionOverride', { sceneName: action.sceneName, transitionName: override.transitionName, transitionDuration: override.transitionDuration }), '恢复场景转场覆盖'); }
+            await this.request(() => this.client.call('SetSceneSceneTransitionOverride', { sceneName, transitionName: '', transitionDuration: 0 }), 'SetSceneSceneTransitionOverride');
+            try { await present(); }
+            finally { await this.request(() => this.client.call('SetSceneSceneTransitionOverride', { sceneName, transitionName: override.transitionName, transitionDuration: override.transitionDuration }), '恢复场景转场覆盖'); }
             return;
           }
         }
-        await this.mediaScenes.switchScene(action.sceneName);
+        await present();
         return;
+      }
       case 'obs.setSceneItemEnabled': {
         const sceneItemId = action.sceneName === MANAGED_OBS_SCENE_NAME
           ? await this.ensureManagedSceneItem(action.sourceName)
