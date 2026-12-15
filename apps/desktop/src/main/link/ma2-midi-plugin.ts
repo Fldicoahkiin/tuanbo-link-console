@@ -1,4 +1,5 @@
 import { midiXmlLines } from './ma2-midi-codec';
+import { midiPresetTable } from './ma2-midi-presets';
 import { selectedPlayback } from './ma2-stage-identification';
 import { selectedTool } from './ma2-selected-lights';
 import deleteScript from './ma2-cue-delete.lua?raw';
@@ -9,13 +10,14 @@ import { ma2MidiInputProbe } from './ma2-capabilities';
 
 export function ma2MidiPlugin(bridge: string, midi: string): string {
   const ending = /\breturn main\s*$/;
-  if (!ending.test(bridge) || !['XML_LINES', 'INPUT_PROBE', 'SELECTED_TOOL', 'DELETE_EMPTY', 'ATTRIBUTES', 'SELECTOR_REPAIR', 'SELECTOR_WRITE', 'SELECTOR_MARK'].every(key => midi.includes('-- TBLINK_' + key))) throw new Error('MA2 MIDI 插件文件不完整');
+  if (!ending.test(bridge) || !['XML_LINES', 'INPUT_PROBE', 'SELECTED_TOOL', 'PRESET_BANK', 'DELETE_EMPTY', 'ATTRIBUTES', 'SELECTOR_REPAIR', 'SELECTOR_WRITE', 'SELECTOR_MARK'].every(key => midi.includes('-- TBLINK_' + key))) throw new Error('MA2 MIDI 插件文件不完整');
   // Keep the file/network bridge and its timers in a separate environment.
   const scope = 'local midi_globals=_G\nlocal _ENV=setmetatable({},{__index=midi_globals})\n_ENV._G=_ENV\n';
   return scope + bridge.replace(ending, () => midi.replaceAll('-- TBLINK_INPUT_PROBE', () => ma2MidiInputProbe)
     .replace('-- TBLINK_XML_LINES', () => midiXmlLines.map(line =>
       JSON.stringify(line.toString()).replaceAll('\\u0000', '\\000')).join(',\n    '))
     .replace('-- TBLINK_SELECTED_TOOL', () => selectedTool('3.0.0.0', selectedPlayback(), true).program)
+    .replace('-- TBLINK_PRESET_BANK', midiPresetTable)
     .replace('-- TBLINK_DELETE_EMPTY', () => deleteScript)
     .replace('-- TBLINK_ATTRIBUTES', () => attributeCatalogLua)
     .replace('-- TBLINK_SELECTOR_REPAIR', () => selectorRepairLua)

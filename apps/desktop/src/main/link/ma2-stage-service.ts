@@ -23,12 +23,14 @@ export function requireStageShowPath(path: string): string {
   return path;
 }
 
-export type StageEdit = (fields: readonly (string | number)[], release?: boolean) => Promise<string>;
-export type StageRun = ((script: string, reply?: 'show-file') => Promise<string>) & { edit?: StageEdit };
+export type StageEdit = (fields: readonly (string | number)[], release?: boolean, expectedShow?: string) => Promise<string>;
+export type StageRun = ((script: string, reply?: 'show-file') => Promise<string>) & { edit?: StageEdit; selectedKey?: string };
 
-function selectedRun(run: StageRun, edit?: StageEdit, show?: string): StageRun {
-  const guarded: StageRun = body => run((show ? guard(show) : '') + body);
-  if (edit) guarded.edit = fields => edit(fields);
+function selectedRun(run: StageRun, edit?: StageEdit, show?: string, key?: string): StageRun {
+  const check = show ? `assert(gma.show.getvar('SHOWFILE')==${ma2LuaString(show)},'Show 已变化，请刷新选灯');` : '';
+  const guarded: StageRun = body => run(check + body);
+  if (edit) guarded.edit = fields => edit(fields, false, show);
+  if (key) guarded.selectedKey = key;
   return guarded;
 }
 type Working = { session: StageSession; directory: string; draft: string; generation: number; live?: StageInventory };
@@ -134,6 +136,9 @@ export class Ma2StageService {
   private working: Working | null = null;
   private busy = false;
   private identify = new StageIdentification();
+  private prepared?: {
+    generation: number; version: string; midi: boolean; ready: ReturnType<StageIdentification['prepareSelected']>;
+  } | undefined;
   constructor(
     private readonly connect: (purpose?: 'layout' | 'preview' | 'selection') => {
       version: string;
@@ -235,23 +240,34 @@ export class Ma2StageService {
     const { version, run, edit } = this.connect('selection');
     return this.exclusive(() => this.identify.createMaterial(request, version, selectedRun(run, edit, request.show)));
   }
+  private async withSelection<T>(action: (session: { version: string; show: string; run: StageRun; stop: StageRun }) => Promise<T>) {
+    const { generation, version, run, edit, release } = this.connect('selection');
+    const previous = this.prepared;
+    // A panel can start its bank scan while the initial upload is still in flight.
+    // Share only that preparation, never the commands or the selection it observed.
+    const prepared = previous && previous.generation === generation && previous.version === version && previous.midi === !!edit
+      ? previous : { generation, version, midi: !!edit, ready: this.identify.prepareSelected(version, selectedRun(run, edit)) };
+    this.prepared = prepared;
+    try {
+      const { show, key } = await prepared.ready;
+      if (!show) throw new Error('请先在控台打开 Show');
+      const stop: StageRun = body => release("if gma.show.getvar('SHOWFILE')~=" + ma2LuaString(show) + " then return 'ended' end;" + body);
+      if (edit) stop.edit = fields => edit(fields, true, show);
+      return await action({ version, show, run: selectedRun(run, edit, show, key), stop });
+    } catch (cause) {
+      if (this.prepared === prepared) this.prepared = undefined;
+      throw cause;
+    }
+  }
   prepareSelected() {
-    const { version, run, edit } = this.connect('selection');
-    return this.identify.prepareSelected(version, selectedRun(run, edit));
+    return this.withSelection(() => Promise.resolve());
   }
   selectedCoverage(requirements: string[][]) {
-    const { version, run, edit } = this.connect('selection');
-    return this.identify.selectedCoverage(requirements, version, selectedRun(run, edit));
+    return this.withSelection(({ run, version }) => this.identify.selectedCoverage(requirements, version, run));
   }
-  previewSelected(input: import('@tb/schema').SelectedLightRequest) {
-    return this.exclusive(async () => {
-      const { run, release, version, edit } = this.connect('selection');
-      const show = edit ? await edit(['selectedshow']) : await run("return gma.show.getvar('SHOWFILE')");
-      if (!show) throw new Error('请先在控台打开 Show');
-      const stop: StageRun = body => release("if gma.show.getvar('SHOWFILE')~="+ma2LuaString(show)+" then return 'ended' end;"+body);
-      if (edit) stop.edit = fields => edit(fields, true);
-      return this.identify.startSelected(input, show, selectedRun(run, edit, show), stop, version);
-    });
+  previewSelected(input: import('@tb/schema').SelectedLightRequest, applied?: () => void) {
+    return this.exclusive(() => this.withSelection(({ run, show, stop, version }) =>
+      this.identify.startSelected(input, show, run, stop, version, applied)));
   }
   saveSelected(request: import('@tb/schema').SelectedCueSave) {
     return this.identify.saveSelected(request);

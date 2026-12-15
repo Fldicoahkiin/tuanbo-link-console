@@ -356,6 +356,58 @@ it('选灯、效果预览、读取、保存和停止只用 MIDI，未选中的�
   line.disconnect();
 });
 
+it('MIDI 走色只在预设库一致时发编号，与完整传输生成同样的 Cue，微调后仍传实际参数', async () => {
+  const { line, desk } = lab();
+  const version = await line.connect();
+  const source = await readMa2ShowSource(line);
+  setSelectedConsole(desk);
+  desk.lua(`local children=FAKE.objects['Fixture 1.1'].children
+    for _,attr in ipairs({'COLORRGB1','COLORRGB2','COLORRGB3'}) do
+      table.insert(children,{properties={Attribute=attr}})
+    end
+    local command=gma.cmd
+    gma.cmd=function(s)
+      local name=s:match('^Import ([%w_]+)%.xml At Sequence')
+      if name then FAKE.cue=FAKE.files['/fake/importexport/'..name..'.xml'] end
+      command(s)
+    end`);
+  async function capture(bank: 'same' | 'different' | 'absent', size: number) {
+    const operations: string[] = [];
+    const stage = new Ma2StageService(() => ({
+      version, generation: 1, run: () => line.command(), release: () => line.command(),
+      directory: () => Promise.reject(new Error('不应读取本机文件')),
+      edit: async fields => {
+        const op = String(fields[0]);
+        operations.push(op);
+        if (op === 'selectedready' && bank === 'absent') return line.work(source, [op], () => undefined);
+        const result = await line.work(source, fields, () => undefined);
+        return op === 'selectedready' && bank === 'different' ? result.replace(/[a-f0-9]{24}/, '0'.repeat(24)) : result;
+      },
+    }), '');
+    await stage.prepareSelected();
+    const before = line.readTraffic().sentBytes;
+    const preview = await stage.previewSelected({ effect: 'Col_StepReply', bpm: 127.5, size,
+      keepDimmer: true, destination: 'programmer' });
+    const sent = line.readTraffic().sentBytes - before;
+    const op = operations.at(-1);
+    const xml = desk.lua('return FAKE.cue')[0]!.toString().replaceAll('tbl_ident_' + preview.id.replaceAll('-', ''), 'TEST');
+    await stage.stopIdentification(preview.id);
+    return { xml, op, sent };
+  }
+  const fast = await capture('same', 100);
+  const full = await capture('different', 100);
+  const edited = await capture('same', 85);
+  const legacy = await capture('absent', 100);
+  expect(fast.sent).toBe(5 * 28 * 6);
+  expect(fast.op).toBe('fx');
+  expect(fast.sent).toBeLessThan(full.sent / 2);
+  expect(fast.xml).toBe(full.xml);
+  expect(legacy.xml).toBe(full.xml);
+  expect([legacy.op, full.op, edited.op]).toEqual(['selectedlayer', 'selectedlayer', 'selectedlayer']);
+  expect(edited.xml).not.toBe(full.xml);
+  line.disconnect();
+});
+
 it('MIDI 清理空 Cue 必须有原序列备份，拒绝改用其他路径和夹带命令', async () => {
   const { line, desk } = lab();
   await line.connect();
