@@ -504,7 +504,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       case 'obs.setProgramScene': {
         const sceneName = action.sceneLayers ? MANAGED_OBS_SCENE_NAME : action.sceneName;
         const present = () => action.sceneLayers
-          ? this.mediaScenes.compose(action.sceneName, action.sceneLayers, action.cameraLook)
+          ? this.mediaScenes.compose(action.sceneName, action.sceneLayers, action.cameraLook, action.updateLayersOnly && !action.transition)
           : this.mediaScenes.switchScene(action.sceneName);
         if (action.transition && !action.transition.disabled) {
           const desiredTransition = action.transition;

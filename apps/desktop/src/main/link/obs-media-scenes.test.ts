@@ -253,6 +253,30 @@ describe('素材独立场景播放', () => {
     expect(calls.filter(call => call.requestType === 'CreateInput')).toHaveLength(3);
     expect(calls.filter(call => call.requestType === 'SetSceneItemTransform')).toHaveLength(5);
   });
+  it('本机只改时间线图层时核对正式输出，首次、手动切走、显式选场景或远程仍要选择', async () => {
+    const { scenes, calls, responses } = fixture();
+    const stack = '团播联动台·叠加·联排';
+    const program = { currentProgramSceneName: MANAGED_OBS_SCENE_NAME, currentProgramSceneUuid: MANAGED_OBS_SCENE_NAME };
+    responses.set('GetSceneList', { scenes: [{ sceneName: '机位' }, { sceneName: '备机' }] });
+    await scenes.prepareComposition(stack, ['机位', '备机']);
+    scenes.configureLocalProgramRead(true);
+    responses.set('GetCurrentProgramScene', program);
+    const switches = () => calls.filter(row => row.requestType === 'SetCurrentProgramScene').length;
+    await scenes.compose(stack, ['机位'], undefined, true);
+    expect(switches()).toBe(1);
+    await scenes.compose(stack, ['备机'], undefined, true);
+    expect(switches()).toBe(1);
+    expect(calls.filter(row => row.requestType === 'SetSceneItemEnabled')).toHaveLength(3);
+    await scenes.compose(stack, ['备机']);
+    expect(switches()).toBe(2);
+    responses.set('GetCurrentProgramScene', { ...program, currentProgramSceneUuid: 'other' });
+    await scenes.compose(stack, ['机位'], undefined, true);
+    expect(switches()).toBe(3);
+    scenes.configureLocalProgramRead(false);
+    responses.set('GetCurrentProgramScene', program);
+    await scenes.compose(stack, ['备机'], undefined, true);
+    expect(switches()).toBe(4);
+  });
   it('显隐事件不重读所有来源，批量请求在途时的最新读回优先，未知编号重新核对', async () => {
     const { scenes, calls, responses, client } = fixture();
     const output = '团播联动台·叠加·显隐';

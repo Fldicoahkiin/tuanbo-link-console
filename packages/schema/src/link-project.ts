@@ -47,6 +47,7 @@ export const linkActionSchema = z.discriminatedUnion('kind', [
     sceneName: z.string().min(1),
     cameraLook: z.object({ updateOnly: z.boolean().optional(), sceneName: z.string().min(1), transform: z.lazy(() => clipFrameTransformSchema) }).strict().optional(),
     sceneLayers: z.array(z.string().min(1)).min(1).max(128).optional(),
+    updateLayersOnly: z.literal(true).optional(),
     transition: z.object({
       disabled: z.boolean().optional(),
       name: z.string().min(1),

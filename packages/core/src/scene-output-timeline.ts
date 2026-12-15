@@ -168,6 +168,7 @@ export class SceneOutputTimeline {
     return { id, name: '更新时间线叠加', enabled: true, notes: '', timecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 },
       actions: [{ id: id + ':scene', label: '按轨道顺序叠加', kind: 'obs.setProgramScene', sceneName: target.sceneName,
         sceneLayers: target.layers.map(layer => layer.sceneName), ...(transition && { transition }),
+        ...(updateOnly && { updateLayersOnly: true as const }),
         ...(camera?.transform && { cameraLook: { sceneName: camera.sceneName, transform: camera.transform, ...(updateOnly && { updateOnly }) } }) }] };
   }
 

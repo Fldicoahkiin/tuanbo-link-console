@@ -256,8 +256,7 @@ export class ObsMediaScenes {
   /** Selecting the same output synchronously blocks on the OBS UI thread even
    * though only the layers changed. Ask OBS at this cut, never trust the last
    * command or the preview scene. Explicit switches and seeks always select. */
-  private async materialSwitch(event: ManagedMediaEvent, verify: boolean): Promise<Requests> {
-    if (event.deferSceneSwitch) return [];
+  private async outputSwitch(verify: boolean): Promise<Requests> {
     const uuid = this.outputUuid;
     if (verify && this.checkLocalProgram && uuid) {
       const revision = this.programRevision;
@@ -954,7 +953,7 @@ export class ObsMediaScenes {
         // Cold RESTART above still requires the scene to be active first.
         const play = primed ? requests.length : undefined;
         if (play !== undefined) requests.push({ requestType: 'TriggerMediaInputAction', requestData: { inputName: event.sourceName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY' } });
-        requests.push(...await this.materialSwitch(event, replacing && (event.assetKind === 'image' || primed || continuing)));
+        if (!event.deferSceneSwitch) requests.push(...await this.outputSwitch(replacing && (event.assetKind === 'image' || primed || continuing)));
         await this.startBatch(requests, event, reach, retire(others.length), play);
         if (look.requests.length) this.settleLook(event.sourceName, look);
         // A clip with no opacity was shown without waiting for the filter to be read; read it now (E17).
@@ -1265,7 +1264,7 @@ export class ObsMediaScenes {
     return null;
   }
 
-  async compose(sceneName: string, layers: string[], look?: CameraLook): Promise<void> {
+  async compose(sceneName: string, layers: string[], look?: CameraLook, updateLayersOnly = false): Promise<void> {
     return this.run(async () => {
       this.checkComposition(sceneName, layers);
       if (!this.outputUuid) await this.ensureOutput();
@@ -1300,8 +1299,9 @@ export class ObsMediaScenes {
         if (source && source.kind !== 'image' && !visible.has(source.sceneName))
           requests.push({ requestType: 'SetInputMute', requestData: { inputName, inputMuted: true } });
       }
-      requests.push({ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }, ...this.ownSound(visible));
-      await this.batch(requests);
+      const selection = await this.outputSwitch(updateLayersOnly && this.layoutLayers.length > 0);
+      requests.push(...selection, ...this.ownSound(visible));
+      if (requests.length) await this.batch(requests);
       this.layoutLayers = layers.slice();
       if (effectError) throw new MediaOnAirError(effectError);
     });

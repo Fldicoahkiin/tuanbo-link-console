@@ -964,11 +964,28 @@ export class ObsProgramSession {
   }
 
   private async retouch(frame: number, state: 'running' | 'paused' | 'armed', current: () => boolean): Promise<boolean> {
-    const picture = this.timeline.pictureAt(frame), frameMs = 1000 / this.fps;
-    const wanted = new Map([...picture.clips, ...picture.covered, ...picture.sounds].map(clip => [clip.clipId, clip]));
+    const frameMs = 1000 / this.fps;
+    const wantedAt = (at: number) => {
+      const picture = this.timeline.pictureAt(at);
+      return new Map([...picture.clips, ...picture.covered, ...picture.sounds].map(clip => [clip.clipId, clip]));
+    };
+    const plannedFrame = frame;
+    let wanted = wantedAt(frame);
     for (const old of [...this.moved.values()]) {
-      const next = this.starts.get(old.clipId), known = next && this.ledger.decoder(next.sourceName), clip = next && wanted.get(next.clipId);
+      // An earlier layer or the cut itself may have held the batch across the
+      // end of an effect. Resolve unsent layers at the latest device sample.
+      if (state === 'running' && this.timeline.hasEffects && this.frame > frame) {
+        frame = this.frame;
+        wanted = wantedAt(frame);
+      }
+      const clip = wanted.get(old.clipId);
+      let next = this.starts.get(old.clipId);
+      const known = next && this.ledger.decoder(next.sourceName);
       if (!next || !clip || known?.state !== 'confirmed' || known.value.clipId !== next.clipId || known.value.mode === 'stopped') { this.moved.delete(old.clipId); continue; }
+      if (frame !== plannedFrame && next.assetKind !== 'audio') {
+        next = this.timeline.mediaAt(old.clipId, frame);
+        this.starts.set(old.clipId, next);
+      }
       const event = this.align({ ...next, deferSceneSwitch: true }, frame);
       const shifted = next.assetKind !== 'image' && Math.abs(alignmentMs(next, this.fps) - alignmentMs(old, this.fps)) >= frameMs - 0.5;
       const relook = JSON.stringify(next.transform ?? null) !== JSON.stringify(old.transform ?? null);

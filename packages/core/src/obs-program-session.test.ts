@@ -312,6 +312,32 @@ it('OBS 忙时合并动态特效，越过结尾只恢复原画面', async () => 
   expect(test.actions).toEqual([]);
 });
 
+it.each([350, 850])('多层特效遇到慢回执，后续图层取声卡已到的 %i ms，不补发过期的画面', async now => {
+  const project = videoFixture(), item = project.rundown[0]!;
+  project.mediaAssets.push({ ...project.mediaAssets[0]!, id: 'second', name: '第二路' });
+  item.visualLayers.push({ id: 'second', name: '第二层', visible: true, locked: false });
+  item.referenceMediaClips.push({ ...item.referenceMediaClips[0]!, id: 'second', assetId: 'second', layerId: 'second' });
+  for (const clip of item.referenceMediaClips) clip.effects = [{ kind: 'impact', offsetMs: 100, durationMs: 600, id: clip.id + '-impact' }];
+  const test = setup(project);
+  let release = (): void => { throw new Error('首层没有开始'); };
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  relookMedia.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(null); }));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  session.clock(0); await session.settled();
+  test.time(100); session.clock(100);
+  await vi.waitFor(() => expect(relookMedia).toHaveBeenCalledOnce());
+  for (let t = 150; t <= now; t += 50) { test.time(t); session.clock(t); }
+  release(); await session.settled();
+  const changes = relookMedia.mock.calls.map(([event]) => event);
+  const first = changes[0]!.clipId, later = changes.filter(event => event.clipId !== first);
+  const latest = changes.filter(event => event.clipId === first).at(-1)!;
+  expect(later.map(event => event.transform)).toEqual(now < 700 ? [latest.transform] : []);
+  expect(latest.transform?.scale).not.toBe(changes[0]!.transform?.scale);
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledTimes(2);
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+});
+
 it('特效边界只更新一次画面，不重启、不定位媒体，直接定位到特效内部也显示对应画面', async () => {
   const project = videoFixture();
   const clip = project.rundown[0]!.referenceMediaClips[0]!;
@@ -1984,6 +2010,8 @@ it('机位特效跟随播放位置，动画期间只更新样子，片尾切回�
   const actions = test.actions.filter(action => action.kind === 'obs.setProgramScene');
   expect(actions[0]?.sceneName).toBe('场景 0');
   expect(actions[1]?.cameraLook?.sceneName).toBe('场景 0');
+  expect(actions[1]?.updateLayersOnly).toBeUndefined();
+  expect(actions[2]?.updateLayersOnly).toBe(true);
   expect(actions[2]?.cameraLook?.updateOnly).toBe(true);
   expect(actions.at(-1)?.sceneName).toBe('场景 0');
   expect(test.faults).toEqual([]);
