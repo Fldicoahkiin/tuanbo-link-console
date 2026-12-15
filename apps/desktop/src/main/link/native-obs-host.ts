@@ -1,9 +1,11 @@
 import { ObsPictureLeftover, ObsProgramSession, OUTPUT_RECOVERY_RULES, OutputRecovery, pictureCleanupReason, pictureErrorDetail, projectFromObsSnapshot,
-  unusablePictureVersionText, type ObsProgramSessionDependencies, type ProgramClock } from '@tb/core/link';
+  unusablePictureVersionText, type CompiledPicturePlan, type ObsProgramSessionDependencies, type ProgramClock } from '@tb/core/link';
 import { nativeObsNextSchema, nativeObsPrepareSchema, nativeObsRetargetSchema, type NativeObsRetarget, type LinkProject, nativeObsStopSchema, type NativeObsNext, nativeObsStatusSchema, type NativeObsPrepare, type NativeObsStop, type NativeObsStatus, type NativePlayerStatus, type NativePlayerControl, type ObsPictureItem } from '@tb/schema';
 import { ObsPreparationCancelled } from './native-obs-outputs';
 
 type Outputs = Omit<ObsProgramSessionDependencies, 'state' | 'cueReport' | 'mediaReport' | 'fault' | 'clearFault' | 'pictureItems' | 'pictureFollow'> & {
+  /** Provided only by the exact snapshot/position handoff in NativeObsPreloadPool. */
+  preparedPicture?: () => CompiledPicturePlan;
   /** Prepares this song's owned scenes again after OBS reconnects; starts no decoder. */
   restoreScenes?: (assertCurrent: () => void) => Promise<void>;
   /** After the song stopped: the decoders holding its last frame, by clip (R14). */
@@ -402,11 +404,21 @@ export class NativeObsHost {
     // after it, from its picture (2026-11-09). The previous song's own status is no longer shown.
     if (previous) await this.cleanUp(previous);
     if (epoch !== this.epoch) throw new Error('画面准备已被新的操作取消');
-    const audio = this.assertAdmission(request, source), project = projectFromObsSnapshot(request.snapshot);
+    const audio = this.assertAdmission(request, source);
     const outputs = await this.dependencies.outputs(request, audio.positionMs, () => { if (epoch !== this.epoch) throw new Error('画面资源交接已取消'); }, source);
     if (epoch !== this.epoch) {
       await this.discardOutputs(outputs);
       throw new Error('画面资源交接已取消');
+    }
+    let prepared: CompiledPicturePlan | undefined, project: LinkProject;
+    try {
+      prepared = outputs.preparedPicture?.();
+      if (prepared && (prepared.itemId !== request.snapshot.item.id || prepared.project.projectId !== request.snapshot.projectId))
+        throw new Error('准备好的画面不属于当前节目，请重新准备');
+      project = prepared?.project ?? projectFromObsSnapshot(request.snapshot);
+    } catch (error) {
+      await this.discardOutputs(outputs);
+      throw error;
     }
     const faults = this.unshown.splice(0);
     // Shown in red on this song, whose picture goes on, unless the program's own stop of that picture heard it already.
@@ -415,7 +427,7 @@ export class NativeObsHost {
     const state: NativeObsStatus = { version: 1, sessionId: request.sessionId, generation: request.generation,
       itemId: request.snapshot.item.id, revision: request.snapshot.revision, state: 'preparing', reason: null,
       nextCueId: null, currentCueId: null, pendingCount: 0, positionMs: audio.positionMs, items: [], recoveries: [], ...(faults.length ? { fault: faults.join('；') } : {}) };
-    const session = this.createSession(request, project, outputs);
+    const session = this.createSession(request, project, outputs, prepared);
     const entry: Entry = { request, project, session, state, awaitingPause: this.preparing?.awaitingPause ?? false, ended: false, filesStarted: false, now: outputs.now, restoreScenes: outputs.restoreScenes,
       cleanup: null, leftover: null, connection: null, parts: [], counts: [], restores: new OutputRecovery(), lost: false, rejoin: null, outputs, started: false, released: null,
       next: request.nextFiles ?? null, nextTurn: 0, nextTask: null, repreparing: false, wanted: null, source };
@@ -468,7 +480,7 @@ export class NativeObsHost {
 
   /** The picture session of one preparation of `request`. Only the session the song holds now reaches the song's status:
    * one cut short by OBS going away, and still settling, does not. */
-  private createSession(request: NativeObsPrepare, project: LinkProject, outputs: Outputs): ObsProgramSession {
+  private createSession(request: NativeObsPrepare, project: LinkProject, outputs: Outputs, prepared?: CompiledPicturePlan): ObsProgramSession {
     let session: ObsProgramSession | null = null;
     const outages = this.outages;
     const owner = (): Entry | null => this.entry?.request === request && session !== null && this.entry.session === session ? this.entry : null;
@@ -525,7 +537,7 @@ export class NativeObsHost {
         const entry = owner();
         if (entry && !['stopped', 'failed'].includes(entry.state.state)) this.patch({ follow: { state: follow.state, detail: follow.detail }, takeover });
       }
-    });
+    }, prepared);
     return session;
   }
 

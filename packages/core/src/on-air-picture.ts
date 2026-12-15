@@ -17,7 +17,7 @@ export type CompositionLayer = { sceneName: string; transform?: import('@tb/sche
 export type PictureTarget =
   | { kind: 'scene'; sceneName: string; cueId: string }
   | { kind: 'clip'; sceneName: string; clipId: string }
-  | { kind: 'composition'; sceneName: string; layers: CompositionLayer[] }
+  | { kind: 'composition'; sceneName: string; layers: CompositionLayer[]; cameraEffect?: { cueId: string; from: number } }
   | { kind: 'hold'; cueId: string | null; sceneName: string | null };
 
 /** A clip on its decoder at this frame. `offsetMs`: the clip's position at the frame.

@@ -398,13 +398,16 @@ export function compileScheduledTimelineCues(cues: readonly LinkCue[], frameRate
     .map(({ cue, scheduledFrame }) => ({ cue, scheduledFrame }));
 }
 
-export function compileRundownTimelineCues(item: RundownItem, frameRate: MtcFrameRate): ScheduledTimelineCue[] {
+export function compileRundownTimelineCues(item: RundownItem, frameRate: MtcFrameRate,
+  includeAction?: (action: LinkAction) => boolean): ScheduledTimelineCue[] {
   const layers = new Map(outputLayers(item.visualLayers).map((layer) => [layer.id, layer]));
-  const runnableCues = item.cues.flatMap((cue): LinkCue[] => {
-    if (!cue.enabled || !cue.layerId) return cue.enabled ? [cue] : [];
-    const layer = layers.get(cue.layerId);
-    if (!layer) throw new Error(`Cue“${cue.name}”引用不存在的图层：${cue.layerId}`);
-    return layer.visible ? [cue] : [];
+  const runnableCues = item.cues.filter(cue => {
+    if (!cue.enabled) return false;
+    const layer = cue.layerId ? layers.get(cue.layerId) : undefined;
+    if (cue.layerId && !layer) throw new Error(`Cue“${cue.name}”引用不存在的图层：${cue.layerId}`);
+    // Validate the same track references on all channels. A MIDI pass need
+    // not expand and sort thousands of OBS-only source start/end pairs.
+    return layer?.visible !== false && (!includeAction || cue.actions.some(includeAction));
   });
   return compileScheduledTimelineCues(runnableCues, frameRate);
 }

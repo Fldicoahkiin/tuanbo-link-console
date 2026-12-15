@@ -95,7 +95,7 @@ function samePicture(a: LinkProject, b: LinkProject, itemId: string): boolean {
  * at, as MidiProgramSession schedules them; why they cannot be scheduled (a cue on a layer that is gone), when so. */
 export function songActionsKey(item: RundownItem, frameRate: MtcFrameRate): string {
   try {
-    return JSON.stringify(compileRundownTimelineCues(item, frameRate)
+    return JSON.stringify(compileRundownTimelineCues(item, frameRate, isMidiAction)
       .flatMap(({ cue, scheduledFrame }) => cue.actions.filter(isMidiAction).map(action => [cue.id, scheduledFrame, action])));
   } catch (error) { return JSON.stringify({ unscheduled: error instanceof Error ? error.message : String(error) }); }
 }

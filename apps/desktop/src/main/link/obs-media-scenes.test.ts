@@ -1,6 +1,6 @@
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MANAGED_OBS_SCENE_NAME, materialSceneNames, type ManagedMediaEvent } from '@tb/core/link';
+import { CAMERA_LOOK_PREFIX, MANAGED_OBS_SCENE_NAME, materialSceneNames, type ManagedMediaEvent } from '@tb/core/link';
 import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, type LinkMediaAsset } from '@tb/schema';
 import { MediaOnAirError, MediaOutOfStepError, ObsMediaScenes, failureReason } from './obs-media-scenes';
 
@@ -41,6 +41,7 @@ function fixture(resetOnSceneSwitch = false, startsNearOrigin = false, aheadOnPl
     }
   };
   const items = new Map<string, { sourceName: string; sceneItemId: number; sceneItemIndex: number; sceneItemEnabled: boolean }>();
+  const nested = new Map<string, typeof items>();
   const stored = new Map<string, unknown>();
   const sceneNames = new Set<string>();
   function inventory(type: string, data: unknown): unknown {
@@ -50,17 +51,20 @@ function fixture(resetOnSceneSwitch = false, startsNearOrigin = false, aheadOnPl
       const given = response as { scenes: { sceneName: string }[] };
       return { scenes: [...new Set([...sceneNames, ...given.scenes.map(scene => scene.sceneName)])].map(sceneName => ({ sceneName, sceneUuid: sceneName })) };
     }
+    const parent = String(values.sceneName);
+    if (parent.startsWith(CAMERA_LOOK_PREFIX) && !nested.has(parent)) nested.set(parent, new Map());
+    const children = nested.get(parent) ?? items;
     if (type === 'GetSceneItemList') {
       const given = response as { sceneItems: { sourceName: string; sceneItemId: number; sceneItemIndex?: number; sceneItemEnabled?: boolean }[] } | undefined;
-      const rows = new Map(items);
+      const rows = new Map(children);
       for (const row of given?.sceneItems ?? []) rows.set(row.sourceName, {
         sceneItemIndex: rows.size, sceneItemEnabled: false, ...rows.get(row.sourceName), ...row });
       return { sceneItems: [...rows.values()].map(item => ({ ...item, sourceUuid: item.sourceName })) };
     }
     if (type === 'CreateScene') { sceneNames.add(String(values.sceneName)); return { sceneUuid: values.sceneName }; }
     if (type === 'CreateInput' || type === 'CreateSceneItem') {
-      const sourceName = String(values.inputName ?? values.sourceName), sceneItemId = items.size + 1;
-      items.set(sourceName, { sourceName, sceneItemId, sceneItemIndex: items.size, sceneItemEnabled: values.sceneItemEnabled === true });
+      const sourceName = String(values.inputName ?? values.sourceName), sceneItemId = children.size + 1;
+      children.set(sourceName, { sourceName, sceneItemId, sceneItemIndex: children.size, sceneItemEnabled: values.sceneItemEnabled === true });
       if (type === 'CreateInput' && created) { created(sourceName, sceneItemId); return { sceneItemId, inputUuid: sourceName }; }
       return { sceneItemId };
     }
@@ -1630,4 +1634,61 @@ it('同名的机位特效场景没有归属记录时拒绝改写', async () => {
   responses.set('GetSceneList', { scenes: [{ sceneName: '近景' }, { sceneName: '团播联动台·机位特效·近景' }] });
   await expect(scenes.prepareCameraLooks(['近景'])).rejects.toThrow('无法确认');
   expect(calls.some(call => call.requestType === 'CreateSceneItem' || call.requestType.includes('Filter'))).toBe(false);
+});
+
+it('128 个特效机位共用一份输出清单，同时预备同一个机位也只建一个引用', async () => {
+  const { scenes, calls, responses } = fixture();
+  const cameras = Array.from({ length: 128 }, (_, i) => '镜头' + i);
+  responses.set('GetSceneList', { scenes: cameras.map(sceneName => ({ sceneName })) });
+  await Promise.all([scenes.prepareCameraLooks(cameras), scenes.prepareCameraLooks(cameras)]);
+  expect(calls.filter(call => call.requestType === 'GetSceneList').length).toBeLessThanOrEqual(3);
+  expect(calls.filter(call => call.requestType === 'GetSceneItemList')).toHaveLength(1);
+  expect(calls.filter(call => call.requestType === 'CreateSceneItem')).toHaveLength(256);
+  expect(calls.filter(call => call.requestType === 'SetPersistentData')).toHaveLength(256);
+});
+
+it('OBS 拒绝慢门时仍在同一切点显示原机位，保留叠加并上报特效失败', async () => {
+  const { scenes, calls, responses, client } = fixture();
+  const camera = '主机位', overlay = '前景', output = '团播联动台·叠加·测试';
+  responses.set('GetSceneList', { scenes: [{ sceneName: camera }, { sceneName: overlay }] });
+  responses.set('GetSourceFilterList', { filters: [] });
+  await scenes.prepareCameraLooks([camera]);
+  await scenes.prepareComposition(output, [overlay, camera]);
+  calls.length = 0;
+  vi.spyOn(client, 'callBatch').mockResolvedValueOnce([
+    { requestType: 'CreateSourceFilter', requestStatus: { result: false, code: 500 } }
+  ]);
+  await expect(scenes.compose(output, [overlay, camera], {
+    sceneName: camera, transform: { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, detail: 'slowShutter' }
+  })).rejects.toThrow('已请求切到原机位');
+  expect(calls.filter(call => call.requestType === 'SetCurrentProgramScene')).toHaveLength(1);
+  expect(calls.filter(call => call.requestType === 'SetSceneItemEnabled')).toHaveLength(2);
+  expect(calls.some(call => call.requestType === 'SetSceneItemTransform')).toBe(false);
+});
+
+it('机位引用被隐藏后重新核对，不切空画面，不改操作员设置', async () => {
+  const { scenes, calls, responses } = fixture();
+  const camera = '近景', wrapper = CAMERA_LOOK_PREFIX + camera;
+  responses.set('GetSceneList', { scenes: [{ sceneName: camera }] });
+  await scenes.prepareCameraLooks([camera]);
+  scenes.cameraReferenceChanged(wrapper);
+  responses.set('GetSceneItemList', { sceneItems: [{ sourceName: camera, sceneItemId: 1, sceneItemEnabled: false }] });
+  calls.length = 0;
+  await expect(scenes.compose('团播联动台·叠加·测试', [camera], {
+    sceneName: camera, transform: DEFAULT_REFERENCE_CANVAS_TRANSFORM
+  })).rejects.toThrow('机位已变化');
+  expect(calls.every(call => call.requestType.startsWith('Get'))).toBe(true);
+});
+
+it('读取归属时机位被替换，不能沿用旧编号写入同名机位', async () => {
+  const { scenes, calls, responses, client } = fixture();
+  responses.set('GetSceneList', { scenes: [{ sceneName: '近景' }] });
+  const send = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (type, data) => {
+    const reply = await send(type, data);
+    if (type === 'GetPersistentData') scenes.invalidateCamera('近景');
+    return reply;
+  });
+  await expect(scenes.prepareComposition('团播联动台·叠加·测试', ['近景'])).rejects.toThrow('机位已变化');
+  expect(calls.some(call => call.requestType === 'CreateSceneItem' || call.requestType === 'SetPersistentData')).toBe(false);
 });

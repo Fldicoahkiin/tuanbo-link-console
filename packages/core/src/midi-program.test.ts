@@ -5,7 +5,7 @@ import { MidiProgramSession } from './midi-program';
 import { MidiMessageSkipped } from './midi-late-rule';
 import type { OutputMode } from './output-failure';
 
-const note = (id: string, durationMs = 100): LinkAction => ({ id, label: id, kind: 'midi.noteOn', portProfileId: 'out', channel: 1, note: 60, velocity: 100, durationMs });
+const note = (id: string, durationMs = 100): Extract<LinkAction, { kind: 'midi.noteOn' }> => ({ id, label: id, kind: 'midi.noteOn', portProfileId: 'out', channel: 1, note: 60, velocity: 100, durationMs });
 function fixture(cues: { frame: number; actions: LinkAction[] }[], mode: OutputMode = 'live') {
   const project = parseLinkProject({ ...createEmptyLinkProject('后台 MIDI'), playbackSource: 'internal', rundown: [{ id: 'song', title: '歌曲',
     cues: cues.map((cue, index) => ({ id: `cue-${index}`, name: `Cue ${index}`, timecode: frameNumberToTimecode(cue.frame, '30'), actions: cue.actions })) }] });
@@ -246,4 +246,40 @@ it('排练时第一条没发出的动作挡住后面的动作（AGENTS §4.8）�
   live.send.mockRejectedValueOnce(new MidiMessageSkipped('动作已过期，没有发送（错误码 -7）', -7));
   await live.session.prepare(0); await live.clock(0); await live.clock(100);
   expect(live.sent).toEqual([[0xc0, 2]]); await live.session.close();
+});
+
+it('混排两万条机位、同帧按键和密集脉冲，时钟重复、暂停再开均不漏发或重发', async () => {
+  const count = 20000;
+  const cues = Array.from({ length: count }, (_, frame) => {
+    const actions: LinkAction[] = [{ id: 'obs-' + frame, kind: 'obs.setProgramScene', sceneName: '机位' + frame % 4, label: '机位' }];
+    if (frame % 2 === 0 && (frame < 60 || frame >= count - 60)) {
+      actions.push(note('a-' + frame, 20), { ...note('b-' + frame, 20), note: 61 });
+    }
+    return { frame, actions };
+  });
+  const first = fixture(cues);
+  await first.session.prepare(0);
+  for (let frame = 0; frame < 60; frame++) {
+    const ms = Number((frame * 1000 / 30).toFixed(6));
+    await first.clock(ms);
+    await first.clock(ms);
+  }
+  const events = (from: number) => Array.from({ length: 30 }, (_, i) => {
+    const frame = from + i * 2;
+    return [false, true].flatMap(up => ['a-', 'b-'].map(prefix => ['cue-' + frame, prefix + frame, up]));
+  }).flat();
+  expect(first.reported.mock.calls).toEqual(events(0));
+  expect(first.missed).toEqual([]);
+  await first.session.close();
+  const next = fixture(cues);
+  await next.session.prepare(59000 / 30, first.session.passed);
+  for (let frame = count - 60; frame < count; frame++) {
+    const ms = Number((frame * 1000 / 30).toFixed(6));
+    await next.clock(ms);
+    await next.clock(ms);
+  }
+  expect(next.reported.mock.calls).toEqual(events(count - 60));
+  expect(next.missed).toEqual([]);
+  expect(next.errors).toEqual([]);
+  await next.session.close();
 });

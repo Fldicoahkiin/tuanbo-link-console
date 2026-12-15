@@ -66,6 +66,8 @@
 
 ## 动作 MIDI 晚到怎么办
 
+2026-12-15 编排动作和判断播放中修改时，都在原时间线的启用与轨道检查后跳过纯画面 Cue。同帧顺序、按下松开和端口恢复规则不变，原生 MTC 路径不变。见 midi-program.test.ts。
+
 2026-12-13，定位、发出动作、按时长松开、重编和端口恢复按原生时钟报告的精度比较时间。正常播放在 30 帧的 33.333333 毫秒达到第 1 帧，直接定位至此或恢复接口时不补发这一帧的动作。中断期间跳过的动作记为本遍已经过，移到后面或暂停再继续也不补发。回归见 midi-program.test.ts。
 
 `packages/core/src/midi-late-rule.ts`（2026-11-10）：Program Change、Control Change 照发并标红，Note On、MSC Go 晚 100 ms 以上只跳过这一条，Note Off、MSC Stop 总是发；一条失败不停整路

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { MediaPreparationFailed, SceneOutputTimeline, compileManagedMediaTimeline, materialSceneNames, frameAtMilliseconds, playbackFramesPerSecond, type ManagedMediaEvent, type RunningPictureSeek } from '@tb/core/link';
+import { MediaPreparationFailed, CompiledPicturePlan, materialSceneNames, frameAtMilliseconds, playbackFramesPerSecond, type ManagedMediaEvent, type RunningPictureSeek } from '@tb/core/link';
 import type { LinkProject } from '@tb/schema';
 import { MediaOutOfStepError, failureReason, type ObsMediaScenes } from './obs-media-scenes';
 
@@ -69,7 +69,9 @@ export class ObsMediaPreload {
   private readonly media = new Map<string, Media>();
   /** Only sources with a pending or continuous clip can expire on a clock sample. */
   private readonly reservations = new Set<Media>();
-  private timeline: SceneOutputTimeline;
+  private picturePlan: CompiledPicturePlan;
+  get preparedPicture(): CompiledPicturePlan { return this.picturePlan; }
+  private get timeline() { return this.picturePlan.timeline; }
   private starts: ManagedMediaEvent[];
   private bySource: ReadonlyMap<string, ManagedMediaEvent[]>;
   private sourceOfClip: ReadonlyMap<string, string>;
@@ -102,7 +104,7 @@ export class ObsMediaPreload {
   constructor(project: LinkProject, itemId: string, private readonly scenes: Scenes,
     private readonly native: { prime: (name: string, restartExisting: boolean, kind: 'audio' | 'video') => Promise<void>; seek: (name: string, positionMs: number) => Promise<void> },
     private readonly held?: HeldPictures) {
-    ({ timeline: this.timeline, starts: this.starts, bySource: this.bySource, sourceOfClip: this.sourceOfClip, clips: this.clips } = ObsMediaPreload.plan(project, itemId));
+    ({ picturePlan: this.picturePlan, starts: this.starts, bySource: this.bySource, sourceOfClip: this.sourceOfClip, clips: this.clips } = ObsMediaPreload.plan(new CompiledPicturePlan(project, itemId)));
     this.frameRate = project.timebase.frameRate;
     const fps = playbackFramesPerSecond(this.frameRate);
     this.frameMs = 1000 / fps;
@@ -112,9 +114,8 @@ export class ObsMediaPreload {
     // starting another full-resolution preheat on the next clock sample.
     this.preparationSpacingFrames = Math.ceil(0.5 * fps);
   }
-  private static plan(project: LinkProject, itemId: string) {
-    const events = compileManagedMediaTimeline(project, itemId).events;
-    const timeline = new SceneOutputTimeline(project, itemId, events);
+  private static plan(picturePlan: CompiledPicturePlan) {
+    const { events, timeline } = picturePlan;
     const ends = new Map(events.filter(event => event.phase === 'stop').map(event => [event.clipId, event.frameNumber]));
     const starts = timeline.preloadEntries();
     const bySource = new Map<string, ManagedMediaEvent[]>(), sourceOfClip = new Map<string, string>();
@@ -124,7 +125,7 @@ export class ObsMediaPreload {
       else bySource.set(entry.sourceName, [entry]);
       sourceOfClip.set(entry.clipId, entry.sourceName);
     }
-    return { timeline, starts, bySource, sourceOfClip, clips: new Map(events.filter(event => event.phase === 'start').map(event => [event.clipId,
+    return { picturePlan, starts, bySource, sourceOfClip, clips: new Map(events.filter(event => event.phase === 'start').map(event => [event.clipId,
       { start: event.frameNumber, end: ends.get(event.clipId) ?? Infinity, sourceOffsetMs: event.sourceOffsetMs, look: event.transform }])) };
   }
   pictureAt(frame: number) { return this.timeline.pictureAt(frame); }
@@ -157,7 +158,8 @@ export class ObsMediaPreload {
    * holding a stopped song's last frame is not this song's. One still being prepared for such a clip gives its slot up the
    * same way once its preparation ends (`prime`). New clips are prepared by the lookahead, once their material is
    * registered (`register`). */
-  retarget(project: LinkProject, itemId: string): void {
+  retarget(project: LinkProject, itemId: string, plan = new CompiledPicturePlan(project, itemId)): void {
+    if (project !== plan.project || plan.itemId !== itemId) throw new Error('预载画面与当前节目不一致');
     const before = this.clips, oldStarts = this.bySource;
     // A camera end can move without changing the underlying clip. Only a
     // reserved visible entry must still start there. A mid-clip seek is independent.
@@ -165,7 +167,7 @@ export class ObsMediaPreload {
       const entry = starts?.[firstStartAfter(starts, frame - 1)];
       return entry?.frameNumber === frame ? entry : undefined;
     };
-    ({ timeline: this.timeline, starts: this.starts, bySource: this.bySource, sourceOfClip: this.sourceOfClip, clips: this.clips } = ObsMediaPreload.plan(project, itemId));
+    ({ picturePlan: this.picturePlan, starts: this.starts, bySource: this.bySource, sourceOfClip: this.sourceOfClip, clips: this.clips } = ObsMediaPreload.plan(plan));
     const same = ({ event }: Slot): boolean => {
       const { clipId, frameNumber, sourceName } = event;
       if (entryAt(oldStarts.get(sourceName), frameNumber)?.clipId === clipId

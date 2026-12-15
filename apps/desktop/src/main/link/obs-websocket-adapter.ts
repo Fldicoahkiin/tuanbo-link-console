@@ -167,6 +167,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.client.on('InputNameChanged', () => this.mediaScenes.invalidateLayout());
     this.client.on('SceneItemEnableStateChanged', ({ sceneName, sceneItemId, sceneItemEnabled }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeVisibility(sceneItemId, sceneItemEnabled);
+      else if (!sceneItemEnabled) this.mediaScenes.cameraReferenceChanged(sceneName);
     });
     this.client.on('SceneItemListReindexed', ({ sceneName, sceneItems }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeOrder(sceneItems);
@@ -178,7 +179,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       if (sceneName === MANAGED_OBS_SCENE_NAME) {
         this.mediaScenes.invalidateCamera(sourceName, sceneItemId);
         this.mediaScenes.invalidateLayout();
-      }
+      } else this.mediaScenes.cameraReferenceChanged(sceneName);
     });
     this.client.on('CurrentSceneCollectionChanging', () => {
       this.changingCollection = true;

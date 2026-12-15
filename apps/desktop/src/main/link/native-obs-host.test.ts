@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { clockFromNativeStatus, createObsProgramSnapshot, emptyInternalPlayerState, NativeProgramPlayer, ObsPictureLeftover, type InternalPlayerState, type LinkDesktopApi } from '@tb/core/link';
+import { CompiledPicturePlan, projectFromObsSnapshot, clockFromNativeStatus, createObsProgramSnapshot, emptyInternalPlayerState, NativeProgramPlayer, ObsPictureLeftover, type InternalPlayerState, type LinkDesktopApi } from '@tb/core/link';
 import { createEmptyLinkProject, parseLinkProject, type LinkAction, type NativePlayerControl, type NativePlayerStatus, type NativeObsPrepare, type NativeObsStatus, type NativeObsStop } from '@tb/schema';
 import { NativeObsHost, type PictureRecoveryLog } from './native-obs-host';
 import { NativeObsRequests } from './native-obs-requests';
@@ -1477,4 +1477,25 @@ it('开播还在等画面准备时按停止：这一首不开播，画面也不�
   await vi.waitFor(() => expect(t.ids()).toEqual(['scene-b']));
   expect(t.failures).toEqual([]);
   await t.player.dispose();
+});
+
+it('开播直接使用预备好的同版时间线，错歌的预备画面在发出动作前释放', async () => {
+  let plan: CompiledPicturePlan;
+  const t = setup(undefined, undefined, { preparedPicture: () => plan });
+  plan = new CompiledPicturePlan(projectFromObsSnapshot(t.request.snapshot), 'song');
+  const read = vi.spyOn(plan.timeline, 'pictureAt');
+  await t.host.prepare(t.request);
+  t.observe({ status: 'playing', positionMs: 0 }, 0);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith(0));
+  expect(t.prepareOutputs).toHaveBeenCalledOnce();
+  const other = setup(undefined, undefined, { preparedPicture: () => plan });
+  plan = new CompiledPicturePlan(projectFromObsSnapshot(other.song('next', 2).snapshot), 'next');
+  await expect(other.host.prepare(other.request)).rejects.toThrow('不属于当前节目');
+  expect(other.execute).not.toHaveBeenCalled();
+  expect(other.releaseOutputs).toHaveBeenCalledOnce();
+
+  const stale = setup(undefined, undefined, { preparedPicture: () => { throw new Error('已作废'); } });
+  await expect(stale.host.prepare(stale.request)).rejects.toThrow('已作废');
+  expect(stale.execute).not.toHaveBeenCalled();
+  expect(stale.releaseOutputs).toHaveBeenCalledOnce();
 });

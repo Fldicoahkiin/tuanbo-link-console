@@ -369,7 +369,7 @@ function scheduledCues(project: LinkProject, itemId: string): ReturnType<typeof 
   const item = project.rundown.find(entry => entry.id === itemId);
   // Either clock drives the same actions (0.5.9 P3d): the internal player's or P1's timecode.
   if (!item || !item.enabled) throw new Error('后台 MIDI 只发已启用的歌曲的动作');
-  return compileRundownTimelineCues(item, project.timebase.frameRate);
+  return compileRundownTimelineCues(item, project.timebase.frameRate, isMidiAction);
 }
 function eventOrder(left: Event, right: Event): number {
   return playbackTick(left.atMs) - playbackTick(right.atMs) || left.token - right.token || Number(left.release) - Number(right.release);

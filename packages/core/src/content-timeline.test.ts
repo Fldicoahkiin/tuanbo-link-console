@@ -718,10 +718,15 @@ it('机位慢门只作用于机位，原有叠加画面不受影响，隐藏和�
   expect(first.media[0]?.transform?.detail).toBeUndefined();
   const preview = new SceneOutputTimeline(placed, 'song');
   const original = new SceneOutputTimeline(base, 'song');
+  expect(preview.cameraLookScenes).toEqual(['机位 c']);
+  const muted = structuredClone(placed);
+  song(muted).visualLayers[1]!.visible = false;
+  expect(new SceneOutputTimeline(muted, 'song').cameraLookScenes).toEqual([]);
   expect(preview.cameraEditAt(original, 16)).toMatchObject({ cameraLook: { sceneName: '机位 c' } });
   expect(preview.cameraEditAt(original, 0)).toBeUndefined();
   expect(original.cameraEditAt(preview, 16)?.sceneLayers).toContain('机位 c');
   const hidden = editClipPicturesCommand('song', ['c'], { effectEdit: { id: add.effectId, change: 'toggle' } }).execute(placed);
+  expect(new SceneOutputTimeline(hidden, 'song').cameraLookScenes).toEqual([]);
   expect(new SceneOutputTimeline(hidden, 'song').at(16).cues[0]?.cue.actions[0]).not.toHaveProperty('cameraLook');
   const removed = editClipPicturesCommand('song', ['c'], { removeEffects: [{ clipId: 'c', effectId: add.effectId }] }).execute(placed);
   expect(song(removed).cues).toEqual(song(base).cues);

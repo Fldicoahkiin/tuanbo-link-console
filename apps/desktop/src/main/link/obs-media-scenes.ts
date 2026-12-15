@@ -235,6 +235,8 @@ export class ObsMediaScenes {
   private restoredItemIds = false;
   private readonly savedMaterials = new Map<string, number>();
   private preparingCameras: Promise<void> = Promise.resolve();
+  private preparingLooks: Promise<void> = Promise.resolve();
+  private cameraRevision = 0;
   private layoutLayers: readonly string[] = [];
   private checkLocalProgram = false;
   private programRevision = 0;
@@ -449,7 +451,7 @@ export class ObsMediaScenes {
   clear(): void {
     this.collectionRevision++; this.programChanged();
     this.invalidateScenes();
-    this.creatingOutput = null; this.preparingCameras = Promise.resolve();
+    this.creatingOutput = null; this.preparingCameras = Promise.resolve(); this.preparingLooks = Promise.resolve();
     this.creating.clear(); this.preparingMaterials.clear(); this.prepared.clear(); this.active.clear(); this.startedClips.clear();
     this.cameraItems.clear(); this.cameraLooks.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false;
     this.invalidateLayout(); this.layoutLayers = []; this.primed.clear(); this.looks.clear(); this.liveItems.clear();
@@ -593,6 +595,16 @@ export class ObsMediaScenes {
   invalidateCamera(name: string, itemId?: number): void {
     if (itemId !== undefined && this.cameraItems.get(name) !== itemId) return;
     this.cameraItems.delete(name);
+    this.forgetCameraLook(name);
+  }
+
+  /** The inner reference changed. Keep the outer item ID so the next cut can hide it. */
+  cameraReferenceChanged(name: string): void {
+    if (name.startsWith(CAMERA_LOOK_PREFIX)) this.forgetCameraLook(name);
+  }
+
+  private forgetCameraLook(name: string): void {
+    this.cameraRevision++;
     for (const [camera, wrapper] of this.cameraLooks) {
       if (name !== camera && name !== wrapper) continue;
       this.cameraLooks.delete(camera);
@@ -1034,33 +1046,47 @@ export class ObsMediaScenes {
     return { realm: 'OBS_WEBSOCKET_DATA_REALM_GLOBAL', slotName: `tblink.${kind}.${this.outputUuid}.${uuid}` };
   }
 
+  private cameraGuard(current = this.collectionGuard()): () => void {
+    const revision = this.cameraRevision;
+    return () => {
+      if (!current() || revision !== this.cameraRevision) throw new Error('准备期间 OBS 机位已变化，请重新核对机位');
+    };
+  }
+
   private prepareCameras(layers: readonly string[]): Promise<void> {
     if (layers.every(name => name.startsWith(MATERIAL_SCENE_PREFIX) || this.cameraItems.has(name))) return Promise.resolve();
-    const prepare = () => this.addMissingCameras(layers);
+    const current = this.collectionGuard();
+    const prepare = () => this.addMissingCameras(layers, this.cameraGuard(current));
     const pending = this.preparingCameras.then(prepare, prepare);
     this.preparingCameras = pending;
     return pending;
   }
 
-  private async addMissingCameras(layers: readonly string[]): Promise<void> {
+  private async addMissingCameras(layers: readonly string[], check: () => void): Promise<void> {
+    check();
     const cameras = layers.filter(name => !name.startsWith(MATERIAL_SCENE_PREFIX) && name !== MANAGED_OBS_SCENE_NAME && !this.cameraItems.has(name));
     if (!cameras.length) return;
     const sceneName = MANAGED_OBS_SCENE_NAME;
     const inventory = await this.request(() => this.client.call('GetSceneList'), '读取叠加机位');
-    const outputUuid = inventory.scenes.find(scene => scene.sceneName === sceneName)?.sceneUuid;
-    if (typeof outputUuid !== 'string') throw new Error('OBS 中找不到联动台输出');
-    this.outputUuid = outputUuid;
+    const byName = new Map(inventory.scenes.map(scene => [scene.sceneName, scene]));
+    const outputUuid = byName.get(sceneName)?.sceneUuid;
+    if (typeof outputUuid !== 'string' || outputUuid !== this.outputUuid) throw new Error('OBS 中的联动台输出已更换，请重新准备画面');
     const items = await this.request(() => this.client.call('GetSceneItemList', { sceneName }), '读取叠加图层');
+    const byId = new Map(items.sceneItems.map(item => [item.sceneItemId, item]));
     for (const name of cameras) {
-      const camera = inventory.scenes.find(scene => scene.sceneName === name);
+      check();
+      const camera = byName.get(name);
       if (typeof camera?.sceneUuid !== 'string') throw new Error(`OBS 中找不到机位「${name}」`);
       // An item the operator put here independently has a different ID and stays theirs.
       const key = this.ownershipKey(camera.sceneUuid, 'camera');
       const saved = await this.request(() => this.client.call('GetPersistentData', key), '读取联动台放入的机位');
-      const existing = items.sceneItems.find(item => item.sourceUuid === camera.sceneUuid && item.sceneItemId === saved.slotValue);
-      if (typeof existing?.sceneItemId === 'number') { this.cameraItems.set(name, existing.sceneItemId); continue; }
+      check();
+      const existing = byId.get(saved.slotValue);
+      if (existing?.sourceUuid === camera.sceneUuid && typeof existing.sceneItemId === 'number') { this.cameraItems.set(name, existing.sceneItemId); continue; }
       const { sceneItemId } = await this.request(() => this.client.call('CreateSceneItem', { sceneName, sourceName: name, sceneItemEnabled: false }), '添加叠加机位');
+      check();
       await this.request(() => this.client.call('SetPersistentData', { ...key, slotValue: sceneItemId }), '记住联动台放入的机位');
+      check();
       this.cameraItems.set(name, sceneItemId); this.invalidateLayout();
     }
   }
@@ -1132,24 +1158,47 @@ export class ObsMediaScenes {
     if (!names.length) return;
     return this.run(async () => {
       await this.ensureOutput();
-      for (const name of new Set(names)) await this.cameraLookScene(name);
+      await this.ensureCameraLooks(names);
     });
   }
 
-  private async cameraLookScene(name: string): Promise<string> {
-    if (name === MANAGED_OBS_SCENE_NAME || name.startsWith(CAMERA_LOOK_PREFIX) || name.startsWith(MATERIAL_SCENE_PREFIX))
-      throw new Error('请为机位选择原有 OBS 场景，不能选择联动台输出');
-    const known = this.cameraLooks.get(name);
-    if (known) return known;
-    const inventory = await this.request(() => this.client.call('GetSceneList'), '读取特效机位');
-    const camera = inventory.scenes.find(scene => scene.sceneName === name)?.sceneUuid;
-    if (typeof camera !== 'string' || !camera) throw new Error(`OBS 中找不到机位「${name}」`);
-    const sceneName = CAMERA_LOOK_PREFIX + camera;
-    const existing = inventory.scenes.find(scene => scene.sceneName === sceneName);
+  private ensureCameraLooks(names: readonly string[]): Promise<void> {
+    if (names.every(name => this.cameraLooks.has(name))) return Promise.resolve();
+    const current = this.collectionGuard();
+    const prepare = async () => {
+      const missing = [...new Set(names)].filter(name => !this.cameraLooks.has(name));
+      if (!missing.length) return;
+      const check = this.cameraGuard(current);
+      check();
+      const inventory = await this.request(() => this.client.call('GetSceneList'), '读取特效机位');
+      const ids = new Map(inventory.scenes.map(scene => [scene.sceneName, scene.sceneUuid]));
+      const wrappers = new Map<string, string>();
+      for (const name of missing) {
+        check();
+        if (name === MANAGED_OBS_SCENE_NAME || name.startsWith(CAMERA_LOOK_PREFIX) || name.startsWith(MATERIAL_SCENE_PREFIX))
+          throw new Error('请为机位选择原有 OBS 场景，不能选择联动台输出');
+        const camera = ids.get(name);
+        if (typeof camera !== 'string' || !camera) throw new Error(`OBS 中找不到机位「${name}」`);
+        const wrapper = CAMERA_LOOK_PREFIX + camera;
+        await this.prepareCameraReference(name, camera, wrapper, ids.has(wrapper), ids.get(wrapper));
+        wrappers.set(name, wrapper);
+      }
+      check();
+      // Read the potentially large output once, after all references exist.
+      await this.prepareCameras([...wrappers.values()]);
+      check();
+      for (const [name, wrapper] of wrappers) this.cameraLooks.set(name, wrapper);
+    };
+    const pending = this.preparingLooks.then(prepare, prepare);
+    this.preparingLooks = pending;
+    return pending;
+  }
+
+  private async prepareCameraReference(name: string, camera: string, sceneName: string, existing: boolean, uuid: unknown): Promise<void> {
     const key = { realm: 'OBS_WEBSOCKET_DATA_REALM_GLOBAL', slotName: 'tblink.cameraLook.' + camera };
     if (existing) {
       const saved = await this.request(() => this.client.call('GetPersistentData', key), '核对机位特效场景归属');
-      if (typeof existing.sceneUuid !== 'string' || existing.sceneUuid !== saved.slotValue)
+      if (typeof uuid !== 'string' || !uuid || uuid !== saved.slotValue)
         throw new Error(`无法确认「${sceneName}」属于联动台，请检查 OBS 中的同名场景`);
       const response = await this.request(() => this.client.call('GetSceneItemList', { sceneName }), '检查特效机位');
       const items = compositionItemsSchema.parse(response.sceneItems);
@@ -1161,12 +1210,9 @@ export class ObsMediaScenes {
       await this.request(() => this.client.call('CreateSceneItem', { sceneName, sourceName: name, sceneItemEnabled: true }), '引用原机位');
       await this.request(() => this.client.call('SetPersistentData', { ...key, slotValue: created.sceneUuid }), '记住机位特效场景');
     }
-    await this.prepareCameras([sceneName]);
-    this.cameraLooks.set(name, sceneName);
-    return sceneName;
   }
 
-  private async applyCameraLook(name: string, look: CameraLook): Promise<void> {
+  private async applyCameraLook(name: string, look: CameraLook): Promise<string | null> {
     const sceneItemId = this.cameraItems.get(name);
     if (sceneItemId === undefined) throw new Error('联动台输出里没有找到特效机位，请重新连接 OBS');
     const canvas = await this.canvasSize();
@@ -1177,32 +1223,52 @@ export class ObsMediaScenes {
       const advice = problem.kind === 'foreign' ? '存在同名滤镜，请检查机位特效场景中的滤镜'
         : problem.kind === 'shutter' || problem.kind === 'trail' ? '请在设备设置中更新 OBS 视频组件并重开 OBS。' + problem.reason
           : '请检查 OBS 中的机位特效场景。' + problem.reason;
-      throw new Error('机位「' + look.sceneName + '」的特效未能应用。' + advice);
+      return advice;
     }
     const sceneItemTransform = { cropTop: 0, cropLeft: 0, cropRight: 0, cropBottom: 0, ...presentation.sceneItemTransform };
     const after = JSON.stringify(sceneItemTransform);
     if (this.looks.get(name) !== after) {
-      await this.sendLook(name, { ...KEEP_LOOK, after, requests: [{ requestType: 'SetSceneItemTransform',
-        requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId, sceneItemTransform } }] });
+      try {
+        await this.sendLook(name, { ...KEEP_LOOK, after, requests: [{ requestType: 'SetSceneItemTransform',
+          requestData: { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId, sceneItemTransform } }] });
+      } catch (error) {
+        if (!(error instanceof MediaBatchError)) throw error;
+        return failureReason(error);
+      }
     }
+    return null;
   }
 
   async compose(sceneName: string, layers: string[], look?: CameraLook): Promise<void> {
     return this.run(async () => {
       this.checkComposition(sceneName, layers);
       if (!this.outputUuid) await this.ensureOutput();
+      let effectError: string | null = null;
+      let wrapper: string | undefined;
       if (look) {
         if (!layers.includes(look.sceneName)) throw new Error('当前画面不包含指定机位，请重新选择');
-        const name = await this.cameraLookScene(look.sceneName);
-        layers = layers.map(layer => layer === look.sceneName ? name : layer);
-        await this.applyCameraLook(name, look);
+        if (!this.cameraLooks.has(look.sceneName)) await this.ensureCameraLooks([look.sceneName]);
+        const name = this.cameraLooks.get(look.sceneName);
+        if (!name) throw new Error('OBS 机位已变化，请重新核对机位');
+        // A refused filter must not hold the previous camera on Program. Use
+        // the original layer in this same cut, never a partly changed wrapper.
+        const problem = await this.applyCameraLook(name, look);
+        if (problem !== null) effectError = '机位「' + look.sceneName + '」的特效未能应用，已请求切到原机位。' + problem;
+        else {
+          wrapper = name;
+          layers = layers.map(layer => layer === look.sceneName ? name : layer);
+        }
         // Animation ticks must not restart a transition or undo a manual scene switch.
         if (look.updateOnly && layers.length === this.layoutLayers.length &&
-          layers.every((layer, index) => layer === this.layoutLayers[index])) return;
+          layers.every((layer, index) => layer === this.layoutLayers[index])) {
+          if (effectError) throw new MediaOnAirError(effectError);
+          return;
+        }
       }
       await this.prepareCameras(layers);
       const visible = new Set(layers);
       const requests = await this.layerRequests(layers);
+      if (look && wrapper && this.cameraLooks.get(look.sceneName) !== wrapper) throw new Error('OBS 机位已变化，请重新核对机位');
       for (const inputName of this.active) {
         const source = this.prepared.get(inputName);
         if (source && source.kind !== 'image' && !visible.has(source.sceneName))
@@ -1211,6 +1277,7 @@ export class ObsMediaScenes {
       requests.push({ requestType: 'SetCurrentProgramScene', requestData: { sceneName: MANAGED_OBS_SCENE_NAME } }, ...this.ownSound(visible));
       await this.batch(requests);
       this.layoutLayers = layers.slice();
+      if (effectError) throw new MediaOnAirError(effectError);
     });
   }
 

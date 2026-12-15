@@ -11,6 +11,18 @@ import type { RuntimeUpdate } from './cue-runtime';
 import type { CompositionLayer, OnAirPicture, PictureClip, PictureShow, PictureTarget } from './on-air-picture';
 import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, type LinkCue, type LinkProject } from '@tb/schema';
 
+/** A single immutable song revision shared by its preloader and playback session.
+ * Runtime decoder reservations, reports and playheads never live on this object. */
+export class CompiledPicturePlan {
+  readonly events: readonly ManagedMediaEvent[];
+  readonly timeline: SceneOutputTimeline;
+  constructor(readonly project: LinkProject, readonly itemId: string) {
+    const events = compileManagedMediaTimeline(project, itemId).events;
+    this.events = events;
+    this.timeline = new SceneOutputTimeline(project, itemId, events);
+  }
+}
+
 type SceneWork = { media: ManagedMediaEvent[]; cues: RuntimeUpdate['dueCues'] };
 /** The camera scene and clips the output shows at `frame`, top first, for a
  * preview drawn without OBS. Read from `pictureAt`. */
@@ -58,6 +70,7 @@ export class SceneOutputTimeline {
   private readonly frameRate: LinkProject['timebase']['frameRate'];
   private readonly looks = new Map<string, ReturnType<typeof compileClipLooks>>();
   private readonly motions?: IntervalIndex<string>;
+  readonly cameraLookScenes: readonly string[];
   readonly transitionSides: ReturnType<typeof clipTransitionPlan> = new Map();
   constructor(project: LinkProject, itemId: string, events = compileManagedMediaTimeline(project, itemId).events) {
     const frameRate = project.timebase.frameRate;
@@ -77,14 +90,18 @@ export class SceneOutputTimeline {
     const starts = events.filter(event => event.phase === 'start');
     const effectCuts: number[] = [];
     const motions: (FrameRange & { value: string })[] = [];
+    const cameras = new Set<string>();
     for (const { cue, start, end } of scenes) {
       if (!cue.effects?.length) continue;
       const looks = compileClipLooks({ effects: cue.effects, canvasTransform: DEFAULT_REFERENCE_CANVAS_TRANSFORM },
         { kind: 'video', ...project.outputCanvas }, start, frameRate);
+      if (!looks.frames.length || looks.frames[0]! >= end) continue;
+      for (const action of cue.actions) if (action.kind === 'obs.setProgramScene') cameras.add(action.sceneName);
       this.looks.set(cue.id, looks);
       for (const range of looks.motionRanges) motions.push({ ...range, value: cue.id });
       for (const frame of looks.frames) if (frame < end) effectCuts.push(frame);
     }
+    this.cameraLookScenes = [...cameras];
     if (item.referenceMediaClips.some(clip => clip.effects?.length)) {
       const clips = new Map(item.referenceMediaClips.map(clip => [clip.id, clip]));
       const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
@@ -156,27 +173,32 @@ export class SceneOutputTimeline {
 
   /** The picture OBS should show at `frame`. Interval lookups only, so it can be asked every frame. */
   pictureAt(frame: number): OnAirPicture {
-    const { stack, covered, fallback } = stackAt(this.index, frame);
-    const picture = stack.some(entry => !isSound(entry));
-    // With no picture on any track the last scene stays on program; sound joins it.
-    const layered = picture || !fallback ? stack : [...stack, fallback].sort(stackOrder);
-    const camera = stack.find(isScene);
-    const transform = camera && this.looks.get(camera.cue.id)?.at(frame);
-    const layers: CompositionLayer[] = layered.flatMap(entry => sceneNamesOf(entry).map(sceneName =>
-      transform && entry === camera ? { sceneName, transform } : { sceneName }));
-    const held = !picture && !camera ? fallback : undefined;
-    const top = layered[0];
-    const target: PictureTarget = layers.length > 1 || transform ? { kind: 'composition', sceneName: compositionScene(this.index.projectId), layers }
+    const { stack, covered, camera, held } = stackAt(this.index, frame);
+    const look = camera && this.looks.get(camera.cue.id);
+    const transform = look?.at(frame);
+    const cameraEffect = camera && look && transform ? { cueId: camera.cue.id, from: look.frames[firstAfter(look.frames, frame) - 1]! } : undefined;
+    // A preload or editor pass visits every cut. Build the three outputs in
+    // stack order without allocating per-entry flatMap arrays for each one.
+    const layers: CompositionLayer[] = [], clips: PictureClip[] = [], sounds: PictureClip[] = [];
+    for (const entry of stack) {
+      if ('media' in entry) {
+        layers.push({ sceneName: entry.media.sceneName });
+        (isSound(entry) ? sounds : clips).push(this.clipAt(entry.media, frame));
+      } else {
+        for (const action of entry.cue.actions) if (action.kind === 'obs.setProgramScene')
+          layers.push(transform && entry === camera ? { sceneName: action.sceneName, transform } : { sceneName: action.sceneName });
+      }
+    }
+    const top = stack[0];
+    const target: PictureTarget = layers.length > 1 || transform ? { kind: 'composition', sceneName: compositionScene(this.index.projectId), layers, ...(cameraEffect && { cameraEffect }) }
       : top && 'media' in top ? { kind: 'clip', sceneName: top.media.sceneName, clipId: top.media.clipId }
         : camera ? { kind: 'scene', sceneName: layers[0]!.sceneName, cueId: camera.cue.id }
           : { kind: 'hold', cueId: held?.cue.id ?? null, sceneName: held ? layers[0]!.sceneName : null };
-    const clip = (event: ManagedMediaEvent): PictureClip => this.clipAt(event, frame);
-    return { frame, target,
+    const shows = this.index.activeShows.at(frame);
+    return { frame, target, clips, sounds,
       camera: camera ? { cueId: camera.cue.id, held: false } : held ? { cueId: held.cue.id, held: true } : null,
-      clips: stack.flatMap(entry => 'media' in entry && !isSound(entry) ? [clip(entry.media)] : []),
-      covered: covered.map(clip),
-      sounds: stack.flatMap(entry => 'media' in entry && isSound(entry) ? [clip(entry.media)] : []),
-      shows: this.index.activeShows.at(frame).sort((a, b) => a.order - b.order).map(entry => entry.show) };
+      covered: covered.map(event => this.clipAt(event, frame)),
+      shows: shows.length ? shows.sort((a, b) => a.order - b.order).map(entry => entry.show) : [] };
   }
 
   cue(id: string): LinkCue | undefined { return this.index.cues.get(id); }
@@ -247,20 +269,21 @@ export class SceneOutputTimeline {
    * end is not counted: that is not its span. */
   airtime(): Map<string, FrameRange[]> {
     const { media, scenes, cuts } = this.index;
-    const result = new Map<string, FrameRange[]>([...media.map(entry => `media:${entry.event.clipId}`),
-      ...scenes.map(entry => `cue:${entry.cue.id}`)].map(key => [key, []]));
-    for (const [order, start] of cuts.entries()) {
-      const end = cuts[order + 1];
-      if (end === undefined) break;
+    const result = new Map<string, FrameRange[]>();
+    for (const entry of media) result.set('media:' + entry.event.clipId, []);
+    for (const entry of scenes) result.set('cue:' + entry.cue.id, []);
+    const extend = (key: string, start: number, end: number) => {
+      const ranges = result.get(key)!;
+      const last = ranges.at(-1);
+      if (last?.end === start) last.end = end;
+      else ranges.push({ start, end });
+    };
+    for (let i = 1; i < cuts.length; i++) {
+      const start = cuts[i - 1]!, end = cuts[i]!;
       const { camera, clips, sounds } = this.pictureAt(start);
-      const keys = [...clips, ...sounds].map(clip => `media:${clip.clipId}`);
-      if (camera && !camera.held) keys.push(`cue:${camera.cueId}`);
-      for (const key of keys) {
-        const ranges = result.get(key)!;
-        const last = ranges.at(-1);
-        if (last?.end === start) last.end = end;
-        else ranges.push({ start, end });
-      }
+      for (const clip of clips) extend('media:' + clip.clipId, start, end);
+      for (const sound of sounds) extend('media:' + sound.clipId, start, end);
+      if (camera && !camera.held) extend('cue:' + camera.cueId, start, end);
     }
     return result;
   }
@@ -273,15 +296,15 @@ export class SceneOutputTimeline {
   /** Visible entries, including a camera's end revealing a clip midway. Built
    * once per playback snapshot; no hidden clip starts merely to be preloaded. */
   preloadEntries(): ManagedMediaEvent[] {
+    if (!this.index.media.some(entry => entry.event.assetKind !== 'image')) return [];
     const cuts = this.index.cuts;
     const entries: ManagedMediaEvent[] = [];
     let previous = new Set<string>(), current = new Set<string>();
     // Reuse pictureAt without building scene commands or resolving the same look at every cut.
     for (const frame of cuts[0] === 0 ? cuts : [0, ...cuts]) {
-      const picture = this.pictureAt(frame);
-    const { target, clips, sounds } = picture;
+      const { target, clips, sounds } = this.pictureAt(frame);
       const entering: PictureClip[] = [];
-      for (const clip of [...clips, ...sounds]) {
+      for (const clip of sounds.length ? [...clips, ...sounds] : clips) {
         current.add(clip.clipId);
         if (!previous.has(clip.clipId)) entering.push(clip);
       }
@@ -306,6 +329,7 @@ export class SceneOutputTimeline {
   }
   /** The clips' start events, top track first, as the picture stacks them. */
   private inStackOrder(clips: readonly PictureClip[]): ManagedMediaEvent[] {
+    if (clips.length <= 1) return clips.length ? [this.event(clips[0]!.clipId)] : [];
     return clips.map(clip => mediaEntry(this.index, this.event(clip.clipId))).sort(stackOrder).map(entry => entry.media);
   }
   private offsetAt(event: ManagedMediaEvent, frame: number): number {
@@ -331,27 +355,39 @@ const mediaEntry = (index: SceneIndex, media: ManagedMediaEvent): MediaEntry =>
   ({ key: `media:${media.clipId}`, layer: layerOrder(index, media.layerId), start: media.frameNumber, media });
 const sceneEntry = (index: SceneIndex, { cue, start }: Scene): SceneEntry =>
   ({ key: `cue:${cue.id}`, layer: layerOrder(index, cue.layerId), start, cue });
-function sceneNamesOf(entry: StackEntry): string[] {
-  return 'media' in entry ? [entry.media.sceneName]
-    : entry.cue.actions.flatMap(action => action.kind === 'obs.setProgramScene' ? [action.sceneName] : []);
-}
 
 /** On air at `frame`, top track first: picture layers down to the first camera
  * (a camera is a complete frame), plus every playing sound clip on any track,
  * since sound has no picture to cover or be covered. `covered`: the clips below
- * that camera. `fallback` is the scene kept on program when no track has a
+ * that camera. `held` is the scene kept on program when no track has a
  * picture: the last one that ended. */
-function stackAt(index: SceneIndex, frame: number): { stack: StackEntry[]; covered: ManagedMediaEvent[]; fallback: SceneEntry | undefined } {
-  const candidates: StackEntry[] = [
-    ...index.activeScenes.at(frame).map(scene => sceneEntry(index, scene)),
-    ...index.activeMedia.at(frame).map(media => mediaEntry(index, media))
-  ].sort(stackOrder);
-  const cameraIndex = candidates.findIndex(isScene);
-  const stack = candidates.filter((candidate, order) => cameraIndex < 0 || order <= cameraIndex || isSound(candidate));
-  const covered = cameraIndex < 0 ? [] : candidates.flatMap((candidate, order) =>
-    order > cameraIndex && 'media' in candidate && candidate.media.assetKind !== 'audio' ? [candidate.media] : []);
-  const last = index.byEnd[firstAfter(index.ends, frame) - 1];
-  return { stack, covered, fallback: last && sceneEntry(index, last) };
+function stackAt(index: SceneIndex, frame: number) {
+  const stack: StackEntry[] = [], covered: ManagedMediaEvent[] = [];
+  for (const scene of index.activeScenes.at(frame)) stack.push(sceneEntry(index, scene));
+  let hasPicture = stack.length > 0;
+  for (const media of index.activeMedia.at(frame)) {
+    stack.push(mediaEntry(index, media));
+    if (media.assetKind !== 'audio') hasPicture = true;
+  }
+  let held: SceneEntry | undefined;
+  if (!hasPicture) {
+    const last = index.byEnd[firstAfter(index.ends, frame) - 1];
+    if (last) { held = sceneEntry(index, last); stack.push(held); }
+  }
+  if (stack.length > 1) stack.sort(stackOrder);
+  const camera = hasPicture ? stack.find(isScene) : undefined;
+  if (camera && stack.length > 1) {
+    // Keep sounds below the first camera, partition the covered clips and
+    // discard lower cameras in one pass over this lookup's private stack.
+    let visible = 0, below = false;
+    for (const entry of stack) {
+      if (!below || isSound(entry)) stack[visible++] = entry;
+      else if ('media' in entry) covered.push(entry.media);
+      if (entry === camera) below = true;
+    }
+    stack.length = visible;
+  }
+  return { stack, covered, camera, held };
 }
 
 /** A clip carries on from the one before it when both play on the same decoder,

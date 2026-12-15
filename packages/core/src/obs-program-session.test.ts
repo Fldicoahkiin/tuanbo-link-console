@@ -1989,3 +1989,30 @@ it('机位特效跟随播放位置，动画期间只更新样子，片尾切回�
   expect(test.faults).toEqual([]);
   await test.session.release();
 });
+
+it('机位动画被 OBS 拒绝后，变化的每一帧不算一次新切换，下一机位照常播', async () => {
+  const project = fixture();
+  project.rundown[0]!.cues[0]!.durationMs = 1000;
+  const test = setup(editClipPicturesCommand('song', ['cue-0'], { effect: 'shake', atMs: 100, durationMs: 800 }).execute(project), action => {
+    if (action.kind === 'obs.setProgramScene' && action.cameraLook) return Promise.reject(new Error('特效组件不可用'));
+    return Promise.resolve();
+  });
+  await test.session.prepare(0);
+  await test.advance(0, 1100);
+  const cuts = test.actions.filter(action => action.kind === 'obs.setProgramScene');
+  expect(cuts.filter(action => action.cameraLook)).toHaveLength(2);
+  expect(cuts.at(-1)?.sceneName).toBe('场景 1');
+  await test.session.release();
+});
+
+it('手动接管同一机位时，特效开头、动画和结束都不能切回，下一机位照常切', async () => {
+  const project = fixture();
+  project.rundown[0]!.cues[0]!.durationMs = 1000;
+  const test = setup(editClipPicturesCommand('song', ['cue-0'], { effect: 'shake', atMs: 200, durationMs: 500 }).execute(project));
+  await test.session.prepare(0);
+  await test.advance(0, 100);
+  test.session.programSceneChanged('手动');
+  await test.advance(200, 1100);
+  expect(test.actions.filter(action => action.kind === 'obs.setProgramScene').map(action => action.sceneName)).toEqual(['场景 0', '场景 1']);
+  await test.session.release();
+});

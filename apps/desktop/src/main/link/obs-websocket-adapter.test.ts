@@ -11,6 +11,18 @@ import { NativeObsHost } from './native-obs-host';
 import type { ObsEditorPreview } from './obs-editor-preview';
 
 describe('ObsWebSocketAdapter', () => {
+  it('机位引用被隐藏或删除时通知画面预备，初次启用不打断准备', () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    const changed = vi.spyOn(adapter.mediaScenes, 'cameraReferenceChanged');
+    const item = { sceneName: '团播联动台·机位特效·近景', sceneItemId: 1, sourceName: '近景' };
+    client.emit('SceneItemEnableStateChanged', { ...item, sceneItemEnabled: true });
+    expect(changed).not.toHaveBeenCalled();
+    client.emit('SceneItemEnableStateChanged', { ...item, sceneItemEnabled: false });
+    client.emit('SceneItemRemoved', item);
+    expect(changed.mock.calls).toEqual([[item.sceneName], [item.sceneName]]);
+  });
+
   it('读回时 OBS 更换场景集合，不能把前一个集合的节目场景算作仍在跟随', async () => {
     const client = fakeObsClient();
     const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
