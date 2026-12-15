@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import { createEmptyLinkProject, createLightingDocument, type LightingTrack, type Ma2Catalog } from '@tb/schema';
 import { reconcileMa2ReadState } from './ma2-pairing-state';
+import { placeConsoleCue } from './lighting-cue-placement';
+import { setLightingCommand } from './lighting-edit';
 import { songLightingStatus } from './song-lighting-status';
 
 function fixture() {
@@ -95,4 +97,17 @@ it('只放在 Layout 页面上、没有执行器位置的本曲序列建不了�
   const song = project.rundown[1]!.lighting!.consoleSong!;
   project.rundown[1]!.lighting!.consoleSong = { ...song, layout: 999, executor: undefined, timecode: undefined };
   expect(songLightingStatus(project, '歌曲乙')).toEqual({ state: 'unmatched', reason: expect.stringContaining('没有执行器位置') as string });
+});
+
+it.each(['', '2.101'])('从素材拖入 Cue（来源执行器 %s）待复制到原轨，不提示另配执行器', executor => {
+  const { project } = fixture();
+  const lighting = createLightingDocument();
+  lighting.tracks = [track(0)];
+  lighting.ma2Bindings = [{ id: 'binding', timecode: 2, name: '歌曲甲', readAt: '2026-10-22T00:00:00.000Z', sourceXml: '<MA/>',
+    baselineTracks: [track(0)], mappings: [], playback: 'editable', timeOriginMs: 480000,
+    trackMappings: [{ trackId: 'track', path: 'Timecode:1/Track:0', executor: '1.101', subtracks: [] }] }];
+  const placed = placeConsoleCue(lighting, { sequence: 55, cue: '2', name: '新灯光', executor }, 2000, 40000);
+  const next = setLightingCommand('歌曲甲', placed).execute(project);
+  expect(next.rundown[0]!.lighting!.ma2Bindings![0]!.pendingTracks).toBeUndefined();
+  expect(songLightingStatus(next, '歌曲甲')).toMatchObject({ state: 'matched', pending: 1, problems: [] });
 });

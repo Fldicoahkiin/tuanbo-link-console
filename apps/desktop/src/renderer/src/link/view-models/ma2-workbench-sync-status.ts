@@ -1,5 +1,5 @@
 import type { Ma2NetworkStatus, Ma2SongBinding, Ma2SongConsoleEdits } from '@tb/schema';
-import { ma2LatestChoiceText } from '@tb/core/link';
+import { ma2LatestChoiceText, ma2MtcConflictTargets } from '@tb/core/link';
 import { ma2ExecutorLocationLabel } from './ma2-console-page';
 import type { Ma2SessionCheck, SongSync } from '../stores/ma2-sync-store';
 
@@ -39,6 +39,7 @@ export function ma2WorkbenchSyncStatus(input: Input): Status {
   if (song?.state === 'paused') return idle('同步已暂停');
   if (input.changed) return idle('有待同步的修改');
   if (song?.state === 'verified' && song.checkedAt !== undefined && song.checkedConnection === input.connectionId && !song.needsSourceCheck && song.recheckRevision === undefined && input.connection === 'connected') {
+    if (song.playbackClockNote && ma2MtcConflictTargets(song.playbackClockNote)) return { label: '编排已同步 · 调整时间码', tone: 'warning' };
     return song.playbackClockNote ? { label: '编排已同步 · 核对时码槽', tone: 'warning' } : { label: '已同步', tone: 'verified' };
   }
   return idle('尚未核对');

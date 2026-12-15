@@ -1,5 +1,5 @@
 import { ma2ApplyRequestSchema, ma2ApplyResultSchema, type Ma2ApplyRequest, type Ma2ApplyResult, type Ma2TimecodePreview } from '@tb/schema';
-import { MA2_BRIDGE_BUSY_BEFORE_REQUEST, holdForShow, ma2EditedCueHold, MA2_SONG_COLLISION, MA2_SONG_TIMECODE_SLOT, resolveMa2Sync, type ShowGateReader } from '@tb/core/link';
+import { MA2_BRIDGE_BUSY_BEFORE_REQUEST, holdForShow, ma2EditedCueHold, ma2OverlapNote, ma2MtcRange, MA2_SONG_COLLISION, MA2_SONG_TIMECODE_SLOT, resolveMa2Sync, type ShowGateReader } from '@tb/core/link';
 import { Ma2BridgeFailure, ma2TimecodeChangedBeforeWrite, waitForMa2Admission, type Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { confirmMa2MergedEvents, prepareMa2MergedEvents } from './ma2-event-write';
 import { convertMa2Snapshot } from './ma2-timecode-conversion';
@@ -7,7 +7,7 @@ import { readMa2MtcRanges } from './ma2-timeline-edit';
 import { extendMa2TimecodeLength, inspectMa2TimecodeXml, ma2GoSequencesInSnapshot, ma2MtcPlaybackSettings, referencedMa2Sequences, sameMa2XmlObjects } from './ma2-timecode-xml';
 import { compareMa2LightingReadback } from './ma2-comparison';
 import type { Ma2ShowSource } from './ma2-show-probe';
-import type { Ma2ConfirmedTimecode } from './ma2-mtc-selection';
+import { timecodeRange, type Ma2ConfirmedTimecode } from './ma2-mtc-selection';
 
 type PlaybackPreparation = {
   source: () => Promise<Ma2ShowSource>;
@@ -19,6 +19,12 @@ type PlaybackPreparation = {
 export class Ma2ApplyService {
   private busy = false;
   constructor(private readonly bridge: Pick<Ma2OnpcBridge, 'request' | 'exchange'> & Partial<Pick<Ma2OnpcBridge, 'hasSnapshot'>>, private readonly show: ShowGateReader, private readonly playback?: PlaybackPreparation) {}
+
+  // One use, tied to this connection, the selected Timecode and the current manual read.
+  private songClock?: { source: Ma2ShowSource; range: ReturnType<typeof ma2MtcRange>; readAt: string; state: 'ready' | 'overlap'; at: number } | undefined;
+  recordSongClock(source: Ma2ShowSource, row: ReturnType<typeof timecodeRange>, readAt: string, state: 'ready' | 'overlap'): void {
+    this.songClock = { source, range: ma2MtcRange(row), readAt, state, at: performance.now() };
+  }
 
   private confirmedRead?: { preview: Ma2TimecodePreview; snapshot: string } | undefined;
   private editRead?: { preview: Ma2TimecodePreview; snapshot: string; sequences: string; at: number } | undefined;
@@ -92,18 +98,34 @@ export class Ma2ApplyService {
       stage = 'preflight';
       const prepared = prepareMa2MergedEvents(request.document, request.bindingId, request.readback, new Map(request.conflicts), [snapshot], request.timeAlignment ?? 'exact', request.consoleChanges);
       const usesSongClock = this.playback && inspectMa2TimecodeXml(current.sourceXml).timecodes[0]?.attributes.slot === MA2_SONG_TIMECODE_SLOT;
+      const clock = this.songClock;
+      this.songClock = undefined;
+      const sameInterval = (xml: string): boolean => {
+        if (!clock || !source || clock.readAt !== request.clockReadAt
+          || clock.source.show !== source.show || clock.source.generation !== source.generation || clock.source.version !== source.version
+          || binding.timecode !== clock.range.timecode) return false;
+        const row = timecodeRange(binding.timecode, xml);
+        const range = ma2MtcRange(row);
+        return row.slot === MA2_SONG_TIMECODE_SLOT && row.last !== '' && range.start === clock.range.start && range.end === clock.range.end;
+      };
+      let playbackClockNote: string | undefined;
+      const checked = usesSongClock && clock && (clock.state === 'overlap' || performance.now() - clock.at < 10000) && sameInterval(current.sourceXml);
+      const editingOnly = checked && clock?.state === 'overlap';
       if (usesSongClock) {
         if (prepared.editedEndCueTick !== undefined && request.songEndTick !== undefined && source) {
-          const ranges = await readMa2MtcRanges(this.bridge);
-          if (ranges.show !== source.show || ranges.generation !== source.generation) throw new Error('控台或 Show 已改变，请重新核对当前节目');
           const header = inspectMa2TimecodeXml(prepared.desiredXml).timecodes[0]!.attributes;
           const offset = Number(header.offset ?? 0);
           // Muted events still occupy native Timecode positions when checking the gap to the next song.
           const end = Math.max(request.songEndTick, offset + Number(header.lenght ?? 0));
-          const hold = ma2EditedCueHold(ranges.entries, binding.timecode, offset, prepared.editedEndCueTick, end, ranges.afterRollSeconds);
-          prepared.desiredXml = extendMa2TimecodeLength(prepared.desiredXml, binding.timecode, hold);
+          if (!checked || Math.max(end, offset + prepared.editedEndCueTick + 1) > clock.range.end) {
+            const ranges = await readMa2MtcRanges(this.bridge);
+            if (ranges.show !== source.show || ranges.generation !== source.generation) throw new Error('控台或 Show 已改变，请重新核对当前节目');
+            const hold = ma2EditedCueHold(ranges.entries, binding.timecode, offset, prepared.editedEndCueTick, end, ranges.afterRollSeconds,
+              { checked: Boolean(checked), warn: note => { playbackClockNote = note; } });
+            prepared.desiredXml = extendMa2TimecodeLength(prepared.desiredXml, binding.timecode, hold);
+          }
         }
-        prepared.desiredXml = ma2MtcPlaybackSettings(prepared.desiredXml, false);
+        if (!editingOnly && !playbackClockNote) prepared.desiredXml = ma2MtcPlaybackSettings(prepared.desiredXml, false);
       }
       this.requireStopped();
       let verified = current;
@@ -128,25 +150,38 @@ export class Ma2ApplyService {
       // Moving a previously managed song out of the MIDI slot still changes the selector.
       const leftSongClock = this.playback && !usesSongClock && binding.sourceXml !== current.sourceXml
         && inspectMa2TimecodeXml(binding.sourceXml).timecodes[0]?.attributes.slot === MA2_SONG_TIMECODE_SLOT;
-      if (source && this.playback && (usesSongClock || leftSongClock)) {
+      // A new Cue inside an already checked interval needs no second whole-Show
+      // scan. Only trust the verified native readback and its actual triggers.
+      const unchanged = checked && sameInterval(verified.sourceXml);
+      const go = new Set(ma2GoSequencesInSnapshot(snapshot));
+      const ready = unchanged && referencedMa2Sequences(verified.sourceXml).every(number => go.has(number))
+        && sameMa2XmlObjects(verified.sourceXml, ma2MtcPlaybackSettings(verified.sourceXml, false));
+      if (source && this.playback && !editingOnly && !playbackClockNote && !ready && (usesSongClock || leftSongClock)) {
         let checkedConsole = false;
         const wroteTimecode = mayHaveWritten;
-        const changed = await this.playback.prepare({ ...source, number: binding.timecode, xml: verified.sourceXml, previousXml: binding.sourceXml, goSequences: ma2GoSequencesInSnapshot(snapshot) }, (mayWrite = true) => {
-          checkedConsole = true;
-          if (mayWrite) mayHaveWritten = true;
-        });
+        let changed = false;
+        try {
+          changed = await this.playback.prepare({ ...source, number: binding.timecode, xml: verified.sourceXml, previousXml: binding.sourceXml, goSequences: ma2GoSequencesInSnapshot(snapshot) }, (mayWrite = true) => {
+            checkedConsole = true;
+            if (mayWrite) mayHaveWritten = true;
+          });
+        } catch (error) {
+          const note = error instanceof Error && ma2OverlapNote(error.message);
+          if (!note) throw error;
+          playbackClockNote = note;
+        }
         mayHaveWritten = wroteTimecode || changed;
         if (checkedConsole || changed) {
           snapshot = await this.readConfirmation(binding.timecode, source);
           verified = convertMa2Snapshot(snapshot, binding.timecode, [], binding.timeOriginMs);
           await this.playback.verify(source);
-          const go = new Set(ma2GoSequencesInSnapshot(snapshot));
-          if (referencedMa2Sequences(verified.sourceXml).some(number => !go.has(number))) throw new Error(`${MA2_SONG_COLLISION}：检查选曲期间序列的触发方式变了，请重新核对`);
+          const confirmedGo = new Set(ma2GoSequencesInSnapshot(snapshot));
+          if (!playbackClockNote && referencedMa2Sequences(verified.sourceXml).some(number => !confirmedGo.has(number))) throw new Error(`${MA2_SONG_COLLISION}：检查选曲期间序列的触发方式变了，请重新核对`);
         }
       }
       const confirmed = confirmMa2MergedEvents(prepared, verified.sourceXml, [snapshot]);
       if (this.bridge.hasSnapshot?.(binding.timecode, snapshot)) this.confirmedRead = { preview: verified, snapshot };
-      return ma2ApplyResultSchema.parse({ status: 'verified', confirmed, backupFile });
+      return ma2ApplyResultSchema.parse({ status: 'verified', confirmed, backupFile, playbackClockNote });
     } catch (error) {
       if (stage === 'write' && error instanceof Ma2BridgeFailure) {
         mayHaveWritten = error.sent;

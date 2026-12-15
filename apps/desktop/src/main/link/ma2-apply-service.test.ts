@@ -483,3 +483,36 @@ describe('本机 MA2 同步服务', () => {
     expect(bridge.request).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each(['ready', 'overlap'] as const)('本次时段已确认 %s，原区间内改点不重复扫描全场，也不改选曲表', async state => {
+  const original = xml.replace('slot="TC Slot 1"', 'slot="TC Slot 2" lenght="900"');
+  const { request, bridge } = setup(original);
+  const source = { show: '现场', version: '3.3.4.3', generation: '本次' };
+  const prepare = vi.fn(() => Promise.resolve(false));
+  const service = new Ma2ApplyService(bridge, showStopped, { source: () => Promise.resolve(source), verify: vi.fn(), prepare });
+  service.recordSongClock(source, { target: 9902, name: '灯光', slot: 'TC Slot 2', frame: '30 FPS', offset: '0', length: '900', last: '45' }, request.readback.readAt, state);
+  request.clockReadAt = request.readback.readAt;
+  request.document.tracks[0]!.clips[0]!.events[0]!.at = 500;
+  const result = await service.apply(request);
+  if (result.status !== 'verified') throw new Error(result.message);
+  expect(bridge.exchange).toHaveBeenCalledOnce();
+  expect(prepare).not.toHaveBeenCalled();
+  expect(result.confirmed.document.tracks[0]!.clips[0]!.events[0]!.at).toBe(500);
+});
+
+it.each([false, true])('已重叠时曲尾 Cue 也能写回并读回，不改起点，手动检查 %s', async checked => {
+  const original = xml.replace('slot="TC Slot 1"', 'slot="TC Slot 2" lenght="300"');
+  const { request, service, entry, bridge } = songClock(original, '300', '45', 200);
+  if (checked) {
+    request.clockReadAt = request.readback.readAt;
+    service.recordSongClock({ show: '现场', version: '3.3.4.3', generation: '本次' }, entry, request.clockReadAt, 'overlap');
+  }
+  const clip = request.document.tracks[0]!.clips[0]!;
+  clip.duration = 30000;
+  clip.events[1]!.at = 15000;
+  const result = await service.apply(request);
+  if (result.status !== 'verified') throw new Error(result.message);
+  expect(bridge.exchange).toHaveBeenCalledOnce();
+  expect(result.confirmed.document.tracks[0]!.clips[0]!.events[1]!.at).toBe(15000);
+  expect(result.playbackClockNote).toContain('重叠');
+});

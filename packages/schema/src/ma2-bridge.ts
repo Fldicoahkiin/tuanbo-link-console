@@ -115,12 +115,13 @@ export const ma2ApplyRequestSchema = ma2CompareRequestSchema.extend({
   network: ma2NetworkTargetSchema.optional(),
   expectedSource: ma2EditingSourceSchema.optional(),
   timeAlignment: z.enum(['exact', 'nearest-frame']).optional(),
+  clockReadAt: z.string().datetime().optional(),
   songEndTick: z.number().int().positive().max(2 * 24 * 60 * 60 * 30).optional(),
   conflicts: z.array(z.tuple([z.string().min(1), z.enum(['local', 'remote'])])).refine((entries) => new Set(entries.map(([id]) => id)).size === entries.length, '重复的冲突选择')
 }).strict();
 export type Ma2ApplyRequest = z.infer<typeof ma2ApplyRequestSchema>;
 export const ma2ApplyResultSchema = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('verified'), confirmed: ma2TimecodePreviewSchema, backupFile: z.string().nullable() }).strict(),
+  z.object({ status: z.literal('verified'), playbackClockNote: z.string().optional(), confirmed: ma2TimecodePreviewSchema, backupFile: z.string().nullable() }).strict(),
   z.object({ status: z.literal('incomplete'), stage: z.enum(['preflight', 'read', 'write', 'verify']), message: z.string(), mayHaveWritten: z.boolean(), backupFile: z.string().nullable() }).strict()
 ]);
 export type Ma2ApplyResult = z.infer<typeof ma2ApplyResultSchema>;
@@ -145,6 +146,15 @@ export const ma2PreviewStateSchema = z.object({
 }).strict();
 export type Ma2PreviewState = z.infer<typeof ma2PreviewStateSchema>;
 
+
+export const ma2TimelineDeleteRequestSchema = ma2ReadRequestSchema.pick({ dataDirectory: true, target: true }).extend({
+  network: ma2NetworkTargetSchema, expectedSource: ma2EditingSourceSchema, fingerprint: z.string().regex(/^[a-f0-9]{64}$/)
+}).strict();
+export type Ma2TimelineDeleteRequest = z.infer<typeof ma2TimelineDeleteRequestSchema>;
+export const ma2TimelineDeleteResultSchema = z.object({
+  backupFile: z.string().regex(/^tblink_backup_[a-f0-9]{32}$/), selectionWarning: z.string().optional()
+}).strict();
+export type Ma2TimelineDeleteResult = z.infer<typeof ma2TimelineDeleteResultSchema>;
 
 export const ma2TimelineEditRequestSchema = ma2ReadRequestSchema.extend({
   name: z.string().trim().min(1).max(512).regex(/^[^\u0000-\u001f"\\]+$/),

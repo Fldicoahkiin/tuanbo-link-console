@@ -1,4 +1,4 @@
-import { importMa2TimecodeCommand, ma2BindingHold, ma2ShowStartTicks, ma2TimecodeStartMismatch, programTimeOrigin, refreshMa2BindingCommand, type LinkCommand } from '@tb/core/link';
+import { ma2OverlapNote, importMa2TimecodeCommand, ma2BindingHold, ma2ShowStartTicks, ma2TimecodeStartMismatch, programTimeOrigin, refreshMa2BindingCommand, type LinkCommand } from '@tb/core/link';
 import { ma2EffectLibrarySchema, ma2TimecodePreviewSchema, type LightingDocument, type Ma2ObjectDirectory, type Ma2NetworkStatus, type Ma2TimecodePreview } from '@tb/schema';
 import { updateMa2Song, useMa2SyncStore, type SongSync } from '../stores/ma2-sync-store';
 import { confirmMa2Edit } from './ma2-edit-times';
@@ -83,7 +83,8 @@ export async function readMa2SongFromConsole(itemId: string): Promise<{ command:
   const { show, generation, version } = await readSource();
   const times = await readSongClockCatalog(network, targets, clock, { show, generation, version });
   checkSource(times.directory, times.sourceUnverified);
-  if (times.playbackConflict) throw new Error(times.playbackConflict);
+  const overlap = ma2OverlapNote(times.playbackConflict);
+  if (times.playbackConflict && !overlap) throw new Error(times.playbackConflict);
   if (times.incomplete || targets.some(target => !times.directory.entries.some(entry => entry.target === target))) throw new Error('控台的时间线目录刚有变化，已保留原编排。请重新核对当前节目');
   const latest = useDocumentStore.getState().project;
   if (!latest) throw new Error('工程已切换，读回已取消');
@@ -91,7 +92,7 @@ export async function readMa2SongFromConsole(itemId: string): Promise<{ command:
     const hold = ma2BindingHold(latest, itemId, entry.target, entry.offset);
     if (hold) throw new Error(hold);
   }
-  const playbackClockNote = [times.playbackClockNote, times.needsPlaybackPreparation ? '控台的选曲设置待更新，请点“同步当前节目”。' : ''].filter(Boolean).join(' ') || undefined;
+  const playbackClockNote = overlap || [times.playbackClockNote, times.needsPlaybackPreparation ? '控台的选曲设置待更新，请点“同步当前节目”。' : ''].filter(Boolean).join(' ') || undefined;
   for (const binding of bindings) {
     const read = await readMa2ShowNow(binding.timecode, binding.timeOriginMs, connection);
     if (!read) throw new Error('控台没连上，读不到控台上现在的版本；连上后再点“用控台上的”');

@@ -17,6 +17,7 @@ export type SongSync = {
   nextCheckAt?: number; checkedAt?: number; waitingForConnection?: boolean; needsSourceCheck?: boolean;
   checkedConnection?: number | undefined;
   selectorTrackRepair?: { target: Ma2SelectorTrackConflict; source: NonNullable<Ma2PlaybackPrepare['expectedSource']>; network: Ma2PlaybackPrepare['network'] } | undefined;
+  clockReadAt?: string | undefined;
   playbackClockNote?: string | undefined;
   consecutiveFailures?: number; consecutiveCollisions?: number; archivedSignature?: string; rewriteLegacyNames?: boolean;
   /** When a pass last took this song up; a one-time sync ends once every song was taken up after it began. */

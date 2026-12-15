@@ -1,7 +1,7 @@
 import { Button } from '../ui/Button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ma2NetworkStatusSchema } from '@tb/schema';
-import { alignMa2SnapshotToFrames, applyMa2ReadbackCommand, bindMa2TrackCommand, importMa2TimecodeCommand, matchMa2Readback, resolveMa2Sync, setLightingCommand, type Ma2SyncPreview } from '@tb/core/link';
+import { firstTrackDestination, alignMa2SnapshotToFrames, applyMa2ReadbackCommand, bindMa2TrackCommand, importMa2TimecodeCommand, matchMa2Readback, resolveMa2Sync, setLightingCommand, type Ma2SyncPreview } from '@tb/core/link';
 import { type Ma2NetworkTarget, ma2ExecutorPreviewSchema, type Ma2ExecutorPreview, ma2ApplyResultSchema, ma2TimecodePreviewSchema, ma2SyncPreviewSchema, type LightingDocument, type LightingEvent, type Ma2TimecodePreview } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { useSelectedProgram } from '../useSelectedProgram';
@@ -187,7 +187,7 @@ function Ma2TrackBinding(props: { directory: string; network?: Ma2NetworkTarget 
   };
   const binding = props.document.ma2Bindings?.find((entry) => entry.id === props.bindingId);
   const bound = new Set(props.document.ma2Bindings?.flatMap((entry) => [...entry.baselineTracks.map((track) => track.id), ...(entry.pendingTracks ?? []).map((track) => track.trackId)]));
-  const tracks = props.document.tracks.filter((track) => track.kind === 'ma2' && !bound.has(track.id));
+  const tracks = props.document.tracks.filter((track) => track.kind === 'ma2' && !bound.has(track.id) && !firstTrackDestination(props.document, track));
   const executors = new Map((props.preview.trackMappings ?? []).map((mapping) => [mapping.executor, props.preview.document.tracks.find((track) => track.id === mapping.trackId)?.name ?? '']));
   if (discovered) executors.set(discovered.executor, discovered.executorName);
   if (!binding || (!tracks.length && !binding.pendingTracks?.length)) return null;

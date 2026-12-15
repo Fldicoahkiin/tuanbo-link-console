@@ -294,6 +294,16 @@ test('控台时间线标题旁直接查看 71 条共用的总时间轴，同码�
   await expect(panel).toContainText('工程上次读取');
   await expect(panel.locator('.ma2-show-row')).toHaveCount(1);
   await page.evaluate(() => {
+    let moved = false;
+    window.tbLink.ma2TimecodeRanges = () => {
+      const row = { target: 21, name: 'max', offset: '34200', length: '3240', last: '3000', slot: 'TC Slot 2', frame: '30 FPS' };
+      return Promise.resolve({ show: '模拟演出', generation: '1', entries: [row, { ...row, target: 37, name: 'dayishujia' }] });
+    };
+    window.tbLink.editMa2Timeline = input => {
+      if (input.target !== 21 || !input.keepName || input.expectedOffset !== 34200 || input.expectedSource.show !== '模拟演出') throw new Error('没有保留原时间线');
+      moved = true;
+      return Promise.resolve({ name: 'max', startMs: input.startMs, backupFile: 'backup' });
+    };
     const names = ['Timecode 50', 'Timecode 74', 'Timecode 76', 'k', 'hzy v05', 'jump x', 'mag bad', 'max', 'dayishujia', 'pai', 'pai star', 'dream'];
     const entries = Array.from({ length: 71 }, (_, i) => ({ target: [50,74,76,160,15,17,20,21,37,23,24,14][i] ?? 200 + i, name: names[i] ?? '节目 ' + (i + 1) }));
     window.tbLink.getMa2NetworkStatus = () => Promise.resolve({ state: 'connected' as const, settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, passwordSaved: false, version: '3.3.4.3', error: null });
@@ -301,7 +311,7 @@ test('控台时间线标题旁直接查看 71 条共用的总时间轴，同码�
       if (request.inventory !== true) throw new Error('总时间轴不应逐个请求');
       return Promise.resolve({ readAt: new Date().toISOString(), directory: { show: '模拟演出', version: '3.3.4', generation: '1', entries },
         entries: entries.map(({ target, name }, i) => {
-          const offset = String(([0,0,0,0,7,11,17,19,19,23,25,28][i] ?? i * 3) * 1800);
+          const offset = moved && target === 21 ? '72000' : String(([0,0,0,0,7,11,17,19,19,23,25,28][i] ?? i * 3) * 1800);
           const count = i === 0 ? 0 : 10 + i;
           return { target, name, offset, length: i === 0 ? '0' : '3240', frameFormat: '30 FPS', slot: 'TC Slot 2', eventCount: count, events: [], warnings: [], error: null,
             nativeTimeline: { index: target - 1, attributes: { offset, lenght: '3240' }, tracks: [
@@ -327,6 +337,16 @@ test('控台时间线标题旁直接查看 71 条共用的总时间轴，同码�
   await expect(page.getByRole('button', { name: '播放', exact: true })).toBeEnabled();
   expect(await panel.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
   await panel.screenshot({ path: info.outputPath('show-timeline.png') });
+  await panel.getByRole('button', { name: '修改 MTC 起始码' }).click();
+  const edit = page.getByRole('dialog', { name: '调整 MTC 起始码' });
+  await expect(edit.getByRole('status')).toContainText('重叠');
+  await expect(edit.getByRole('button', { name: '保存修改' })).toBeDisabled();
+  await edit.getByRole('button', { name: /填入空闲起点/ }).click();
+  await expect(edit.getByRole('button', { name: '保存修改' })).toBeEnabled();
+  await edit.getByLabel('新的 MTC 起始码').fill('00:40:00');
+  await edit.getByRole('button', { name: '保存修改' }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(panel.locator('[data-timecode="21"] .ma2-show-row')).toContainText('00:40:00');
   await panel.getByText('展开全部轨道').click();
   await expect(panel.locator('.ma2-native-lane')).toHaveCount(71);
   await panel.getByLabel('搜索总时间轴').fill('dayishujia');
@@ -337,6 +357,54 @@ test('控台时间线标题旁直接查看 71 条共用的总时间轴，同码�
   await page.getByText('总时间轴', { exact: true }).click();
   await expect(panel.locator('.ma2-show-row')).toHaveCount(71);
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('总时间轴整理和删除先预览，确认后核对单条改动', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => {
+    const source = { show: '模拟演出', version: '3.3.4.3', generation: '1' };
+    const rows = [21, 37].map(target => ({ target, name: '灯光' + target, offset: '34200', length: '3240', last: '3000', slot: 'TC Slot 2', frame: '30 FPS' }));
+    window.tbLink.getMa2NetworkStatus = () => Promise.resolve({ state: 'connected' as const, settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, passwordSaved: false, version: source.version, error: null });
+    window.tbLink.ma2TimecodeRanges = () => Promise.resolve({ ...source, entries: structuredClone(rows) });
+    window.tbLink.readMa2Catalog = () => Promise.resolve({ readAt: new Date().toISOString(),
+      directory: { ...source, entries: rows.map(({ target, name }) => ({ target, name })) },
+      entries: rows.map(({ target, name, offset }) => ({ target, name, offset, length: '3240', frameFormat: '30 FPS', slot: 'TC Slot 2',
+        eventCount: 1, events: [], warnings: [], error: null,
+        inventory: { fingerprint: 'a'.repeat(64), tracks: 1, executors: [], actions: [], sequences: [] },
+        nativeTimeline: { index: target - 1, attributes: { offset, lenght: '3240' }, tracks: [
+          { index: 0, attributes: {}, executorAddress: ['30','1','1','101'], executorName: name, subtracks: [
+            { index: 0, attributes: {}, events: [{ path: 'event1', attributes: { command: 'Goto', time: '3000' }, cueName: '灯光', cueAddress: [] }] }
+          ] }
+        ] } })) });
+    window.tbLink.editMa2Timeline = input => {
+      if (input.target !== 37 || !input.keepName || input.startMs !== 1249000) throw new Error('改动了其他时间线');
+      rows[1]!.offset = '37470';
+      return Promise.resolve({ name: rows[1]!.name, startMs: input.startMs, backupFile: 'backup' });
+    };
+    window.tbLink.deleteMa2Timeline = input => {
+      if (input.target !== 37 || input.fingerprint !== 'a'.repeat(64)) throw new Error('删除对象不一致');
+      rows.pop();
+      return Promise.resolve({ backupFile: 'tblink_backup_' + 'b'.repeat(32) });
+    };
+  });
+  await page.getByRole('button', { name: '控台时间线', exact: true }).click();
+  await page.getByRole('button', { name: '总时间轴', exact: true }).click();
+  const panel = page.getByRole('region', { name: '全部时间线总览' });
+  await panel.getByRole('button', { name: '扫描全部' }).click();
+  await expect(panel.locator('.ma2-show-row')).toHaveCount(2);
+  await panel.getByRole('button', { name: '一键整理重叠' }).click();
+  await expect(page.getByRole('dialog')).toContainText('#37');
+  await page.getByRole('button', { name: '确认整理 1 条' }).click();
+  await expect(panel.locator('[data-timecode="37"] .ma2-show-row')).toContainText('00:20:49');
+  await panel.getByRole('button', { name: /^#37 灯光37/ }).click();
+  await panel.getByRole('button', { name: '删除时间线' }).click();
+  await expect(page.getByRole('dialog')).toContainText('保留歌曲');
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(panel.locator('.ma2-show-row')).toHaveCount(2);
+  await panel.getByRole('button', { name: '删除时间线' }).click();
+  await page.getByRole('button', { name: '备份并删除' }).click();
+  await expect(panel.locator('.ma2-show-row')).toHaveCount(1);
+  await expect(panel).toContainText('tblink_backup_');
 });
 
 test('完整时间线保留未转换的事件、同时发生的动作和空轨，查看不导入节目', async ({ page }, info) => {

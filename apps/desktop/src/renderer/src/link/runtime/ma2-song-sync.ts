@@ -253,7 +253,11 @@ async function syncImportedSong(entry: SongSync): Promise<void> {
     route: command => confirmMa2Edit(() => useDocumentStore.getState().executeForDocument(entry.documentId, command)),
     read: request => readMa2SongPreview(entry, request),
     compare: request => window.tbLink.compareMa2(request),
-    apply: request => window.tbLink.applyMa2({ ...request, expectedSource: place.source }),
+    apply: async request => {
+      const result = await window.tbLink.applyMa2({ ...request, expectedSource: place.source, ...(entry.clockReadAt && { clockReadAt: entry.clockReadAt }) });
+      if (result.status === 'verified' && result.playbackClockNote) update(entry, { playbackClockNote: result.playbackClockNote });
+      return result;
+    },
     archive: async () => { const value = project(); if (!value) throw new Error('工程已切换，同步已取消'); await archiveBeforeSync(entry.documentId, value); },
     confirm: command => {
       const state = useDocumentStore.getState();
@@ -384,7 +388,7 @@ export async function tickMa2SongSync(): Promise<void> {
           ...editTimes(entry), manualConflict: manualConflict(entry),
           ...(start === undefined ? {} : { timecodeStartMs: start, ...(item.referenceAudio ? { timecodeLengthMs: Math.ceil(item.referenceAudio.durationMs) } : {}) }) },
           progress => update(entry, { progress }));
-        update(entry, { requestId: null, progress: null });
+        update(entry, { requestId: null, progress: null, ...(synced.playbackClockNote && { playbackClockNote: synced.playbackClockNote }) });
         if (useDocumentStore.getState().documentId === entry.documentId) useDocumentStore.getState().markConsoleSynced(entry.documentId);
         // The console holds the pinyin of a Chinese song name; keep the local name unless it was changed there.
         const result = synced.binding.name === consoleLabelText(requestedName) ? { ...synced, binding: { ...synced.binding, name: requestedName } } : synced;

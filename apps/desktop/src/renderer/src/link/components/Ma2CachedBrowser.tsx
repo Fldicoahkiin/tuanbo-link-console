@@ -141,7 +141,7 @@ function Ma2TimelineWorkspace({ sequenceLibrary, onOpenMulti, playhead, itemId, 
       ?? (selected.owner ? rows.find(value => value.owner === selected.owner) : undefined)
       ?? rows.find(value => value.target === selected.target) ?? null
     : linked ?? null;
-  const conflict = ma2MtcConflictTargets(sync?.message || session.message);
+  const conflict = ma2MtcConflictTargets(sync?.message || session.message) ?? ma2MtcConflictTargets(sync?.playbackClockNote ?? '');
   const current = isAttached(row?.target);
   const usedElsewhere = Boolean(row?.owner && row.owner !== itemId);
   const syncText = row?.error || !row?.loaded ? '尚未完成读取' : row.pending ? '等待控台创建' : confirmed.label;

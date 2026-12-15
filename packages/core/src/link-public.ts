@@ -119,7 +119,7 @@ export * from './stage-cue-score';
 
 export { newMa2TimelineCommand, addMa2SequenceCommand } from './ma2-new-timeline';
 
-export { checkMa2TimelineStart, editMa2TimelinePropertiesCommand, ma2TimelineOwner } from './ma2-timeline-properties';
+export { planMa2TimelineMoves, suggestMa2TimelineStart, checkMa2TimelineStart, editMa2TimelinePropertiesCommand, ma2TimelineOwner } from './ma2-timeline-properties';
 export * from './song-light-show';
 export * from './song-light-placement';
 

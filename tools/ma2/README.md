@@ -7,10 +7,11 @@
 1. 先保存 Show 副本，记录原 MIDI In、Out、TC Slot 和 Remote 设置。电脑 MIDI OUT 接控台 MIDI IN，控台 MIDI OUT 接电脑 MIDI IN。选择专用的空闲接口，关闭 Thru。不要与 P1、正式时间码、动作 MIDI 或其他控制器共用。没有空闲接口时先保留现场接线。
 2. 打开“设置 → MA2 控台 → 连接与试听”，选择一种方式安装。只接 MIDI 时不能首次传入插件。安装结束后断开网线编辑连接再继续。
    - **网线直装（试用）**。选“网线（局域网）”，登录目标控台，在“MIDI 插件安装”中点“安装到控台”。核对 IP 和副本名再确认。软件会写入控台数据目录的 `plugins` 文件夹，核对内容，再在当前 Show 的 Plugin 池 1 至 100 号中找空位导入和核对名称。文件和名称带有本版标识。不会启动插件、改映射或保存 Show。若现有插件版本不同、目录不能写或导入未确认，请先核对副本里是否已有部分内容。实体控台仍待实测。
-   - **U 盘或本机 onPC**。在“MIDI 插件安装”中点“写入 U 盘”并选盘符，文件放在 `X:\gma2\plugins`。点“写入本机 onPC”会使用检测到的版本目录 `C:\ProgramData\MA Lighting Technologies\grandma\gma2_V_x.x.x\plugins`。这些按钮只写文件。请在控台 Plugin 池的两个空位分别点 Edit → Import，选择对应盘上的 `tblink_midi_setup_版本标识.xml` 和 `tblink_midi_版本标识.xml`。
+   - **U 盘**。点“写入 U 盘”。检测到唯一的可移动 USB 盘时自动写入，否则选择盘符。文件放在 `X:\gma2\plugins`。在控台 Plugin 池选一个空位，Edit → Import 选 U 盘上的 `tblink_midi_usb_版本标识.xml`，运行并确认建立映射。已核对完整映射时直接启动。只有连续的已核对前缀可确认续装。打开 MIDI Remote 的 Enable，直接连接 MIDI 编辑。不要再运行 Setup。可给这个插件勾选 Execute on Load，保存副本后下次随 Show 启动。插入 U 盘本身不执行插件。
+   - **本机 onPC**。点“写入本机 onPC”会使用检测到的版本目录 `C:\ProgramData\MA Lighting Technologies\grandma\gma2_V_x.x.x\plugins`。这些按钮只写文件。请在控台 Plugin 池的两个空位分别点 Edit → Import，选择对应盘上的 `tblink_midi_setup_版本标识.xml` 和 `tblink_midi_版本标识.xml`。
    - **手动导出或压缩包**。把两对 XML、Lua 放到同一插件目录，再按上一步导入 `tblink_midi_setup.xml`、`tblink_midi.xml`。不要直接导入源代码目录中的 Lua 片段。只连接可信设备，校验码只能检查传输错误。
 3. 确认 MIDI Remote 为空且八个时间码槽都没有活动发送端。运行一次 **TBLINK MIDI Setup**，核对 Show 名后确认。向导在第 16 通道建立 115 条映射，音符为 0–111、125–127，每条都会读回。回传使用第 15 通道 CC 102–119。CSV 供人工核对。若遇到已有映射、核对失败或安装中断，停止操作并重开未修改的副本，不清空原表。
-4. 运行 **TBLINK MIDI**。打开联动台的“设置 → MA2 控台 → 连接与试听”，连接方式选“MIDI（默认）”。选择“发往控台”和“接收控台回复”，点“连接 MIDI 编辑”，检查读写通信后再点“读取 Cue”。全库读取可能很慢。回复中断时先检查控台实际结果，重新连接并读取，别重复点写入或按键。
+4. 打开 MIDI Remote 的 Enable，运行 **TBLINK MIDI**。打开联动台的“设置 → MA2 控台 → 连接与试听”，连接方式选“MIDI（默认）”。选择“发往控台”和“接收控台回复”，点“连接 MIDI 编辑”，检查读写通信后再点“读取 Cue”。全库读取可能很慢。回复中断时先检查控台实际结果，重新连接并读取，别重复点写入或按键。
 5. 想下次自动启动，可在副本里只对主插件 **TBLINK MIDI** 勾选 **Execute on Load**，保存副本。Setup 不要勾选。主插件已经运行时再点一次会停止。
 6. 完成临时测试后断开编辑连接，再运行一次 TBLINK MIDI 使其停止。恢复原 MIDI 端口、时间码槽和原 Show，核对 MIDI Remote 表。不要把副本覆盖保存到原 Show。
 

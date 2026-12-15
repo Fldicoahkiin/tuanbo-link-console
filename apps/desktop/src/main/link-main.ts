@@ -1,4 +1,4 @@
-import { ma2TimelineEditRequestSchema, effectRequirementsSchema, ma2NetworkTargetSchema } from '@tb/schema';
+import { ma2TimelineDeleteRequestSchema, ma2TimelineEditRequestSchema, effectRequirementsSchema, ma2NetworkTargetSchema } from '@tb/schema';
 import { editMa2Timeline, readMa2MtcRanges } from './link/ma2-timeline-edit';
 import { ma2LayoutDirectoryRequestSchema, ma2LayoutUpdateRequestSchema } from '@tb/schema';
 import { latestSchemaVersion, projectArchiveRequestSchema, projectArchiveSettingsActionSchema, recoveryCopyDiscardSchema, recoveryCopyQuerySchema, recoveryCopyWriteSchema, type NativeObsPrepare } from '@tb/schema';
@@ -73,7 +73,7 @@ import { ma2CurrentCueRequestSchema } from '@tb/schema';
 import ma2PluginLua from '../../../../tools/ma2/tblink_bridge.lua?raw';
 import ma2MidiSetup from '../../../../tools/ma2/tblink_midi_setup.lua?raw';
 import ma2MidiLua from '../../../../tools/ma2/tblink_midi.lua?raw';
-import { installMidiPlugin } from './link/ma2-midi-install';
+import { installMidiPlugin, singleUsbDrive } from './link/ma2-midi-install';
 import { ma2MidiFiles } from './link/ma2-midi-plugin';
 import ma2PluginXml from '../../../../tools/ma2/tblink_bridge.xml?raw';
 import ma2PluginInstructions from '../../../../tools/ma2/README.md?raw';
@@ -1363,7 +1363,15 @@ function registerIpc(
         const result = await installMidiPlugin(target, ma2MidiFiles(ma2PluginLua, ma2PluginXml, ma2MidiLua, ma2MidiSetup), {
           guard: () => holdForShow(showGateNow, 'ma2.connect'), manager: ma2Network, localDirectory: detectOnpcDirectory,
           selectDrive: async () => {
-            const picked = await dialog.showOpenDialog({ title: '选择 U 盘最外层，将写入 gma2 下的 plugins 文件夹', properties: ['openDirectory'] });
+            let reason = '';
+            try {
+              const drive = await singleUsbDrive();
+              if (drive) return drive;
+            } catch (error) {
+              reason = '自动识别失败，';
+              await logger.record({ level: 'warning', category: 'operator', device: 'MA2', message: reason + String(error), result: 'failed' });
+            }
+            const picked = await dialog.showOpenDialog({ title: reason + '选择 U 盘最外层，将写入 gma2 下的 plugins 文件夹', properties: ['openDirectory'] });
             return picked.canceled ? null : picked.filePaths[0] ?? null;
           },
           confirm: async message => (await dialog.showMessageBox(mainWindow!, {
@@ -1666,6 +1674,17 @@ function registerIpc(
       await recordMa2Failure('控台改名', `控台改名未确认：${String(error)}`, error);
       throw error;
     }
+  });
+  handle('link:ma2-timeline-delete', async (_event, value: unknown) => {
+    const request = ma2TimelineDeleteRequestSchema.parse(value);
+    try {
+      const { bridge } = await getMa2Connection(request);
+      const result = await ma2Network.deleteTimeline(request);
+      await ma2ConsoleBackups.record(bridge, { console: ma2ConsoleKey(request), object: `Timecode ${request.target}`, files: [result.backupFile] });
+      if (result.selectionWarning) await recordMa2Failure('删除后准备控台选曲', result.selectionWarning, result.selectionWarning);
+      await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: `Timecode ${request.target} 已删除，备份 ${result.backupFile}`, result: 'succeeded' });
+      return result;
+    } catch (error) { await recordMa2Failure('删除控台时间线', String(error), error); throw error; }
   });
   handle('link:ma2-timeline-edit', async (_event, value: unknown) => {
     const request = ma2TimelineEditRequestSchema.parse(value);

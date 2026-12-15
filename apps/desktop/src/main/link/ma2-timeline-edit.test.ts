@@ -1,7 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { expect, it, vi } from 'vitest';
-import type { Ma2OnpcBridge } from './ma2-onpc-bridge';
-import { editMa2Timeline } from './ma2-timeline-edit';
+import { readMa2ShowSource } from './ma2-show-probe';
+import { ma2InventoryFingerprint } from './ma2-catalog';
+import { Ma2NetworkWire } from './ma2-network-wire';
+import { Ma2LuaConsole } from './fixtures/ma2-lua-console';
+import { showStopped } from './fixtures/show-gates';
+import { Ma2OnpcBridge } from './ma2-onpc-bridge';
+import { deleteMa2Timeline, editMa2Timeline } from './ma2-timeline-edit';
 import { inspectMa2TimecodeXml } from './ma2-timecode-xml';
 
 const native = (await readFile(new URL('./fixtures/ma2-timecode-3.7.xml', import.meta.url), 'utf8')).replace('name="AI 舞蹈参考片 STAGING"', 'name="Original"');
@@ -48,4 +53,23 @@ it('保存前时段刚被另一条时间线占用，按整首歌长度重新核�
       entries: [row, { ...row, target: 9999, offset: '27300' }] }));
   await expect(editMa2Timeline(bridge, { ...input, minimumDurationMs: 12_000 })).rejects.toThrow('904 和 9999');
   expect(bridge.exchange).not.toHaveBeenCalled();
+});
+
+it('真实 Lua 桥先比对扫描内容、备份 XML，再删除单条 Timecode，目录读回消失', async () => {
+  const desk = new Ma2LuaConsole();
+  desk.set('Timecode 904', { xml: native, name: 'Original', number: '904' });
+  desk.lua(`local cmd=gma.cmd; gma.cmd=function(s)
+    cmd(s)
+    if s=='Delete Timecode 904 /nc' then FAKE.objects['Timecode 904']=nil end
+  end`);
+  const bridge = new Ma2OnpcBridge(new Ma2NetworkWire(desk), showStopped);
+  const { network, target, dataDirectory } = input;
+  const request = { network, target, dataDirectory, expectedSource: await readMa2ShowSource(desk),
+    fingerprint: ma2InventoryFingerprint(inspectMa2TimecodeXml(native).timecodes[0]!) };
+  await expect(deleteMa2Timeline(bridge, { ...request, fingerprint: '1'.repeat(64) })).rejects.toThrow('扫描后');
+  await expect(bridge.exchange('DELETETC', target, native.replace('Original', 'Wrong'), '', undefined, undefined, undefined, request.expectedSource)).rejects.toThrow();
+  expect(desk.commands().filter(line => line.startsWith('Delete'))).toEqual([]);
+  const backup = await deleteMa2Timeline(bridge, request);
+  expect(desk.commands().filter(line => line.startsWith('Delete'))).toEqual(['Delete Timecode 904 /nc']);
+  expect(desk.lua("return FAKE.files['/fake/importexport/" + backup + ".xml']")[0]?.toString()).toEqual(native);
 });

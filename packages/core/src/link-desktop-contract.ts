@@ -324,6 +324,7 @@ export type LinkDesktopApi = {
   ma2TimecodeRanges(source: import('@tb/schema').Ma2RangeSource): Promise<import('@tb/schema').Ma2TimecodeRanges>;
   createMa2Cue(payload: import('@tb/schema').Ma2NewCueRequest): Promise<import('@tb/schema').Ma2NewCueResult>;
   cancelMa2Read(id: string): Promise<void>;
+  deleteMa2Timeline(payload: import('@tb/schema').Ma2TimelineDeleteRequest): Promise<import('@tb/schema').Ma2TimelineDeleteResult>;
   editMa2Timeline(payload: import('@tb/schema').Ma2TimelineEditRequest): Promise<import('@tb/schema').Ma2TimelineEditResult>;
   createMa2(payload: import('@tb/schema').Ma2CreateRequest): Promise<import('@tb/schema').Ma2TimecodePreview>;
   readMa2Executor(payload: import('@tb/schema').Ma2ExecutorReadRequest): Promise<import('@tb/schema').Ma2ExecutorPreview>;

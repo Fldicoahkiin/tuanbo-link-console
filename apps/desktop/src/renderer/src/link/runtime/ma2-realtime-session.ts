@@ -1,4 +1,4 @@
-import { MA2_BRIDGE_BUSY_BEFORE_REQUEST, isShowWait, toUserErrorMessage, hasMa2SongSyncTarget, ma2BindingHold, allocateMissingMtcStarts, ma2SongPairs, pendingMa2Renames, saveMa2MaterialLibraryCommand, setAllocatedMtcStartsCommand, songsNeedingMtcStart } from '@tb/core/link';
+import { ma2OverlapNote, MA2_BRIDGE_BUSY_BEFORE_REQUEST, isShowWait, toUserErrorMessage, hasMa2SongSyncTarget, ma2BindingHold, allocateMissingMtcStarts, ma2SongPairs, pendingMa2Renames, saveMa2MaterialLibraryCommand, setAllocatedMtcStartsCommand, songsNeedingMtcStart } from '@tb/core/link';
 import { ma2EffectLibrarySchema, type LightingDocument, type LinkProject, type Ma2Catalog, type Ma2CatalogRequest, type Ma2NetworkTarget } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { refreshSongCatalog } from './ma2-current-song-catalog';
@@ -85,9 +85,9 @@ function acceptSongClock(project: LinkProject, item: LinkProject['rundown'][numb
     return false;
   }
   const previous = useMa2SyncStore.getState().songs[item.id];
-  if (previous?.playbackClockNote !== checked.playbackClockNote) {
+  if (previous?.playbackClockNote !== checked.playbackClockNote || previous?.clockReadAt !== checked.readAt) {
     if (!previous) startMa2SongSync(item.id, item.title, ma2SongSyncSettings(project, item.id));
-    updateMa2Song(useMa2SyncStore.getState().songs[item.id]!, { playbackClockNote: checked.playbackClockNote });
+    updateMa2Song(useMa2SyncStore.getState().songs[item.id]!, { playbackClockNote: checked.playbackClockNote, clockReadAt: checked.readAt });
   }
   return true;
 }
@@ -108,7 +108,14 @@ export async function muteMa2SelectorTrack(song: SongSync): Promise<void> {
 
 async function confirmCurrentSong(project: LinkProject, selected: LinkProject['rundown'][number], times: Ma2Catalog,
   network: Ma2NetworkTarget, targets: number[], clock: Pick<Ma2CatalogRequest, 'otherClockBindings'>, endpoint: string, current: () => boolean): Promise<boolean> {
-  if (times.playbackConflict) return acceptSongClock(project, selected, times, network);
+  // A playback collision does not make the destination of an existing Cue ambiguous.
+  // Still require the live offset, the original binding and the normal three-way merge.
+  const owned = selected.lighting?.consoleSong?.timecode?.number;
+  const note = ma2OverlapNote(times.playbackConflict);
+  const editing = note && targets.length > 0 && targets.every(target =>
+    (target === owned || selected.lighting?.ma2Bindings?.some(binding => binding.timecode === target))
+    && times.songOffsets?.some(row => row.target === target && /^\d+$/.test(row.offset)));
+  if (times.playbackConflict && !editing) return acceptSongClock(project, selected, times, network);
   await refreshSongCatalog(network, endpoint, times, current);
   const latest = useDocumentStore.getState().project;
   if (!current() || !latest) return false;
@@ -118,6 +125,9 @@ async function confirmCurrentSong(project: LinkProject, selected: LinkProject['r
       blockCurrentSong(latest, selected, hold);
       return false;
     }
+  }
+  if (editing) {
+    return acceptSongClock(latest, selected, { ...times, playbackConflict: undefined, playbackClockNote: note }, network);
   }
   const checked = await confirmSongSelection(times, network, targets, clock, current, () => setSession('waiting', '正在恢复控台按时间码选歌的设置', 'check'));
   return current() && acceptSongClock(latest, selected, checked, network);

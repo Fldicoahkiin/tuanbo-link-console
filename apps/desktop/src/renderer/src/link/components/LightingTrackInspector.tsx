@@ -1,5 +1,5 @@
 import { ArrowLeftRight, Save, Unlock } from 'lucide-react';
-import { createFixedLightingCueStamp } from '@tb/core/link';
+import { firstTrackDestination, createFixedLightingCueStamp } from '@tb/core/link';
 import type { LightingDocument, LightingTrack } from '@tb/schema';
 import type { LightingTimelineProps } from './LightingTimeline';
 import { PropertyNumberInput } from './PropertyNumberInput';
@@ -8,6 +8,7 @@ import { Button, Disclosure, Field, Select, TextInput } from '../ui';
 export function LightingTrackInspector(props: LightingTimelineProps & { track: LightingTrack }): JSX.Element {
   const { track, document } = props;
   const change = (next: LightingTrack): void => props.onChange({ ...document, tracks: document.tracks.map((entry) => entry.id === track.id ? next : entry) }, '修改灯光轨道属性');
+  const destination = firstTrackDestination(document, track);
   const bindings = document.ma2Bindings?.flatMap((binding) => [...(binding.trackMappings ?? []), ...(binding.pendingTracks ?? [])].filter((entry) => entry.trackId === track.id).map((entry) => `Timecode ${binding.timecode} · ${entry.executor}`)) ?? [];
   return <div className="lighting-inspector lighting-track-inspector">
     <header className="lighting-inspector-header">
@@ -22,8 +23,8 @@ export function LightingTrackInspector(props: LightingTimelineProps & { track: L
       </div>
     </section>
     <section className="inspector-section"><h3>控台同步</h3>
-        {track.kind === 'ma2' ? <div className="lighting-inspector-value"><span>执行器</span><strong>{bindings.join('；') || '未绑定'}</strong></div> : null}
-      <footer className="lighting-inspector-actions"><Button variant="secondary" size="sm" icon={ArrowLeftRight} onClick={() => props.onOpenTools?.('sync')}>节目同步 / 绑定执行器</Button></footer>
+        {track.kind === 'ma2' ? <div className="lighting-inspector-value"><span>执行器</span><strong>{destination ? `同步到 Timecode ${destination.timecode} 第一轨 · ${destination.executor}` : bindings.join('；') || '未绑定'}</strong></div> : null}
+      <footer className="lighting-inspector-actions"><Button variant="secondary" size="sm" icon={ArrowLeftRight} onClick={() => props.onOpenTools?.('sync')}>{destination || bindings.length ? '节目同步' : '节目同步 / 绑定执行器'}</Button></footer>
     </section>
     <Disclosure className="lighting-track-more" title="轨道分组、颜色与 MIDI">
       <div className="lighting-inspector-grid">

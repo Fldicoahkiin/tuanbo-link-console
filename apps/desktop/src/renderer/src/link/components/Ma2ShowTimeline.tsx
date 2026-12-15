@@ -11,7 +11,7 @@ type Row = ShowTimeline['rows'][number];
 type Point = Row['events'][number];
 type Selection = { row: Row; point?: Point | undefined };
 
-export function Ma2ShowTimeline({ catalog, rate }: { catalog: Ma2Catalog; rate: MtcFrameRate }) {
+export function Ma2ShowTimeline({ catalog, rate, onMove, onDelete }: { catalog: Ma2Catalog; rate: MtcFrameRate; onMove?: ((target: number) => void) | undefined; onDelete?: ((target: number) => void) | undefined }) {
   const model = useMemo(() => showTimeline(catalog, rate), [catalog, rate]);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [expanded, setExpanded] = useState(new Set<number>());
@@ -127,6 +127,10 @@ export function Ma2ShowTimeline({ catalog, rate }: { catalog: Ma2Catalog; rate: 
     </div>
     <div className="ma2-native-tools">
       <span>{focus ? `#${focus.target} ${focus.name} · ${clock(focus.start)} — ${clock(focus.end)}${focus.known ? '' : '（未读到设定时长）'} ${focus.issue}` : '按绝对时间码排列 · 点名称展开轨道，点时间段定位事件'}</span>
+      {focus && !focus.internal && <Button size="sm" variant="secondary" disabled={!onMove || focus.start === null || Boolean(focus.issue)}
+        onClick={() => onMove?.(focus.target)}>修改 MTC 起始码</Button>}
+      {focus && !focus.internal && <Button size="sm" variant="ghost" disabled={!onDelete || Boolean(focus.issue)}
+        title={onDelete ? '备份后删除这一条时间线' : '请先扫描全部并等待控台读取完成'} onClick={() => onDelete?.(focus.target)}>删除时间线</Button>}
       {focus && <><Ma2NativeTimeline key={focus.target} target={focus.target} directory={catalog.directory} />
         <Button size="sm" variant="secondary" aria-pressed={only} onClick={() => { setOnly(!only); changePage(0); }}>{only ? '显示全部事件' : '只看这条的事件'}</Button></>}
     </div>

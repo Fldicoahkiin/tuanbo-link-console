@@ -24,6 +24,10 @@
 
 ## MA2 同步
 
+2026-12-15，已关联目标核对起点后，重叠只影响播放提示。用 `ma2OverlapNote` 识别占用冲突。同一次手动核对的时段只在当前连接及 Show 内使用一次，正常时段未变化且触发及选曲均已验证时，原区间内改点不再扫描第二遍。写前比较、备份和回读仍保留。见 `apps/desktop/src/main/link/ma2-apply-service.test.ts`、`apps/desktop/src/renderer/src/link/runtime/ma2-realtime-session.test.ts`。
+
+起点建议和整理计划共用 `packages/core/src/ma2-timeline-properties.ts`，总时间轴统一经 `apps/desktop/src/renderer/src/link/runtime/ma2-timeline-actions.ts` 执行。单条删除只在新版桥写前重新导出完整对象并核对，见 `apps/desktop/src/main/link/ma2-timeline-edit.test.ts` 和 `packages/core/src/ma2-timeline-switch.test.ts`。
+
 
 2026-12-12，手动同步新增或移到原结尾的末个 Go/Goto 时，录制的配对松键算在这一步里。只用参与播放的轨道判断后面是否另有结束动作，保留操作员设置的更长结尾和独立 Off。检查下一首的安全间隔仍计入静音轨占用的时间。已写入控台的旧时间线不会随播放器更新自动改写。见 `ma2-event-write.test.ts` 和 `ma2-apply-service.test.ts`。
 
@@ -162,6 +166,8 @@ onPC 原生轨道的播放箭头读写 `Track.muted`，省略表示参与播放�
 `packages/core/src/lighting-track-state.ts` 统一判断轨道静音与独奏；新歌保留禁用的 Cue 内容，只取消触发，已有时间线使用同一判断。`packages/core/src/ma2-song-sequence.test.ts` 与 `apps/desktop/src/main/link/ma2-layout-service.test.ts` 检查禁用、恢复和读回。
 
 ## 新增轨道写到哪里
+
+2026-12-15，已有可确认的原第一轨时，拖入的工作台 Cue 在提交前就显示原轨去向，不把来源执行器登记成待建并行轨。只有需要独立路由的其他轨道才提示指定执行器。见 `packages/core/src/song-lighting-status.test.ts`。
 
 工作台拖入控台 Cue 会核对实际写入的执行器。同一素材、复制范围和时间已存在于同一位置时沿用已有点。移动或添加点只检查这次涉及的冲突，独奏和静音遵循轨道参与规则。原时间线上的第一轨和控台保留的并行轨分开判断。一个组合内可以把同一执行器上的两份素材合为一个 Cue。两个独立点真的竞争同一执行器时，提示列出时间、执行器或序列、两步动作。相关回归见 `packages/core/src/lighting-cue-placement.test.ts` 和 `packages/core/src/lighting-music.test.ts`。
 

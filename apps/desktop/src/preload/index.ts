@@ -1,6 +1,6 @@
 import { effectLibrarySchema, effectCoverageSchema, effectRequirementsSchema } from '@tb/schema';
 import { lightingModelStatusSchema, stageMaterialPlaybackSchema } from '@tb/schema';
-import { ma2TimelineEditRequestSchema, ma2TimelineEditResultSchema } from '@tb/schema';
+import { ma2TimelineDeleteRequestSchema, ma2TimelineDeleteResultSchema, ma2TimelineEditRequestSchema, ma2TimelineEditResultSchema } from '@tb/schema';
 import { ma2LayoutDirectoryRequestSchema, ma2LayoutDirectorySchema, ma2LayoutUpdateRequestSchema } from '@tb/schema';
 import { ma2ExecutorPageDirectorySchema, ma2ExecutorPageSchema, ma2ExecutorPageDirectoryRequestSchema, ma2ExecutorPageRequestSchema, ma2ExecutorUpdateRequestSchema, ma2ExecutorUpdateResultSchema, ma2ExecutorInputSchema, ma2ExecutorChannelSchema, ma2ExecutorChannelChoiceRequestSchema } from '@tb/schema';
 import { ma2ButtonLiveRequestSchema, ma2ButtonLiveSchema, ma2CurrentCueRequestSchema, ma2CurrentCueSchema, ma2WebRemoteStateSchema } from '@tb/schema';
@@ -264,6 +264,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   ma2TimecodeRanges: async source => ma2TimecodeRangesSchema.parse(await invoke('link:ma2-timecode-ranges', ma2RangeSourceSchema.parse(source))),
   createMa2Cue: async payload => ma2NewCueResultSchema.parse(await invoke('link:ma2-new-cue', ma2NewCueRequestSchema.parse(payload))),
   cancelMa2Read: (id) => invoke('link:ma2-read-cancel', id),
+  deleteMa2Timeline: async payload => ma2TimelineDeleteResultSchema.parse(await invoke('link:ma2-timeline-delete', ma2TimelineDeleteRequestSchema.parse(payload))),
   editMa2Timeline: async payload => ma2TimelineEditResultSchema.parse(await invoke('link:ma2-timeline-edit', ma2TimelineEditRequestSchema.parse(payload))),
   createMa2: (payload) => invoke('link:ma2-create', payload),
   readMa2Executor: (payload) => invoke('link:ma2-executor', payload),

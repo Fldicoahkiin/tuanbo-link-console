@@ -1082,7 +1082,7 @@ local function first_track_cues(tc, id, body)
   return '{"sequence":' .. seq .. ',"executor":"' .. addr .. '","cues":["' .. table.concat(reply, '","') .. '"],"backupFile":' .. (backup and ('"' .. backup .. '.xml"') or 'null') .. '}'
 end
 local function guards_song_snapshot(op)
-  return op == 'APPLY' or op == 'CREATE' or op == 'SYNC' or op == 'SNAPSHOT' or op == 'SCOPE' or op == 'SEQUENCE' or op == 'SEQCUES' or op == 'EXECUTOR'
+  return op == 'DELETETC' or op == 'APPLY' or op == 'CREATE' or op == 'SYNC' or op == 'SNAPSHOT' or op == 'SCOPE' or op == 'SEQUENCE' or op == 'SEQCUES' or op == 'EXECUTOR'
 end
 local max_request_body = 33554432
 local function start(data, previous)
@@ -1127,7 +1127,8 @@ local function start(data, previous)
     assert(tc and tc >= 1 and tc <= 99999 and tc == math.floor(tc), 'Invalid Timecode')
     assert(#body <= max_request_body, 'Bridge file exceeds limit')
     assert(#body == tonumber(size), 'Request length mismatch')
-    if (op == 'APPLY' or op == 'CREATE') and body:sub(1,7) == 'source:' then
+    if op == 'DELETETC' then assert(body:sub(1,7) == 'source:', 'Show identity required') end
+    if (op == 'DELETETC' or op == 'APPLY' or op == 'CREATE') and body:sub(1,7) == 'source:' then
       local show_hex, generation_hex, first = body:match('^source:(%x+):(%x+)\n()')
       local function decode(value)
         assert(value and #value % 2 == 0, 'Invalid synchronization source')
@@ -2134,6 +2135,23 @@ local function start(data, previous)
       return step(function() answer(export_scratch(tc, 'tblink_created_' .. id)) end)
     end
     assert(gma.show.getobj.handle('Timecode ' .. tc), 'Timecode does not exist')
+    if op == 'DELETETC' then
+      local length, expected = body:match('^(%d+)\n(.*)$')
+      assert(expected and #expected == tonumber(length), 'Missing deletion snapshot')
+      local address = 'Timecode ' .. tc
+      local obj = gma.show.getobj
+      local h = assert(obj.handle(address))
+      local backup = export(tc, 'tblink_backup_' .. id)
+      assert(canonical(backup) == canonical(expected), 'Timecode changed before deletion')
+      local header = assert(backup:match('<Timecode%s[^>]*>'))
+      local mode = header:match('play_mode="([^"]*)"')
+      assert(tonumber(header:match('index="(%d+)"')) == tc-1 and (not mode or mode=='Stop'), 'Stop Timecode before deletion')
+      assert(obj.handle(address)==h and gma.show.property.get(h,'Info')~='TBLINK_MTC_SELECTOR_V1', 'Protected Timecode')
+      assert(gma.show.getvar('SHOWFILE')==source and _G.TBLINK_BRIDGE_GENERATION==generation, 'Show changed')
+      gma.cmd('Delete '..address..' /nc')
+      assert(not obj.handle(address), 'Deletion unconfirmed')
+      return answer('deleted:' .. tc)
+    end
     if op == 'READ' then return answer(export_scratch(tc, 'tblink_read_' .. id)) end
     if op == 'SNAPSHOT' then return snapshot(step, tc, id, nil, answer, previous) end
     if op == 'SCOPE' then
@@ -2527,7 +2545,7 @@ _G.TBLINK_NET = function(token, action, id, a, b, c, lane, transport, read_now, 
         base = snapshot_cache.xml
         a = 'SYNC'
       end
-      assert(a == 'PING' or a == 'PAGES' or a == 'PAGE' or a == 'LIST' or a == 'LISTSEQ' or a == 'SEQUENCE' or a == 'SEQGO' or a == 'SEQCUES' or a == 'READ' or a == 'SNAPSHOT' or a == 'SCOPE' or a == 'APPLY' or a == 'SYNC' or a == 'CREATE' or a == 'EXECUTOR' or a == 'SETVALUES' or a == 'FIRSTCUES' or a == 'ASSIGNSEQ' or a == 'LABEL' or a == 'DISCARD' or a == 'TCRANGES', 'Invalid operation')
+      assert(a == 'PING' or a == 'PAGES' or a == 'PAGE' or a == 'LIST' or a == 'LISTSEQ' or a == 'SEQUENCE' or a == 'SEQGO' or a == 'SEQCUES' or a == 'READ' or a == 'SNAPSHOT' or a == 'SCOPE' or a == 'DELETETC' or a == 'APPLY' or a == 'SYNC' or a == 'CREATE' or a == 'EXECUTOR' or a == 'SETVALUES' or a == 'FIRSTCUES' or a == 'ASSIGNSEQ' or a == 'LABEL' or a == 'DISCARD' or a == 'TCRANGES', 'Invalid operation')
       assert(type(b) == 'number' and b >= 1 and b <= 99999 and b == math.floor(b), 'Invalid target')
       assert(type(c) == 'number' and c >= 0 and c <= max_request_body and c == math.floor(c), 'Invalid payload size')
       assert(lane == nil or lane == 'bg' or lane == 'fg', 'Invalid lane')

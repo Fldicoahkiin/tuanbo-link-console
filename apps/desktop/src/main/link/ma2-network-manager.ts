@@ -1,9 +1,9 @@
 import { createDeskSongLights, readSongRig, readSongStage } from './ma2-song-light-network';
 import type { LightingSongSource } from '@tb/schema';
-import { ma2MtcSequenceSettings, matchesMa2MtcSongSelection, Ma2MtcSelectionService, type Ma2ConfirmedTimecode, type Ma2MtcPreparationTask } from './ma2-mtc-selection';
+import { selectionPoints, ma2MtcSequenceSettings, matchesMa2MtcSongSelection, Ma2MtcSelectionService, type Ma2ConfirmedTimecode, type Ma2MtcPreparationTask } from './ma2-mtc-selection';
 import { ma2MtcPlaybackSettings } from './ma2-timecode-xml';
 import { ma2MidiInputMessage, readMa2Capabilities } from './ma2-capabilities';
-import { editMa2Timeline, readMa2MtcRanges } from './ma2-timeline-edit';
+import { deleteMa2Timeline, editMa2Timeline, readMa2MtcRanges } from './ma2-timeline-edit';
 import { loadMa2Sequence } from './ma2-sequence-snapshot';
 import { ma2PlaybackRequestSchema, type Ma2PlaybackRequest, type Ma2Catalog, type Ma2CatalogRequest, ma2ObjectDirectorySchema, type Ma2ObjectDirectory } from '@tb/schema';
 import { playMa2Cue, stopMa2ConsoleCues } from './ma2-pool-playback';
@@ -22,7 +22,7 @@ import { Ma2RequestJournal } from './ma2-request-journal';
 import { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { Ma2ApplyService } from './ma2-apply-service';
 import { ensureMa2NetworkBridge, readMa2NetworkBridge, type Ma2BridgeState } from './ma2-bridge-installer';
-import { includesAiLighting, checkMa2MtcStart, MA2_BRIDGE_MISSING_BEFORE_REQUEST, MA2_SONG_TIMECODE_SLOT, ma2MtcConflictTargets, ma2MtcRange, ma2SelectorTrackProblem } from '@tb/core/link';
+import { includesAiLighting, checkMa2MtcStart, MA2_BRIDGE_MISSING_BEFORE_REQUEST, MA2_SONG_TIMECODE_SLOT, ma2MtcConflictTargets, ma2OverlapNote, ma2MtcRange, ma2SelectorTrackProblem } from '@tb/core/link';
 import { readMa2ShowSource, verifyMa2ShowSource, type Ma2ShowSource } from './ma2-show-probe';
 import { Ma2Relogin, Ma2ReloginStop, type Ma2ReloginClock, type Ma2ReloginLog, type Ma2ReloginPlan } from './ma2-relogin';
 import { readMa2NativeLibrary } from './ma2-native-library';
@@ -162,6 +162,16 @@ export class Ma2NetworkManager {
     this.mtcSelection ??= new Ma2MtcSelectionService(this.show, this.consoleBackups);
     return this.mtcSelection.prepare(this.connection, bridge, network, force, targets, verifiedSequence, verifiedTimecode, task);
   }
+  async deleteTimeline(request: import('@tb/schema').Ma2TimelineDeleteRequest): Promise<import('@tb/schema').Ma2TimelineDeleteResult> {
+    holdForShow(this.show, 'ma2.sync.write');
+    const backupFile = await deleteMa2Timeline(this.get(request.network).bridge, request);
+    try {
+      await this.prepareMtcPlayback(request.network, true, [], undefined, undefined, { expectedSource: request.expectedSource });
+      return { backupFile };
+    } catch (error) {
+      return { backupFile, selectionWarning: error instanceof Error ? error.message : String(error) };
+    }
+  }
   async editTimeline(request: import('@tb/schema').Ma2TimelineEditRequest) {
     if (!request.network) throw new Error('请先连接控台');
     const result = await editMa2Timeline(this.get(request.network).bridge, request);
@@ -279,9 +289,18 @@ export class Ma2NetworkManager {
     // A Sequence-only write has no song range yet. The Timecode writer that references it
     // will prepare and verify that specific range once its events are actually on the console.
     const target = result.binding.timecode?.number;
-    if (target !== undefined) await this.prepareMtcPlayback(request.network, false, [target],
-      { number: result.binding.sequence, xml: await loadMa2Sequence(result.binding.baselineXml) }, verifiedTimecode, { expectedSource: request.expectedSource, signal,
-        checkCurrentSong: () => this.checkSongSelection(request.network, connection, target, request.expectedSource, signal) });
+    if (target !== undefined) {
+      try {
+        await this.prepareMtcPlayback(request.network, false, [target],
+        { number: result.binding.sequence, xml: await loadMa2Sequence(result.binding.baselineXml) }, verifiedTimecode, { expectedSource: request.expectedSource, signal,
+          checkCurrentSong: () => this.checkSongSelection(request.network, connection, target, request.expectedSource, signal) });
+      } catch (error) {
+        const note = error instanceof Error && ma2OverlapNote(error.message);
+        if (!note || request.binding?.timecode?.number !== target) throw error;
+        this.notice?.('warning', note);
+        result.playbackClockNote = note;
+      }
+    }
     return result;
   }
   async newCue(request: import('@tb/schema').Ma2NewCueRequest): Promise<import('@tb/schema').Ma2NewCueResult> {
@@ -472,6 +491,22 @@ export class Ma2NetworkManager {
             const automatic = ranges.entries.filter(entry => checkMtcFor.includes(entry.target) && entry.automaticCueTriggers).map(entry => entry.target);
             if (automatic.length) result.songTriggerTargets = automatic;
             if (!changed.length && !automatic.length && !result.selectorSettingsTarget && !result.selectorCommandTarget && !result.selectorTriggerTarget) delete result.needsPlaybackPreparation;
+          }
+        }
+        // The shared selector cannot be rebuilt while another pair collides. Identify
+        // that before starting the repair so edits to this song still reach its own track.
+        if (result.needsPlaybackPreparation && !result.playbackConflict) {
+          try { selectionPoints(ranges.entries, ranges.afterRollSeconds); }
+          catch (error) {
+            if (!(error instanceof Error) || !ma2MtcConflictTargets(error.message)) throw error;
+            result.playbackConflict = error.message;
+          }
+        }
+        const entry = checkMtcFor.length === 1 && ranges.entries.find(row => row.target === checkMtcFor[0]);
+        if (entry && entry.slot === MA2_SONG_TIMECODE_SLOT && entry.last !== '' && !entry.internal) {
+          const overlap = result.playbackConflict && ma2MtcConflictTargets(result.playbackConflict);
+          if (overlap || (!result.playbackConflict && !result.needsPlaybackPreparation)) {
+            this.get(target).service.recordSongClock(source, entry, result.readAt, overlap ? 'overlap' : 'ready');
           }
         }
         if (inputNote && !result.playbackConflict && !result.playbackClockNote && ranges.entries.some(entry => checkMtcFor.includes(entry.target) && entry.slot === MA2_SONG_TIMECODE_SLOT)) result.playbackClockNote = inputNote;

@@ -84,7 +84,7 @@ export async function readMa2Catalog(bridge: Pick<Ma2OnpcBridge, 'request'>, sho
           }
         }
         entry.inventory = {
-          fingerprint: createHash('sha256').update(JSON.stringify(tc)).digest('hex'),
+          fingerprint: ma2InventoryFingerprint(tc),
           tracks: tc.tracks.length, executors: [...executors], actions: [...actions], sequences: referencedMa2Sequences(report)
         };
       } else {
@@ -142,4 +142,8 @@ export async function readMa2Catalog(bridge: Pick<Ma2OnpcBridge, 'request'>, sho
   await options?.checkpoint?.(result);
   onProgress?.({ phase: 'timecodes', completed: incomplete ? entries.length : objects.length + 1, total: objects.length + 1, detail: incomplete ? '已保留部分读取结果' : '时间线目录检查完毕' });
   return result;
+}
+
+export function ma2InventoryFingerprint(tc: object): string {
+  return createHash('sha256').update(JSON.stringify(tc)).digest('hex');
 }

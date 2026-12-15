@@ -17,7 +17,7 @@ export function ma2TimecodeChangedBeforeWrite(cause: unknown): boolean {
   return /(?:Timecode(?: or Sequence)? changed after preview|Timecode changed before write|Snapshot reference expired or mismatched|Sequence changed during snapshot|Timecode changed during snapshot)$/.test(cause.message);
 }
 
-export type Ma2Operation = 'PING' | 'PAGES' | 'PAGE' | 'LIST' | 'LISTSEQ' | 'SEQUENCE' | 'SEQCUES' | 'SEQGO' | 'READ' | 'SNAPSHOT' | 'SCOPE' | 'APPLY' | 'SYNC' | 'CREATE' | 'EXECUTOR' | 'SETVALUES' | 'FIRSTCUES' | 'ASSIGNSEQ' | 'LABEL' | 'DISCARD' | 'TCRANGES';
+export type Ma2Operation = 'PING' | 'PAGES' | 'PAGE' | 'LIST' | 'LISTSEQ' | 'SEQUENCE' | 'SEQCUES' | 'SEQGO' | 'READ' | 'SNAPSHOT' | 'SCOPE' | 'DELETETC' | 'APPLY' | 'SYNC' | 'CREATE' | 'EXECUTOR' | 'SETVALUES' | 'FIRSTCUES' | 'ASSIGNSEQ' | 'LABEL' | 'DISCARD' | 'TCRANGES';
 /** Fires after every acknowledged line of a long transfer; response reads also say how many bytes have arrived. */
 export type Ma2TransferProgress = (download?: { completed: number; total: number }) => void;
 /** The plugin's two request slots (M4): 'bg' for syncs and long reads, 'fg' for a short read an operator waits for. */
@@ -45,7 +45,7 @@ export function ma2Lane(operation: Ma2Operation): Ma2Lane {
   switch (operation) {
     case 'PING': case 'PAGES': case 'PAGE': case 'LIST': case 'LISTSEQ': case 'EXECUTOR': return 'fg';
     case 'SEQUENCE': case 'SEQCUES': case 'READ': case 'SNAPSHOT': case 'SCOPE': case 'TCRANGES': case 'DISCARD':
-    case 'SEQGO': case 'APPLY': case 'SYNC': case 'CREATE': case 'SETVALUES': case 'FIRSTCUES': case 'ASSIGNSEQ': case 'LABEL': return 'bg';
+    case 'SEQGO': case 'DELETETC': case 'APPLY': case 'SYNC': case 'CREATE': case 'SETVALUES': case 'FIRSTCUES': case 'ASSIGNSEQ': case 'LABEL': return 'bg';
   }
 }
 
@@ -56,7 +56,7 @@ export function ma2Lane(operation: Ma2Operation): Ma2Lane {
  */
 export function ma2StepGate(operation: Ma2Operation): ShowOperation | null {
   switch (operation) {
-    case 'SEQGO': case 'APPLY': case 'SYNC': case 'CREATE': case 'SETVALUES': case 'FIRSTCUES': case 'ASSIGNSEQ': case 'LABEL': return 'ma2.sync.write';
+    case 'SEQGO': case 'DELETETC': case 'APPLY': case 'SYNC': case 'CREATE': case 'SETVALUES': case 'FIRSTCUES': case 'ASSIGNSEQ': case 'LABEL': return 'ma2.sync.write';
     case 'PAGE': case 'PAGES': return 'ma2.executorPage.refresh';
     case 'LIST': case 'LISTSEQ': case 'SEQUENCE': case 'SEQCUES': case 'READ': case 'SNAPSHOT': case 'SCOPE': case 'EXECUTOR': case 'TCRANGES': return 'ma2.sync.read';
     case 'DISCARD': return 'ma2.executor.mutate';
@@ -76,7 +76,7 @@ export function ma2StepGate(operation: Ma2Operation): ShowOperation | null {
  */
 export function ma2WriteStep(operation: Ma2Operation, expected: string, desired: string): number | null {
   switch (operation) {
-    case 'APPLY': case 'CREATE': return 1;
+    case 'DELETETC': case 'APPLY': case 'CREATE': return 1;
     case 'SYNC': return 2 * new Set([...referencedMa2Sequences(expected), ...referencedMa2Sequences(desired)]).size + 3;
     default: return null;
   }
@@ -178,7 +178,7 @@ export class Ma2OnpcBridge {
   private async performExchange(operation: Ma2Operation, target: number, expected: string, desired: string, signal: AbortSignal | undefined, progress: Ma2TransferProgress | undefined, lane: Ma2Lane, expectedSource?: Ma2ShowSource): Promise<Ma2ExchangeReceipt> {
     signal?.throwIfAborted();
     if (!Number.isInteger(target) || target < 1 || target > 99999) throw new Error('Timecode 编号无效');
-    const writing = operation === 'APPLY' || operation === 'SYNC' || operation === 'CREATE';
+    const writing = operation === 'DELETETC' || operation === 'APPLY' || operation === 'SYNC' || operation === 'CREATE';
     const assigning = operation === 'SETVALUES' || operation === 'FIRSTCUES' || operation === 'ASSIGNSEQ' || operation === 'LABEL' || operation === 'SEQGO';
     if (operation === 'LABEL') {
       const parts = expected.split('\n');
@@ -211,9 +211,10 @@ export class Ma2OnpcBridge {
     const requestedSequences = operation === 'SCOPE' && scope ? scope.split(',').map(Number) : [];
     if (operation === 'SCOPE' && expected !== 'edit:' && (!/^[1-9]\d*(?:,[1-9]\d*)*$/.test(scope) || requestedSequences.some((number) => !Number.isInteger(number) || number > 99999) || new Set(requestedSequences).size !== requestedSequences.length)) throw new Error('额外序列读取范围无效');
     if (writing) {
+      if (operation === 'DELETETC' && (!expectedSource?.generation || desired)) throw new Error('删除前需要重新扫描并确认控台');
       if (operation === 'CREATE' && expected !== '') throw new Error('新建 Timecode 不能包含旧对象快照');
       for (const [index, xml] of [expected, desired].entries()) {
-        if (operation === 'CREATE' && index === 0) continue;
+        if (operation === 'CREATE' && index === 0 || operation === 'DELETETC' && index === 1) continue;
         if (operation === 'SYNC' && index === 0) validateMa2TimecodeSnapshot(xml, referencedMa2Sequences(desired)); else validateMa2TimecodeWrite(xml);
         const report = inspectMa2TimecodeXml(xml);
         if (report.timecodes.length !== 1 || report.timecodes[0]?.index !== target - 1) throw new Error('XML 必须只包含绑定的 Timecode 对象');
@@ -224,7 +225,7 @@ export class Ma2OnpcBridge {
     let sent = false;
     try {
       // The bridge checks this before Import. Older bridges reject the new length header.
-      const sourceHeader = expectedSource && (operation === 'APPLY' || operation === 'CREATE') ? `source:${Buffer.from(expectedSource.show).toString('hex')}:${Buffer.from(expectedSource.generation).toString('hex')}\n` : '';
+      const sourceHeader = expectedSource && (operation === 'DELETETC' || operation === 'APPLY' || operation === 'CREATE') ? `source:${Buffer.from(expectedSource.show).toString('hex')}:${Buffer.from(expectedSource.generation).toString('hex')}\n` : '';
       const body = writing ? `${sourceHeader}${Buffer.byteLength(expected)}\n${expected}${desired}` : operation === 'PAGE' || operation === 'PAGES' || operation === 'EXECUTOR' || operation === 'SEQCUES' || operation === 'SEQUENCE' || operation === 'LIST' || operation === 'LISTSEQ' || operation === 'TCRANGES' || operation === 'DISCARD' || assigning ? expected : operation === 'SCOPE' ? (verifyOnApply ? 'edit:' : '') + requestedSequences.sort((a, b) => a - b).join(',') : '';
       if (Buffer.byteLength(body) > 32 * 1024 * 1024) throw new Error('MA2 交换数据超过 32 MB');
       const validate = (result: string): Ma2ExchangeReceipt => {
@@ -237,6 +238,7 @@ export class Ma2OnpcBridge {
         }
         if (operation === 'PING') return { response: parseMa2Ping(result).version, requestId: id };
         if (operation === 'LABEL') { const label = ma2RenameResultSchema.parse(JSON.parse(result)); if (label.sequence !== target) throw new Error('控台名称回读序列不一致'); }
+        else if (operation === 'DELETETC') { if (result !== 'deleted:' + target) throw new Error('控台未确认时间线已删除'); }
         else if (operation === 'SETVALUES') { if (result !== `tblink_backup_${id}.xml`) throw new Error('控台未确认数值修改'); }
         else if (operation === 'FIRSTCUES') { ma2FirstTrackReceiptSchema.parse(JSON.parse(result)); }
         else if (operation === 'SEQGO') { ma2SequenceGoResultSchema.parse(JSON.parse(result)); }
@@ -258,7 +260,7 @@ export class Ma2OnpcBridge {
           const report = inspectMa2TimecodeXml(result);
           if (report.timecodes.length !== 1 || report.timecodes[0]?.index !== target - 1) throw new Error('控台读回的对象和绑定的 Timecode 对不上，同步没有确认');
         }
-        if (writing && !sameMa2XmlObjects(desired, result)) throw new Error('写入后控台读回的内容和预期不一致，同步没有完成，备份已保留。请重新读取控台，检查引用和事件');
+        if (writing && operation !== 'DELETETC' && !sameMa2XmlObjects(desired, result)) throw new Error('写入后控台读回的内容和预期不一致，同步没有完成，备份已保留。请重新读取控台，检查引用和事件');
         return { response: result, requestId: id, ...(snapshot === undefined ? {} : { snapshot }) };
       };
       if (typeof this.dataDirectory !== 'string') {
@@ -323,7 +325,7 @@ export class Ma2OnpcBridge {
       if (error instanceof Ma2BridgeFailure) throw error;
       let message = error instanceof Error ? error.message : String(error);
       let backupFile: string | null = null;
-      if (typeof this.dataDirectory === 'string' && sent && (operation === 'APPLY' || operation === 'SYNC')) {
+      if (typeof this.dataDirectory === 'string' && sent && (operation === 'DELETETC' || operation === 'APPLY' || operation === 'SYNC')) {
         const name = `tblink_backup_${id}.xml`;
         try {
           const backup = await readFile(join(this.dataDirectory, 'importexport', name), 'utf8');

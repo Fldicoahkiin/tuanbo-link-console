@@ -13,6 +13,7 @@ const marksSchema = z.record(z.string(), z.object({
 }).strict());
 type Inventory = {
   documentId: number | null; catalog: Ma2Catalog | null; source: string;
+  endpoint?: string;
   marks: TimelineMarks; storageKey: string; error: string; message: string;
   activeId: string | null; cancelling: boolean;
 };
@@ -104,7 +105,7 @@ export async function scanInventory(): Promise<void> {
     }));
     if (!current() || useMa2Inventory.getState().cancelling) return;
     const source = connection.network ? connection.network.host : '本机 onPC';
-    publish({ catalog, source, message: '' });
+    publish({ catalog, source, endpoint: connection.network ? `${source}:${connection.network.port}` : source, message: '' });
     if (catalog.incomplete || catalog.sourceUnverified) return;
     const storageKey = 'tblink.ma2.timeline-marks.v1.' + JSON.stringify([project.projectId, catalog.directory.show]);
     try {
