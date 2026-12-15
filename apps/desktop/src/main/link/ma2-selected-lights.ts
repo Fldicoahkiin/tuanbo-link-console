@@ -11,7 +11,7 @@ import callCue from './ma2-selected-cue-call.lua?raw';
 export function selectedTool(version: string, playback: string, midi = false) {
   const [header, footer] = nativeSequence('PREVIEWTAG', [nativeCue(1, '%%CHANNELS%%')], version).split('%%CHANNELS%%');
   // Only the implementation is shared. Capture the current selection and allocate a fresh, owned preview on every call.
-  const program = `function(tag,lines,cycles,chase,requirements,programmer,once)
+  const program = `function(tag,lines,cycles,chase,requirements,programmer,once,preserve)
     local header=(${ma2LuaString(header!)}):gsub('PREVIEWTAG',tag);local footer=${ma2LuaString(footer!)};
     ${midi ? `local minor,stream=gma.show.getvar('VERSION'):match('^3%.(%d+)%.(%d+)%.%d+$')
     assert(minor and stream,'Unsupported MA2 version')
@@ -93,8 +93,10 @@ export async function prepareSelectedLights(version: string, playback: string, r
   if (install && await run(install + `return type(_G.${key})`) !== 'function') throw new Error('控台没有确认跑灯工具已就绪');
 }
 async function sendSelectedLights(input: SelectedLightRequest, version: string, tag: string, playback: string,
-  run: StageRun, target: string, materialShow?: string) {
+  run: StageRun, materialShow?: string) {
   const { lines: resolved, beats } = resolveSelectedEffect(input);
+  const keepDimmer = input.keepDimmer === true;
+  if (keepDimmer && resolved.some(line=>line.attribute==='DIM')) throw new Error('要沿用亮度，请先移除亮度行。');
   if (run.edit) {
     const rows = resolved.map(line => [
       line.attribute, line.form, line.low, line.high, line.rate, line.phase, line.span, line.width,
@@ -102,7 +104,8 @@ async function sendSelectedLights(input: SelectedLightRequest, version: string, 
       line.widthEnd, line.phaseMap?.join(','), line.order, line.mode, Number(line.mirrorAxis),
       Number(line.reverse), Number(line.autoWidth)
     ].join('|'));
-    return run.edit(['selectedstart', tag, input.bpm / 60 / beats, materialShow ? 'material' : input.destination ?? 'preview',
+    // An older MIDI plugin must reject this choice instead of silently filling DIM at 100%.
+    return run.edit([keepDimmer ? 'selectedlayer' : 'selectedstart', tag, input.bpm / 60 / beats, materialShow ? 'material' : input.destination ?? 'preview',
       Number(input.once === true), materialShow ?? '', ...rows]);
   }
   const lines = resolved.map(line => {
@@ -123,18 +126,19 @@ async function sendSelectedLights(input: SelectedLightRequest, version: string, 
     return '{'+fields.join(',')+'}';
   });
   const { key, install } = await toolDefinition(version, playback, run);
-  return run(`${install}return _G.${key}('${tag}',{${lines.join(',')}},${input.bpm / 60 / beats},${resolved.some(line=>line.autoWidth)}${target})`);
+  const target = materialShow ? "'material',false" : `${input.destination === 'programmer'},${input.once===true}`;
+  return run(`${install}return _G.${key}('${tag}',{${lines.join(',')}},${input.bpm / 60 / beats},${resolved.some(line=>line.autoWidth)},nil,${target},${keepDimmer})`);
 }
 
 export async function createSelectedLightMaterial(request: import('@tb/schema').PresetMaterialRequest, version: string, playback: string, run: StageRun) {
   const label = 'fx_' + request.input.effect.slice(0, 20) + '_' + request.requestId.replaceAll('-', '').slice(0, 16);
-  const reply = await sendSelectedLights(request.input, version, label, playback, run, ",nil,'material'", request.show);
+  const reply = await sendSelectedLights(request.input, version, label, playback, run, request.show);
   if (!/^[1-9]\d{0,3}$/.test(reply)) throw new Error('未确认预设效果的 Sequence，请检查 ' + label);
   return { sequence: Number(reply), label };
 }
 
 export async function startSelectedLights(input: SelectedLightRequest, version: string, tag: string, playback: string, run: StageRun) {
-  const reply = await sendSelectedLights(input, version, tag, playback, run, `,nil,${input.destination === 'programmer'},${input.once===true}`);
+  const reply = await sendSelectedLights(input, version, tag, playback, run);
   const match = /^(\d+)\/(\d+)$/.exec(reply);
   if (!match || Number(match[1]) < 1) throw new Error('控台没有确认参与试听的灯具数量');
   return { count: Number(match[1]), skipped: Number(match[2]) };

@@ -339,6 +339,20 @@ it('选灯、效果预览、读取、保存和停止只用 MIDI，未选中的�
   expect(await stage.readIdentification(id)).toBe('active');
   expect(await stage.saveSelected({ id, page: 1, slot: 104 })).toMatchObject({ page: 1, slot: 104 });
   expect(await stage.stopIdentification(id)).toBe('released');
+  desk.lua(`FAKE.objects['Form "Ramp 50"']={number=9}
+    FAKE.objects['Fixture 1.1 Attribute DIM']={}
+    table.insert(FAKE.objects['Fixture 1.1'].children,{properties={Attribute='PAN'}})
+    local command=gma.cmd
+    gma.cmd=function(s)
+      local name=s:match('^Import ([%w_]+)%.xml At Sequence')
+      if name then FAKE.cue=FAKE.files['/fake/importexport/'..name..'.xml'] end
+      command(s)
+    end`);
+  const layered=await stage.previewSelected({effect:'Pos_CrossRelease',bpm:120,destination:'programmer',keepDimmer:true});
+  const xml=desk.lua('return FAKE.cue')[0]!.toString();
+  expect(xml).toContain('attribute_name="PAN"');
+  expect(xml).not.toContain('attribute_name="DIM"');
+  expect(await stage.stopIdentification({stopEffect:layered.id})).toBe('released');
   line.disconnect();
 });
 
