@@ -807,10 +807,10 @@ it('时间线裁幅只在色块内生效，清除误写的整段裁剪可保留�
   }
 });
 
-it('给不同长度的机位和素材整段加雪，手动裁幅和停用都不改变其他镜头', () => {
+it('雪花跨机位和图片切点，手动裁幅只在指定时段生效', () => {
   const base = project({ visualLayers: [track('main')], cues: [camera('cam', 30, 150, 'main')],
     referenceMediaClips: [clip('a', 'image', 180, 30, 'main')] });
-  const snow = editClipPicturesCommand('song', ['cam', 'a'], { effect: 'snow', wholeClips: true }).execute(base);
+  const snow = editClipPicturesCommand('song', ['cam'], { effect: 'snow', atMs: 1000, durationMs: 6000 }).execute(base);
   const add = editClipPicturesCommand('song', ['cam'], { effect: 'frame4x3', atMs: 2000, durationMs: 1000 });
   const dimensions = { width: 9, height: 20 };
   const placed = parseLinkProject(editClipPicturesCommand('song', ['cam'], { effectEdit: { id: add.effectId,

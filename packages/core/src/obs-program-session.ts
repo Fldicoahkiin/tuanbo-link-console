@@ -57,6 +57,8 @@ export type ObsProgramSessionDependencies = ManagedOutputRuntimeDependencies & {
   relookMedia?: (event: ManagedMediaEvent) => Promise<string | null>;
   /** The pass of the plan of `revision` went out (0.5.9 R9), whatever each of its parts came to. */
   pictureApplied?: (revision: number) => void;
+  /** A stationary edit put a new visual frame on air, possibly before the first audio clock. */
+  picturePlaced?: () => void;
   /** Puts a playing clip back in step with the music; returns the drift corrected, or null. `mayCorrect`
    * is asked with the drift found before anything is corrected: false leaves the clip as it is. */
   correctMediaDrift?: (event: ManagedMediaEvent, mayCorrect: (driftMs: number) => boolean) => Promise<number | null>;
@@ -898,11 +900,15 @@ export class ObsProgramSession {
     const sent = await this.send(entries.filter(entry => !targets.includes(entry as MediaEntry)), current, null, false);
     if (losses !== this.losses) return;
     if (!sent.complete) { this.partial = true; again(); return; }
+    let placed = false;
     for (const entry of targets) {
       if (!current()) { again(); return; }
-      if (!await this.locateTarget(entry, state === 'paused', current)) { again(); return; }
+      const located = await this.locateTarget(entry, state === 'paused', current);
+      if (!current()) { again(); return; }
+      if (located && entry.event.assetKind !== 'audio') placed = true;
     }
     if (losses !== this.losses) return;
+    if (placed) this.dependencies.picturePlaced?.();
     if (revision !== null && this.unapplied === revision) this.reportApplied();
     // A clip the plan brought that is wanted where the song stands: no clock drives the lookahead, so it is prepared now.
     if (state !== 'running') this.prepareHeld();
@@ -914,15 +920,15 @@ export class ObsProgramSession {
   }
   /** One clip a pass puts on air while the song does not play, located there: kept paused (`paused`), or, prepared at a
    * position and not started, counted as playing from there, as `prepareSession` locates it, so that the first clock plays
-   * it and a pause after it pauses it. False when the song changed state first. */
+   * it and a pause after it pauses it. A failed seek is never a confirmed replacement frame. */
   private async locateTarget(entry: MediaEntry, paused: boolean, current: () => boolean): Promise<boolean> {
     const [decoder, ...program] = entry.writes, located = paused && entry.event.assetKind !== 'image' ? pausedDecoder(decoder) : decoder;
     const writes = [located, ...program].filter((write): write is LedgerWrite => write !== undefined);
     for (const write of writes) this.ledger.sent(write, this.dependencies.now());
     if (paused) {
       try { this.lookProblem(entry.event, await this.dependencies.guardOutput(current, () => this.dependencies.seekMedia(entry.event))); this.settle(writes, 'ok'); }
-      catch (error) { this.settle(writes, current() ? { failed: errorText(error) } : 'withdrawn'); }
-      return current();
+      catch (error) { this.settle(writes, current() ? { failed: errorText(error) } : 'withdrawn'); return false; }
+      return true;
     }
     let outcome: Outcome = 'ok';
     try { this.lookProblem(entry.event, await this.dependencies.guardOutput(current, () => this.dependencies.seekMedia(entry.event))); }
@@ -934,7 +940,7 @@ export class ObsProgramSession {
     // As `prepareSession`: the decoder shows this clip once located, also when locating failed.
     if (decoder?.element === 'decoder') this.ledger.observe({ element: 'decoder', key: decoder.key, value: decoder.value }, this.dependencies.now());
     this.settle(program, outcome);
-    return current();
+    return outcome === 'ok';
   }
   /** Clips on air that kept their material: one the new plan moved (or whose start it trimmed) by a frame or more is put
    * in step: where it plays, with no restart; paused or not started yet, located there again and left so. One whose

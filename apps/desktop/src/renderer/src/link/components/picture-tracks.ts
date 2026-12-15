@@ -18,7 +18,6 @@ type Landing = Span & { parent: ContentRef; locked: boolean };
 export type Span = { start: number; duration: number };
 export type Row = { id: string; renderKey?: string; locked: boolean; kind: Block['kind']; blocks: Block[] };
 export type PictureRows = {
-  whole?: { id: string; label: string; camera: boolean; apply: (effect: Effect['effect']) => void } | undefined;
   clearCrop?: (() => void) | undefined;
   inline: MaterialCut[];
   rows: Row[]; selected: Block | undefined; select: (block: Pick<Block, 'key' | 'parent'>, keys?: readonly string[]) => void;
@@ -146,7 +145,7 @@ export function pictureRowActions(rows: Row[], selectedKey: string | readonly st
   group: ClipGroup, apply: (cueId: string, scene: Scene) => void, timeline: TimelineStateIndex | null,
   rate: MtcFrameRate, report: (message: string) => void, selectedCueId?: string | null): PictureRows {
   const landing: PictureRows['landing'] = (atMs, block, layerId) => {
-    const preferred = block?.parent.id ?? selectedCueId ?? group.selected.values().next().value;
+    const preferred = block?.parent.id ?? selectedCueId ?? (group.selected.size === 1 ? group.selected.values().next().value : undefined);
     const entry = timeline?.effectTarget(atMs, preferred, layerId);
     if (!entry) return;
     const offset = clipEffectOffset(entry.clip, rate, atMs);
@@ -171,19 +170,10 @@ export function pictureRowActions(rows: Row[], selectedKey: string | readonly st
     if (matched.length) select(matched[0]!, matched.map(block => block.key));
     else group.select([]);
   };
-  const preferred = selectedCueId ?? group.selected.values().next().value;
-  const owner = preferred && group.selected.size <= 1 ? timeline?.effectOwner(preferred) : undefined;
-  const whole = owner && {
-    id: owner.id, label: owner.label, camera: 'camera' in owner,
-    apply(effect: Effect['effect']) {
-      const id = group.editPicture([owner.id], { effect, wholeClips: true });
-      if (id) select({ parent: { kind: 'camera' in owner ? 'cue' : 'clip', id: owner.id }, key: JSON.stringify([owner.id, id]) });
-    }
-  };
   const cropId = selected?.kind === 'effect' && selected.parent.kind === 'clip' && selected.parent.id;
   const clearCrop = cropId && timeline?.sourceClip(cropId)?.canvasTransform.crop
     ? () => { if (!selected.locked) group.editPicture([cropId], { clearCrop: true }); } : undefined;
-  return { rows: lanes, inline, whole, clearCrop, selected, select, hasBlockFocus: keys.length > 0, selectedKeys, selectEffects, landing,
+  return { rows: lanes, inline, clearCrop, selected, select, hasBlockFocus: keys.length > 0, selectedKeys, selectEffects, landing,
     addEffect: (effect, atMs, layerId) => place(effect, atMs, undefined, layerId),
     configure(block, kind, tuning, gesture) {
       if (block.locked) return;

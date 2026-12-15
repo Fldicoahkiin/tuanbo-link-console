@@ -99,7 +99,6 @@ export class TimelineStateIndex {
   private readonly clips: ResolvedTimelineClip[];
   private readonly visualObsCues: ResolvedTimelineObsCue[];
   readonly geometry: Pick<ResolvedTimelineState, 'clips' | 'visualObsCues'>;
-  private readonly cameraById = new Map<string, PictureClipOwner>();
   private readonly cameraTimes: IntervalIndex<{ clip: PictureClipOwner; startMs: number; layer: VisualLayer | null }>;
   private readonly clipTimes: IntervalIndex<number>;
   private readonly cueTimes: IntervalIndex<number>;
@@ -120,7 +119,6 @@ export class TimelineStateIndex {
     const assetById = new Map(project.mediaAssets.map((asset) => [asset.id, asset]));
     const layerById = new Map(outputLayers(item.visualLayers).map((layer, layerIndex) => [layer.id, { layer, layerIndex }]));
     this.cameraTimes = new IntervalIndex(cameraPictures(item).map(clip => {
-      this.cameraById.set(clip.id, clip);
       const { startMs, endMs } = resolveTimelineSpan(clip.startTimecode, clip.durationMs, frameRate);
       return { start: playbackTick(startMs), end: playbackTick(endMs),
         value: { clip, startMs, layer: clip.layerId ? layerById.get(clip.layerId)?.layer ?? null : null } };
@@ -217,14 +215,6 @@ export class TimelineStateIndex {
   sourceClip(id: string) {
     const index = this.clipIds.get(id);
     return index === undefined ? undefined : this.clips[index]?.clip;
-  }
-
-  effectOwner(id: string): PictureClipOwner | undefined {
-    const camera = this.cameraById.get(id);
-    if (camera) return camera;
-    const index = this.clipIds.get(id);
-    const entry = index === undefined ? undefined : this.clips[index];
-    return entry?.asset.kind === 'audio' ? undefined : entry?.clip;
   }
 
   /** Prefer the selected picture while it spans this time. A library drop explicitly picks a layer. */

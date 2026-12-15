@@ -16,7 +16,6 @@ export type PictureTools = {
   locked: boolean;
   clipName: string | undefined;
   clipCount: number;
-  whole?: PictureRows['whole'];
   applyEffect: (effect: Exclude<ClipEffect, ClipTransition>) => void;
   material: { effect: ClipTransition; duration: number; trackHidden: boolean; before: number } | undefined;
   transitionLocked: boolean;
@@ -27,13 +26,12 @@ export type PictureTools = {
 export function selectedPictureTools(target: Pick<PictureTools, 'scene' | 'locked' | 'transitionLocked' | 'material' | 'clipName'>,
   group: ClipGroup, playhead: EditorPlayhead, panel: PictureRows, applyScene: (action: Parameters<PictureTools['applyTransition']>[0]) => string | undefined): PictureTools {
   return {
-    ...target, whole: panel.whole, clipCount: group.selected.size,
+    ...target, clipCount: group.selected.size,
     applyTransition(action) {
       const id = applyScene(action);
       if (id && action.transition) panel.select({ parent: { kind: 'cue', id }, key: JSON.stringify([id, action.id]) });
     },
-    applyEffect: effect => group.selected.size > 1 ? group.editPicture([...group.selected], { effect, atMs: playhead.read() })
-      : panel.addEffect(effect, playhead.read()),
+    applyEffect: effect => panel.addEffect(effect, playhead.read()),
     applyMaterial: (transition, durationMs) => {
       const ids = [...group.selected];
       const result = group.editPicture(ids, { transition, durationMs });
@@ -124,25 +122,15 @@ function PictureChoice({ icon: Icon, name, help, active, disabled, choose, drag,
 
 export function EffectLibrary({ tools }: { tools: PictureTools }) {
   const filter = usePictureFilter('特效', effects);
-  const [entire, setEntire] = useState<string>();
-  const whole = tools.whole;
-  const all = whole && entire === whole.id;
-  const message = tools.locked ? '请先解锁选中的轨道' :
-    tools.clipCount > 1 ? '已选 ' + tools.clipCount + ' 个片段' : whole ? whole.label : '拖到机位、图片或视频上';
+  const message = tools.locked ? '请先解锁选中的轨道' : '点击从当前时间开始，或直接拖入';
   return <section className="picture-library" aria-label="画面特效">
-    <div className="picture-target"><span role="status" title={message}>{message}</span>
-      {whole && <Select aria-label="添加特效的位置" disabled={tools.locked} value={all ? 'whole' : 'playhead'}
-        onChange={event => setEntire(event.currentTarget.value === 'whole' ? whole.id : undefined)}>
-        <option value="playhead">播放头</option>
-        <option value="whole">{whole.camera ? '整段机位' : '整段素材'}</option>
-      </Select>}
-    </div>
+    <div className="picture-target"><span role="status" title={message}>{message}</span></div>
     {filter.controls}
     <div className="picture-choices" key={filter.key}>
       <PictureGroups matches={filter.matches} render={kind => {
         const [, name, icon, help] = catalog[kind];
         return <PictureChoice key={kind} name={name} icon={icon} help={help} dragType={EFFECT_DRAG}
-          drag={kind} disabled={tools.locked} choose={() => all ? whole.apply(kind) : tools.applyEffect(kind)} />;
+          drag={kind} disabled={tools.locked} choose={() => tools.applyEffect(kind)} />;
       }} />
       <p>可拖到机位、图片或视频的任意位置。拖动色块可跨过同轨切点，拖动两端可调时长。</p>
     </div>

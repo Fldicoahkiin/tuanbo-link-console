@@ -450,13 +450,13 @@ export function effectLayout(clips: readonly PictureClipOwner[], junctions: Retu
   return { next, runs, room, owners: new Map(clips.map(clip => [clip.id, clip])) };
 }
 
-type AddEffect = { effect: Exclude<ClipEffect, ClipTransition>; wholeClips?: boolean; atMs?: number; durationMs?: number;
+type AddEffect = { effect: Exclude<ClipEffect, ClipTransition>; atMs?: number; durationMs?: number;
   moveFrom?: { clipId: string; effectId: string } };
 
 function placeEffect(item: RundownItem, target: PictureClipOwner, edit: AddEffect, id: string, rate: MtcFrameRate,
   layout: ReturnType<typeof effectLayout> | undefined) {
   const origin = timecodeToMilliseconds(target.startTimecode, rate);
-  const at = edit.wholeClips ? 0 : clipEffectOffset(target, rate, edit.atMs ?? origin);
+  const at = clipEffectOffset(target, rate, edit.atMs ?? origin);
   if (layout && at === undefined) throw new Error('这里没有选中的画面，请把特效放在机位、图片或视频片段上');
   const offset = at ?? 0;
   const from = edit.moveFrom && layout?.owners.get(edit.moveFrom.clipId);
@@ -468,7 +468,7 @@ function placeEffect(item: RundownItem, target: PictureClipOwner, edit: AddEffec
     if (!run || previous !== run.first || previous.kind !== edit.effect) throw new Error('特效已更改，请重新拖动');
   }
   const available = (layout?.room.get(target.id) ?? target.durationMs) - offset;
-  const duration = edit.wholeClips ? target.durationMs : edit.durationMs ?? run?.duration ?? Math.min(3000, available);
+  const duration = edit.durationMs ?? run?.duration ?? Math.min(3000, available);
   if (!Number.isInteger(duration) || duration <= 0 || duration > available) {
     throw new Error('这里的连续画面不够长，请往前移动特效或先缩短时长');
   }
@@ -531,7 +531,7 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
     const cameras = effectsOnly ? cameraPictures(item) : [];
     const owners: PictureClipOwner[] = cameras.length ? [...item.referenceMediaClips, ...cameras] : item.referenceMediaClips;
     const movingOnly = 'effect' in edit && isShutterEffect(edit.effect);
-    const continuous = 'effect' in edit && selected.size === 1 && !edit.wholeClips;
+    const continuous = 'effect' in edit && selected.size === 1;
     const visual = (('transition' in edit && edit.transition) || continuous)
       ? owners.filter(clip => {
         if ('camera' in clip) return true;

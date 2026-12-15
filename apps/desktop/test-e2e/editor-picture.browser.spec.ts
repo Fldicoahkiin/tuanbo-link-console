@@ -436,14 +436,25 @@ test('在视频切点下方拖到机位，选中机位再点击也加到机位',
   await expect(page.getByLabel('特效归属')).toBeEmpty();
 });
 
-test('播放头停在另一段视频切点时可明确给选中的整段机位加雪', async ({ page }) => {
+test('选中旧机位后移动到下一段视频切点，点击下雪只在当前位置开始', async ({ page }) => {
   const lane = page.locator('[data-visual-layer-id=cameras]');
   await lane.locator('.timeline-cue').first().click({ position: { x: 50, y: 25 } });
   await page.evaluate('window.rulerPosition(5500)');
-  await page.getByLabel('添加特效的位置').selectOption('whole');
+  await expect(page.getByLabel('添加特效的位置')).toHaveCount(0);
   await page.getByLabel('画面特效').getByRole('button', { name: '下雪', exact: true }).click();
-  await expect(page.getByLabel('机位上的特效')).toHaveText('camera-0-snow');
-  await expect(page.getByLabel('开始位置')).toHaveValue('2');
-  await expect(page.getByLabel('持续时间')).toHaveValue('2');
+  await expect(page.getByLabel('机位上的特效')).toHaveText('camera-1-snow');
+  await expect(page.getByLabel('开始位置')).toHaveValue('5.5');
+  await expect(page.getByLabel('持续时间')).toHaveValue('1.5');
   await expect(page.getByLabel('特效归属')).toBeEmpty();
+});
+
+test('视频切点多选后加特效不复制到其他已选片段的开头', async ({ page }) => {
+  const clips = page.locator('[data-visual-layer-id=top] .timeline-clip.video');
+  await clips.nth(0).click();
+  await clips.nth(2).click({ modifiers: ['Control'] });
+  await page.evaluate('window.rulerPosition(2500)');
+  await page.getByLabel('画面特效').getByRole('button', { name: '故障错位', exact: true }).click();
+  await expect(page.getByLabel('特效归属')).toHaveText('clip-2');
+  await expect(page.getByLabel('开始位置')).toHaveValue('2.5');
+  await expect(page.getByLabel('持续时间')).toHaveValue('0.5');
 });

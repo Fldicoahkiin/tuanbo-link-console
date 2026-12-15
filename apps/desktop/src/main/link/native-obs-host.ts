@@ -520,6 +520,12 @@ export class NativeObsHost {
         if (report.status === 'failed' && !entry.connection && !(verdict?.kind === 'ok' && !verdict.aligned)) this.patch({ fault: `素材播放失败：${report.event.assetName} · ${report.error ?? '未知错误'}` });
       },
       fault: message => { if (owner()) this.fault(message); },
+      // A zero-position preparation leaves the previous frame up. An edit can be the
+      // first thing to show its replacement, with no running clock to retire the hold.
+      picturePlaced: () => {
+        const entry = owner();
+        if (entry && !entry.cleanup && !entry.connection && !entry.lost && this.holds.length) void this.releaseHolds(entry);
+      },
       // The pass of a newer plan went out (0.5.9 R9): the program's picture follows that version from here.
       pictureApplied: revision => { if (owner()) this.patch({ appliedRevision: revision, notice: outputs.outputNotice?.() ?? null }); },
       // While OBS is away nothing is repaired (R5): once it is back the picture is restored as a whole.
