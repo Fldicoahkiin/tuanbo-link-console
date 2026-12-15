@@ -28,6 +28,9 @@ test('软件流程：连接后自动配对，编辑后点击同步并应用已�
     await app.evaluate(({ ipcMain, dialog }, data) => {
       const status = { settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, state: 'connected', version: '3.3.4', passwordSaved: false, error: null };
       ipcMain.removeHandler('link:ma2-network-status'); ipcMain.handle('link:ma2-network-status', () => status);
+      ipcMain.removeHandler('link:ma2-start-reading'); ipcMain.handle('link:ma2-start-reading', (_event, target: {host:string}) => {
+        if (target.host !== '192.0.2.1') throw new Error('读取了其他控台');
+      });
       ipcMain.removeHandler('link:ma2-prepare-playback'); ipcMain.handle('link:ma2-prepare-playback', () => false);
       ipcMain.removeHandler('link:ma2-network-save'); ipcMain.handle('link:ma2-network-save', () => status);
       ipcMain.removeHandler('link:ma2-catalog'); ipcMain.handle('link:ma2-catalog', () => data.catalog);
@@ -40,14 +43,16 @@ test('软件流程：连接后自动配对，编辑后点击同步并应用已�
       });
       dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [data.file] });
     }, { catalog, confirmed, file });
+    await page.evaluate(() => localStorage.setItem('tblink.ma2-connection-method.v1', 'network'));
+    await page.reload();
     await page.getByRole('button', { name: '打开工程', exact: true }).click();
     await expect(page.getByText('连接并编辑软件验收', { exact: true })).toBeVisible();
     const nav = page.getByRole('navigation', { name: '主要工作区' });
     await nav.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
-    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
-    await page.getByRole('button', { name: /^(连接控台|读取 Cue)$/ }).click();
-    await expect(page.getByText(/点“同步当前节目”可核对两边的改动/)).toBeVisible();
+    await expect(page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' })).toBeChecked();
+    await page.getByRole('button', { name: '读取 Cue', exact: true }).click();
+    await expect(page.locator('.ma2-network-settings').getByText(/点“同步当前节目”可核对两边的改动/)).toBeVisible();
     await nav.getByRole('button', { name: '灯光工作台', exact: true }).click();
     await expect(page.locator('.waveform-cue-point')).toHaveCount(2);
     expect(await app.evaluate(() => process.env.TBLINK_EDIT_REQUEST)).toBeUndefined();
@@ -59,10 +64,10 @@ test('软件流程：连接后自动配对，编辑后点击同步并应用已�
     await page.mouse.down();
     await page.mouse.move(first.x + 20 + (second.x - first.x) * 700 / 1500, first.y + first.height / 2, { steps: 12 });
     await page.mouse.up();
-    await expect(side.getByRole('status')).toHaveText('有待同步的修改');
+    await expect(side.getByRole('status', { name: '同步状态' })).toHaveText('有待同步的修改');
     expect(await app.evaluate(() => process.env.TBLINK_EDIT_REQUEST)).toBeUndefined();
     await side.getByRole('button', { name: '同步', exact: true }).click();
-    await expect(side.getByRole('status')).toHaveText('已同步');
+    await expect(side.getByRole('status', { name: '同步状态' })).toHaveText('已同步');
     await expect(page.getByRole('dialog', { name: '同步状态详情' })).toContainText('控台确认于');
     await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file, 'utf8'))).rundown[0]!.lighting!.ma2Bindings![0]!.baselineTracks[0]!.clips[0]!.events[0]!.at)).toBe(700);
     const sent = await app.evaluate(() => process.env.TBLINK_EDIT_REQUEST);

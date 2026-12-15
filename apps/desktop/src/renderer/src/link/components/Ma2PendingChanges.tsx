@@ -178,7 +178,7 @@ export function Ma2PendingChanges({ notify, ...playback }: WorkbenchPlayback & {
     <Button ref={setStatusAnchor} variant="primary" className="lighting-sync-primary" icon={RefreshCw} aria-label="同步" aria-haspopup="dialog" aria-expanded={detailOpen} disabled={!itemId} title="同步当前节目并查看结果" onClick={refreshSelected}>
       <span>同步当前节目</span><ChevronRight aria-hidden="true" />
     </Button>
-    <span className="lighting-sync-result" role="status" data-state={tone}>{status}</span>
+    <span className="lighting-sync-result" role="status" aria-label="同步状态" data-state={tone}>{status}</span>
     {modesOpen ? <Popover anchor={modesAnchor} placement="right-end" label="同步设置" className="lighting-sync-details lighting-sync-modes-panel" onClose={closeModes}>
       <h3>同步设置</h3>
       <Button variant="secondary" size="sm" icon={MapPin} onClick={() => { setModesOpen(false); setDestinationOpen(true); }}>写入位置</Button>

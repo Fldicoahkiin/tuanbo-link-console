@@ -80,7 +80,8 @@ function useConnectionForm({ transport, onInvalidDraft, disabled, notify, onBusy
   const hostInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (fieldError && !busy && !disabled && loaded) hostInput.current?.focus(); }, [fieldError, busy, disabled, loaded]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const computerNetwork = useMa2ComputerNetwork(loaded && !midi);
+  const [adapterRevision, setAdapterRevision] = useState(0);
+  const computerNetwork = useMa2ComputerNetwork(loaded && !midi, adapterRevision);
   const clearNetworkPlan = computerNetwork.setPlan;
   useEffect(() => { clearNetworkPlan(null); }, [host, clearNetworkPlan]);
   const changeCredentialTarget = (target: { host: string; username: string; port: number; monitorPort: number }): void => {
@@ -138,7 +139,10 @@ function useConnectionForm({ transport, onInvalidDraft, disabled, notify, onBusy
       if (connect) {
         setProgress(midi ? '正在等待控台 MIDI 回复…' : `正在连接 ${host.trim()}:${port}，并验证登录…`);
         setPluginReady(false);
-        const connected = ma2NetworkStatusSchema.parse(await window.tbLink.connectMa2Network(midi ? undefined : { host: address, ...computerNetwork.options() }));
+        // connectFromForm may add an address even if the following login fails.
+        // Refresh in the background so restoration is available immediately.
+        const connected = ma2NetworkStatusSchema.parse(await window.tbLink.connectMa2Network(midi ? undefined : { host: address, ...computerNetwork.options() })
+          .finally(() => { if (!midi) setAdapterRevision(value => value + 1); }));
         setStatus(connected);
         useMa2NetworkStatusStore.setState({ status: connected, error: null });
         if (connected.error) { setError(connected.error); notify(connected.error, 'error'); }

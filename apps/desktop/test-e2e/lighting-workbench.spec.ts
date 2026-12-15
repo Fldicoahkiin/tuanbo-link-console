@@ -55,8 +55,11 @@ test(`灯光工作台 ${playbackSource} 效果绑定、拖放打点与保存`, a
     const waveHeight = (await page.locator('.waveform-lane').first().boundingBox())!.height;
     await page.mouse.move(edgeBox.x + 100, edgeBox.y + 4); await page.mouse.down();
     await page.mouse.move(edgeBox.x + 100, edgeBox.y - 76, { steps: 5 }); await page.mouse.up();
-    await expect(audioEdge).toHaveAttribute('aria-valuenow', String(waveHeight - 80));
-    expect((await page.locator('.waveform-lane').first().boundingBox())!.height).toBe(waveHeight - 80);
+    await expect(audioEdge).toHaveAttribute('aria-valuemin', '100');
+    const resizedHeight = Math.max(100, waveHeight - 80);
+    expect(resizedHeight).toBeLessThan(waveHeight);
+    await expect(audioEdge).toHaveAttribute('aria-valuenow', String(resizedHeight));
+    expect((await page.locator('.waveform-lane').first().boundingBox())!.height).toBe(resizedHeight);
     await audioEdge.dblclick({ position: { x: 100, y: 4 } }); await expect(audioEdge).toHaveAttribute('aria-valuenow', String(waveHeight));
     expect(await page.locator('.timeline-viewport').evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
     // The operator arranges Cue references; analysis must never auto-create lighting.

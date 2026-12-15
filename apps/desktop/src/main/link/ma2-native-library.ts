@@ -2,7 +2,7 @@ import { ma2SongDirectory } from '@tb/core/link';
 import { Ma2MidiLine } from './ma2-midi-line';
 import { randomBytes } from 'node:crypto';
 import { ma2EffectLibrarySchema, ma2ObjectDirectorySchema, type Ma2CatalogRequest, type Ma2EffectLibrary, type Ma2ObjectDirectory, type Ma2ReadProgressUpdate } from '@tb/schema';
-import { ma2ResponseLine, type Ma2Telnet } from './ma2-telnet';
+import { ma2ResponseLine, ma2ResponseLines, type Ma2Telnet } from './ma2-telnet';
 import type { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { holdForShow, isShowWait, type ShowGateReader } from '@tb/core/link';
 
@@ -153,10 +153,8 @@ export function readNativeCueChunks(text: string, prefix: string): string | null
   if (!/^\d+$/.test(end) || Number(end) < 1 || Number(end) > 512 * 1024) throw new Error('控台 Cue 目录长度无效');
   const length = Number(end);
   const chunks = new Map<number, string>();
-  for (const line of text.split('\n')) {
-    if (!line.includes(prefix)) continue;
-    const value = ma2ResponseLine(line + '\n', prefix);
-    if (!value || value.startsWith('END:')) continue;
+  for (const value of ma2ResponseLines(text, prefix)) {
+    if (value.startsWith('END:')) continue;
     const separator = value.indexOf(':');
     const position = Number(value.slice(0, separator));
     const chunk = value.slice(separator + 1);

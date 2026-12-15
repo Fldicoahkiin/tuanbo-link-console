@@ -47,6 +47,9 @@ test('离线复制两首 P1 歌曲后自动配对控台 Cue，并在编辑器按
     await application.evaluate(({ ipcMain, dialog }, input) => {
       ipcMain.removeHandler('link:ma2-network-status');
       ipcMain.handle('link:ma2-network-status', () => ({ settings: { host: '127.0.0.1', port: 30000, monitorPort: 30001, username: 'administrator', autoConnect: false }, passwordSaved: true, state: 'connected', version: '3.3.4.3', error: null }));
+      ipcMain.removeHandler('link:ma2-start-reading'); ipcMain.handle('link:ma2-start-reading', (_event, target: { host: string }) => {
+        if (target.host !== '127.0.0.1') throw new Error('读取了其他控台');
+      });
       ipcMain.removeHandler('link:ma2-capabilities');
       ipcMain.handle('link:ma2-capabilities', () => ({ settings: { host: '127.0.0.1', port: 30000, monitorPort: 30001, username: 'administrator', autoConnect: false }, passwordSaved: true, state: 'connected', version: '3.3.4.3', error: null }));
       ipcMain.removeHandler('link:ma2-exchange');

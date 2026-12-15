@@ -30,6 +30,8 @@ export type Ma2Wire = {
   /** True once the running plugin is known to keep a foreground lane; false or null (not known yet): one lane only. */
   readonly lanes?: boolean | null;
   hasSnapshot?(target: number, snapshot: string): boolean;
+  /** A fresh scoped read fits the fast response on this transport. */
+  preferEditSnapshot?(previous: string): boolean;
 };
 
 /**
@@ -135,6 +137,9 @@ export class Ma2OnpcBridge {
    * of any request (ma2StepGate). The local file bridge runs a request in one go and has no step to stop at. */
   constructor(private readonly dataDirectory: string | Ma2Wire, private readonly show: ShowGateReader) {
     if (typeof dataDirectory === 'string' && !isAbsolute(dataDirectory)) throw new Error('MA2 数据目录必须是绝对路径');
+  }
+  preferEditSnapshot(previous: string): boolean {
+    return typeof this.dataDirectory !== 'string' && this.dataDirectory.preferEditSnapshot?.(previous) === true;
   }
   hasSnapshot(target: number, snapshot: string): boolean {
     return typeof this.dataDirectory !== 'string' && this.dataDirectory.hasSnapshot?.(target, snapshot) === true;

@@ -18,7 +18,7 @@ type PlaybackPreparation = {
 /** One complete read/validate/write/verify session. No automatic retries. */
 export class Ma2ApplyService {
   private busy = false;
-  constructor(private readonly bridge: Pick<Ma2OnpcBridge, 'request' | 'exchange'> & Partial<Pick<Ma2OnpcBridge, 'hasSnapshot'>>, private readonly show: ShowGateReader, private readonly playback?: PlaybackPreparation) {}
+  constructor(private readonly bridge: Pick<Ma2OnpcBridge, 'request' | 'exchange'> & Partial<Pick<Ma2OnpcBridge, 'hasSnapshot' | 'preferEditSnapshot'>>, private readonly show: ShowGateReader, private readonly playback?: PlaybackPreparation) {}
 
   // One use, tied to this connection, the selected Timecode and the current manual read.
   private songClock?: { source: Ma2ShowSource; range: ReturnType<typeof ma2MtcRange>; readAt: string; state: 'ready' | 'overlap'; at: number } | undefined;
@@ -45,7 +45,10 @@ export class Ma2ApplyService {
     this.editRead = undefined;
     holdForShow(this.show, 'ma2.sync.read');
     const last = this.confirmedRead;
-    if (!additional.length && last?.preview.target === target && (last.preview.timeOriginMs ?? 0) === (origin ?? 0) && readLive && this.bridge.hasSnapshot?.(target, last.snapshot)) {
+    // With pending edits, a short fresh SCOPE already supplies both the timing
+    // and the referenced Cue table. Avoid READ + directory + Cue list + READ.
+    const scoped = verifyOnApply && last && this.bridge.preferEditSnapshot?.(last.snapshot);
+    if (!scoped && !additional.length && last?.preview.target === target && (last.preview.timeOriginMs ?? 0) === (origin ?? 0) && readLive && this.bridge.hasSnapshot?.(target, last.snapshot)) {
       const fresh = await readLive();
       if (sameMa2XmlObjects(fresh.sourceXml, last.preview.sourceXml) && previewContent(fresh) === previewContent(last.preview)
         && JSON.stringify(fresh.cueCatalog) === JSON.stringify(last.preview.cueCatalog)) {

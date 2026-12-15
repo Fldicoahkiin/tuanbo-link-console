@@ -5,11 +5,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { open, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute } from 'node:path';
 import { Ma2BridgeFailure, type Ma2Lane, type Ma2Operation, type Ma2TransferProgress, type Ma2Wire } from './ma2-onpc-bridge';
-import { ma2ResponseLine, type Ma2Telnet } from './ma2-telnet';
+import { ma2ResponseLine, ma2ResponseLines, type Ma2Telnet } from './ma2-telnet';
 import type { Ma2RequestJournal } from './ma2-request-journal';
 import { MA2_BRIDGE_BUSY_BEFORE_REQUEST, MA2_BRIDGE_MISSING_BEFORE_REQUEST } from '@tb/core/link';
 import { encodeMa2ReindexedDelta, encodeMa2SnapshotDelta } from './ma2-snapshot-delta';
 
+const wideInlineLimit = 16384;
 class Ma2RpcRefusal extends Error {}
 class Ma2BridgeMissing extends Error {}
 class Ma2NotStarted extends Error {}
@@ -22,15 +23,24 @@ export const ma2UsesLocalFiles = (host: string): boolean => host === '127.0.0.1'
 
 export function responseChunks(text: string, prefix: string, offset: number, size: number, maxChunks = 32): string | null {
   const count = Math.min(maxChunks, Math.ceil((size - offset) / 256));
+  // TCP often delivers a batch one line at a time. Wait for the last
+  // marker before validating every chunk, including those arriving out of order.
+  if (!text.includes(prefix + (count - 1).toString(16).padStart(4, '0') + ':')) return null;
   const parts: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const result = ma2ResponseLine(text, prefix + i.toString(16).padStart(4, '0') + ':');
-    if (result === null) return null;
-    const encoded = /^DATA:((?:[a-f0-9]{2})+)$/.exec(result)?.[1];
-    if (!encoded || encoded.length !== Math.min(256, size - offset - i * 256) * 2) throw new Error('控台读回的数据缺失或无效');
-    parts.push(encoded);
+  let received = 0;
+  for (const line of ma2ResponseLines(text, prefix)) {
+    // The native readbatch command appends a receipt using chunk zero's token.
+    if (line === '0000:BATCH' || !/^[a-f0-9]{4}:/.test(line)) continue;
+    const i = parseInt(line.slice(0, 4), 16);
+    const encoded = line.slice(10);
+    if (i >= count || parts[i] !== undefined || !line.startsWith('DATA:', 5)
+      || encoded.length !== Math.min(256, size - offset - i * 256) * 2 || !/^[a-f0-9]+$/.test(encoded)) {
+      throw new Error('控台读回的数据缺失或无效');
+    }
+    parts[i] = encoded;
+    received++;
   }
-  return parts.join('');
+  return received === count ? parts.join('') : null;
 }
 
 type ReadBaseline = { id: string; target: number; content: Buffer };
@@ -85,7 +95,7 @@ function decodeResponse(bytes: Buffer, id: string, baseline?: ReadBaseline, sync
     if (!source || !copy || copy[2] !== source.id) throw new Error('控台读回的数据对不上');
     const offset = Number(copy[3]), size = Number(copy[4]);
     const prefix = Buffer.from(copy[5]!);
-    if (offset > source.content.length || prefix.length > (snapshotCopy ? 16384 : 2048) || size !== prefix.length + source.content.length - offset) throw new Error('控台读回的数据长度无效');
+    if (offset > source.content.length || prefix.length > (snapshotCopy ? wideInlineLimit : 2048) || size !== prefix.length + source.content.length - offset) throw new Error('控台读回的数据长度无效');
     const xml = Buffer.concat([prefix, source.content.subarray(offset)]).toString('utf8');
     return { ok: true, value: snapshotCopy ? 'SNAPSHOT\n' + xml : xml };
   }
@@ -98,10 +108,18 @@ function decodeResponse(bytes: Buffer, id: string, baseline?: ReadBaseline, sync
 export class Ma2NetworkWire implements Ma2Wire {
   private snapshot: ReadBaseline | null = null;
   private lastRead: ReadBaseline | undefined;
+  // At most one bounded response per directory. Only an exact COPY reply to
+  // this request may reference one, never a local answer to a fresh read.
+  private readonly directories = new Map<Ma2Operation, ReadBaseline>();
   private readonly unreleased = new Set<string>();
   private twoLanes: boolean | null = null;
   private inlineDiscard = false;
   constructor(private readonly connection: Pick<Ma2Telnet, 'command'>, private readonly localFiles = false, private readonly journal?: Pick<Ma2RequestJournal, 'begin' | 'released'>, private readonly verifiedSnapshots = false, private readonly onMissing?: () => void) {}
+  preferEditSnapshot(previous: string): boolean {
+    // Leave room for framing. The previous size predicts cost only. A larger
+    // new result still travels through the ordinary checked chunk reader.
+    return this.verifiedSnapshots && !this.localFiles && Buffer.byteLength(previous) + 128 < wideInlineLimit;
+  }
   hasSnapshot(target: number, snapshot: string): boolean {
     return this.snapshot?.target === target && this.snapshot.content.equals(Buffer.from(snapshot));
   }
@@ -129,9 +147,9 @@ export class Ma2NetworkWire implements Ma2Wire {
     const line = `Lua "if TBLINK_NET then TBLINK_NET('${token}','${action}${source}','${id}'${argumentsText}) else gma.echo('${prefix}MISSING') end"`;
     const result = await this.connection.command(line, text => {
       const receipt = ma2ResponseLine(text, prefix);
-      if (!receipt?.startsWith('INLINE:') || !['begin', 'run', 'step'].includes(action)) return receipt;
+      if (!receipt?.startsWith('INLINE:') || !['begin', 'beginsync', 'run', 'step'].includes(action)) return receipt;
       const size = Number(receipt.slice(7));
-      const limit = this.verifiedSnapshots && !this.localFiles ? 16384 : 8192;
+      const limit = this.verifiedSnapshots && !this.localFiles ? wideInlineLimit : 8192;
       if (!Number.isInteger(size) || size < 1 || size >= limit) throw new Error('控台返回的数据长度无效');
       const chunks = responseChunks(text, 'TBLINK_INLINE_' + token + '_', 0, size, limit / 256);
       return chunks === null ? null : 'INLINE:' + chunks;
@@ -197,9 +215,18 @@ export class Ma2NetworkWire implements Ma2Wire {
     const delta = reference && this.snapshot && !this.localFiles ? encodeMa2SnapshotDelta(this.snapshot.content, data) : null;
     const indexed = delta && this.snapshot && this.verifiedSnapshots ? encodeMa2ReindexedDelta(this.snapshot.content, data, delta) : null;
     const previousRead = operation === 'READ' && data.length === 0 && lane === 'bg' && this.lastRead?.target === target ? this.lastRead : undefined;
+    const directory = operation === 'LIST' || operation === 'LISTSEQ' || operation === 'TCRANGES';
+    const shortCheck = this.verifiedSnapshots && !this.localFiles && data.length <= 320;
+    const previous = directory ? this.directories.get(operation)
+      : lane === 'bg' && (operation === 'SNAPSHOT' || operation === 'SCOPE') ? this.snapshot : null;
+    const comparison = shortCheck && previous?.target === target ? previous : undefined;
     const received = (bytes: Buffer): string => {
-      const result = decodeResponse(bytes, id, previousRead, syncBase);
+      const result = decodeResponse(bytes, id, previousRead ?? comparison, syncBase);
       if (!result.ok) throw new Error(`MA2：${result.value}`);
+      if (directory && shortCheck) {
+        if (Buffer.byteLength(result.value) <= 524288) this.directories.set(operation, { id, target, content: Buffer.from(result.value) });
+        else this.directories.delete(operation);
+      }
       if (operation === 'SNAPSHOT' || operation === 'SCOPE') this.snapshot = { id, target, content: Buffer.from(result.value) };
       if (operation === 'SYNC' && this.verifiedSnapshots && result.value.startsWith('SNAPSHOT\n')) {
         this.inlineDiscard = true;
@@ -227,17 +254,24 @@ export class Ma2NetworkWire implements Ma2Wire {
       const extension = delta ? `,nil,${delta.length}` : shortQuery ? `,nil,nil,'${data.toString('hex')}'` : previousRead ? `,'read',nil,nil,'${previousRead.id}'` : readNow ? ",'read'" : '';
       const dictionary = indexed ? `,nil,nil,${indexed.shift},${indexed.data.length}` : '';
       const wide = this.verifiedSnapshots && !this.localFiles;
-      const queryLimit = wide && shortQuery ? ',nil,nil,nil,16384' : '';
+      const queryLimit = wide && shortQuery ? `,nil,nil,nil,${wideInlineLimit}` : '';
+      const compareId = comparison ? `,nil,'${comparison.id}'` : '';
       const proposed = indexed?.data ?? delta;
       const fewerParts = wide && proposed && proposed.length > 256 && [...uploadParts(proposed, true)].length < Math.ceil(proposed.length / 256);
       const chunkOffer = fewerParts ? (indexed ? '' : ',nil,nil,nil,nil') + ",'text'" : '';
-      const begun = await this.reserve(reference ? 'beginsync' : 'begin', id, `,'${reference ?? operation}',${target},${data.length},'${lane}'${transport}${extension}${dictionary}${queryLimit}${chunkOffer}`, async () => {
+      // Bundle only the read-only preflight. Older bridges ignore the last
+      // argument and negotiate the payload on the same reservation as usual.
+      const inlineDelta = wide && proposed && proposed.length <= 256
+        ? (indexed ? '' : ',nil,nil,nil,nil') + `,nil,'${proposed.toString('hex')}'` : '';
+      if (inlineDelta) { await beforeStep?.(0); checkCancellation(); }
+      const begun = await this.reserve(reference ? 'beginsync' : 'begin', id, `,'${reference ?? operation}',${target},${data.length},'${lane}'${transport}${extension}${dictionary}${queryLimit}${chunkOffer}${inlineDelta}${compareId}`, async () => {
         await beforeStep?.(0); checkCancellation();
         if (readNow) beforeSend();
       }, signal);
       // Older bridges ignore the final argument and ACK their reservation. Only
       // that ACK needs a subsequent run; a completed export is never replayed.
-      const beganWithRead = readNow && /^(?:INLINE|DONE|FILE|STEP):/.test(begun);
+      const preflight = inlineDelta !== '' && /^(?:INLINE:|DONE:|STEP:1:before$)/.test(begun);
+      const beganWithRead = preflight || readNow && /^(?:INLINE|DONE|FILE|STEP):/.test(begun);
       const upload = /^ACK:lanes:file:((?:[a-f0-9]{2})+)$/.exec(begun);
       const textUpload = Boolean(chunkOffer) && /^ACK:lanes:(indexed|delta):text$/.test(begun);
       const encodingAck = textUpload ? begun.slice(0, -5) : begun;
@@ -273,7 +307,7 @@ export class Ma2NetworkWire implements Ma2Wire {
         if (!sent) { beforeSend(); sent = true; }
         const checked = this.verifiedSnapshots && ['SNAPSHOT', 'SCOPE', 'SYNC'].includes(operation);
         const run = operation === 'SEQUENCE' ? ",'steps','sequence'" : checked ? ",'steps','checked'" : inlineResult ? ",'steps','inline'" : ",'steps'";
-        reply = await this.call('run', id, run + (confirmImport ? ",'confirm','snapshot'" + (wide ? ',16384' : '') + (syncBase ? ",'copy'" : '') : ''));
+        reply = await this.call('run', id, run + (confirmImport ? ",'confirm','snapshot'" + (wide ? `,${wideInlineLimit}` : '') + (syncBase ? ",'copy'" : '') : ''));
       }
       const stepReply = /^STEP:(\d+)(:before|:verify)?$/;
       let done = 0;
@@ -288,6 +322,10 @@ export class Ma2NetworkWire implements Ma2Wire {
         // Assign has completed, finish only that readback; cancellation/show gates
         // still prevent all writes up to this point. Never replay the write.
         checkCancellation(); if (!confirming) await beforeStep?.(done, beforeImport); checkCancellation();
+        if (preflight && !sent) {
+          if (!beforeImport) throw new Error('控台没有确认写前核对，已停止同步');
+          beforeSend(); sent = true;
+        }
         reply = await this.call('step', id);
       }
       if (inlineResult && reply.startsWith('INLINE:')) {

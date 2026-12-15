@@ -35,6 +35,9 @@ test('截图重建：混合事件读取中切页、缓存配对、Cue可见、�
       });
       const status = { settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, state: 'connected', version: '3.7.0.5', passwordSaved: false, error: null };
       ipcMain.removeHandler('link:ma2-network-status'); ipcMain.handle('link:ma2-network-status', () => status);
+      ipcMain.removeHandler('link:ma2-start-reading'); ipcMain.handle('link:ma2-start-reading', (_event, target: {host:string}) => {
+        if (target.host !== '192.0.2.1') throw new Error('读取了其他控台');
+      });
       ipcMain.removeHandler('link:ma2-prepare-playback'); ipcMain.handle('link:ma2-prepare-playback', () => false);
       ipcMain.removeHandler('link:ma2-network-save'); ipcMain.handle('link:ma2-network-save', () => {
         throw new Error('连接设置未修改，重新读取不应保存设置或中断现有连接');
@@ -59,14 +62,16 @@ test('截图重建：混合事件读取中切页、缓存配对、Cue可见、�
       });
       dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [data.file] });
     }, { catalog, file, sequences: meiNanSequences[0]!.sequences.map(sequence => ({ sequence: sequence.number, name: sequence.name, cues: sequence.cues })) });
+    await page.evaluate(() => localStorage.setItem('tblink.ma2-connection-method.v1', 'network'));
+    await page.reload();
     await page.getByRole('button', { name: '打开工程', exact: true }).click();
     await expect(page.getByText('中文歌曲', { exact: true }).first()).toBeVisible();
     const nav = page.getByRole('navigation', { name: '主要工作区' });
     await nav.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
-    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
-    await page.getByRole('button', { name: /^(连接控台|读取 Cue)$/ }).click();
+    await expect(page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' })).toBeChecked();
+    await page.getByRole('button', { name: '读取 Cue', exact: true }).click();
     await nav.getByRole('button', { name: '灯光工作台', exact: true }).click();
     await expect.poll(() => app.evaluate(() => process.env.TBLINK_CACHE_TEST_READS)).toBe('1');
     await expect(page.locator('.waveform-cue-point')).toHaveCount(11);

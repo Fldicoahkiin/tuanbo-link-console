@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Ma2NetworkWire } from './ma2-network-wire';
+import { Ma2NetworkWire, responseChunks } from './ma2-network-wire';
 import { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { Ma2CommandQueue } from './ma2-command-queue';
 import { showStopped } from './fixtures/show-gates';
@@ -374,4 +374,17 @@ it('步与步之间排着的关灯先发，再发下一步', async () => {
   }, 'normal') };
   await new Ma2NetworkWire(connection).exchange(id, 'SNAPSHOT', 9901, '', () => undefined);
   expect(order).toEqual(['begin', 'run', 'off', 'step', 'step', 'read-batch', 'release']);
+});
+
+it('分段读回支持乱序、拆包、监视器时间戳和批次回执，拒绝回显、重复与错号', () => {
+  const prefix = 'TBLINK_RPC_' + 'a'.repeat(28);
+  const first = `15h11m38.613s LUA : ${prefix}0000:DATA:${'f1'.repeat(256)}\r\n`;
+  const last = `${prefix}0001:DATA:e5\n`;
+  const receipt = `${prefix}0000:BATCH\r\n`;
+  const echo = `15h11m38.613s ROOT : Lua "echo('${prefix}0001:DATA:ff')"\r\n`;
+  expect(responseChunks(first + echo + last.slice(0, -1), prefix, 0, 257)).toBeNull();
+  expect(responseChunks(last + receipt, prefix, 0, 257)).toBeNull();
+  expect(responseChunks(echo + last + first + receipt, prefix, 0, 257)).toBe('f1'.repeat(256) + 'e5');
+  expect(() => responseChunks(first + first + last, prefix, 0, 257)).toThrow('数据缺失');
+  expect(() => responseChunks(first + last + last.replace('0001:', '0002:'), prefix, 0, 257)).toThrow('数据缺失');
 });

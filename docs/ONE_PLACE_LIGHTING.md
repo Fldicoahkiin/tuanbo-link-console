@@ -24,6 +24,8 @@
 
 ## MA2 同步
 
+2026-12-16，网线复读时，`ma2-catalog-page.ts` 与控台各留最近 16 页。每次重新导出并比较原生时间线，只有同一 Show、同一请求编号且除导出头外完全一致的条目才回确认。每轮重新取序列并核对引用。目录和短快照由 `ma2-network-wire.ts` 还原本次逐字核对过的内容，新的文件头或读数照常返回。连续小改动先读一次当前编排，最多 256 字节的改动可随预约执行只读预检。写前仍单独检查节目是否停止，写后仍读回时间线和序列。见 `ma2-catalog.test.ts`、`ma2-bridge-lua.test.ts`、`ma2-network-wire.test.ts` 和 `ma2-apply-service.test.ts`。
+
 2026-12-15，已关联目标核对起点后，重叠只影响播放提示。用 `ma2OverlapNote` 识别占用冲突。同一次手动核对的时段只在当前连接及 Show 内使用一次，正常时段未变化且触发及选曲均已验证时，原区间内改点不再扫描第二遍。写前比较、备份和回读仍保留。见 `apps/desktop/src/main/link/ma2-apply-service.test.ts`、`apps/desktop/src/renderer/src/link/runtime/ma2-realtime-session.test.ts`。
 
 起点建议和整理计划共用 `packages/core/src/ma2-timeline-properties.ts`，总时间轴统一经 `apps/desktop/src/renderer/src/link/runtime/ma2-timeline-actions.ts` 执行。单条删除只在新版桥写前重新导出完整对象并核对，见 `apps/desktop/src/main/link/ma2-timeline-edit.test.ts` 和 `packages/core/src/ma2-timeline-switch.test.ts`。

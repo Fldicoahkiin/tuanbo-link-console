@@ -15,8 +15,9 @@ import { Ma2ProgramSettings } from './Ma2ProgramSettings';
 
 export type Ma2SettingsPane = 'connection' | 'songs' | 'maintenance';
 
-export function Ma2ConnectionSettings({ pane, onConnection, disabled, notify, maintenanceHost, onMaintenance, onAudioSettings, children }: {
+export function Ma2ConnectionSettings({ pane, transport, setTransport, showCatalog, onConnection, disabled, notify, maintenanceHost, onMaintenance, onAudioSettings, children }: {
   children?: ReactNode;
+  transport: Ma2EditorTransport; setTransport: (transport: Ma2EditorTransport) => void; showCatalog: boolean;
   pane: Ma2SettingsPane; onConnection: () => void;
   disabled: boolean; notify: (message: string, tone?: 'info' | 'error') => void;
   onAudioSettings: () => void;
@@ -25,7 +26,6 @@ export function Ma2ConnectionSettings({ pane, onConnection, disabled, notify, ma
   const forms = useContext(SettingsSaves);
   const installGuide = useRef<HTMLDivElement>(null);
   const method = useMa2ModeStore((state) => state.method);
-  const [transport, setTransport] = useState<Ma2EditorTransport>(method === 'network' ? 'saved' : 'midi');
   const setMethod = async (value: 'midi' | 'local' | 'network'): Promise<void> => {
     setBusy(true);
     try {
@@ -69,7 +69,7 @@ export function Ma2ConnectionSettings({ pane, onConnection, disabled, notify, ma
   const switchingLocked = locked || networkBusy || (transport === 'saved' && !network);
   return <>
     <section className="settings-stack" aria-label="MA2 连接设置" onFocus={event => { if (event.target === event.currentTarget) onConnection(); }}>
-    <Card hidden={pane !== 'connection'} className="settings-primary-form" title="控台连接" actions={method === 'midi' ? null : <StatusBadge name="MA2 控台" status={connection} />}>
+    <Card hidden={pane !== 'connection'} className="settings-primary-form" title="控台连接" actions={method === 'midi' && !showCatalog ? null : <StatusBadge name="MA2 控台" status={connection} />}>
       <div className="ma2-methods">
         <ChoiceGroup label="MA2 连接方式" value={selected} disabled={switchingLocked} onChange={value => void setMethod(value)}
           choices={[{ value: 'midi', title: 'MIDI（默认）' }, { value: 'network', title: '网线（局域网）' }, { value: 'local', title: '本机 onPC' }]} />
@@ -93,12 +93,12 @@ export function Ma2ConnectionSettings({ pane, onConnection, disabled, notify, ma
       </> : null}
       {method !== 'local' ? <Ma2NetworkSettings key={transport} transport={transport} onInvalidDraft={onConnection} onStatus={setNetwork} onBusy={setNetworkBusy} disabled={disabled || busy} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={onMaintenance} /> : <Ma2ReadResults />}
     </Card>
-    {method === 'midi' && pane === 'songs' ? <Card title="MIDI 连接说明" description="控台接收设置与 P1 歌曲导入">
+    {!showCatalog && method === 'midi' && pane === 'songs' ? <Card title="MIDI 连接说明" description="控台接收设置与 P1 歌曲导入">
       <p>联动台播放时，在“MIDI 输出（到灯控台）”选择发给控台的 MIDI 接口。跟随 P1 时，让控台接收 P1 发出的时间码。播放后查看控台的时码槽是否在走，再打开起始码相同的 Timecode，查看执行器是否按顺序切换 Cue。</p>
       <p>只发时间码时不需要 IP、登录账号或联动插件。要读取 Cue，请在控台连接中配置双向编辑接口。接口可用只说明电脑这边正常，控台有没有收到时间码，要在控台上看。</p>
       <P1ProjectSyncPanel purpose="audio" disabled={locked} notify={notify} />
     </Card> : null}
-    {method === 'network' ? <div hidden={pane !== 'songs'}><Ma2CatalogSettings connected={networkConnected} method="network" directory="" disabled={disabled || networkBusy} notify={notify} onBusy={setBusy} /></div> : null}
+    {showCatalog && method !== 'local' ? <div hidden={pane !== 'songs'}><Ma2CatalogSettings connected={networkConnected} method="network" directory="" disabled={disabled || networkBusy} notify={notify} onBusy={setBusy} /></div> : null}
     {pane === 'maintenance' && <Ma2ProgramSettings disabled={locked} notify={notify} />}
     {method === 'local' && pane === 'maintenance' ? <Card title="控台插件与安装说明">
       <p>插件已经内置，可以离线导出到 U 盘，在控台导入 XML 和 Lua 后运行。只用音乐和时间码跑灯时无需安装插件。</p>

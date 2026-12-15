@@ -35,7 +35,7 @@ export function WaveformCuePoints({ entries, mode, height, lighting, frameRate, 
   const clearSelection = lighting.onClearSelection;
   useEffect(() => {
     const hideOutside = (event: PointerEvent): void => {
-      if (event.target instanceof Element && event.target.closest('.lighting-effect-dock[data-editor=true],.lighting-material-navigation,.waveform-cue-point,.ui-menu,.cue-point-dialog,.cue-composer,.cue-inspector,[role="dialog"],.lighting-music-toolbar,.timeline-toolbar')) return;
+      if (event.target instanceof Element && event.target.closest('.lighting-effect-dock[data-editor=true],.ma2-sequence-preview:has(.cue-composer),.lighting-material-navigation,.waveform-cue-point,.ui-menu,.cue-point-dialog,.cue-composer,.cue-inspector,[role="dialog"],.lighting-music-toolbar,.timeline-toolbar')) return;
       if (event.ctrlKey || event.metaKey || event.shiftKey) return;
       setTimeVisible(false); setSelection([]); clearSelection?.();
     };

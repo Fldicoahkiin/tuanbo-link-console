@@ -26,17 +26,20 @@ test('当前 Cue：分类加号与控台拖入合并同一个时间点，保存�
     await page.getByRole('button', {name: '灯光工作台', exact: true}).click();
     await turnOffTimelineAudition(page);
     const navigation = page.getByRole('navigation', {name: '灯光素材主菜单'});
-    await expect(navigation.getByRole('button')).toHaveText(['控台素材', '编辑器画面', '预设效果', '素材库']);
+    await expect(navigation.getByRole('button')).toHaveText(['控台素材', '编辑器画面', '预设效果', 'AI 编灯', '素材库']);
     await expect(page.getByRole('button', {name: '读取控台', exact: true})).toHaveCount(0);
     await expect(page.getByRole('button', {name: 'MA2 同步', exact: true})).toHaveCount(0);
     await page.locator('.waveform-cue-point').first().click();
     const composer = page.locator('.cue-composer');
     const dragToComposer = async (source: Locator): Promise<void> => {
+      await expect(composer).toBeVisible();
+      const target = (await composer.boundingBox())!;
       await source.hover();await page.mouse.down();
       try {
         // Two moves ensure Chromium delivers dragover before releasing the mouse.
         // https://playwright.dev/docs/input#dragging-manually
-        await composer.locator('.cue-drop-hint').hover();await composer.locator('.cue-drop-hint').hover();
+        await page.mouse.move(target.x + 30, target.y + 24, { steps: 8 });
+        await page.mouse.move(target.x + 34, target.y + 24);
         await expect(composer).toHaveAttribute('data-drop-active','true');
       } finally { await page.mouse.up(); }
     };
