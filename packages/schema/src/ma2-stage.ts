@@ -192,6 +192,7 @@ export const selectedLightRequestSchema = z.object({ effect: z.string().regex(/^
   lines: effectLinesSchema.optional(), beats: z.number().positive().max(1024).optional(),
   size: z.number().min(0).max(200).optional(), reverse: z.boolean().optional(), formation: effectFormationSchema.optional(),
   destination: z.enum(['preview', 'programmer']).optional(),
+  keepDimmer: z.boolean().optional(),
   once: z.boolean().optional(),
 }).strict();
 export const presetMaterialRequestSchema = z.object({

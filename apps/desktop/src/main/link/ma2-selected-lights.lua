@@ -71,7 +71,7 @@ for _,node in ipairs(nodes) do
     end
   end
   if not requirements then
-    node.dimmer=not uses.DIM and o.handle(prefix..'DIM')
+    node.dimmer=not preserve and not uses.DIM and o.handle(prefix..'DIM')
     node.white=uses.COLORRGB1 and not uses.COLORRGB5 and o.handle(prefix..'COLORRGB5')
   end
 end

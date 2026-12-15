@@ -269,10 +269,11 @@ local function install_midi()
     end
     if op:sub(1,8)=='selected' then
       local tag=v[2]
-      if op=='selectedstart' and v[4]=='material' then
+      local start=op=='selectedstart' or op=='selectedlayer'
+      if start and v[4]=='material' then
         assert(tag:match('^fx_[A-Za-z_0-9]+$') and #tag<=40 and v[6]==show,'Material source changed')
       else uid(tag:match('^tbl_ident_(.+)$'),32) end
-      if op=='selectedstart' then
+      if start then
         local cycles=tonumber(v[3])
         assert(cycles and cycles>0 and cycles<=10000 and #v>=7 and #v<=54,'Invalid effect')
         assert(v[4]=='preview' or v[4]=='programmer' or v[4]=='material','Invalid destination')
@@ -281,7 +282,7 @@ local function install_midi()
           local line=selected_line(v[i])
           lines[#lines+1]=line;chase=chase or line.auto
         end
-        return selected_tool(tag,lines,cycles,chase,nil,v[4]=='material' and 'material' or v[4]=='programmer',v[5]=='1')
+        return selected_tool(tag,lines,cycles,chase,nil,v[4]=='material' and 'material' or v[4]=='programmer',v[5]=='1',op=='selectedlayer')
       elseif op=='selectedsave' then
         assert(v[5]:match('^[A-Za-z_0-9]+$') and #v[5]<=53,'Invalid Cue label')
         return assert(_G[tag..'_save'],'Preview ended')(num(v[3],9999),num(v[4],240),v[5])

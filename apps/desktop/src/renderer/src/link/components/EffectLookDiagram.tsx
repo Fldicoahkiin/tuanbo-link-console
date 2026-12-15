@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { EffectRecipe } from '@tb/schema';
+import { isLinePhrase } from '@tb/core/link';
 import { drawBitmap, lightColor, previewLevel, unit } from './effect-preview-optics';
-
-const count = 12;
 
 /** Pick a visible moment in the actual cycle, including hits that first fire on beat four. */
 function stillTime(recipe:EffectRecipe,count:number) {
+  if (isLinePhrase(recipe)) return 0;
   const dim=recipe.lines.find(line=>line.attribute==='DIM');
   if(!dim)return 0.32/(recipe.lines[0]?.rate??1);
   let best=-1,phase=0;
@@ -39,10 +39,13 @@ function performanceStrip(recipe:EffectRecipe,count:number) {
   return {quarters,energy:frames.map(frame=>frame.energy)};
 }
 
-export function EffectLookDiagram({recipe,animate=false,hover=false,bpm=120,single=false,trigger,ended=false}:{recipe:EffectRecipe;animate?:boolean;hover?:boolean;bpm?:number;single?:boolean;trigger?:string|undefined;ended?:boolean}) {
+export function EffectLookDiagram({recipe,count,freeze,animate=false,hover=false,bpm=120,single=false,trigger,ended=false}:{
+  recipe:EffectRecipe;count:number;freeze?:number | undefined;animate?:boolean;hover?:boolean;bpm?:number;
+  single?:boolean;trigger?:string|undefined;ended?:boolean
+}) {
   const canvas=useRef<HTMLCanvasElement>(null);
-  const still=useMemo(()=>stillTime(recipe,count),[recipe]);
-  const strip=useMemo(()=>performanceStrip(recipe,count),[recipe]);
+  const still=useMemo(()=>stillTime(recipe,count),[recipe,count]);
+  const strip=useMemo(()=>performanceStrip(recipe,count),[recipe,count]);
   useEffect(()=>{
     const el=canvas.current;
     const ctx=el?.getContext('2d');
@@ -52,6 +55,7 @@ export function EffectLookDiagram({recipe,animate=false,hover=false,bpm=120,sing
     let timer:number|undefined, started=performance.now(), complete=single && ended;
     const bitmap=recipe.lines.some(line=>line.attribute.startsWith('V_') || line.attribute==='COLORHSB1');
     const cycleBeats=recipe.beats*(recipe.lines.some(line=>line.autoWidth)?count/2:1);
+    const phrase=isLinePhrase(recipe);
     function draw() {
       if(!ctx || !el) return;
       const box=el.getBoundingClientRect(), w=Math.max(1,box.width), height=Math.max(1,box.height), h=Math.max(1,height-(strip?14:0));
@@ -60,7 +64,7 @@ export function EffectLookDiagram({recipe,animate=false,hover=false,bpm=120,sing
       ctx.setTransform(density,0,0,density,0,0);ctx.clearRect(0,0,w,height);
       const elapsed=(performance.now()-started)/60000*bpm/cycleBeats;
       if(single && trigger && elapsed>=1){complete=true;window.clearInterval(timer);timer=undefined;}
-      const time=timer===undefined?still:elapsed;
+      const time=freeze??(timer===undefined?still:elapsed);
       const pitch=w/(count+3);
       for(let i=0;i<(bitmap?1:count);i++) {
         const values=new Map(recipe.lines.map(l=>[l.attribute,previewLevel(l,i,time,count)]));
@@ -68,12 +72,13 @@ export function EffectLookDiagram({recipe,animate=false,hover=false,bpm=120,sing
         const shutter=values.get('SHUTTER');
         const d=unit((values.get('DIM')??100)/100)*(shutter===undefined?1:unit(shutter/42));
         const color=lightColor(values);
-        const x=(i+2)*pitch, y=h*0.12;
+        const x=phrase ? w*(0.5+0.4*((i+0.5-count/2)/Math.max(count-1,1))) : (i+2)*pitch, y=h*0.12;
         const frost=unit((values.get('FROST')??0)/100);
         const radius=Math.max(0.5,Math.min(2*pitch,pitch*(0.24+unit((values.get('ZOOM')??24)/100)+0.65*frost)*(1-unit((values.get('IRIS')??0)/100)*0.65)));
         const pan=(values.get('PAN')??0)/100;
-        const end=pan>=0 ? x+Math.tanh(pan*2)*(w-radius-x) : x+Math.tanh(pan*2)*(x-radius);
-        const bottom=h*(0.65+0.23*Math.tanh((values.get('TILT')??0)/32));
+        // Equal pan offsets must keep the whole row parallel in the front view.
+        const end=phrase ? x+2*w*pan : pan>=0 ? x+Math.tanh(pan*2)*(w-radius-x) : x+Math.tanh(pan*2)*(x-radius);
+        const bottom=h*((phrase?0.88:0.65)+0.23*Math.tanh((values.get('TILT')??0)/32));
         ctx.fillStyle=color(0.30);ctx.fillRect(x-1.5,y-2,3,2);
         if(d<=0 || complete)continue;
         const light=ctx.createLinearGradient(x,y,end,bottom);
@@ -108,7 +113,7 @@ export function EffectLookDiagram({recipe,animate=false,hover=false,bpm=120,sing
     }
     const resize=new ResizeObserver(draw);resize.observe(el);draw();
     function updateMotion() {
-      const running=(!single || (trigger && !complete)) && !motion.matches && !document.hidden && (animate || card?.matches(':hover, :focus-visible'));
+      const running=freeze===undefined && (!single || (trigger && !complete)) && !motion.matches && !document.hidden && (animate || card?.matches(':hover, :focus-visible'));
       if(running && timer===undefined){if(!single)started=performance.now();timer=window.setInterval(draw,50);}
       if(!running && timer!==undefined){window.clearInterval(timer);timer=undefined;draw();}
     }
@@ -123,6 +128,6 @@ export function EffectLookDiagram({recipe,animate=false,hover=false,bpm=120,sing
       document.removeEventListener('visibilitychange',updateMotion);
       motion.removeEventListener('change',updateMotion);
     };
-  },[recipe,still,strip,animate,hover,bpm,single,trigger,ended]);
+  },[recipe,count,freeze,still,strip,animate,hover,bpm,single,trigger,ended]);
   return <canvas ref={canvas} className="fx-diagram" aria-hidden="true"/>;
 }

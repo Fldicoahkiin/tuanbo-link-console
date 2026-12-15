@@ -42,7 +42,28 @@ function chase(use: '副歌'|'炸点', key: string, name: string, pattern: strin
     dim('Pwm',use==='副歌'?8:0,100,{phaseMap:beatMap(beats,...starts),width:100*pulse/beats,...lineOptions})),
     performance:{use,pattern,...(interleavedCrossing && {interleavedCrossing})}};
 }
+// Eight beats, relative to the live focus. Only one DIM envelope can run per fixture.
+const phraseMotion = {mode:'relative',span:0} as const;
+const phraseWings = {...phraseMotion,wings:2,mirrorAxis:true};
+// Hit the middle on beat four, then the outside edges half a beat later.
+const phraseFlash = dim('Pwm',36,100,{rate:2,width:6.25,decay:50,phaseMap:beatMap(4,3.5,3,3,3.5)});
+const phraseLights = [
+  captionedPreset('Phrase_CrossFan','交叉开扇',movement,'先交叉，第五拍开扇，两翼向内接力',
+    '从左到右选灯。第一拍两翼交叉，第五拍打开扇面，末尾收回。',8,
+    line('PAN','Pwm',12,-12,{...phraseWings,lowEnd:7,highEnd:-7,phase:-45,width:87.5,attack:300/7,decay:150/7}),
+    dim('Pwm',34,100,{wings:2,rate:2,width:46,decay:65})),
+  captionedPreset('Phrase_Diagonal','斜排对答',movement,'全排平行斜摆，左右半排每两拍对答',
+    '从左到右选灯。第一、五拍斜向左，第三、七拍斜向右，每次换边前停一拍。',8,
+    pan(8,{...phraseMotion,form:'Pwm',rate:2,phase:-90,width:75,attack:100/3,decay:100/3}),
+    dim('Pwm',24,100,{phaseMap:beatMap(4,0,2),rate:2,width:50,decay:30})),
+  captionedPreset('Phrase_TwinFan','双扇合拢',movement,'两侧各开一扇，第五拍合拢再展开',
+    '从左到右选灯。两把扇面同时向中线收拢，第五拍收紧，后四拍原路打开。',8,
+    pan(9,{...phraseWings,lowEnd:1,highEnd:-1,phase:-90}),
+    dim('Pwm',32,100,{wings:2,span:360,rate:2,width:46,decay:65})),
+];
+
 export const selectedLightEffects: EffectRecipe[] = [
+  ...phraseLights,
   chase('副歌','Chorus_CrossLanes','穿心换边','单号往右、双号往左，四步换边','单号从左往右，双号从右往左。两股光在中间擦肩，穿过去后各落在对面。',4,
     [0,3,1,2,2,1,3,0],0.8,{interleavedCrossing:true}),
   chase('副歌','Chorus_GatherHold','合围长音','两边同时往里收，中间多亮两拍','两翼同时起步，层层收向中线。中心保持两拍，等下一句从两边再起。',4,
@@ -271,7 +292,7 @@ export const selectedLightEffects: EffectRecipe[] = [
   captionedPreset('Pos_ThreeHinges','三折扇骨',movement,'三列错拍 · 逐列折扇','每三盏为一组。第一、第二、第三列逐拍横摆到侧面，再先后折回原位。',6,
     line('PAN','Pwm',0,15,{mode:'relative',groups:3,span:-180,width:50})),
 
-  preset('Beam_Relay','隔灯折返',beam,'从左到右选灯。单号束一路追到排尾，双号束接棒跑回来；四拍一圈，只动亮度。',4,
+  preset('Beam_Relay','隔灯折返',beam,'从左到右选灯。单号束一路追到排尾，双号束接棒跑回来。只动亮度，一圈时长随灯数变化。',4,
     dim('Pwm',4,100,{order:'odd-return',autoWidth:true})),
   preset('Beam_CentreCut','左右抢拍',beam,'适合副歌切入。两端轮流向中间点亮，留在原位的窄束像两队在抢同一拍。',4,
     dim('Pwm',2,100,{order:'outside-in',width:16,decay:16}),tilt(2,{mode:'relative',order:'outside-in',phase:90})),
@@ -585,19 +606,127 @@ export const selectedLightEffects: EffectRecipe[] = [
     tilt(6, { groups: 2 }), dim('Pwm', 10, 100, { groups: 2, phase: -55, width: 20 })),
 ];
 
-export const selectedEffectCategories = ['副歌','炸点','追逐','明暗节奏','走色','位置运动','光束塑形','舞台组合','MA2 原厂'] as const;
+// 表内按主动作和现场选用顺序排列。复合效果只列一次，副歌和炸点仍由原预设决定。
+const recipesByKey = new Map(selectedLightEffects.map(recipe => [recipe.key, recipe]));
 
-export function selectedEffectCategory(recipe:EffectRecipe) {
-  if(recipe.performance) return recipe.performance.use;
-  if(recipe.section==='舞台组合') return '舞台组合';
-  const dynamics=recipe.lines.filter(l=>l.low!==l.high || l.lowEnd!==l.highEnd);
-  if(dynamics.some(l=>l.attribute.startsWith('COLOR')))return '走色';
-  const moving=dynamics.some(l=>l.attribute==='PAN'||l.attribute==='TILT');
-  const dim=dynamics.find(l=>l.attribute==='DIM');
-  if(dim && dim.span!==0 && (dim.autoWidth || dim.order || ['Pwm','Chase','Ramp Minus','Bump'].includes(dim.form)))return '追逐';
-  if(moving)return '位置运动';
-  if(dynamics.some(l=>['ZOOM','IRIS','FROST','FOCUS'].includes(l.attribute)))return '光束塑形';
-  return '明暗节奏';
+function group(...keys: string[]) {
+  return keys.map(key => {
+    const recipe = recipesByKey.get(key);
+    if (!recipe) throw new Error('找不到内置灯光预设 ' + key);
+    return recipe;
+  });
+}
+
+export const selectedEffectCatalog: Readonly<Record<string, Readonly<Record<string, EffectRecipe[]>>>> = {
+  '跑灯': {
+    顺跑: group(
+      'Dim_Chase', 'Dim_Pulse', 'Beam_GlowTrain', 'Beam_TripleTrack', 'Bar_Saw', 'Snake_HeadTurn',
+      'Bar_Comet', 'Profile_StepLight', 'Profile_CenterWalk', 'Tornado_FiveCount', 'Tornado_Steps',
+      'Chorus_BackCurtain', 'Chorus_SplitTide', 'Chorus_DiagonalEcho'),
+    对开合拢: group(
+      'Dim_Twin_Comets', 'Bar_ZipperWall', 'Chorus_GatherHold', 'Chorus_OverlapRelay', 'Beam_PairedGate',
+      'Beam_SplitLift', 'Snake_Fork', 'Bar_CloseShutter', 'Bar_Opening', 'Bar_TideTail', 'Snake_Seam',
+      'Bar_Collision', 'Snake_Fanout', 'Bar_Sweep', 'Chorus_OffsetJaws', 'Chorus_ThreeFolds', 'Tornado_Core'),
+    交替: group(
+      'Beam_Relay', 'Chorus_ClaveBanks', 'Chorus_SixLaces', 'Chorus_LongShort', 'Tornado_FiveThree',
+      'Snake_SilverZip', 'Tornado_Star', 'Tornado_WheelRelay', 'Tornado_Offset', 'Bar_Afterbeat',
+      'Profile_Duel', 'Profile_LaneSwap', 'Bar_Relay', 'Bar_Echo', 'Bar_Shuffle', 'Dim_Three_Step',
+      'Chorus_FiveTeeth', 'Beam_CentreCut', 'Chase_SkipSix'),
+    交叉: group(
+      'Chorus_CrossLanes', 'Chorus_MissingDownbeat', 'Beam_CrossBlades', 'Profile_Overpass', 'Beam_Wipe',
+      'Chorus_DoubleCourts'),
+    暗追: group(
+      'Dim_Dark_Gap', 'Beam_BlackRunner', 'Bar_DarkGap', 'Beam_Aisle', 'Chorus_ShadowFold',
+      'Chorus_ShadowGate', 'Tornado_Spokes', 'Profile_Blackout', 'Bar_Slits', 'Profile_Sidechain',
+      'Bar_Scan'),
+  },
+  'TP 轴': {
+    八拍线条: phraseLights,
+    交叉: group(
+      'Pos_CrossRelease', 'Pos_LatchCross', 'Pos_OverUnder', 'Pos_PairScissors', 'Pos_StaggeredFan',
+      'Pos_LateWing', 'Pos_DoubleScissor', 'Cross_Answer'),
+    开合: group(
+      'Pos_Fan_Hinge', 'Beam_Gates', 'Fan_Bloom', 'Pos_SplitAtTop', 'Stage_CentreFrame', 'Pos_ThreeHinges',
+      'Beam_Arch', 'Tornado_Crown', 'Beam_Anchor', 'Tornado_Iris'),
+    横扫: group(
+      'Pos_Pan', 'Pos_Pendulum', 'Chorus_DoublePendulum', 'Pos_LowTraverse', 'Beam_Duet', 'Profile_Glance',
+      'Beam_Notch', 'Stage_Lighthouse'),
+    俯仰: group(
+      'Pos_Tilt', 'Pos_Nod', 'Profile_Moon', 'Beam_Lift', 'Pos_Three_Level', 'Chorus_LiftPairs',
+      'Beam_Stair', 'Stage_StepSilhouette', 'Beam_Ladder', 'Snake_Breathe', 'Snake_Swell',
+      'Tornado_Fountain', 'Tornado_Flick', 'Flyout', 'White_Ripple', 'Stage_Backbeat'),
+    双轴: group(
+      'Pos_Circle', 'Pos_Figure8', 'Pos_Diagonal', 'Pos_Square', 'Pos_Butterfly', 'Pos_Scallop',
+      'Beam_Braid', 'Tornado_Petals', 'Tornado_Banks', 'Beam_Vault', 'Beam_Compass', 'Tornado_Loops',
+      'Orbit', 'Ballyhoo', 'Stage_Color_Compass', 'Beam_Slant'),
+  },
+  '走色': {
+    渐变: group(
+      'Col_Cool', 'Col_Warm', 'Col_Sunset', 'Col_SplitInk', 'Snake_Peach', 'Snake_Embers', 'Snake_Fold',
+      'Snake_Dusk', 'Tornado_Still', 'Rose_Tide', 'Amber_Lift', 'Stage_Blue_Curtain'),
+    交替: group(
+      'Col_Red_Blue', 'Col_Paired_Flags', 'Snake_Foil', 'Chorus_Hurdles', 'Col_StepReply', 'Col_OffbeatFork',
+      'Stage_ColourShutter', 'Col_FourStamps', 'Snake_Ribbons', 'Snake_Stripes', 'Snake_Lattice',
+      'Snake_Knock', 'Tornado_FiveNotes', 'Col_Neon_Bands'),
+    追色: group(
+      'Col_Gold_Runner', 'Snake_LimeRail', 'Snake_PinkRipples', 'Tornado_OrbitTail', 'Tornado_Beacon',
+      'Bar_Interlock', 'Snake_NeonLoop', 'Snake_Sparks', 'Bar_CyanCopper', 'Snake_Scales', 'Snake_Tip',
+      'Tornado_Rings', 'Bar_ColorRail', 'Snake_Fuse', 'Snake_Ribs', 'Tornado_RingEcho', 'Bar_Afterglow',
+      'Stage_Marquee'),
+    对穿: group(
+      'Col_ClapReturn', 'Col_Crossing', 'Chorus_Counterflow', 'Col_Overtake', 'Col_ExchangeRings',
+      'Col_TwoCourts', 'Col_BanksOverlap', 'Tornado_Closing', 'Col_Twin_Tide'),
+    色轮彩虹: group('Col_Rainbow', 'Wheel_Sweep', 'Tornado_Orbit'),
+  },
+  '碎闪': {
+    单闪: group(
+      'Bar_LastFrame', 'Beam_TopCut', 'Profile_SnapIris', 'Beam_Fuse', 'Snake_SplitSpark', 'Snake_FlashTail',
+      'Profile_CentrePunch', 'Dim_Bump'),
+    双闪: group(
+      'Beam_DoubleKnock', 'Hit_IrisKick', 'Hit_Brackets', 'Hit_LowBounce', 'Hit_TwoDoors', 'Snake_FlipFlam',
+      'Tornado_WheelStamp', 'Bar_Shutter', 'Profile_Echo', 'Breakbeat'),
+    连闪: group(
+      'Dim_Strobe', 'Tornado_Pinwheel', 'Hit_TriFlam', 'Hit_SideFeint', 'Hit_BrakeRun', 'Hit_FourCorners',
+      'Tornado_RimHit', 'Col_Police', 'Beam_Endmark'),
+    追闪: group(
+      'Hit_Suction', 'Bar_Squeeze', 'Hit_CrossCut', 'Hit_SealedCentre', 'Hit_FalseCentre', 'Hit_TwinVise',
+      'Hit_BrokenCross', 'Hit_IslandClap', 'Hit_Stitch', 'Hit_AmberFan', 'Hit_Afterbeat'),
+  },
+  '明暗': {
+    呼吸: group(
+      'Dim_Sine', 'Dim_Pair_Exchange', 'Bar_Breath', 'Dim_BreathBanks', 'Dim_OpposedFade', 'Profile_Columns',
+      'Profile_Overtake', 'Profile_Handoff', 'Profile_Side', 'Bar_Sidelight', 'Profile_Dialog'),
+    渐亮渐暗: group(
+      'Dim_Unison_Swell', 'Dim_Ramp', 'Chase_StackCut', 'Bar_Pickup', 'Hit_ShutterCollapse',
+      'Hit_BlackSweep', 'Profile_Coda', 'Profile_Aisle', 'Profile_Reserve'),
+    切拍: group('Bar_Backbeat', 'Dim_VocalPocket', 'Dim_PairSustain', 'Bar_Bridge'),
+  },
+  '光束': {
+    变焦: group(
+      'Shape_RibSwap', 'Shape_EdgeBellows', 'Stage_WideLanding', 'Beam_Curtain', 'Tornado_StillEye',
+      'Profile_Corridor', 'Profile_Aperture'),
+    光圈: group('Profile_Solo', 'Shape_IrisAnswer', 'Profile_Frame', 'Profile_Bow'),
+    柔化: group('Profile_Halo', 'Shape_FrostWindow', 'Profile_Portrait'),
+  },
+};
+
+export const selectedEffectCategories = [...Object.keys(selectedEffectCatalog), 'MA2 原厂'];
+
+export function isLinePhrase(recipe: EffectRecipe) {
+  return phraseLights.some(item=>item.key===recipe.key && item.section===recipe.section);
+}
+
+export function phraseOptions(key: string) {
+  const phrase = phraseLights.find(item=>item.key===key);
+  if (!phrase) return undefined;
+  const color: Partial<EffectLine> = key==='Phrase_Diagonal'
+    ? {phase:90,phaseMap:beatMap(8,0,4)}
+    : {wings:2,phase:-90,span:key==='Phrase_CrossFan'?180:-180};
+  return {
+    chase:phrase.lines.find(line=>line.attribute==='DIM')!,
+    flash:phraseFlash,
+    colors:rgb([90,95,100],[8,42,100],color),
+  };
 }
 
 export function resolveSelectedEffect(input: SelectedLightRequest) {

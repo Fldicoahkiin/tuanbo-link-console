@@ -1,17 +1,35 @@
 import { describe, expect, it } from 'vitest';
 import { effectRecipeSchema, selectedLightRequestSchema } from '@tb/schema';
-import { selectedEffectCategories, selectedEffectCategory, selectedLightEffects, resolveSelectedEffect } from './selected-light-effects';
+import { selectedEffectCategories, selectedEffectCatalog, selectedLightEffects, resolveSelectedEffect } from './selected-light-effects';
 import { effectPalette, setEffectColor } from './effect-palette';
 
 describe('按控台选区编排效果',()=>{
-  it('每个内置效果都有可进入的效果分类，副歌和炸点单列',()=>{
-    const categories=new Set(selectedLightEffects.map(selectedEffectCategory));
-    expect(categories).toEqual(new Set(selectedEffectCategories.filter(name=>name!=='MA2 原厂')));
-    for(const use of ['副歌','炸点'] as const){
-      expect(selectedLightEffects.filter(r=>selectedEffectCategory(r)===use)).toHaveLength(35);
-      expect(selectedLightEffects.filter(r=>selectedEffectCategory(r)===use).map(r=>r.key))
-        .toEqual(selectedLightEffects.filter(r=>r.performance?.use===use).map(r=>r.key));
+  it('每个预设按主动作出现一次，副歌和炸点保留在原来的预设上',()=>{
+    expect(selectedEffectCategories).toEqual(['跑灯','TP 轴','走色','碎闪','明暗','光束','MA2 原厂']);
+    const recipes = Object.values(selectedEffectCatalog).flatMap(groups => Object.values(groups).flat());
+    expect(recipes.map(r=>r.key).sort()).toEqual(selectedLightEffects.map(r=>r.key).sort());
+    for (const [name,groups] of Object.entries(selectedEffectCatalog)) {
+      const bank = Object.values(groups).flat();
+      expect(bank.length,name).toBeGreaterThan(0);
+      expect(bank.length,name).toBeLessThanOrEqual(128);
+      expect(Object.values(groups).every(group=>group.length>0)).toBe(true);
     }
+    for(const use of ['副歌','炸点'] as const){
+      expect(recipes.filter(r=>r.performance?.use===use)).toHaveLength(35);
+    }
+  });
+  it('复合效果放在主要动作下，动作所需属性必须存在',()=>{
+    for (const [category, attribute] of Object.entries({
+      'TP 轴': /^(PAN|TILT)$/, 走色: /^COLOR/, 跑灯: /^DIM$/, 明暗: /^DIM$/, 光束: /^(IRIS|FROST|ZOOM)$/, 碎闪: /^(DIM|COLOR)/,
+    })) {
+      for (const recipe of Object.values(selectedEffectCatalog[category]!).flat()) {
+        expect(recipe.lines.some(line=>attribute.test(line.attribute)),recipe.name).toBe(true);
+      }
+    }
+    expect(selectedEffectCatalog['TP 轴']!.交叉!.map(r=>r.name)).toContain('交叉定格');
+    expect(selectedEffectCatalog.跑灯!.交叉!.map(r=>r.name)).toContain('穿心换边');
+    expect(selectedEffectCatalog.碎闪!.双闪!.map(r=>r.name)).toContain('左右双敲');
+    expect(selectedEffectCatalog.明暗!.渐亮渐暗!.find(r=>r.name==='黑幕收口')?.performance?.use).toBe('炸点');
   });
   it('成品都有完整的效果行。飞出共用一条曲线的两个分支，扇面折返时两翼反向',()=>{
     expect(new Set(selectedLightEffects.map(r=>r.key)).size).toBe(selectedLightEffects.length);
