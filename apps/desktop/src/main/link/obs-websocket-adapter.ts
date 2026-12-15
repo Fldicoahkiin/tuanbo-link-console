@@ -4,7 +4,7 @@ import { ObsRequestScheduler } from './obs-request-scheduler';
 import { encodeObsAudioWindow, selectObsAudioWindow } from './obs-audio-window';
 import { ObsSourceManager } from './obs-source-manager';
 import { ObsMediaScenes } from './obs-media-scenes';
-import { SHUTTER_FILTER_KIND } from './obs-picture-layout';
+import { PARTICLE_FILTER_KIND, SHUTTER_FILTER_KIND } from './obs-picture-layout';
 import { EXACT_OBS_VIDEO, type MediaCollectionCopy } from './obs-media-collection';
 import { MemoryMaterialOwnLooks, type MaterialOwnLooks } from './obs-material-own-looks';
 import type { ObsEditorPreview } from './obs-editor-preview';
@@ -34,6 +34,7 @@ export type ObsConnectionSnapshot = {
   connection: number;
   connectedAddress?: string;
   revision: number;
+  particles?: 'ready' | 'missing' | 'unknown';
   slowShutter?: 'ready' | 'missing' | 'unknown';
   videoPositioning?: 'ready' | 'component' | 'collection' | 'unsupported';
 };
@@ -246,15 +247,20 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.assertConnected();
     const connection = this.connection;
     if (!this.availableRequests.has('GetSourceFilterKindList')) {
-      this.updateSnapshot({ slowShutter: 'unknown' });
+      this.updateSnapshot({ slowShutter: 'unknown', particles: 'unknown' });
       return;
     }
     try {
-      const list = await this.request(() => this.client.call('GetSourceFilterKindList'), '检查 OBS 慢门滤镜');
+      const list = await this.request(() => this.client.call('GetSourceFilterKindList'), '检查 OBS 慢门和粒子滤镜');
       this.requireCurrentConnection(connection);
-      this.updateSnapshot({ slowShutter: list.sourceFilterKinds.includes(SHUTTER_FILTER_KIND) ? 'ready' : 'missing' });
+      const particles = list.sourceFilterKinds.includes(PARTICLE_FILTER_KIND);
+      this.mediaScenes.configureParticleFilter(particles);
+      this.updateSnapshot({
+        slowShutter: list.sourceFilterKinds.includes(SHUTTER_FILTER_KIND) ? 'ready' : 'missing',
+        particles: particles ? 'ready' : 'missing'
+      });
     } catch (error) {
-      if (connection === this.connection && this.snapshot.status === 'connected') this.updateSnapshot({ slowShutter: 'unknown' });
+      if (connection === this.connection && this.snapshot.status === 'connected') this.updateSnapshot({ slowShutter: 'unknown', particles: 'unknown' });
       throw error;
     }
   }
@@ -273,6 +279,11 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   async selectOriginalVideoCollection(plan: MediaCollectionCopy, canSwitch: () => boolean): Promise<void> {
     if (this.snapshot.videoPositioning !== 'ready' && this.snapshot.videoPositioning !== 'collection') return;
+    await this.openVideoCollection(plan, canSwitch);
+    this.updateSnapshot({ videoPositioning: 'ready' });
+  }
+
+  private async openVideoCollection(plan: MediaCollectionCopy, canSwitch: () => boolean): Promise<void> {
     const list = await this.request(() => this.client.call('GetSceneCollectionList'), '读取 OBS 场景集合');
     if (list.currentSceneCollectionName !== plan.copy && list.currentSceneCollectionName !== plan.original)
       throw new Error('OBS 已切到另一个场景集合，请重新检查组件');
@@ -289,14 +300,13 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       }
       throw error;
     }
-    this.updateSnapshot({ videoPositioning: 'ready' });
   }
 
   private async switchStoppedCollection(from: string, to: string, canSwitch: () => boolean): Promise<void> {
     const list = await this.request(() => this.client.call('GetSceneCollectionList'), '检查待打开的场景集合');
     if (list.currentSceneCollectionName !== from || list.sceneCollections.filter(name => name === to).length !== 1)
       throw new Error('OBS 场景集合已变化或还没加载副本，请重新检查组件');
-    const status = await this.readOutputStatus();
+    const status = await this.requests.run('background', () => this.queryOutputs());
     if (!canSwitch() || status.streaming || status.recording) throw new Error('OBS 已在输出，停止节目、推流和录像后再升级素材定位');
     let signal!: () => void;
     const changed = new Promise<void>(resolve => { signal = resolve; });
@@ -356,7 +366,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     return () => this.programListeners.delete(listener);
   }
 
-  async connect(url: string, password: string, timeoutMs = 10_000, diagnoseLocal?: (error: unknown) => Promise<string | null>): Promise<ObsConnectionSnapshot> {
+  async connect(url: string, password: string, timeoutMs = 10_000, diagnoseLocal?: (error: unknown) => Promise<string | null>,
+    startup?: { plan: MediaCollectionCopy; canSwitch: () => boolean; failed: (error: unknown) => Promise<unknown> }): Promise<ObsConnectionSnapshot> {
     this.requests.invalidate(new Error('OBS 正在更换连接，旧请求已取消'));
     const connection = ++this.connection;
     const deadline = performance.now() + timeoutMs;
@@ -389,10 +400,23 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.checkingReadiness = false;
       this.editorPreview?.configure(url);
       this.requests.connect();
+      // Publishing 'connected' starts editor preloads immediately. A legacy input
+      // discovered then used to cancel the pending switch to the prepared copy.
+      let videoPositioning: ObsConnectionSnapshot['videoPositioning'] = kinds.inputKinds.includes(EXACT_OBS_VIDEO) ? 'ready' : 'component';
+      if (startup && videoPositioning === 'ready') {
+        try {
+          await this.openVideoCollection(startup.plan, () => connection === this.connection && startup.canSwitch());
+        } catch (error) {
+          this.requireCurrentConnection(connection);
+          videoPositioning = 'collection';
+          await startup.failed(error);
+        }
+        this.requireCurrentConnection(connection);
+      }
       this.updateSnapshot({
         status: 'connected',
         connectedAddress: url,
-        videoPositioning: kinds.inputKinds.includes(EXACT_OBS_VIDEO) ? 'ready' : 'component',
+        videoPositioning,
         obsVersion: version.obsVersion,
         webSocketVersion: version.obsWebSocketVersion,
         error: null
@@ -888,6 +912,10 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   private async readOutputStatusInSession(): Promise<ObsOutputStatus> {
     this.assertConnected();
+    return this.queryOutputs();
+  }
+
+  private async queryOutputs(): Promise<ObsOutputStatus> {
     const [stream, record] = await Promise.all([
       this.request(() => this.client.call('GetStreamStatus'), 'GetStreamStatus'),
       this.request(() => this.client.call('GetRecordStatus'), 'GetRecordStatus')
@@ -1034,6 +1062,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       delete this.snapshot.connectedAddress;
       delete this.snapshot.videoPositioning;
       delete this.snapshot.slowShutter;
+      delete this.snapshot.particles;
     }
     const snapshot = this.getSnapshot();
     for (const listener of this.listeners) listener(snapshot);

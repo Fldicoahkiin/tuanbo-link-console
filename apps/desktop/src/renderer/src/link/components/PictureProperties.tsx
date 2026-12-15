@@ -2,7 +2,8 @@ import { memo } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { pictureControls, shutterExposureRate, type ClipEffect } from '@tb/core/link';
 import { isClipTransition, isShutterEffect, type PictureTuning } from '@tb/schema';
-import { Button, Select } from '../ui';
+import { useIntegrationStore } from '../stores/integration-store';
+import { Button, Notice, Select } from '../ui';
 import { Adjustment } from './ClipAdjustment';
 import { catalog, cuts, effects, effectName, isChoice } from './picture-catalog';
 import { type Block, type PictureRows } from './picture-tracks';
@@ -45,6 +46,7 @@ const curves = { normal: '原速', easeIn: '先慢后快', easeOut: '先快后�
 const frames = { hold: '固定裁幅', narrow: '逐渐收窄', open: '逐渐展开', both: '先收后放' };
 
 export function PictureParameters({ panel, block }: Props) {
+  const particles = useIntegrationStore(state => state.obs.particles);
   if ('scene' in block) return null;
   const kind: ClipEffect = block.effect;
   const controls = pictureControls(kind);
@@ -55,7 +57,7 @@ export function PictureParameters({ panel, block }: Props) {
     else next[key] = value;
     panel.configure(block, kind, next, gesture);
   };
-  const slider = (key: 'strength' | 'exposures' | 'focus' | 'zoom', label: string, reset: number, min: number, max: number, unit = '%') =>
+  const slider = (key: 'strength' | 'particleSpeed' | 'exposures' | 'focus' | 'zoom', label: string, reset: number, min: number, max: number, unit = '%') =>
     <Adjustment<number> key={key} label={label} value={values[key] ?? reset} min={min} max={max} reset={reset} unit={unit}
       locked={block.locked} live integer make={n => n} onTransform={(next, gesture) => set(key, next, reset, gesture)} />;
   return <>
@@ -68,6 +70,8 @@ export function PictureParameters({ panel, block }: Props) {
       {Object.entries(curves).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
     </Select></label>}
     {controls.strength && slider('strength', '强度', 100, 0, 100)}
+    {controls.particleSpeed && particles === 'missing' && <Notice tone="warning">OBS 没有加载粒子滤镜。请在「设置 → OBS Studio」安装或更新组件，然后重开 OBS。</Notice>}
+    {controls.particleSpeed && slider('particleSpeed', '飘动速度', 100, 25, 200)}
     {isShutterEffect(kind) && <>
       {slider('exposures', '曝光频率', shutterExposureRate(kind), 1, 60, '次/秒')}
       <small>频率越低，动作停留越久。请在 OBS 播放视频查看。</small>

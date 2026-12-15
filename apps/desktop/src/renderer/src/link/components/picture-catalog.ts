@@ -5,7 +5,7 @@ import {
   Film, Flower2, GalleryHorizontalEnd, GalleryVerticalEnd, Grid2X2, Grid3X3, HeartPulse, Maximize, Maximize2,
   Minimize, Moon, MoonStar, MoveHorizontal, MoveVertical, Orbit, Rainbow, RotateCcw, RotateCw,
   Rows2, Rows3, Scan, ScanLine, Snowflake, Sparkles, Sun, SunMedium, Sunset,
-  Tv, Vibrate, Waves, Zap, ZoomIn, ZoomOut, type LucideIcon
+  CircleDot, CloudRain, CloudSnow, Flame, Leaf, PartyPopper, Wind, Tv, Vibrate, Waves, Zap, ZoomIn, ZoomOut, type LucideIcon
 } from 'lucide-react';
 import type { ClipEffect } from '@tb/core/link';
 import { frameRatios, type FrameRatio, isClipTransition } from '@tb/schema';
@@ -23,6 +23,18 @@ function ratio(kind: FrameRatio, title: string, icon: LucideIcon): [string, stri
 }
 
 export const catalog = {
+  snow: ['粒子', '下雪', Snowflake, '细雪轻轻飘落，近处的雪花大而柔和'],
+  windSnow: ['粒子', '风吹雪', Wind, '金白雪片向右斜飘，前景虚化，远处细碎闪亮'],
+  blizzard: ['粒子', '暴风雪', CloudSnow, '密集雪片随强风快速扫向左下方'],
+  goldFlakes: ['粒子', '金箔飘落', Sparkles, '金色碎片翻转飘落，时亮时暗'],
+  petals: ['粒子', '樱花飘落', Flower2, '粉白色花瓣轻轻打旋，缓缓落下'],
+  confetti: ['粒子', '缤纷彩纸', PartyPopper, '彩色纸屑翻转落下，适合庆祝和谢幕'],
+  rain: ['粒子', '斜雨', CloudRain, '细长的雨丝从右上方快速滑落'],
+  embers: ['粒子', '飞舞余烬', Flame, '橙红火星向上升起，忽明忽暗'],
+  fireflies: ['粒子', '萤火虫', Sparkles, '黄绿色微光在空中缓慢游动'],
+  starDust: ['粒子', '星尘', MoonStar, '蓝白色小星芒在画面里交错闪烁'],
+  bubbles: ['粒子', '气泡', CircleDot, '带彩色反光的透明泡泡向上浮动'],
+  fallLeaves: ['粒子', '秋叶', Leaf, '金黄和橙红的落叶随风翻飞'],
   slowShutter: ['慢门', '慢门', Timer, '每秒曝光 8 次，甩头和挥手时连成柔和轨迹。请在 OBS 中查看机位或视频'],
   stepShutter: ['慢门', '抽帧慢门', TimerReset, '每秒曝光 4 次，动作带有明显停顿，音乐速度不变。请在 OBS 中查看机位或视频'],
   rearSync: ['慢门', '后帘同步', Camera, '每次慢门曝光结束时叠入清晰的一帧，突出动作落点。请在 OBS 中查看机位或视频'],

@@ -133,6 +133,23 @@ describe('ObsWebSocketAdapter', () => {
     client.responses.set('GetInputList', { inputs: [{ inputName: '自有视频' }] });
     await adapter.selectOriginalVideoCollection(plan, () => true);
     expect(list.currentSceneCollectionName).toBe('副本');
+
+    // A connected event starts preloading, so it must not expose the old source.
+    await adapter.disconnect();
+    list.currentSceneCollectionName = '原集合';
+    const collections: string[] = [];
+    adapter.subscribe(snapshot => { if (snapshot.status === 'connected') collections.push(list.currentSceneCollectionName); });
+    const failed = vi.fn(() => Promise.resolve());
+    await adapter.connect('ws://localhost:4455', '', 10000, undefined, { plan, canSwitch: () => true, failed });
+    expect(collections).toEqual(['副本']);
+    expect(failed).not.toHaveBeenCalled();
+    await adapter.disconnect();
+    list.currentSceneCollectionName = '原集合';
+    client.responses.set('GetStreamStatus', { outputActive: true });
+    const blocked = await adapter.connect('ws://localhost:4455', '', 10000, undefined, { plan, canSwitch: () => true, failed });
+    expect(blocked.videoPositioning).toBe('collection');
+    expect(failed).toHaveBeenCalledOnce();
+    expect(list.currentSceneCollectionName).toBe('原集合');
   });
   it('OBS 已监听但仍在启动：同一次认证只等 GetVersion 就绪，再公布已连接', async () => {
     const client = fakeObsClient();
@@ -1411,9 +1428,15 @@ it('按当前连接实际注册的滤镜判断慢门可用性，断开不沿用�
   client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: [] });
   await adapter.checkShutter();
   expect(adapter.getSnapshot().slowShutter).toBe('missing');
+  expect(adapter.getSnapshot().particles).toBe('missing');
   client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: ['tblink_slow_shutter'] });
   await adapter.checkShutter();
   expect(adapter.getSnapshot().slowShutter).toBe('ready');
+  expect(adapter.getSnapshot().particles).toBe('missing');
+  client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: ['tblink_slow_shutter', 'tblink_particles'] });
+  await adapter.checkShutter();
+  expect(adapter.getSnapshot().particles).toBe('ready');
   await adapter.disconnect();
   expect(adapter.getSnapshot().slowShutter).toBeUndefined();
+  expect(adapter.getSnapshot().particles).toBeUndefined();
 });

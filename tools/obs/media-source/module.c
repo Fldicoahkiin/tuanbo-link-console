@@ -4,6 +4,8 @@
 extern struct obs_source_info ffmpeg_source;
 extern struct obs_source_info tblink_motion_trail;
 extern struct obs_source_info tblink_slow_shutter;
+extern bool tblink_particles_init(void);
+extern struct obs_source_info tblink_particles;
 
 const char *obs_module_text(const char *key)
 {
@@ -24,4 +26,5 @@ __declspec(dllexport) void tblink_media_register(void)
     obs_register_source(&ffmpeg_source);
     obs_register_source(&tblink_motion_trail);
     obs_register_source(&tblink_slow_shutter);
+    if (tblink_particles_init()) obs_register_source(&tblink_particles);
 }

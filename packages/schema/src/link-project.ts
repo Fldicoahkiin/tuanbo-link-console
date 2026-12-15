@@ -368,8 +368,10 @@ export const frameRatioKinds = Object.keys(frameRatios) as FrameRatio[];
 export function isFrameRatio(kind: string): kind is FrameRatio { return Object.hasOwn(frameRatios, kind); }
 const percent = z.number().int().min(0).max(100);
 const exposureRate = z.number().int().min(1).max(60);
+const particleSpeed = z.number().int().min(25).max(200);
 export const pictureTuningSchema = z.object({
   strength: percent.optional(),
+  particleSpeed: particleSpeed.optional(),
   curve: z.enum(['normal', 'easeIn', 'easeOut', 'smooth']).optional(),
   framing: z.enum(['hold', 'narrow', 'open', 'both']).optional(),
   focus: percent.optional(),
@@ -385,6 +387,13 @@ export function isShutterEffect(kind: string): kind is typeof shutterEffectKinds
 }
 export const detailEffectKinds = ['softBlur', 'defocus', 'streakX', 'streakY', 'pixelate', 'mosaic', 'echo', 'trail', ...shutterEffectKinds] as const;
 export const textureEffectKinds = ['spotlight', 'grain', 'scanlines', 'amberLeak', 'rimLight', 'blueStreak', 'sunShaft', 'mist'] as const;
+export const particleEffectKinds = [
+  'snow', 'windSnow', 'blizzard', 'goldFlakes', 'petals', 'confetti',
+  'rain', 'embers', 'fireflies', 'starDust', 'bubbles', 'fallLeaves'
+] as const;
+export function isParticleEffect(kind: string): kind is typeof particleEffectKinds[number] {
+  return particleEffectKinds.some(value => value === kind);
+}
 const stageGrades = ['indigo', 'mint', 'midnight'] as const;
 export const gradeEffectKinds = ['mono', 'noir', 'sepia', 'ice', 'rose', 'sunset', 'faded', ...stageGrades] as const;
 const stageMotions = [
@@ -394,7 +403,7 @@ const stageMotions = [
   'fadeIn', 'fadeOut', 'slideIn', 'slideOut', 'spinOut', 'popIn', 'shrinkOut', 'tvOff',
   'handheld', 'crane', 'pan', 'dutchPush'
 ] as const;
-export const stageEffectKinds = [...shutterEffectKinds, ...frameRatioKinds, ...textureEffectKinds, ...stageGrades, ...stageMotions] as const;
+export const stageEffectKinds = [...shutterEffectKinds, ...frameRatioKinds, ...particleEffectKinds, ...textureEffectKinds, ...stageGrades, ...stageMotions] as const;
 export const addedMotionKinds = ['irisClose', 'curtainOpen', 'curtainClose', 'boxOpen', 'boxClose',
   'toMono', 'toColor', 'warmFlash', 'coldFlash', 'push', 'pull', 'orbit', 'stomp', 'tilt', 'snap', ...stageMotions] as const;
 const addedTransitions = ['cutFade', 'cutMono', 'cutWarm', 'cutCold', 'cutNeon', 'cutPunch', 'cutWhip', 'cutLift',
@@ -406,6 +415,9 @@ export const clipFrameTransformSchema = referenceCanvasTransformSchema.extend({
   frameCrop: z.object({ kind: z.enum(frameRatioKinds), amount: z.number().min(0).max(1), focus: percent }).strict().optional(),
   splitFocus: percent.optional(),
   textureStrength: percent.optional(),
+  particles: z.enum(particleEffectKinds).optional(),
+  particleStrength: percent.optional(),
+  particleSpeed: particleSpeed.optional(),
   exposures: exposureRate.optional(),
   detail: z.enum(detailEffectKinds).optional(), split: z.enum(splitEffectKinds).optional(), texture: z.enum(textureEffectKinds).optional()
 });
@@ -422,7 +434,7 @@ const pictureEffectSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset',
     'impact', 'shake', 'heartbeat', 'glitch', 'breathe', 'sway', 'spin', 'bounce',
-    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...frameRatioKinds, ...gradeEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...splitEffectKinds, ...clipTransitionKinds]),
+    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...frameRatioKinds, ...gradeEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...particleEffectKinds, ...splitEffectKinds, ...clipTransitionKinds]),
   tuning: pictureTuningSchema.optional(),
   motionSource: z.object({ offsetMs: z.number().int().nonnegative(), durationMs: z.number().int().positive() }).optional(),
   offsetMs: z.number().int().nonnegative(),
@@ -672,7 +684,8 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 2: lighting, a console read state or a console material library, which releases before lighting would drop.
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
-  if (project.rundown.some(item => item.cues.some(cue => cue.effects?.length))) return 22;
+  if (project.rundown.some(item => item.cues.some(cue => cue.effects?.length) ||
+    item.referenceMediaClips.some(clip => clip.effects?.some(effect => isParticleEffect(effect.kind) || effect.tuning?.particleSpeed !== undefined)))) return 22;
   if (project.rundown.some(item => item.referenceMediaClips.some(clip =>
     clip.effects?.some(effect => effect.tuning !== undefined || extendedLooks.has(effect.kind))))) return 21;
   if (project.rundown.some(item => item.editorTracks || item.visualLayers.some(layer => layer.muted || layer.solo) ||

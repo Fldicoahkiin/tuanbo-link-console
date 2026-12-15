@@ -1,4 +1,4 @@
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, detailEffectKinds, gradeEffectKinds, isClipTransition, isFrameRatio, pictureTuningSchema, type PictureTuning, isShutterEffect, textureEffectKinds, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, detailEffectKinds, gradeEffectKinds, isClipTransition, isFrameRatio, pictureTuningSchema, type PictureTuning, isShutterEffect, isParticleEffect, textureEffectKinds, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
 import { firstAfter } from './interval-index';
 import { NEUTRAL_ADJUSTMENT, quarterTurn, withLookParts, type PictureAdjustment } from './media-obs-transform';
 import { millisecondsToFrameNumber, playbackFramesPerSecond } from './mtc-timecode';
@@ -95,7 +95,7 @@ function isDetail(kind: ClipEffect): kind is typeof detailEffectKinds[number] {
 function isTexture(kind: ClipEffect): kind is typeof textureEffectKinds[number] {
   return textureEffectKinds.some(value => value === kind);
 }
-function isHeld(kind: ClipEffect) { return isFrameRatio(kind) || isSplit(kind) || isGrade(kind) || isTexture(kind) || isDetail(kind); }
+function isHeld(kind: ClipEffect) { return isFrameRatio(kind) || isSplit(kind) || isGrade(kind) || isTexture(kind) || isParticleEffect(kind) || isDetail(kind); }
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 function shutter(base: ReferenceCanvasTransform, x: number, y: number, seal = false): ReferenceCanvasTransform {
@@ -304,7 +304,8 @@ function transitionLook(kind: ClipTransition, base: ReferenceCanvasTransform, t:
 export function pictureControls(kind: ClipEffect) {
   const animated = isClipTransition(kind) || isMotion(kind);
   return {
-    strength: animated || isGrade(kind) || isTexture(kind), curve: animated,
+    strength: animated || isGrade(kind) || isTexture(kind) || isParticleEffect(kind), curve: animated,
+    particleSpeed: isParticleEffect(kind),
     framing: isFrameRatio(kind), exposures: isShutterEffect(kind), zoom: isSplit(kind),
     focus: isFrameRatio(kind) || (isSplit(kind) && kind !== 'quad' && kind !== 'nine')
   };
@@ -361,6 +362,8 @@ function effectLook(effect: Effect | TransitionSide, base: ClipFrameTransform, a
   if (isClipTransition(effect.kind)) throw new Error('素材转场缺少切点');
   if (isShutterEffect(effect.kind) && asset.kind !== 'video') return base;
   if (isDetail(effect.kind)) return { ...base, detail: effect.kind, exposures: tuning?.exposures };
+  if (isParticleEffect(effect.kind)) return amount ? { ...base, particles: effect.kind,
+    particleStrength: tuning?.strength, particleSpeed: tuning?.particleSpeed } : base;
   if (isTexture(effect.kind)) return amount ? { ...base, texture: effect.kind, textureStrength: tuning?.strength } : base;
   if (isSplit(effect.kind)) return { ...(tuning?.zoom ? move(base, tuning.zoom / 100) : base), split: effect.kind, splitFocus: tuning?.focus };
   if (isGrade(effect.kind)) return amount ? gradedLook(base, grades[effect.kind], amount) : base;

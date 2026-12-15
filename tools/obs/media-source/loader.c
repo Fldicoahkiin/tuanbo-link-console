@@ -51,5 +51,10 @@ __declspec(dllexport) bool obs_module_load(void)
 
 __declspec(dllexport) void obs_module_unload(void)
 {
-    if (backend) { FreeLibrary(backend); backend = NULL; }
+    if (backend) {
+        void (*release)(void) = (void *)GetProcAddress(backend, "tblink_particles_release");
+        if (release) release();
+        FreeLibrary(backend);
+        backend = NULL;
+    }
 }

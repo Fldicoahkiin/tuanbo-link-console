@@ -1,9 +1,10 @@
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { PictureDetail, PictureTexture, PictureSplit } from '@tb/core/link';
+import type { PictureDetail, PictureParticles, PictureTexture, PictureSplit } from '@tb/core/link';
 
 export const SHUTTER_FILTER_KIND = 'tblink_slow_shutter';
+export const PARTICLE_FILTER_KIND = 'tblink_particles';
 const parts = [
   { name: '联动台·分屏取景', kind: 'crop_filter' },
   { name: '联动台·分屏缩放', kind: 'scale_filter' },
@@ -12,16 +13,18 @@ const parts = [
   { name: '联动台·细节取样', kind: 'scale_filter' },
   { name: '联动台·细节还原', kind: 'scale_filter' },
   { name: '联动台·动作残影', kind: 'tblink_motion_trail' },
-  { name: '联动台·慢门', kind: SHUTTER_FILTER_KIND }
+  { name: '联动台·慢门', kind: SHUTTER_FILTER_KIND },
+  { name: '联动台·粒子', kind: PARTICLE_FILTER_KIND }
 ] as const;
 export function layoutFilterKind(name: string) {
+  if (name === parts[8].name) return 'particles';
   if (name === parts[7].name) return 'shutter';
   if (name === parts[6].name) return 'trail';
   if (name === parts[4].name || name === parts[5].name) return 'detail';
   if (name === parts[3].name) return 'texture';
   return parts.some(part => part.name === name) ? 'split' : undefined;
 }
-export type PictureLayout = { split?: PictureSplit; texture?: PictureTexture; detail?: PictureDetail };
+export type PictureLayout = { split?: PictureSplit; texture?: PictureTexture; particles?: PictureParticles; detail?: PictureDetail };
 
 type StoredFilter = {
   filterName: string; filterKind: string; filterIndex: number;
@@ -32,7 +35,7 @@ type Requests = Parameters<OBSWebSocket['callBatch']>[0];
 
 // OBS uses each filter's output as the next filter's input. Keep the sampling step before repeat,
 // even if the other layout was used first or the user reordered filters between connections.
-export function planLayout(sourceName: string, current: LayoutState, { split, texture, detail }: PictureLayout, directory?: string, colorIndex?: number) {
+export function planLayout(sourceName: string, current: LayoutState, { split, texture, detail, particles }: PictureLayout, directory?: string, colorIndex?: number) {
   const requests: Requests = [];
   const after = current.map(filter => ({ ...filter }));
   if (texture && !directory) throw new Error('找不到画面纹理目录，请检查安装文件');
@@ -41,7 +44,7 @@ export function planLayout(sourceName: string, current: LayoutState, { split, te
     opacity: texture.opacity, color: 0xffffff, stretch: true
   } : undefined;
   const desired = [split && !split.grid ? split.tile : undefined, split?.grid ? split.tile : undefined, split?.repeat, surface,
-    detail?.down, detail?.up, detail?.trails, detail?.shutter];
+    detail?.down, detail?.up, detail?.trails, detail?.shutter, particles];
   for (const [index, { name: filterName, kind: filterKind }] of parts.entries()) {
     const filterSettings = desired[index];
     const found = after.find(f => f.filterName === filterName);
@@ -84,7 +87,7 @@ export function planLayout(sourceName: string, current: LayoutState, { split, te
     for (const other of after) if (other.filterIndex >= filterIndex && other.filterIndex < filter.filterIndex) other.filterIndex++;
     filter.filterIndex = filterIndex;
   };
-  const order = [0, 1, 2, 4, 5, 6, 7, 3].filter(i => desired[i] !== undefined);
+  const order = [0, 1, 2, 4, 5, 6, 7, 3, 8].filter(i => desired[i] !== undefined);
   let next = colorIndex;
   for (const i of order.reverse()) {
     const part = parts[i]!;

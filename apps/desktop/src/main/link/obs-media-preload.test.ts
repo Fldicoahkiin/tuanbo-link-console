@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { expect, it, vi } from 'vitest';
-import { createEmptyLinkProject, textureEffectKinds, parseLinkProject, type LinkAction, type LinkProject, type ReferenceCanvasTransform } from '@tb/schema';
+import { createEmptyLinkProject, particleEffectKinds, textureEffectKinds, parseLinkProject, type LinkAction, type LinkProject, type ReferenceCanvasTransform } from '@tb/schema';
 import { editClipPicturesCommand, MediaPreparationFailed, ObsProgramSession, SceneOutputTimeline, materialSceneNames, obsMaterialPresentation, type CueExecutionReport, type LinkDesktopApi, type ManagedMediaEvent } from '@tb/core/link';
 import { ObsMediaPreload, ObsPreparationNotNeeded } from './obs-media-preload';
 import { MediaOutOfStepError, ObsMediaScenes, lookFailure, opacityFailure } from './obs-media-scenes';
@@ -3282,4 +3282,43 @@ it('临时裁幅和纹理参数送到同一个 OBS 素材，结束恢复原裁�
   expect(await scenes.relook(timeline.at(120).media[0]!)).toBeNull();
   expect(obs.decoder(name).look).toMatchObject({ cropLeft: 30, cropTop: 12 });
   expect(obs.filters.get(name)?.some(filter => filter.filterEnabled)).toBe(false);
+});
+
+it('十二种粒子使用一个滤镜，不重复写相同帧，关掉恢复原画面', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  await scenes.execute(original, path);
+  for (const effect of particleEffectKinds) {
+    const placed = editClipPicturesCommand('song', ['clip-0'], { effect }).execute(project);
+    const timeline = new SceneOutputTimeline(placed, 'song');
+    expect(await scenes.relook(timeline.at(0).media[0]!)).toBeNull();
+    expect(obs.filters.get(original.sourceName)).toMatchObject([{ filterKind: 'tblink_particles', filterEnabled: true }]);
+    const count = obs.filterWrites.length;
+    await scenes.relook(timeline.at(23).media[0]!);
+    expect(obs.filterWrites).toHaveLength(count);
+  }
+  expect(await scenes.relook(original)).toBeNull();
+  expect(obs.filters.get(original.sourceName)).toMatchObject([{ filterKind: 'tblink_particles', filterEnabled: false }]);
+});
+
+it('粒子滤镜缺失或 OBS 拒绝创建时，先还原前一个故障转场的调色，不残留绿屏', async () => {
+  for (const knownMissing of [true, false]) {
+    const obs = fakeObs(), project = song([[0, 12000]]);
+    const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+    await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+    const withEffect = (effect: 'neon' | 'snow') => new SceneOutputTimeline(
+      editClipPicturesCommand('song', ['clip-0'], { effect }).execute(project), 'song').at(4).media[0]!;
+    const first = withEffect('neon');
+    await scenes.execute(first, path);
+    expect(obs.filters.get(first.sourceName)?.some(f => f.filterEnabled)).toBe(true);
+    obs.unknownFilterKinds.add('tblink_particles');
+    if (knownMissing) scenes.configureParticleFilter(false);
+    const message = await scenes.relook(withEffect('snow'));
+    expect(message).toContain('粒子特效没有生效');
+    expect(message).toContain(knownMissing ? '没有加载粒子滤镜' : '没有这种滤镜');
+    expect(obs.filters.get(first.sourceName)?.some(f => f.filterEnabled)).toBe(false);
+    expect(await scenes.relook(new SceneOutputTimeline(project, 'song').at(0).media[0]!)).toBeNull();
+  }
 });

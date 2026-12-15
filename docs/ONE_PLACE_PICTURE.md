@@ -72,6 +72,10 @@
 
 ## 素材在 OBS 里的样子
 
+2026-12-15，粒子效果的形状、运动和密度由 media-obs-transform.ts 给出。时间线只更新区间边界和修改后的参数，OBS 视频组件在自己的画面时钟上绘制雪花等粒子。机位仍只处理自有引用场景，图片和视频只处理自有来源。颜色恢复早于创建新滤镜，组件缺失也不能保留转场的色相。编辑器离线只近似预览。见 content-timeline.test.ts、obs-media-preload.test.ts 和 editor-effects.browser.spec.ts。
+
+2026-12-15，本机启动 OBS 时如已准备原片定位集合副本，在通知编辑器连接完成前先切换、读回核对来源。已经在播、推流或录制时不切换。安装组件后同时核对慢门和粒子滤镜。见 obs-websocket-adapter.test.ts。
+
 2026-12-14，最近一次确认的 OBS 基础画布由设备状态保留。离线时在节目单和编辑器之间切换，仍使用该工程刚才看到的尺寸。断线后换工程、改 OBS 地址或程序路径会清除记录。重连期间等待新连接读回尺寸。正式输出不使用离线记录。见 integration-store.test.ts 和 editor-adjustment.browser.spec.ts。
 
 2026-12-14，工程的离线画布和手动摆放的片段一起保存。用属性栏或右键菜单适应画布、改位置和大小时，`placeClipPictureCommand` 记录编辑时使用的基础画布，和片段一起撤销。即使缩放没变，再点一次适应画布也能校正旧工程记录的尺寸。仅打开、连接、断开或改颜色和透明度不会改写画布。离线重新打开时沿用工程中保存的尺寸，连接后仍以 OBS 最新读回的基础画布为准。未选中的素材超出边界时裁掉外部画面，选中时仍能拖动外面的控制点。见 `workspace-actions.test.ts` 和 `editor-adjustment.browser.spec.ts`。

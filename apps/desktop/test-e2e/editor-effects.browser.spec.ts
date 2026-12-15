@@ -333,3 +333,19 @@ test('机位在其他素材下方也能添加慢门、调节时长、删除和�
   await page.getByText('撤销', { exact: true }).click();
   await expect(effect).toHaveCSS('width', '150px');
 });
+
+test('机位切到风吹雪，调强度和速度，重置后保留机位和原始素材', async ({ page }) => {
+  await page.getByText('机位应用慢门', { exact: true }).click();
+  await page.getByLabel('特效类型', { exact: true }).selectOption('windSnow');
+  await expect(page.getByLabel('机位特效', { exact: true })).toHaveText('windSnow');
+  for (const [label, value] of [['强度数值', '65'], ['飘动速度数值', '125']] as const) {
+    const field = page.getByLabel(label, { exact: true });
+    await field.fill(value);
+    await field.press('Enter');
+    await expect(field).toHaveValue(value);
+  }
+  await page.getByText('重置参数').click();
+  await expect(page.getByLabel('飘动速度数值')).toHaveValue('100');
+  await expect(page.getByLabel('强度数值')).toHaveValue('100');
+  await expect(page.getByLabel('原始内容')).toHaveText('1|机位一');
+});

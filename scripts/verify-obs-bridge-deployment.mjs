@@ -63,10 +63,11 @@ await writeFile(join(config, 'basic/scenes/Bridge.json'), JSON.stringify({
 }));
 await writeFile(join(config, 'plugin_config/obs-websocket/config.json'), JSON.stringify({ alerts_enabled: false, auth_required: true, first_load: false, server_enabled: true, server_password: password, server_port: port }));
 await build({ stdin: { contents: `export { ObsNativeSeek } from './apps/desktop/src/main/link/obs-native-seek';
+export { particleEffectKinds, DEFAULT_REFERENCE_CANVAS_TRANSFORM } from './packages/schema/src/index';
 export { materialSceneNames, MANAGED_OBS_SCENE_NAME } from './packages/core/src/managed-media-timeline'; export { installObsPlugins } from './apps/desktop/src/main/link/obs-live-install'; export { ObsLivePreview } from './apps/desktop/src/main/link/obs-live-preview';
 export { ObsWebSocketAdapter } from './apps/desktop/src/main/link/obs-websocket-adapter'; export { confirmObsWindow, waitForObsEndpoint } from './apps/desktop/src/main/link/obs-startup';
 export { portablePluginEnvironment } from './apps/desktop/src/main/link/obs-portable-plugins'; export { obsPluginFiles } from './apps/desktop/src/main/link/obs-plugin-files'; export { findLocalObsPid } from './apps/desktop/src/main/link/obs-editor-preview';`, resolveDir: root }, tsconfig: join(root, 'tsconfig.base.json'), bundle: true, platform: 'node', format: 'cjs', loader: { '.lua': 'text' }, outfile: join(directory, 'deployment.cjs') });
-const { ObsNativeSeek, materialSceneNames, MANAGED_OBS_SCENE_NAME, portablePluginEnvironment, obsPluginFiles, installObsPlugins, ObsLivePreview, ObsWebSocketAdapter, confirmObsWindow, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
+const { particleEffectKinds, DEFAULT_REFERENCE_CANVAS_TRANSFORM, ObsNativeSeek, materialSceneNames, MANAGED_OBS_SCENE_NAME, portablePluginEnvironment, obsPluginFiles, installObsPlugins, ObsLivePreview, ObsWebSocketAdapter, confirmObsWindow, waitForObsEndpoint, findLocalObsPid } = require(join(directory, 'deployment.cjs'));
 const originalProgramData = process.env.ProgramData;
 process.env.ProgramData = join(directory, 'program-data');
 const packaged = dirname(resolve(sourceDll));
@@ -222,11 +223,12 @@ async function verifyCuts(scenes) {
     const frame = i === 84
       ? firstReturnFrame(start).then(ms => ({ ms }), error => ({ error }))
       : null;
-    await scenes.execute({
+    const event = {
       ...names, id: 'start-' + i, phase: 'start', frameNumber: i, itemId: 'song', clipId: 'clip-' + i,
       layerId: 'layer', layerIndex: 0, layerCount: 1, assetId: asset.id, assetName: asset.name,
       assetKind: asset.kind, relativePath: asset.relativePath, sourceOffsetMs: 0, embeddedAudioEnabled: false
-    }, pathFor(asset));
+    };
+    await scenes.execute(event, pathFor(asset));
     const elapsed = performance.now() - start;
     acks.push(elapsed);
     if (frame) {
@@ -236,6 +238,7 @@ async function verifyCuts(scenes) {
       firstVisibleMs = sample.ms;
     }
     await check([names.sourceName]);
+    if (checkVideo && i === 127) await verifyParticles(scenes, event);
   }
   const video = checkVideo ? await verifyVideo(scenes, check) : undefined;
   const composition = '团播联动台·叠加·校验';
@@ -248,6 +251,33 @@ async function verifyCuts(scenes) {
   acks.sort((a, b) => a - b);
   return { sources: assets.length, verified: acks.length, composites: 48, video, previewMode, returnMs, firstVisibleMs,
     ackMedianMs: (acks[63] + acks[64]) / 2, ackP95Ms: acks[121], ackMaxMs: acks.at(-1) };
+}
+
+// A source kind can be listed even if a broken shader draws nothing. A still
+// isolates particle motion and allows exact comparison after disabling it.
+async function verifyParticles(scenes, event) {
+  const frame = async () => {
+    const { imageData } = await query('GetSourceScreenshot', {
+      sourceName: event.sourceName, imageFormat: 'png', imageWidth: 320, imageHeight: 320
+    });
+    assert(imageData?.startsWith('data:image/png;base64,'));
+    return imageData;
+  };
+  await adapter.checkShutter();
+  assert.equal(adapter.getSnapshot().particles, 'ready');
+  const original = await frame();
+  for (const particles of particleEffectKinds) {
+    const transform = { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, particles };
+    assert.equal(await scenes.relook({ ...event, transform }), null);
+    await delay(100);
+    const first = await frame();
+    assert(first !== original, particles + ' is invisible');
+    await delay(100);
+    assert(first !== await frame(), particles + ' is static');
+  }
+  assert.equal(await scenes.relook(event), null);
+  await delay(100);
+  assert(original === await frame(), 'Still image changed after particle filter was disabled');
 }
 
 // Exercise the real priming, switch and cleanup path. Sample the decoder while

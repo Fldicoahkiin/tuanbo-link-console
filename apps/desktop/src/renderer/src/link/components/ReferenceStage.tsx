@@ -1,5 +1,6 @@
 import { useLayerDraft } from './useLookPreview';
 import { useStageSource } from './useStageSource';
+import { StageParticles } from './StageParticles';
 import { StageColor } from './StageColor';
 import { ObsLiveCanvas, type ObsLiveMaterialEdits } from './ObsLiveCanvas';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
@@ -393,7 +394,7 @@ function MediaCanvasLayer(props: {
       }}
       onLoadedData={event => { if (proxy && event.currentTarget.videoWidth) props.onPlaybackError(null); }}
     /> : <img src={url} alt={props.asset.name} />}
-    </StageColor></span></span> : null}
+    </StageColor>{!hidden && placement.particles && <StageParticles {...placement.particles} />}</span></span> : null}
     {url && props.asset.kind === 'audio' ? <div className="stage-audio-layer"><Volume2 /><strong>{props.asset.name}</strong></div> : null}
     {!url ? <span className="preview-loading">正在准备可编辑预览：{props.asset.name}…</span> : null}
     <span className="stage-layer-name">{props.asset.name}</span>

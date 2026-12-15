@@ -112,6 +112,28 @@ function pictureTexture(kind: NonNullable<ClipFrameTransform['texture']>, streng
 }
 export type PictureTexture = ReturnType<typeof pictureTexture>;
 
+// Shape numbers are the OBS particle shader's stable IDs. Motion is in thousandths
+// of the short side per second, so portrait and landscape footage use the same scale.
+const particlePresets = {
+  snow:       { shape: 0, drift: 24, fall: 79, density: 100 },
+  windSnow:   { shape: 1, drift: 168, fall: 120, density: 96 },
+  blizzard:   { shape: 1, drift: -325, fall: 245, density: 152 },
+  goldFlakes: { shape: 2, drift: 95, fall: 114, density: 93 },
+  petals:     { shape: 3, drift: 70, fall: 75, density: 62 },
+  confetti:   { shape: 4, drift: -50, fall: 170, density: 97 },
+  rain:       { shape: 5, drift: -200, fall: 890, density: 138 },
+  embers:     { shape: 6, drift: 41, fall: -153, density: 99 },
+  fireflies:  { shape: 7, drift: -11, fall: -20, density: 71 },
+  starDust:   { shape: 8, drift: 12, fall: -16, density: 95 },
+  bubbles:    { shape: 9, drift: 18, fall: -68, density: 50 },
+  fallLeaves: { shape: 10, drift: -88, fall: 98, density: 59 }
+} satisfies Record<NonNullable<ClipFrameTransform['particles']>, Record<string, number>>;
+
+function pictureParticles(kind: NonNullable<ClipFrameTransform['particles']>, strength = 100, speed = 100) {
+  return { ...particlePresets[kind], strength, speed };
+}
+export type PictureParticles = ReturnType<typeof pictureParticles>;
+
 export function needsSourceSize(look: ClipFrameTransform | undefined): boolean {
   return Boolean(look?.crop || look?.frameCrop || look?.detail || look?.split);
 }
@@ -150,7 +172,7 @@ function applyFrameCrop(item: ObsMaterialSceneItemTransform, frame: NonNullable<
 }
 
 export function obsMaterialPresentation(transform: ClipFrameTransform, canvas: ObsCanvasSize, sourceSize?: ObsCanvasSize): {
-  sceneItemTransform: ObsMaterialSceneItemTransform; filterSettings?: ObsMaterialFilterSettings; split?: PictureSplit; texture?: PictureTexture; detail?: PictureDetail;
+  sceneItemTransform: ObsMaterialSceneItemTransform; filterSettings?: ObsMaterialFilterSettings; split?: PictureSplit; texture?: PictureTexture; particles?: PictureParticles; detail?: PictureDetail;
 } {
   if (!(canvas.width > 0) || !(canvas.height > 0)) throw new Error('OBS 画布尺寸无效，没法摆放素材');
   const crop = transform.crop;
@@ -170,6 +192,7 @@ export function obsMaterialPresentation(transform: ClipFrameTransform, canvas: O
   });
   if (transform.frameCrop && sourceSize) applyFrameCrop(sceneItemTransform, transform.frameCrop, canvas, sourceSize);
   const picture = { sceneItemTransform, ...(transform.detail && { detail: pictureDetail(transform.detail, sourceSize, transform.exposures) }),
+    ...(transform.particles && { particles: pictureParticles(transform.particles, transform.particleStrength, transform.particleSpeed) }),
     ...(transform.texture && { texture: pictureTexture(transform.texture, transform.textureStrength) }), ...(transform.split && { split: splitFrame(transform.split, sourceSize, transform.splitFocus) }) };
   const opacity = transform.opacity;
   if (transform.adjustment?.strength) return { ...picture, filterSettings: {
@@ -228,13 +251,13 @@ export function clipLookOnlyInPreview(clip: Pick<ReferenceMediaClip, 'canvasTran
  * its opacity. `sourceSize` is the material's own pixels. */
 export type StagePlacement = {
   left: number; top: number; width: number; height: number; rotation: number;
-  flipX: boolean; flipY: boolean; crop: ReferenceCanvasCrop; opacity: number; color?: ObsMaterialFilterSettings; split?: PictureSplit; texture?: PictureTexture; detail?: PictureDetail;
+  flipX: boolean; flipY: boolean; crop: ReferenceCanvasCrop; opacity: number; color?: ObsMaterialFilterSettings; split?: PictureSplit; texture?: PictureTexture; particles?: PictureParticles; detail?: PictureDetail;
 };
 export function stagePlacement(transform: ClipFrameTransform, sourceSize: ObsCanvasSize, canvas: ObsCanvasSize): StagePlacement {
-  const { sceneItemTransform: obs, filterSettings, split, texture, detail } = obsMaterialPresentation(transform, canvas, sourceSize);
+  const { sceneItemTransform: obs, filterSettings, split, texture, particles, detail } = obsMaterialPresentation(transform, canvas, sourceSize);
   const crop = { top: (obs.cropTop ?? 0) / sourceSize.height, right: (obs.cropRight ?? 0) / sourceSize.width,
     bottom: (obs.cropBottom ?? 0) / sourceSize.height, left: (obs.cropLeft ?? 0) / sourceSize.width };
-  return { ...(detail && { detail }), ...(texture && { texture }), ...(split && { split }), left: obs.positionX / canvas.width, top: obs.positionY / canvas.height,
+  return { ...(particles && { particles }), ...(detail && { detail }), ...(texture && { texture }), ...(split && { split }), left: obs.positionX / canvas.width, top: obs.positionY / canvas.height,
     width: sourceSize.width * (1 - crop.left - crop.right) * Math.abs(obs.scaleX) / canvas.width,
     height: sourceSize.height * (1 - crop.top - crop.bottom) * Math.abs(obs.scaleY) / canvas.height,
     ...(filterSettings?.color_multiply !== undefined ? { color: filterSettings } : {}), rotation: obs.rotation, flipX: obs.scaleX < 0, flipY: obs.scaleY < 0, crop, opacity: filterSettings?.opacity ?? 1 };

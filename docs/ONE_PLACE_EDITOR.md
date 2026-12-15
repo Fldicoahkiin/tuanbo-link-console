@@ -34,7 +34,7 @@
 
 ## 内容时间线的放置、移动、修剪
 
-2026-12-15 用户要求特效支持所有画面。机位和其他 OBS 场景片段由 cameraPictures 提供时间范围，同图片、视频共用 effectLayout 和 editClipPicturesCommand。点击优先使用播放头所在的选中画面，没有时按 pictureAt 取最上方可见画面。明确拖到某轨只落在那一轨。慢门可用于机位和视频。修剪、分割、隐藏、锁定、删除和撤销对机位上的色块同样生效。只有使用机位特效的工程才需要格式 22。覆盖旧工程先确认和备份。见 content-timeline.test.ts、editor-effects.browser.spec.ts、editor-picture.browser.spec.ts 和 link-project-service.test.ts。
+2026-12-15 用户要求特效支持所有画面。机位和其他 OBS 场景片段由 cameraPictures 提供时间范围，同图片、视频共用 effectLayout 和 editClipPicturesCommand。点击优先使用播放头所在的选中画面，没有时按 pictureAt 取最上方可见画面。明确拖到某轨只落在那一轨。慢门可用于机位和视频。修剪、分割、隐藏、锁定、删除和撤销对机位上的色块同样生效。机位特效和图片、视频上的粒子特效需要格式 22。覆盖旧工程先确认和备份。见 content-timeline.test.ts、editor-effects.browser.spec.ts、editor-picture.browser.spec.ts 和 link-project-service.test.ts。
 
 2026-12-14 选中特效或转场时，属性栏可原位修改类型、时长和参数。素材属性由 `editClipPicturesCommand` 按色块编号修改，跨切点的所有部分一并更新。一趟滑杆拖动共用一个撤销分组。机位转场只选已读到的 OBS 名称，仍通过机位原有动作更改。见 `editor-effects.browser.spec.ts`、`editor-picture.browser.spec.ts`。
 

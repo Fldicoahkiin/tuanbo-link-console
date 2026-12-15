@@ -106,7 +106,7 @@ type Look = { requests: Requests; after: string | null; edits: number; problem?:
 type FilterState = ({ kind: 'absent'; nextIndex?: number } | { kind: 'ours'; index: number; enabled: boolean; settings: ObsMaterialFilterSettings } | { kind: 'foreign' } | { kind: 'doubt' }) & { layout?: LayoutState };
 /** Why a clip's opacity is not as the project has it: OBS did not take our write, the filter could not be read, or a
  * filter of our name is not ours. */
-export type FilterProblem = { kind: 'set' | 'read' | 'split' | 'texture' | 'detail' | 'trail' | 'shutter'; reason: string } | { kind: 'foreign' };
+export type FilterProblem = { kind: 'set' | 'read' | 'split' | 'texture' | 'detail' | 'trail' | 'shutter' | 'particles'; reason: string } | { kind: 'foreign' };
 /** The opacity part of a look (0.5.9 E17): the requests for the decoder's picture filter, sent on their own ahead of the
  * scene item's look, and what the filter is once they ran; why the opacity cannot be set as the clip wants; and
  * whether the filter is only read after the clip is shown (a late clip with no opacity on a decoder not read yet). */
@@ -134,6 +134,7 @@ function filterDelta(before: ObsMaterialFilterSettings, next: ObsMaterialFilterS
 type LookPoint = 'prime' | 'late';
 /** What a filter list says about the picture filter. */
 function layoutProblem(layout: PictureLayout) {
+  if (layout.particles) return 'particles';
   if (layout.detail?.shutter) return 'shutter';
   if (layout.detail) return layout.detail.trails ? 'trail' : 'detail';
   return layout.texture ? 'texture' : 'split';
@@ -192,6 +193,7 @@ export function lookFailure(event: Pick<ManagedMediaEvent, 'assetName'>, reason:
 /** The red text of a clip shown without the opacity the project gives it (0.5.9 E17). */
 export function opacityFailure(event: Pick<ManagedMediaEvent, 'assetName'>, problem: FilterProblem): string {
   switch (problem.kind) {
+    case 'particles': return '素材“' + event.assetName + '”照常在播，但粒子特效没有生效。请在设备设置中点击“安装或更新组件”，然后重开 OBS。' + problem.reason;
     case 'shutter': return '素材“' + event.assetName + '”照常在播，但慢门没有生效。请在设备设置中点击“安装或更新组件”，然后重开 OBS。' + problem.reason;
     case 'trail': return '素材“' + event.assetName + '”照常在播，但残影没有生效。请在设备设置里更新 OBS 视频组件并重开 OBS。' + problem.reason;
     case 'detail': return '素材“' + event.assetName + '”照常在播，但模糊或像素化没有生效。请检查 OBS 的缩放滤镜。' + problem.reason;
@@ -206,7 +208,12 @@ export function opacityFailure(event: Pick<ManagedMediaEvent, 'assetName'>, prob
 export class ObsMediaScenes {
   private readonly prepared = new Map<string, { path: string; playbackPath: string; sha256: string; playbackPaths: readonly string[]; sceneName: string; sceneItemId: number; kind: LinkMediaAsset['kind']; inputKind: string; stalledOpening?: boolean }>();
   private videoInputKind = 'ffmpeg_source';
+  private particleFilterMissing = false;
+  configureParticleFilter(available: boolean): void {
+    this.particleFilterMissing = !available;
+  }
   configureInputKinds(kinds: readonly string[]): void {
+    this.particleFilterMissing = false;
     this.videoInputKind = kinds.includes(EXACT_OBS_VIDEO) ? EXACT_OBS_VIDEO : 'ffmpeg_source';
   }
   private readonly active = new Set<string>();
@@ -1240,7 +1247,7 @@ export class ObsMediaScenes {
     const problem = await this.sendFilter(name, { ...KEEP_LOOK, ...filter });
     if (problem) {
       const advice = problem.kind === 'foreign' ? '存在同名滤镜，请检查机位特效场景中的滤镜'
-        : problem.kind === 'shutter' || problem.kind === 'trail' ? '请在设备设置中更新 OBS 视频组件并重开 OBS。' + problem.reason
+        : problem.kind === 'particles' || problem.kind === 'shutter' || problem.kind === 'trail' ? '请在设备设置中更新 OBS 视频组件并重开 OBS。' + problem.reason
           : '请检查 OBS 中的机位特效场景。' + problem.reason;
       return advice;
     }
@@ -1421,6 +1428,8 @@ export class ObsMediaScenes {
   }
 
   private seekAdvice(inputName: string): string {
+    if (this.originalVideo(inputName) && this.videoInputKind === EXACT_OBS_VIDEO)
+      return '。这个视频仍在用旧的 OBS 来源。停止节目后，请在 OBS 设备设置中点“检查并修复组件”，打开场景集合副本';
     return this.originalVideo(inputName) ? '。需要准确定位时，请在「设置 → 画面」打开「视频定位缓存」，再同步素材到 OBS' : '';
   }
 
@@ -1600,10 +1609,10 @@ export class ObsMediaScenes {
     if (primed !== undefined) { this.filterProblems.delete(decoder); return { ...NO_FILTER, filterProblem: primed }; }
     let state = this.filterStates.get(decoder);
     if (state === undefined || state.kind === 'doubt') {
-      if (point === 'late' && settings === undefined && !layout.split && !layout.texture && !layout.detail) return { ...NO_FILTER, filterLater: true };
+      if (point === 'late' && settings === undefined && !layout.split && !layout.texture && !layout.particles && !layout.detail) return { ...NO_FILTER, filterLater: true };
       const doubt = state?.kind === 'doubt', unread = await this.readFilter(decoder);
       // Not red for a clip with no opacity on a decoder that was simply not read yet.
-      if (unread !== null) return { ...NO_FILTER, filterProblem: layout.split || layout.texture || layout.detail ? { kind: layoutProblem(layout), reason: unread.reason } : settings !== undefined || doubt ? unread : null };
+      if (unread !== null) return { ...NO_FILTER, filterProblem: layout.split || layout.texture || layout.particles || layout.detail ? { kind: layoutProblem(layout), reason: unread.reason } : settings !== undefined || doubt ? unread : null };
       state = this.filterStates.get(decoder);
       if (state === undefined || state.kind === 'doubt') return NO_FILTER;
     }
@@ -1611,8 +1620,15 @@ export class ObsMediaScenes {
   }
 
   private filterPlan(decoder: string, state: Exclude<FilterState, { kind: 'doubt' }>, settings: ObsMaterialFilterSettings | undefined, desired: PictureLayout = {}): FilterLook {
-    const color = this.colorPlan(decoder, state, settings);
-    if (!desired.split && !desired.texture && !desired.detail && !state.layout?.length) return color;
+    let color = this.colorPlan(decoder, state, settings);
+    // Keep restoring the base picture even when this installation lacks the
+    // plugin. Do not issue a request that OBS already reported as unsupported.
+    if (desired.particles && this.particleFilterMissing) {
+      desired = { ...desired };
+      delete desired.particles;
+      color = { ...color, filterProblem: color.filterProblem ?? { kind: 'particles', reason: '当前 OBS 没有加载粒子滤镜' } };
+    }
+    if (!desired.split && !desired.texture && !desired.particles && !desired.detail && !state.layout?.length) return color;
     try {
       const layout = planLayout(decoder, state.layout ?? [], desired, this.textureDirectory, state.kind === 'ours' ? state.index : undefined);
       const next = color.filterAfter ?? state;
@@ -1620,7 +1636,10 @@ export class ObsMediaScenes {
       const filterAfter: FilterState = { ...next, layout: layout.after };
       if (filterAfter.kind === 'ours') filterAfter.index = layout.colorIndex ?? filterAfter.index + created;
       if (filterAfter.kind === 'absent') filterAfter.nextIndex = (filterAfter.nextIndex ?? 0) + created;
-      return { ...color, filter: [...layout.requests, ...color.filter], filterAfter };
+      // A failed particle/texture creation stops the OBS batch. Clear an old
+      // transition's hue before that can happen. New color filters still go last.
+      const filter = state.kind === 'ours' ? [...color.filter, ...layout.requests] : [...layout.requests, ...color.filter];
+      return { ...color, filter, filterAfter };
     } catch (error) {
       return { ...color, filterProblem: { kind: layoutProblem(desired), reason: failureReason(error) },
         filterAfter: { ...(color.filterAfter ?? state), layout: state.layout ?? [] } };

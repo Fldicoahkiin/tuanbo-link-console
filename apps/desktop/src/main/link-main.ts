@@ -2312,7 +2312,11 @@ function registerIpc(
   });
   // A pending installation, a failed login or a settings edit must never retarget a running show.
   let lastConnected: IntegrationProfile | null = null;
-  const connectWith = async (logFailure: boolean, verifiedProfile?: IntegrationProfile, candidatePassword?: string): Promise<LinkObsSnapshot> => {
+  const canSwitchCollection = () => !showRunning() && !nativePlaybackActive();
+  const logCollectionFailure = (error: unknown) => obsSetupLog.record({ level: 'warning', category: 'device', device: 'obs',
+    result: 'failed', message: 'OBS 已连接，原片定位升级未完成。' + String(error) });
+  const connectWith = async (logFailure: boolean, verifiedProfile?: IntegrationProfile, candidatePassword?: string,
+    copy?: MediaCollectionCopy | null): Promise<LinkObsSnapshot> => {
     const profile = verifiedProfile ?? await requireProfile(profileStore);
     let connected: LinkObsSnapshot;
     try {
@@ -2321,7 +2325,8 @@ function registerIpc(
       checkObsStartupAllowed();
       const address = profile.obs.webSocketUrl;
       connected = await obs.connect(address, password, profile.obs.startupTimeoutMs, error => localObsConnectFailure(address, error,
-        async () => (await integrationDetector.detectObs(profile.obs.executablePath)).running, locateLocalObs));
+        async () => (await integrationDetector.detectObs(profile.obs.executablePath)).running, locateLocalObs),
+        copy ? { plan: copy, canSwitch: canSwitchCollection, failed: logCollectionFailure } : undefined);
     } catch (error) {
       if (logFailure) await obsSetupLog.record({ level: 'error', category: 'device', device: 'obs', result: 'failed',
         message: `OBS 连接失败：${error instanceof Error ? error.message : String(error)}`, details: { address: profile.obs.webSocketUrl } });
@@ -2331,7 +2336,7 @@ function registerIpc(
       lastConnected = profile;
       try { await obs.checkShutter(); }
       catch (error) { await obsSetupLog.record({ level: 'warning', category: 'device', device: 'obs',
-        message: 'OBS 已连接，无法核实慢门组件。' + String(error), result: 'failed' }); }
+        message: 'OBS 已连接，无法核实慢门和粒子滤镜。' + String(error), result: 'failed' }); }
       connected = obs.getSnapshot();
     }
     // Resolve the local bridge during explicit connection, not inside the one
@@ -2470,7 +2475,6 @@ function registerIpc(
     const args = running ? ['--collection', await obs.currentCollectionName()] : profile.obs.arguments;
     return prepareOriginalVideoCollection(directory, args, running);
   };
-  const canSwitchCollection = () => !showRunning() && !nativePlaybackActive();
   const resolveLocalObs = async (readConfiguration: boolean) => {
     const saved = await requireProfile(profileStore);
     const installation = await localObsInstallation(saved, path => integrationDetector.detectObs(path));
@@ -2537,16 +2541,15 @@ function registerIpc(
       await waitForObsEndpoint(local.address, targetPid, profile.obs.startupTimeoutMs, locateLocalObs,
         async () => (await processManager.refresh('obs', processConfiguration(profile, 'obs'))).pid === targetPid);
       // Already the operator's connect: not counted as a second one.
-      await connectWith(true, profile, local.password);
+      await connectWith(true, profile, local.password, copy);
       await saveConnectedObs(profile, local.password);
       if (obs.getSnapshot().videoPositioning === 'component' && await supportsOriginalVideo(profile.obs.executablePath) === false)
         obs.markVideoVersionUnsupported();
-      if (obs.getSnapshot().videoPositioning === 'ready') try {
-        if (copy) await obs.selectOriginalVideoCollection(copy, canSwitchCollection);
-        else if (running && await collectionPlan(profile, true, commandLine)) obs.markVideoCollectionUpgrade();
+      if (running && obs.getSnapshot().videoPositioning === 'ready') try {
+        if (await collectionPlan(profile, true, commandLine)) obs.markVideoCollectionUpgrade();
       } catch (error) {
         obs.markVideoCollectionUpgrade();
-        await obsSetupLog.record({ level: 'warning', category: 'device', device: 'obs', result: 'failed', message: `OBS 已连接，原片定位升级未完成：${String(error)}` });
+        await logCollectionFailure(error);
       }
       return localObsConnectionResultSchema.parse({ version: 1, address: local.address, password: local.password, snapshot: obsWithReconnect(obs.getSnapshot()) });
     } catch (error) {
@@ -2626,8 +2629,8 @@ function registerIpc(
       if (verifyVideo) {
         await obs.checkShutter();
         const verified = obs.getSnapshot();
-        if (verified.connectedAddress !== profile.obs.webSocketUrl || verified.slowShutter !== 'ready') {
-          throw new Error('没有读到慢门滤镜，请确认已正常退出旧版 OBS，并用联动台打开本机 OBS');
+        if (verified.connectedAddress !== profile.obs.webSocketUrl || verified.slowShutter !== 'ready' || verified.particles !== 'ready') {
+          throw new Error('没有读到慢门或粒子滤镜，请确认已正常退出旧版 OBS，并用联动台打开本机 OBS');
         }
       }
       if (upgradeCollection && (state.videoPositioning === 'ready' || state.videoPositioning === 'collection')) {

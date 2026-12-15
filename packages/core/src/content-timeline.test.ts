@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, frameRatioKinds, frameRatios, type PictureTuning, addedMotionKinds, detailEffectKinds, clipTransitionKinds, gradeEffectKinds, linkActionSchema, linkManagedMediaEventSchema, textureEffectKinds, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
+import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, frameRatioKinds, frameRatios, type PictureTuning, addedMotionKinds, detailEffectKinds, clipTransitionKinds, gradeEffectKinds, linkActionSchema, linkManagedMediaEventSchema, particleEffectKinds, requiredSchemaVersion, textureEffectKinds, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
 import {
   editClipPicturesCommand, cutClipsAtCommand, placeClipBundleCommand, contentPlaceTaken, contentTimeRange, contentTrimBounds, impliedSceneEnds, moveContentCommand, normalizeContentTimeline, placeContentCommand,
   removeContentCommand, splitContentCommand, trimContentCommand, withContentTimeline
@@ -741,7 +741,7 @@ it('机位上的各类特效都能进 OBS，机位转场只在开头执行', () 
   const base = project({ visualLayers: [track('main')], cues: [cue] });
   for (const effect of ['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset', 'impact', 'shake', 'heartbeat', 'glitch',
     'breathe', 'sway', 'spin', 'bounce', 'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...frameRatioKinds, ...gradeEffectKinds,
-    ...detailEffectKinds, ...textureEffectKinds, ...splitEffectKinds] as const) {
+    ...detailEffectKinds, ...textureEffectKinds, ...particleEffectKinds, ...splitEffectKinds] as const) {
     const placed = editClipPicturesCommand('song', ['scene'], { effect, durationMs: 1000 }).execute(base);
     const timeline = new SceneOutputTimeline(parseLinkProject(placed), 'song');
     expect(timeline.at(0).cues[0]?.cue.actions[0], effect).toMatchObject({ transition });
@@ -749,5 +749,28 @@ it('机位上的各类特效都能进 OBS，机位转场只在开头执行', () 
     expect(frame, effect).toMatchObject({ cameraLook: { sceneName: '机位 scene' } });
     expect(frame).not.toHaveProperty('transition');
     expect(timeline.at(30).cues[0]?.cue.actions[0]).not.toHaveProperty('transition');
+  }
+});
+
+it('图片和视频共用粒子参数，保存、读回和停用都按时间线边界生效', () => {
+  for (const kind of ['image', 'video'] as const) {
+    const base = project({ visualLayers: [track('main')], referenceMediaClips: [clip('a', kind, 0, 180, 'main')] });
+    const add = editClipPicturesCommand('song', ['a'], { effect: 'windSnow', atMs: 500, durationMs: 2000 });
+    const placed = add.execute(base);
+    expect(requiredSchemaVersion(placed)).toBe(22);
+    const tuned = parseLinkProject(editClipPicturesCommand('song', ['a'], { effectEdit: { id: add.effectId,
+      change: { kind: 'windSnow', tuning: { strength: 68, particleSpeed: 125 } } } }).execute(placed));
+    const timeline = new SceneOutputTimeline(tuned, 'song');
+    expect(timeline.at(14).media[0]?.transform?.particles).toBeUndefined();
+    const transform = timeline.at(15).media[0]!.transform!;
+    expect(transform).toMatchObject({ particles: 'windSnow', particleStrength: 68, particleSpeed: 125 });
+    expect(timeline.at(74).media[0]!.transform).toEqual(transform);
+    const canvas = { width: 720, height: 1280 };
+    const layout = obsMaterialPresentation(transform, canvas, canvas);
+    expect(layout.particles).toMatchObject({ shape: 1, strength: 68, speed: 125 });
+    expect(stagePlacement(transform, canvas, canvas).particles).toEqual(layout.particles);
+    expect(timeline.at(75).media[0]?.transform?.particles).toBeUndefined();
+    const muted = editClipPicturesCommand('song', ['a'], { effectEdit: { id: add.effectId, change: 'toggle' } }).execute(tuned);
+    expect(new SceneOutputTimeline(muted, 'song').at(15).media[0]?.transform?.particles).toBeUndefined();
   }
 });
