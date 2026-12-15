@@ -356,12 +356,21 @@ export function splitContentCommand(itemId: string, ref: ContentRef, atMs: numbe
 
 /** Callers pass visual media only. A junction belongs to the clip on its right. */
 export function clipJunctions(clips: readonly PictureClipOwner[], rate: MtcFrameRate) {
-  const ends = new Map<string, PictureClipOwner>();
+  const ends = new Map<string, Map<number, PictureClipOwner>>();
   const junctions = new Map<string, { left: PictureClipOwner; right: PictureClipOwner; atMs: number; limit: number }>();
-  for (const clip of clips) if (clip.layerId) ends.set(JSON.stringify([clip.layerId, clipSpan(clip, rate).end]), clip);
+  for (const clip of clips) {
+    if (!clip.layerId) continue;
+    let track = ends.get(clip.layerId);
+    if (!track) {
+      track = new Map<number, PictureClipOwner>();
+      ends.set(clip.layerId, track);
+    }
+    track.set(timecodeToFrameNumber(clip.startTimecode, rate) + durationFrames(clip.durationMs, rate), clip);
+  }
   for (const right of clips) {
-    const start = clipSpan(right, rate).start;
-    const left = ends.get(JSON.stringify([right.layerId, start]));
+    if (!right.layerId) continue;
+    const start = timecodeToFrameNumber(right.startTimecode, rate);
+    const left = ends.get(right.layerId)?.get(start);
     if (left) junctions.set(right.id, { left, right, atMs: timecodeToMilliseconds(right.startTimecode, rate),
       limit: Math.min(20000, left.durationMs, right.durationMs) });
   }
@@ -441,13 +450,13 @@ export function effectLayout(clips: readonly PictureClipOwner[], junctions: Retu
   return { next, runs, room, owners: new Map(clips.map(clip => [clip.id, clip])) };
 }
 
-type AddEffect = { effect: Exclude<ClipEffect, ClipTransition>; atMs?: number; durationMs?: number;
+type AddEffect = { effect: Exclude<ClipEffect, ClipTransition>; wholeClips?: boolean; atMs?: number; durationMs?: number;
   moveFrom?: { clipId: string; effectId: string } };
 
 function placeEffect(item: RundownItem, target: PictureClipOwner, edit: AddEffect, id: string, rate: MtcFrameRate,
   layout: ReturnType<typeof effectLayout> | undefined) {
   const origin = timecodeToMilliseconds(target.startTimecode, rate);
-  const at = clipEffectOffset(target, rate, edit.atMs ?? origin);
+  const at = edit.wholeClips ? 0 : clipEffectOffset(target, rate, edit.atMs ?? origin);
   if (layout && at === undefined) throw new Error('这里没有选中的画面，请把特效放在机位、图片或视频片段上');
   const offset = at ?? 0;
   const from = edit.moveFrom && layout?.owners.get(edit.moveFrom.clipId);
@@ -459,7 +468,7 @@ function placeEffect(item: RundownItem, target: PictureClipOwner, edit: AddEffec
     if (!run || previous !== run.first || previous.kind !== edit.effect) throw new Error('特效已更改，请重新拖动');
   }
   const available = (layout?.room.get(target.id) ?? target.durationMs) - offset;
-  const duration = edit.durationMs ?? run?.duration ?? Math.min(3000, available);
+  const duration = edit.wholeClips ? target.durationMs : edit.durationMs ?? run?.duration ?? Math.min(3000, available);
   if (!Number.isInteger(duration) || duration <= 0 || duration > available) {
     throw new Error('这里的连续画面不够长，请往前移动特效或先缩短时长');
   }
@@ -494,7 +503,7 @@ function placeEffect(item: RundownItem, target: PictureClipOwner, edit: AddEffec
   }
 }
 
-export type ClipPictureEdit = { adjustment: NonNullable<ReferenceMediaClip['canvasTransform']['adjustment']> } | { transform: ReferenceMediaClip['canvasTransform'] } | { assetId: string }
+export type ClipPictureEdit = { clearCrop: true } | { adjustment: NonNullable<ReferenceMediaClip['canvasTransform']['adjustment']> } | { transform: ReferenceMediaClip['canvasTransform'] } | { assetId: string }
   | AddEffect | { effectEdit: EffectEdit } | { removeEffects: readonly { clipId: string; effectId: string }[] }
   | { transition: ClipTransition | null; durationMs: number; moveFrom?: { clipId: string; effectId: string } };
 
@@ -503,7 +512,7 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
   edit: ClipPictureEdit): LinkCommand & { effectId: string } {
   const selected = new Set(ids);
   const effectId = 'effect' in edit || 'transition' in edit ? crypto.randomUUID() : '';
-  const title = 'removeEffects' in edit ? '删除画面特效' : 'transition' in edit ? '修改素材转场' : 'adjustment' in edit ? '应用调色' : 'assetId' in edit ? '替换片段画面' : 'effect' in edit ? '添加画面特效' : 'effectEdit' in edit ? '编辑特效片段' : '粘贴画面属性';
+  const title = 'clearCrop' in edit ? '清除片段裁剪' : 'removeEffects' in edit ? '删除画面特效' : 'transition' in edit ? '修改素材转场' : 'adjustment' in edit ? '应用调色' : 'assetId' in edit ? '替换片段画面' : 'effect' in edit ? '添加画面特效' : 'effectEdit' in edit ? '编辑特效片段' : '粘贴画面属性';
   const command = createItemContentCommand('effect' in edit && edit.moveFrom ? '移动画面特效' : title, itemId, (item, project) => {
     const media = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
     const source = 'assetId' in edit ? media.get(edit.assetId) : undefined;
@@ -522,14 +531,15 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
     const cameras = effectsOnly ? cameraPictures(item) : [];
     const owners: PictureClipOwner[] = cameras.length ? [...item.referenceMediaClips, ...cameras] : item.referenceMediaClips;
     const movingOnly = 'effect' in edit && isShutterEffect(edit.effect);
-    const visual = (('transition' in edit && edit.transition) || ('effect' in edit && selected.size === 1))
+    const continuous = 'effect' in edit && selected.size === 1 && !edit.wholeClips;
+    const visual = (('transition' in edit && edit.transition) || continuous)
       ? owners.filter(clip => {
         if ('camera' in clip) return true;
         const kind = media.get(clip.assetId)?.kind;
         return kind === 'video' || (!movingOnly && kind === 'image');
       }) : [];
     const junctions = clipJunctions(visual, project.timebase.frameRate);
-    const layout = 'effect' in edit && selected.size === 1 ? effectLayout(visual, junctions) : undefined;
+    const layout = continuous ? effectLayout(visual, junctions) : undefined;
     let movedTransition: EffectPart | undefined;
     if ('transition' in edit && edit.moveFrom) {
       const from = requireClip(item, edit.moveFrom.clipId);
@@ -571,6 +581,12 @@ export function editClipPicturesCommand(itemId: string, ids: readonly string[],
         continue;
       }
       if ('camera' in clip) throw new Error('请先选择图片或视频片段');
+      if ('clearCrop' in edit) {
+        clip.canvasTransform = { ...clip.canvasTransform };
+        delete clip.canvasTransform.crop;
+        clip.obsTransform = 'project';
+        continue;
+      }
       if ('transition' in edit) {
         const existing = clip.effects?.find(effect => isClipTransition(effect.kind));
         if (!edit.transition) {

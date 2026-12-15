@@ -369,10 +369,15 @@ export function isFrameRatio(kind: string): kind is FrameRatio { return Object.h
 const percent = z.number().int().min(0).max(100);
 const exposureRate = z.number().int().min(1).max(60);
 const particleSpeed = z.number().int().min(25).max(200);
+const frameDimensions = z.object({
+  width: z.number().int().min(1).max(16384), height: z.number().int().min(1).max(16384)
+}).strict();
+const framingFields = { dimensions: frameDimensions.optional(), manualCrop: referenceCanvasCropSchema.optional() };
 export const pictureTuningSchema = z.object({
   strength: percent.optional(),
   particleSpeed: particleSpeed.optional(),
   curve: z.enum(['normal', 'easeIn', 'easeOut', 'smooth']).optional(),
+  ...framingFields,
   framing: z.enum(['hold', 'narrow', 'open', 'both']).optional(),
   focus: percent.optional(),
   zoom: z.number().int().min(100).max(200).optional(),
@@ -412,7 +417,7 @@ const extendedLooks = new Set<string>([...frameRatioKinds, ...splitEffectKinds, 
 
 // Only the evaluated frame carries a layout. Project clips store the timed effect, never a baked split.
 export const clipFrameTransformSchema = referenceCanvasTransformSchema.extend({
-  frameCrop: z.object({ kind: z.enum(frameRatioKinds), amount: z.number().min(0).max(1), focus: percent }).strict().optional(),
+  frameCrop: z.object({ ...framingFields, kind: z.enum(frameRatioKinds), amount: z.number().min(0).max(1), focus: percent }).strict().optional(),
   splitFocus: percent.optional(),
   textureStrength: percent.optional(),
   particles: z.enum(particleEffectKinds).optional(),
@@ -685,7 +690,8 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
   if (project.rundown.some(item => item.cues.some(cue => cue.effects?.length) ||
-    item.referenceMediaClips.some(clip => clip.effects?.some(effect => isParticleEffect(effect.kind) || effect.tuning?.particleSpeed !== undefined)))) return 22;
+    item.referenceMediaClips.some(clip => clip.effects?.some(effect => isParticleEffect(effect.kind) || effect.tuning?.particleSpeed !== undefined ||
+      effect.tuning?.dimensions || effect.tuning?.manualCrop)))) return 22;
   if (project.rundown.some(item => item.referenceMediaClips.some(clip =>
     clip.effects?.some(effect => effect.tuning !== undefined || extendedLooks.has(effect.kind))))) return 21;
   if (project.rundown.some(item => item.editorTracks || item.visualLayers.some(layer => layer.muted || layer.solo) ||

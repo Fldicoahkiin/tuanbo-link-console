@@ -68,6 +68,9 @@ test.beforeEach(async ({ page }) => {
               focus={()=>container.current.focus({preventScroll:true})} newLayer={{active:false,onDrop:()=>{}}} seek={()=>{}} snapAt={n=>n}/></div></div></div></section>
           {panel.selected && <div className="cue-inspector" style={{width:280}}><PictureInspector panel={panel} block={panel.selected} transitions={['滑动','淡出']}/></div>}
           <button onClick={()=>set(previous)}>撤销</button>
+          <button onClick={()=>act(editClipPicturesCommand('s',['p'],{transform:{...song.referenceMediaClips[0].canvasTransform,
+            x:0.52, crop:{top:0.23125,bottom:0.346875,left:0,right:0}}}))}>模拟旧片段</button>
+          <output aria-label="基础裁剪">{song.referenceMediaClips[0].canvasTransform.crop?.top ?? 0}</output>
           <button onClick={()=>panel.addEffect('slowShutter',5500,'c')}>机位应用慢门</button>
           <output aria-label="机位特效">{song.cues[0].effects?.[0]?.kind ?? '无'}</output>
           <button onClick={()=>act(editClipPicturesCommand('s',['p'],{effect:'mono',atMs:5000}))}>加黑白</button>
@@ -348,4 +351,48 @@ test('机位切到风吹雪，调强度和速度，重置后保留机位和原�
   await expect(page.getByLabel('飘动速度数值')).toHaveValue('100');
   await expect(page.getByLabel('强度数值')).toHaveValue('100');
   await expect(page.getByLabel('原始内容')).toHaveText('1|机位一');
+});
+
+test('手动裁幅支持自定比例、四边和撤销，始终保留色块时段', async ({ page }) => {
+  await page.getByText('加慢门').click();
+  await page.locator('.picture-block[aria-label="慢门"]').click();
+  await page.getByLabel('特效类型', { exact: true }).selectOption('frame4x3');
+  const start = await page.getByLabel('开始位置').inputValue();
+  const duration = await page.getByLabel('持续时间').inputValue();
+  const mode = page.getByLabel('画幅', { exact: true });
+  await mode.selectOption('ratio');
+  const fill = async (label: string, value: string) => {
+    const input = page.getByLabel(label, { exact: true });
+    await input.fill(value);
+    await input.press('Enter');
+    await expect(input).toHaveValue(value);
+  };
+  await fill('比例宽', '7');
+  await fill('比例高', '5');
+  await expect(page.locator('.picture-block[aria-label="7:5 自定"]')).toHaveCount(1);
+  await mode.selectOption('edges');
+  await fill('上边裁掉数值', '30');
+  await expect(page.locator('.picture-block[aria-label="手动裁剪"]')).toHaveCount(1);
+  await fill('左边裁掉数值', '12');
+  await page.getByText('撤销', { exact: true }).click();
+  await expect(page.getByLabel('左边裁掉数值')).toHaveValue('0');
+  await expect(page.getByLabel('上边裁掉数值')).toHaveValue('30');
+  await expect(page.getByLabel('开始位置')).toHaveValue(start);
+  await expect(page.getByLabel('持续时间')).toHaveValue(duration);
+  await page.getByText('重置参数').click();
+  await expect(mode).toHaveValue('preset');
+});
+
+test('已有片段误写的整段裁剪可以单独清除和撤销，保留时间线色块', async ({ page }) => {
+  await page.getByText('模拟旧片段').click();
+  await page.getByText('加慢门').click();
+  await page.locator('.picture-block[aria-label="慢门"]').click();
+  await page.getByLabel('特效类型', { exact: true }).selectOption('frame4x3');
+  await page.getByText('清除整段裁剪', { exact: true }).click();
+  await expect(page.getByLabel('基础裁剪')).toHaveText('0');
+  await expect(page.getByText('清除整段裁剪')).toHaveCount(0);
+  await expect(page.getByLabel('特效类型', { exact: true })).toHaveValue('frame4x3');
+  await page.getByText('撤销', { exact: true }).click();
+  await expect(page.getByLabel('基础裁剪')).toHaveText('0.23125');
+  await expect(page.getByText('清除整段裁剪')).toBeEnabled();
 });

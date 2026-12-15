@@ -774,3 +774,54 @@ it('图片和视频共用粒子参数，保存、读回和停用都按时间线�
     expect(new SceneOutputTimeline(muted, 'song').at(15).media[0]?.transform?.particles).toBeUndefined();
   }
 });
+
+it('时间线裁幅只在色块内生效，清除误写的整段裁剪可保留位置、缩放和同一文件的其他片段', () => {
+  const base = project({ visualLayers: [track('main')], referenceMediaClips: [clip('a', 'video', 0, 180, 'main'), clip('b', 'video', 180, 180, 'main')] });
+  const transform = { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, x: 0.52, scale: 1.25 };
+  const cropped = editClipPicturesCommand('song', ['a'], { transform: { ...transform,
+    crop: { top: 0.23125, bottom: 0.346875, left: 0, right: 0 } } }).execute(base);
+  const add = editClipPicturesCommand('song', ['a'], { effect: 'frame4x3', atMs: 2889, durationMs: 2767 });
+  const before = add.execute(cropped);
+  const restored = editClipPicturesCommand('song', ['a'], { clearCrop: true }).execute(before);
+  expect(song(before).referenceMediaClips[0]?.canvasTransform.crop).toBeDefined();
+  expect(song(restored).referenceMediaClips[0]?.canvasTransform).toEqual(transform);
+  expect(song(restored).referenceMediaClips[1]).toEqual(song(base).referenceMediaClips[1]);
+  for (const tuning of [{ dimensions: { width: 7, height: 5 } }, { manualCrop: { top: 0.2, bottom: 0.1, left: 0.1, right: 0 } }]) {
+    const tuned = parseLinkProject(editClipPicturesCommand('song', ['a'], { effectEdit: { id: add.effectId,
+      change: { kind: 'frame4x3', tuning } } }).execute(restored));
+    const index = new TimelineStateIndex(tuned, song(tuned));
+    const size = { width: 1080, height: 1920 }, canvas = { width: 2160, height: 3840 };
+    for (const frame of [0, 86, 87, 169, 170, 179, 110, 0]) {
+      const expected = frame >= 87 && frame < 170;
+      const event = linkManagedMediaEventSchema.parse(index.output.at(frame).media[0]);
+      const view = index.at(frame * 1000 / 30).currentClips[0]!.clip.canvasTransform;
+      expect(view).toEqual(event.transform);
+      expect(index.sourceClip('a')?.canvasTransform).toEqual(transform);
+      if (!expected) { expect(view).toEqual(transform); continue; }
+      const shown = stagePlacement(view, size, canvas);
+      if (tuning.dimensions) expect(shown.width * canvas.width / (shown.height * canvas.height)).toBeCloseTo(7 / 5, 2);
+      else expect(obsMaterialPresentation(view, canvas, size).sceneItemTransform).toMatchObject({
+        cropLeft: 108, cropRight: 0, cropTop: 384, cropBottom: 192
+      });
+    }
+  }
+});
+
+it('给不同长度的机位和素材整段加雪，手动裁幅和停用都不改变其他镜头', () => {
+  const base = project({ visualLayers: [track('main')], cues: [camera('cam', 30, 150, 'main')],
+    referenceMediaClips: [clip('a', 'image', 180, 30, 'main')] });
+  const snow = editClipPicturesCommand('song', ['cam', 'a'], { effect: 'snow', wholeClips: true }).execute(base);
+  const add = editClipPicturesCommand('song', ['cam'], { effect: 'frame4x3', atMs: 2000, durationMs: 1000 });
+  const dimensions = { width: 9, height: 20 };
+  const placed = parseLinkProject(editClipPicturesCommand('song', ['cam'], { effectEdit: { id: add.effectId,
+    change: { kind: 'frame4x3', tuning: { dimensions } } } }).execute(add.execute(snow)));
+  const output = new SceneOutputTimeline(placed, 'song');
+  for (const frame of [30, 59, 60, 89, 90, 179]) {
+    const action = linkActionSchema.parse(output.at(frame).cues[0]?.cue.actions[0]);
+    expect(action).toMatchObject({ cameraLook: { transform: { particles: 'snow' } } });
+    if (frame >= 60 && frame < 90) expect(action).toMatchObject({ cameraLook: { transform: { frameCrop: { dimensions } } } });
+    else expect(action).not.toHaveProperty('cameraLook.transform.frameCrop');
+  }
+  expect(output.at(180).media[0]?.transform?.particles).toBe('snow');
+  expect(output.at(210).media).toHaveLength(0);
+});

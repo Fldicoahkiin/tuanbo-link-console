@@ -238,7 +238,9 @@ async function verifyCuts(scenes) {
       firstVisibleMs = sample.ms;
     }
     await check([names.sourceName]);
-    if (checkVideo && i === 127) await verifyParticles(scenes, event);
+    if (checkVideo && i === 127) await verifyParticles(event.sourceName, async transform => {
+      assert.equal(await scenes.relook(transform ? { ...event, transform } : event), null);
+    });
   }
   const video = checkVideo ? await verifyVideo(scenes, check) : undefined;
   const composition = '团播联动台·叠加·校验';
@@ -248,6 +250,30 @@ async function verifyCuts(scenes) {
     await scenes.compose(composition, layers);
     await check(layers);
   }
+  if (checkVideo) {
+    const sceneName = cameras[0];
+    await query('CreateInput', { sceneName, inputName: 'Blue', inputKind: 'color_source_v3',
+      inputSettings: { color: 0xff57230b, width: 640, height: 360 }, sceneItemEnabled: true });
+    await scenes.prepareCameraLooks([sceneName]);
+    const show = transform => scenes.compose(composition, [sceneName], transform ? { sceneName, transform } : undefined);
+    await show();
+    await delay(150);
+    await verifyParticles(output, show);
+    // Sample the real output across a crop, a cut and the return to the original camera.
+    const original = await snapshot(output);
+    const frameCrop = { kind: 'frame4x3', amount: 1, focus: 50 };
+    for (const framing of [{ dimensions: { width: 7, height: 5 } }, { manualCrop: { top: 0.3, left: 0.1, bottom: 0.1, right: 0 } }]) {
+      await show({ ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, frameCrop: { ...frameCrop, ...framing } });
+      await delay(150);
+      assert.notEqual(original, await snapshot(output), 'Camera framing had no effect');
+      await scenes.compose(composition, [cameras[1]]);
+      await check([cameras[1]]);
+      await show();
+      await delay(150);
+      assert.equal(original, await snapshot(output), 'Camera crop remained after a cut');
+    }
+    assert.deepEqual((await query('GetSourceFilterList', { sourceName: sceneName })).filters, []);
+  }
   acks.sort((a, b) => a - b);
   return { sources: assets.length, verified: acks.length, composites: 48, video, previewMode, returnMs, firstVisibleMs,
     ackMedianMs: (acks[63] + acks[64]) / 2, ackP95Ms: acks[121], ackMaxMs: acks.at(-1) };
@@ -255,29 +281,31 @@ async function verifyCuts(scenes) {
 
 // A source kind can be listed even if a broken shader draws nothing. A still
 // isolates particle motion and allows exact comparison after disabling it.
-async function verifyParticles(scenes, event) {
-  const frame = async () => {
-    const { imageData } = await query('GetSourceScreenshot', {
-      sourceName: event.sourceName, imageFormat: 'png', imageWidth: 320, imageHeight: 320
-    });
-    assert(imageData?.startsWith('data:image/png;base64,'));
-    return imageData;
-  };
+async function snapshot(sourceName) {
+  const { imageData } = await query('GetSourceScreenshot', {
+    sourceName, imageFormat: 'png', imageWidth: 320, imageHeight: 320
+  });
+  assert(imageData?.startsWith('data:image/png;base64,'));
+  return imageData;
+}
+
+async function verifyParticles(sourceName, apply) {
+  const frame = () => snapshot(sourceName);
   await adapter.checkShutter();
   assert.equal(adapter.getSnapshot().particles, 'ready');
   const original = await frame();
   for (const particles of particleEffectKinds) {
     const transform = { ...DEFAULT_REFERENCE_CANVAS_TRANSFORM, particles };
-    assert.equal(await scenes.relook({ ...event, transform }), null);
+    await apply(transform);
     await delay(100);
     const first = await frame();
     assert(first !== original, particles + ' is invisible');
     await delay(100);
     assert(first !== await frame(), particles + ' is static');
   }
-  assert.equal(await scenes.relook(event), null);
+  await apply();
   await delay(100);
-  assert(original === await frame(), 'Still image changed after particle filter was disabled');
+  assert(original === await frame(), 'Source changed after particle filter was disabled');
 }
 
 // Exercise the real priming, switch and cleanup path. Sample the decoder while

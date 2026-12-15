@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { create } from 'zustand';
-import { compileClipLooks, frameAtMilliseconds, needsSourceSize, millisecondsToFrameNumber, type SceneOutputTimeline } from '@tb/core/link';
+import { compileClipLooks, frameAtMilliseconds, needsSourceSize, type SceneOutputTimeline } from '@tb/core/link';
 import type { ClipFrameTransform, LinkAction, LinkMediaAsset, LinkProject, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
 import { currentShowGate } from '../stores/show-state-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -62,7 +62,7 @@ export function useLookPreview(context: Context) {
     if (!next) draft.setState({ look: null });
     if (!selected || !asset || !project || !scene || asset.kind === 'audio') return;
     const rate = project.timebase.frameRate;
-    const frame = millisecondsToFrameNumber(ctx.playhead.read(), rate);
+    const frame = frameAtMilliseconds(ctx.playhead.read(), rate);
     const event = scene.at(frame).media.find(entry => entry.clipId === selected.id);
     if (!event) return;
     const sides = scene.transitionSides.get(selected.id);

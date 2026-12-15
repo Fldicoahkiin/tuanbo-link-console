@@ -306,7 +306,8 @@ export function pictureControls(kind: ClipEffect) {
   return {
     strength: animated || isGrade(kind) || isTexture(kind) || isParticleEffect(kind), curve: animated,
     particleSpeed: isParticleEffect(kind),
-    framing: isFrameRatio(kind), exposures: isShutterEffect(kind), zoom: isSplit(kind),
+    framing: isFrameRatio(kind), dimensions: isFrameRatio(kind), manualCrop: isFrameRatio(kind),
+    exposures: isShutterEffect(kind), zoom: isSplit(kind),
     focus: isFrameRatio(kind) || (isSplit(kind) && kind !== 'quad' && kind !== 'nine')
   };
 }
@@ -376,7 +377,8 @@ function effectLook(effect: Effect | TransitionSide, base: ClipFrameTransform, a
     const framing = tuning?.framing;
     const fraction = framing === 'narrow' ? smooth(progress) : framing === 'open' ? 1 - smooth(progress)
       : framing === 'both' ? smooth(Math.min(1, Math.min(progress, 1 - progress) * 4)) : 1;
-    return { ...base, frameCrop: { kind: effect.kind, amount: fraction, focus: tuning?.focus ?? 50 } };
+    return { ...base, frameCrop: { kind: effect.kind, amount: fraction, focus: tuning?.focus ?? 50,
+      ...(tuning?.dimensions && { dimensions: tuning.dimensions }), ...(tuning?.manualCrop && { manualCrop: tuning.manualCrop }) } };
   }
   if (isMotion(effect.kind)) {
     // A short shutter may have no sample in the final 6%. Seal its last frame, never a cut through the middle.

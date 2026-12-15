@@ -57,7 +57,7 @@ import { useDocumentStore } from '../stores/document-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import type { LinkRuntimeCoordinator } from '../runtime/link-runtime-coordinator';
 import { PictureInspector } from './PictureTracks';
-import { pictureRowActions, type Row } from './picture-tracks';
+import { pictureRowActions, pictureTrackIndex, type Row } from './picture-tracks';
 import { usePictureSelection } from './usePictureSelection';
 import { selectedPictureTools } from './PictureLibrary';
 import { useEditorCanvas } from './useEditorCanvas';
@@ -122,7 +122,7 @@ function selectedWorkspaceContent(item: LinkProject['rundown'][number] | null, p
   const cue = item?.cues.find((candidate) => candidate.id === selectedCueId) ?? null;
   const clip = item?.referenceMediaClips.find((candidate) => candidate.id === selectedClipId) ?? null;
   const selectedAsset = project?.mediaAssets.find((asset) => asset.id === (clip?.assetId ?? selectedAssetId)) ?? null;
-  const transitions = rows.filter(row => row.kind === 'transition').flatMap(row => row.blocks);
+  const { transitions } = pictureTrackIndex(rows);
   const transition = cue && selectedBlock && transitions.find(block => block.parent.id === cue.id && block.key === selectedBlock);
   const scene = transition && 'scene' in transition ? transition.scene : cue?.actions.find(action => action.kind === 'obs.setProgramScene');
   const material = clip && transitions.find(block => 'before' in block && block.parent.id === clip.id);
@@ -134,7 +134,7 @@ function selectedWorkspaceContent(item: LinkProject['rundown'][number] | null, p
     scene: scene?.sceneLayers?.length ? undefined : scene,
     material: material && 'before' in material ? material : undefined,
     transitionLocked: locked || transitions.some(block => 'before' in block && selected.has(block.parent.id) && block.locked),
-    locked,
+    locked: cue ? Boolean(cue.layerId && lockedLayers.has(cue.layerId)) : locked,
     clipName: clip && selectedAsset && selectedAsset.kind !== 'audio' ? clip.label : undefined
   };
   return { cue, clip, selectedAsset, pictureTarget };

@@ -83,6 +83,9 @@ const MEDIA_ACTIONS: Record<Extract<LinkAction, { kind: 'obs.mediaAction' }>['ac
   previous: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PREVIOUS'
 };
 const DEFAULT_REQUEST_TIMEOUT_MS = 2_000;
+// OBS rebuilds the full source graph before acknowledging a collection change.
+// The reply and the matching event share this single offline maintenance budget.
+const COLLECTION_LOAD_MS = 10_000;
 
 export class ObsWebSocketAdapter implements LinkActionExecutor {
   readonly id = 'obs-websocket-5';
@@ -284,19 +287,25 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   }
 
   private async openVideoCollection(plan: MediaCollectionCopy, canSwitch: () => boolean): Promise<void> {
+    const connection = this.connection;
     const list = await this.request(() => this.client.call('GetSceneCollectionList'), '读取 OBS 场景集合');
     if (list.currentSceneCollectionName !== plan.copy && list.currentSceneCollectionName !== plan.original)
       throw new Error('OBS 已切到另一个场景集合，请重新检查组件');
     const switching = list.currentSceneCollectionName === plan.original;
     try {
+      this.requireCurrentConnection(connection);
       if (switching) await this.switchStoppedCollection(plan.original, plan.copy, canSwitch);
+      this.requireCurrentConnection(connection);
       const readback = await this.request(() => this.client.call('GetInputList', { inputKind: EXACT_OBS_VIDEO }), '核对升级的素材来源');
+      this.requireCurrentConnection(connection);
+      if (await this.currentCollectionName() !== plan.copy) throw new Error('OBS 已切到其他场景集合，请重新检查组件');
+      this.requireCurrentConnection(connection);
       const upgraded = new Set(readback.inputs.map(input => input.inputName));
       if (!plan.inputs.every(name => upgraded.has(name))) throw new Error('OBS 未能确认升级后的所有素材来源');
     } catch (error) {
-      if (switching) {
+      if (switching && connection === this.connection && !this.changingCollection && this.snapshot.status !== 'error' && this.snapshot.status !== 'disconnected') {
         const current = await this.request(() => this.client.call('GetSceneCollectionList'), '核对升级过程中使用的集合');
-        if (current.currentSceneCollectionName === plan.copy) await this.switchStoppedCollection(plan.copy, plan.original, canSwitch);
+        if (connection === this.connection && current.currentSceneCollectionName === plan.copy) await this.switchStoppedCollection(plan.copy, plan.original, canSwitch);
       }
       throw error;
     }
@@ -313,11 +322,11 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     const onChange = (event: { sceneCollectionName: string }): void => { if (event.sceneCollectionName === to) signal(); };
     this.client.on('CurrentSceneCollectionChanged', onChange);
     try {
-      await this.request(() => {
+      await this.requests.request(async () => {
         if (!canSwitch()) throw new Error('节目已经开始，请停止后再升级素材定位');
-        return this.client.call('SetCurrentSceneCollection', { sceneCollectionName: to });
-      }, '打开场景集合');
-      await withTimeout(changed, 10_000, '等待 OBS 打开场景集合');
+        await this.client.call('SetCurrentSceneCollection', { sceneCollectionName: to });
+        await changed;
+      }, '打开场景集合', COLLECTION_LOAD_MS);
     } finally { this.client.off('CurrentSceneCollectionChanged', onChange); }
   }
 
@@ -397,8 +406,6 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.mediaScenes.configureInputKinds(kinds.inputKinds);
       this.mediaScenes.configureLocalProgramRead(this.availableRequests.has('GetCurrentProgramScene')
         && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname));
-      this.checkingReadiness = false;
-      this.editorPreview?.configure(url);
       this.requests.connect();
       // Publishing 'connected' starts editor preloads immediately. A legacy input
       // discovered then used to cancel the pending switch to the prepared copy.
@@ -408,11 +415,16 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
           await this.openVideoCollection(startup.plan, () => connection === this.connection && startup.canSwitch());
         } catch (error) {
           this.requireCurrentConnection(connection);
+          // A refused upgrade can leave the original usable. An invalidated
+          // scheduler or an unfinished switch must never publish 'connected'.
+          if (this.snapshot.status === 'error' || this.changingCollection) throw error;
           videoPositioning = 'collection';
           await startup.failed(error);
         }
         this.requireCurrentConnection(connection);
       }
+      this.checkingReadiness = false;
+      this.editorPreview?.configure(url);
       this.updateSnapshot({
         status: 'connected',
         connectedAddress: url,

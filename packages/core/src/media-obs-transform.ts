@@ -154,7 +154,18 @@ function applyFrameCrop(item: ObsMaterialSceneItemTransform, frame: NonNullable<
   const left = item.cropLeft ?? 0, top = item.cropTop ?? 0;
   const width = Math.max(1, source.width - left - (item.cropRight ?? 0));
   const height = Math.max(1, source.height - top - (item.cropBottom ?? 0));
-  const aspect = frameAspect(frame.kind);
+  // Custom edges are relative to the uncropped portion of this source, never to the entire file.
+  if (frame.manualCrop) {
+    const edges = frame.manualCrop;
+    const crop = (size: number, edge: number) => Math.min(size - 1, Math.round(size * edge * frame.amount));
+    const x = crop(width, edges.left), y = crop(height, edges.top);
+    item.cropLeft = left + x;
+    item.cropTop = top + y;
+    item.cropRight = (item.cropRight ?? 0) + Math.min(width - x - 1, crop(width, edges.right));
+    item.cropBottom = (item.cropBottom ?? 0) + Math.min(height - y - 1, crop(height, edges.bottom));
+    return;
+  }
+  const aspect = frame.dimensions ? frame.dimensions.width / frame.dimensions.height : frameAspect(frame.kind);
   const ratio = sideways ? 1 / aspect : aspect;
   const w = Math.min(width * sx, sideways ? canvas.height : canvas.width);
   const h = Math.min(height * sy, sideways ? canvas.width : canvas.height);
@@ -286,4 +297,13 @@ export function canvasTransformFromObs(placed: { centerX: number; centerY: numbe
     scaleX: clamp(Math.abs(placed.width) / shownWidth, 0.05, 8), scaleY: clamp(Math.abs(placed.height) / shownHeight, 0.05, 8),
     rotation: wrapRotation(placed.rotation) };
   return withLookParts(placedLook, { flipX: placed.flipX === true, flipY: placed.flipY === true, crop });
+}
+
+/** The OBS selection handles edit only position and size. The scene item can still show
+ * the previous effect frame while seeking. Never bake its crop, colour or motion into the clip. */
+export function applyMaterialGesture(base: ReferenceCanvasTransform, before: ReferenceCanvasTransform,
+  after: ReferenceCanvasTransform): ReferenceCanvasTransform {
+  return { ...base, x: clamp(base.x + (after.x - before.x), -1, 2), y: clamp(base.y + (after.y - before.y), -1, 2),
+    scaleX: clamp(base.scaleX * (after.scaleX / before.scaleX), 0.05, 8),
+    scaleY: clamp(base.scaleY * (after.scaleY / before.scaleY), 0.05, 8) };
 }

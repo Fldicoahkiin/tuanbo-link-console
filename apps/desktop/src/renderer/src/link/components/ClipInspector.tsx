@@ -123,6 +123,7 @@ export function ClipInspector(props: {
         </Disclosure>
       </>}
       {tab === 'crop' && <>
+        <p className="inspector-note">这里会裁剪整段素材。只裁一段时间，请在「特效」里添加裁幅。</p>
         <div className="layout-preset-row">
           <Button variant="secondary" size="sm" icon={FlipHorizontal2} aria-pressed={transform.flipX === true} disabled={locked} onClick={() => props.onTransform(withLookParts(transform, { flipX: transform.flipX !== true }))}>左右镜像</Button>
           <Button variant="secondary" size="sm" icon={FlipVertical2} aria-pressed={transform.flipY === true} disabled={locked} onClick={() => props.onTransform(withLookParts(transform, { flipY: transform.flipY !== true }))}>上下镜像</Button>

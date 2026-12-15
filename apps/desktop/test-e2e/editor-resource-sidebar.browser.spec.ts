@@ -132,16 +132,23 @@ test('转场和动态特效在窄栏单行显示，锁定和断线时不能误�
   await button('直接切换').click();
   await expect(button('直接切换')).toBeDisabled();
   await button('特效').click();
-  await expect(page.locator('.picture-choice')).toHaveCount(96);
+  await expect(page.locator('.picture-choice')).toHaveCount(108);
   for (const name of ['轻柔模糊', '强力虚化', '横向拖影', '纵向拖影', '像素化', '大块马赛克', '动作残影', '长曝光拖尾']) {
     await expect(button(name)).toHaveCount(0);
   }
-  await expect(page.locator('.picture-choice').first()).toHaveText('慢门');
+  await expect(page.locator('.picture-choice').first()).toHaveText('下雪');
+  await page.getByLabel('特效分类').selectOption('粒子');
+  await expect(page.locator('.picture-choice')).toHaveText([
+    '下雪', '风吹雪', '暴风雪', '金箔飘落', '樱花飘落', '缤纷彩纸', '斜雨', '飞舞余烬', '萤火虫', '星尘', '气泡', '秋叶'
+  ]);
+  await button('风吹雪').click();
+  await expect(page.getByLabel('已添加场景')).toHaveText('effect-windSnow');
+  await page.getByLabel('特效分类').selectOption('');
   await page.getByLabel('搜索特效').fill('慢门');
   await expect(page.locator('.picture-choice')).toHaveText(['慢门', '抽帧慢门', '后帘同步', '舞台光轨']);
   await button('清空搜索').click();
   await page.getByLabel('特效分类').selectOption('新增');
-  await expect(page.locator('.picture-choice')).toHaveCount(56);
+  await expect(page.locator('.picture-choice')).toHaveCount(68);
   await page.getByLabel('特效分类').selectOption('裁幅');
   await expect(page.locator('.picture-choice')).toHaveCount(12);
   for (const word of ['16:9', '16：9', '16比9', '16 × 9']) {

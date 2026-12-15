@@ -107,6 +107,46 @@ describe('ObsWebSocketAdapter', () => {
     await adapter.mediaScenes.switchScene('新机位');
     expect(client.calls).toEqual([['SetCurrentProgramScene', { sceneName: '新机位' }]]);
   });
+  it.each(['先收到事件', '先收到回执', '没有事件', '切换时断线'])('启动打开大集合时等待回执和对应事件，只切一次：%s', async mode => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeObsClient();
+      const list = { currentSceneCollectionName: '原集合', sceneCollections: ['原集合', '副本'] };
+      const plan = { original: '原集合', copy: '副本', inputs: ['自有视频'] };
+      client.responses.set('GetSceneCollectionList', list);
+      client.responses.set('GetInputKindList', { inputKinds: ['tblink_media_source', 'wasapi_process_output_capture', ...Object.values(obsSourceKinds).map(kind => kind.inputKind)] });
+      client.responses.set('GetInputList', { inputs: [{ inputName: '自有视频' }] });
+      const original = client.call.bind(client);
+      vi.spyOn(client, 'call').mockImplementation(async (method, data) => {
+        const result = await original(method, data);
+        if (method === 'SetCurrentSceneCollection') {
+          const notify = () => {
+            list.currentSceneCollectionName = '副本';
+            client.emit('CurrentSceneCollectionChanged', data);
+          };
+          if (mode === '先收到事件') {
+            notify();
+            await new Promise(resolve => setTimeout(resolve, 3000));
+          } else if (mode === '先收到回执') setTimeout(notify, 3000);
+          else if (mode === '切换时断线') setTimeout(() => client.emit('ConnectionClosed', new Error('连接中断')), 2800);
+          else client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '其他集合' });
+        }
+        return result;
+      });
+      const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+      const connected = vi.fn();
+      adapter.subscribe(next => { if (next.status === 'connected') connected(); });
+      const opening = adapter.connect('ws://localhost:4455', '', 10000, undefined, { plan, canSwitch: () => true, failed: () => Promise.resolve() });
+      const success = mode.startsWith('先收到');
+      const settled = success ? expect(opening).resolves.toMatchObject({ status: 'connected', videoPositioning: 'ready' }) : expect(opening).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(connected).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(8000);
+      await settled;
+      expect(client.calls.filter(([kind]) => kind === 'SetCurrentSceneCollection')).toHaveLength(1);
+      if (!success) expect(connected).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
   it('只有读到组件且停止输出才进入副本；来源核验失败时回到原集合', async () => {
     const client = fakeObsClient();
     const list = { currentSceneCollectionName: '原集合', sceneCollections: ['原集合', '副本'] };

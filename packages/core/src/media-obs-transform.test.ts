@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, requiredSchemaVersion, schemaVersion3Reasons, serializeLinkProject, type LinkProject, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
-import { canvasTransformFromObs, clipLookOnlyInPreview, clipObsTransform, lookPartsOf, obsMaterialPresentation, quarterTurn, stagePlacement, withLookParts } from './media-obs-transform';
+import { applyMaterialGesture, canvasTransformFromObs, clipLookOnlyInPreview, clipObsTransform, lookPartsOf, obsMaterialPresentation, quarterTurn, stagePlacement, withLookParts } from './media-obs-transform';
 import { clipOfMaterialSource, collectManagedMediaTimeline, lockedLayerMessage, materialSceneNames } from './managed-media-timeline';
 import { replaceReferenceMediaClipCommand } from './link-command';
 
@@ -217,4 +217,12 @@ it('裁幅使用可见像素和画布上限，保持已有裁剪、位置、缩�
   const big = obsMaterialPresentation({ ...transform, crop: undefined, rotation: 0, scaleX: 2 }, canvas, { width: 2160, height: 3840 });
   expect(big.sceneItemTransform).toMatchObject({ cropLeft: 1620, cropRight: 0, cropTop: 0, cropBottom: 2490 });
   expect(() => obsMaterialPresentation(transform, canvas)).toThrow(/素材/);
+});
+
+it('移动带裁幅的 OBS 画面只记录手势，不能把这一帧的裁幅、位置特效和缩放写入原片段', () => {
+  const base = { ...look, opacity: 0.8 };
+  const before = { ...look, x: 0.5, scaleX: 3, scaleY: 3, crop: { left: 0, right: 0, top: 0.23125, bottom: 0.346875 } };
+  expect(applyMaterialGesture(base, before, { ...before, x: 0.625, scaleX: 6 })).toEqual({ ...base, x: 0.375, scaleX: 3 });
+  const cropped = { ...base, crop: { left: 0.1, right: 0.2, top: 0.1, bottom: 0 } };
+  expect(applyMaterialGesture(cropped, before, before)).toEqual(cropped);
 });

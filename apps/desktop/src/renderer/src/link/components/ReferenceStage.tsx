@@ -3,9 +3,9 @@ import { useStageSource } from './useStageSource';
 import { StageParticles } from './StageParticles';
 import { StageColor } from './StageColor';
 import { ObsLiveCanvas, type ObsLiveMaterialEdits } from './ObsLiveCanvas';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import { obsItemPicture } from './obs-live-geometry';
-import { canvasTransformFromObs, stagePlacement, type LinkObsInventory, type ResolvedTimelineClip, type ResolvedTimelineState, type TimelineStateIndex } from '@tb/core/link';
+import { applyMaterialGesture, canvasTransformFromObs, stagePlacement, type LinkObsInventory, type ResolvedTimelineClip, type ResolvedTimelineState, type TimelineStateIndex } from '@tb/core/link';
 import type { LinkMediaAsset, OutputCanvas, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
 import { StagePlaceholder } from './StagePlaceholder';
 import { Boxes, RadioTower, Volume2 } from 'lucide-react';
@@ -29,7 +29,7 @@ type Props = {
   scenePreview?: { cueId: string; sceneName: string } | null;
   mutePreviewAudio?: boolean;
   itemTitle: string | null;
-  timelineIndex: Pick<TimelineStateIndex, 'upcomingVisualIds' | 'previewClips' | 'motionLook'> | null;
+  timelineIndex: Pick<TimelineStateIndex, 'upcomingVisualIds' | 'previewClips' | 'motionLook'> & Partial<Pick<TimelineStateIndex, 'sourceClip' | 'output'>> | null;
   timelineState: ResolvedTimelineState | null;
   outputCanvas: OutputCanvas;
   selectedAsset: LinkMediaAsset | null;
@@ -86,11 +86,17 @@ export function ReferenceStage(props: Props): JSX.Element {
       draggedClip.current = null;
       const clipId = dragged?.sourceName === item.sourceName ? dragged.clipId : null;
       if (!clipId) return;
-      // The mirror and crop come back from the scene item (E17); the opacity is not in it and stays the clip's.
-      const placed = canvasTransformFromObs({ ...obsItemPicture(transform), flipX: transform.scaleX < 0, flipY: transform.scaleY < 0,
-        cropPixels: { top: transform.cropTop, right: transform.cropRight, bottom: transform.cropBottom, left: transform.cropLeft } },
-        { width: transform.sourceWidth, height: transform.sourceHeight }, { width: scene.width, height: scene.height });
-      const { opacity, adjustment } = latest.current.timelineState?.clips.find(entry => entry.clip.id === clipId)?.clip.canvasTransform ?? {};
+      const index = latest.current.timelineIndex;
+      const source = index?.sourceClip?.(clipId);
+      const read = (value: typeof transform) => canvasTransformFromObs({ ...obsItemPicture(value), flipX: value.scaleX < 0, flipY: value.scaleY < 0,
+        cropPixels: { top: value.cropTop, right: value.cropRight, bottom: value.cropBottom, left: value.cropLeft } },
+        { width: value.sourceWidth, height: value.sourceHeight }, { width: scene.width, height: scene.height });
+      const placed = read(transform);
+      if (source && (source.effects?.length || index?.output?.transitionSides.has(clipId))) {
+        latest.current.onTransformClip(clipId, applyMaterialGesture(source.canvasTransform, read(item.sceneItemTransform), placed));
+        return;
+      }
+      const { opacity, adjustment } = source?.canvasTransform ?? latest.current.timelineState?.clips.find(entry => entry.clip.id === clipId)?.clip.canvasTransform ?? {};
       if (adjustment) placed.adjustment = adjustment;
       latest.current.onTransformClip(clipId, opacity === undefined ? placed : { ...placed, opacity });
     }
@@ -156,10 +162,12 @@ export function ReferenceStage(props: Props): JSX.Element {
           const zIndex = reverseIndex + 2;
           return <Fragment key={layer.id}>
             {props.projectPath ? byLayer.get(layer.id)?.map((entry) => {
+              const source = props.timelineIndex?.sourceClip?.(entry.clip.id) ?? entry.clip;
               return <MediaCanvasLayer
                 key={JSON.stringify([props.projectPath, entry.clip.id, entry.asset.relativePath, entry.asset.sha256])}
                 asset={entry.asset}
-                clip={entry.clip}
+                clip={source}
+                look={entry.clip.canvasTransform}
                 timelineIndex={props.timelineIndex}
                 startMs={entry.startMs}
                 locked={layer.locked}
@@ -179,7 +187,7 @@ export function ReferenceStage(props: Props): JSX.Element {
                   event.preventDefault();
                   event.stopPropagation();
                   props.onSelectClip(entry.clip.id);
-                  setMediaContext({ clip: entry.clip, asset: entry.asset, x: event.clientX, y: event.clientY });
+                  setMediaContext({ clip: source, asset: entry.asset, x: event.clientX, y: event.clientY });
                 }}
                 onTransform={(transform) => props.onTransformClip(entry.clip.id, transform)}
               />;
@@ -254,6 +262,7 @@ function MediaCanvasLayer(props: {
   timelineIndex: Pick<TimelineStateIndex, 'motionLook'> | null;
   asset: LinkMediaAsset;
   clip: ReferenceMediaClip;
+  look: ReferenceCanvasTransform;
   startMs: number;
   locked: boolean;
   hidden: boolean;
@@ -272,7 +281,7 @@ function MediaCanvasLayer(props: {
   onTransform: (transform: ReferenceCanvasTransform) => void;
 }): JSX.Element {
   const { url, proxy, unavailable } = useStageSource(props.asset, props.projectPath, props.onPlaybackError);
-  const [preview, setPreview] = useState(props.clip.canvasTransform);
+  const [preview, setPreview] = useState<ReferenceCanvasTransform | null>(null);
   const gesture = useRef<CanvasGesture | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   usePreviewMediaLifecycle(videoRef, url);
@@ -281,7 +290,6 @@ function MediaCanvasLayer(props: {
   const playhead = props.playhead;
   const playing = props.playing;
   const sourceOffsetMs = props.clip.sourceOffsetMs ?? 0;
-  useLayoutEffect(() => setPreview(props.clip.canvasTransform), [props.clip.canvasTransform]);
   const hidden = props.hidden;
   // Kept in step with the playhead on every move, not through a render (0.5.9 E2): while playing only a drift over
   // 0.75 s is put right; stopped, dragging the playhead moves the video with it.
@@ -304,7 +312,7 @@ function MediaCanvasLayer(props: {
     event.stopPropagation();
     props.onSelect();
     event.currentTarget.setPointerCapture(event.pointerId);
-    gesture.current = { mode, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, origin: preview, latest: preview, direction: handle ? resizeDirection(handle) : { x: 0, y: 0 } };
+    gesture.current = { mode, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, origin: props.clip.canvasTransform, latest: props.clip.canvasTransform, direction: handle ? resizeDirection(handle) : { x: 0, y: 0 } };
   };
   const moveGesture = (event: PointerEvent<HTMLElement>): void => {
     const current = gesture.current;
@@ -337,13 +345,14 @@ function MediaCanvasLayer(props: {
     const current = gesture.current;
     gesture.current = null;
     props.onSnapGuides({ x: null, y: null });
+    setPreview(null);
     if (current.latest !== current.origin) props.onTransform(current.latest);
   };
   const cancelGesture = (event: PointerEvent<HTMLElement>): void => {
     const current = gesture.current;
     if (!current || current.pointerId !== event.pointerId) return;
     gesture.current = null;
-    setPreview(current.origin);
+    setPreview(null);
     props.onSnapGuides({ x: null, y: null });
   };
   // Drawn from what OBS gets (core media-obs-transform.ts), so the preview is what goes on air (E16): the box is the
@@ -352,7 +361,7 @@ function MediaCanvasLayer(props: {
   const draftLook = useLayerDraft(props.clip.id);
   const motion = usePlayheadValue(playhead, ms => !hidden
     ? props.timelineIndex?.motionLook(props.clip.id, ms) : undefined);
-  const placement = stagePlacement(draftLook ?? (gesture.current ? preview : motion ?? preview), { width: props.asset.width ?? props.canvasWidth, height: props.asset.height ?? props.canvasHeight },
+  const placement = stagePlacement(draftLook ?? preview ?? motion ?? props.look, { width: props.asset.width ?? props.canvasWidth, height: props.asset.height ?? props.canvasHeight },
     { width: props.canvasWidth, height: props.canvasHeight });
   const style: CSSProperties = {
     zIndex: props.zIndex,

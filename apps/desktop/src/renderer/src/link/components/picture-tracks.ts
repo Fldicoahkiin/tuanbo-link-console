@@ -18,6 +18,8 @@ type Landing = Span & { parent: ContentRef; locked: boolean };
 export type Span = { start: number; duration: number };
 export type Row = { id: string; renderKey?: string; locked: boolean; kind: Block['kind']; blocks: Block[] };
 export type PictureRows = {
+  whole?: { id: string; label: string; camera: boolean; apply: (effect: Effect['effect']) => void } | undefined;
+  clearCrop?: (() => void) | undefined;
   inline: MaterialCut[];
   rows: Row[]; selected: Block | undefined; select: (block: Pick<Block, 'key' | 'parent'>, keys?: readonly string[]) => void;
   hasBlockFocus: boolean; selectedKeys: ReadonlySet<string>; selectEffects: (keys: readonly string[]) => void;
@@ -28,15 +30,20 @@ export type PictureRows = {
   change: (block: Block, change: Span | 'remove' | 'toggle') => void;
 };
 export function blockTitle(block: Block): string {
-  return 'scene' in block ? block.scene.transition!.name : effectName(block.effect);
+  if ('scene' in block) return block.scene.transition!.name;
+  if (block.tuning?.manualCrop) return '手动裁剪';
+  const size = block.tuning?.dimensions;
+  return size ? size.width + ':' + size.height + ' 自定' : effectName(block.effect);
 }
 
 /** Non-overlapping spans share a row. Their owners and the order of the source layers are untouched. */
 export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioIds: ReadonlySet<string> = new Set()): Row[] {
   if (!item) return [];
+  const hasLooks = item.referenceMediaClips.some(clip => clip.effects?.length) || item.cues.some(cue => cue.effects?.length);
+  if (!hasLooks && !item.cues.some(cue => cue.actions.some(action => action.kind === 'obs.setProgramScene' && action.transition))) return [];
   const locks = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
   const effects: Block[] = [], transitions: Block[] = [];
-  const visual = [...cameraPictures(item), ...item.referenceMediaClips.filter(clip => !audioIds.has(clip.assetId))];
+  const visual = hasLooks ? [...cameraPictures(item), ...item.referenceMediaClips.filter(clip => !audioIds.has(clip.assetId))] : [];
   const junctions = clipJunctions(visual, rate);
   const layout = effectLayout(visual, junctions);
   for (const clip of visual) {
@@ -104,6 +111,37 @@ export function pictureRows(item: RundownItem | null, rate: MtcFrameRate, audioI
   });
 }
 
+// Rows are immutable between document revisions. Selection and playhead renders
+// share the same block lookup and inline cuts, without retaining old documents.
+type TrackIndex = { all: Map<string, Block>; inline: MaterialCut[]; transitions: Block[]; lanes: Row[] };
+const trackIndexes = new WeakMap<Row[], TrackIndex>();
+
+export function pictureTrackIndex(rows: Row[]): TrackIndex {
+  const cached = trackIndexes.get(rows);
+  if (cached) return cached;
+  const all = new Map<string, Block>();
+  const inline: MaterialCut[] = [], transitions: Block[] = [], lanes: Row[] = [];
+  for (const row of rows) {
+    for (const block of row.blocks) {
+      all.set(block.key, block);
+      if (block.kind === 'transition') transitions.push(block);
+    }
+    if (row.kind !== 'transition' || row.locked) {
+      lanes.push(row);
+      continue;
+    }
+    const blocks = row.blocks.filter(block => {
+      if (!('before' in block) || block.trackHidden) return true;
+      inline.push(block);
+      return false;
+    });
+    if (blocks.length) lanes.push({ ...row, blocks });
+  }
+  const index = { all, inline, transitions, lanes };
+  trackIndexes.set(rows, index);
+  return index;
+}
+
 export function pictureRowActions(rows: Row[], selectedKey: string | readonly string[] | undefined, select: PictureRows['select'],
   group: ClipGroup, apply: (cueId: string, scene: Scene) => void, timeline: TimelineStateIndex | null,
   rate: MtcFrameRate, report: (message: string) => void, selectedCueId?: string | null): PictureRows {
@@ -124,7 +162,7 @@ export function pictureRowActions(rows: Row[], selectedKey: string | readonly st
     if (id) select({ parent: target.parent, key: JSON.stringify([target.parent.id, id]) });
   };
   const keys = typeof selectedKey === 'string' ? [selectedKey] : selectedKey ?? [];
-  const all = new Map(rows.flatMap(row => row.blocks.map(block => [block.key, block] as const)));
+  const { all, inline, lanes } = pictureTrackIndex(rows);
   const chosen = keys.map(key => all.get(key)).filter((block): block is Block => !!block);
   const selectedKeys = new Set(chosen.map(block => block.key));
   const selected = chosen[0];
@@ -133,17 +171,19 @@ export function pictureRowActions(rows: Row[], selectedKey: string | readonly st
     if (matched.length) select(matched[0]!, matched.map(block => block.key));
     else group.select([]);
   };
-  const inline: MaterialCut[] = [];
-  const lanes = rows.flatMap(row => {
-    if (row.kind !== 'transition' || row.locked) return [row];
-    const blocks = row.blocks.filter(block => {
-      if (!('before' in block) || block.trackHidden) return true;
-      inline.push(block);
-      return false;
-    });
-    return blocks.length ? [{ ...row, blocks }] : [];
-  });
-  return { rows: lanes, inline, selected, select, hasBlockFocus: keys.length > 0, selectedKeys, selectEffects, landing,
+  const preferred = selectedCueId ?? group.selected.values().next().value;
+  const owner = preferred && group.selected.size <= 1 ? timeline?.effectOwner(preferred) : undefined;
+  const whole = owner && {
+    id: owner.id, label: owner.label, camera: 'camera' in owner,
+    apply(effect: Effect['effect']) {
+      const id = group.editPicture([owner.id], { effect, wholeClips: true });
+      if (id) select({ parent: { kind: 'camera' in owner ? 'cue' : 'clip', id: owner.id }, key: JSON.stringify([owner.id, id]) });
+    }
+  };
+  const cropId = selected?.kind === 'effect' && selected.parent.kind === 'clip' && selected.parent.id;
+  const clearCrop = cropId && timeline?.sourceClip(cropId)?.canvasTransform.crop
+    ? () => { if (!selected.locked) group.editPicture([cropId], { clearCrop: true }); } : undefined;
+  return { rows: lanes, inline, whole, clearCrop, selected, select, hasBlockFocus: keys.length > 0, selectedKeys, selectEffects, landing,
     addEffect: (effect, atMs, layerId) => place(effect, atMs, undefined, layerId),
     configure(block, kind, tuning, gesture) {
       if (block.locked) return;
