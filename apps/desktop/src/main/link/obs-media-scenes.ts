@@ -222,6 +222,8 @@ export class ObsMediaScenes {
   private readonly startedClips = new Map<string, { clipId: string; audible: boolean; editor?: boolean; startup?: { cursor: number; until: number } }>();
   // Filters on an OBS scene affect every use of that scene. Isolate them on a nested scene we own.
   private readonly cameraLooks = new Map<string, string>();
+  /** The one nested item we created or verified. A null ID awaits OBS's creation event or reply. */
+  private readonly cameraReferenceIds = new Map<string, number | null>();
   private readonly cameraItems = new Map<string, number>();
   private outputItems: OutputLayout | null = null;
   private materials: MaterialIndex | null = null;
@@ -453,7 +455,7 @@ export class ObsMediaScenes {
     this.invalidateScenes();
     this.creatingOutput = null; this.preparingCameras = Promise.resolve(); this.preparingLooks = Promise.resolve();
     this.creating.clear(); this.preparingMaterials.clear(); this.prepared.clear(); this.active.clear(); this.startedClips.clear();
-    this.cameraItems.clear(); this.cameraLooks.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false;
+    this.cameraItems.clear(); this.cameraLooks.clear(); this.cameraReferenceIds.clear(); this.savedMaterials.clear(); this.outputUuid = null; this.restoredItemIds = false;
     this.invalidateLayout(); this.layoutLayers = []; this.primed.clear(); this.looks.clear(); this.liveItems.clear();
     this.editorSeeks.clear(); this.liveEdits.clear(); this.openingDecoders.clear(); this.stoppingDecoders.clear(); this.untrusted.clear(); this.filterStates.clear(); this.filterProblems.clear(); this.canvas = null;
   }
@@ -599,15 +601,27 @@ export class ObsMediaScenes {
   }
 
   /** The inner reference changed. Keep the outer item ID so the next cut can hide it. */
-  cameraReferenceChanged(name: string): void {
-    if (name.startsWith(CAMERA_LOOK_PREFIX)) this.forgetCameraLook(name);
+  cameraReferenceChanged(name: string, created?: { sourceUuid: string; sceneItemId: number }): void {
+    if (!name.startsWith(CAMERA_LOOK_PREFIX)) return;
+    if (created && name === CAMERA_LOOK_PREFIX + created.sourceUuid) {
+      // The event can come before or after our CreateSceneItem reply. An
+      // additional copy of the same camera still has a different item ID.
+      const expected = this.cameraReferenceIds.get(name);
+      if (expected === null || expected === created.sceneItemId) {
+        this.cameraReferenceIds.set(name, created.sceneItemId);
+        return;
+      }
+    }
+    this.forgetCameraLook(name);
   }
 
   private forgetCameraLook(name: string): void {
     this.cameraRevision++;
+    this.cameraReferenceIds.delete(name);
     for (const [camera, wrapper] of this.cameraLooks) {
       if (name !== camera && name !== wrapper) continue;
       this.cameraLooks.delete(camera);
+      this.cameraReferenceIds.delete(wrapper);
       this.looks.delete(wrapper);
       this.filterStates.delete(wrapper);
       this.filterProblems.delete(wrapper);
@@ -628,7 +642,7 @@ export class ObsMediaScenes {
       const uuid = output?.sceneUuid ?? (!output ? (await this.request(() => this.client.call('CreateScene', { sceneName: MANAGED_OBS_SCENE_NAME }), '创建联动台输出')).sceneUuid : null);
       if (!current()) throw new Error('OBS 场景集合已更换，旧输出已作废');
       if (typeof uuid === 'string' && this.outputUuid !== uuid) {
-        this.outputUuid = uuid; this.openingDecoders.clear(); this.stoppingDecoders.clear(); this.cameraItems.clear(); this.cameraLooks.clear(); this.savedMaterials.clear(); this.restoredItemIds = false; this.invalidateLayout();
+        this.outputUuid = uuid; this.openingDecoders.clear(); this.stoppingDecoders.clear(); this.cameraItems.clear(); this.cameraLooks.clear(); this.cameraReferenceIds.clear(); this.savedMaterials.clear(); this.restoredItemIds = false; this.invalidateLayout();
       }
       if (typeof uuid === 'string') this.checkedScenes = revision;
     }).finally(() => { if (this.creatingOutput === pending) this.creatingOutput = null; });
@@ -1204,11 +1218,16 @@ export class ObsMediaScenes {
       const items = compositionItemsSchema.parse(response.sceneItems);
       if (items.length !== 1 || items[0]?.sourceUuid !== camera || !items[0].sceneItemEnabled)
         throw new Error(`「${sceneName}」中的机位已变化，请检查 OBS 场景`);
+      this.cameraReferenceIds.set(sceneName, items[0].sceneItemId);
     } else {
       const created = await this.request(() => this.client.call('CreateScene', { sceneName }), '创建机位特效场景');
       if (!created.sceneUuid) throw new Error('OBS 没有返回机位特效场景编号，请检查 OBS 版本');
-      await this.request(() => this.client.call('CreateSceneItem', { sceneName, sourceName: name, sceneItemEnabled: true }), '引用原机位');
+      this.cameraReferenceIds.set(sceneName, null);
+      const reference = await this.request(() => this.client.call('CreateSceneItem', { sceneName, sourceName: name, sceneItemEnabled: true }), '引用原机位');
       await this.request(() => this.client.call('SetPersistentData', { ...key, slotValue: created.sceneUuid }), '记住机位特效场景');
+      const observed = this.cameraReferenceIds.get(sceneName);
+      if (observed !== null && observed !== reference.sceneItemId) throw new Error('准备期间 OBS 机位已变化，请重新核对机位');
+      this.cameraReferenceIds.set(sceneName, reference.sceneItemId);
     }
   }
 

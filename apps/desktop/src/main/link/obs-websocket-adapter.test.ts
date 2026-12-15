@@ -20,7 +20,8 @@ describe('ObsWebSocketAdapter', () => {
     expect(changed).not.toHaveBeenCalled();
     client.emit('SceneItemEnableStateChanged', { ...item, sceneItemEnabled: false });
     client.emit('SceneItemRemoved', item);
-    expect(changed.mock.calls).toEqual([[item.sceneName], [item.sceneName]]);
+    client.emit('SceneItemCreated', { ...item, sceneItemId: 2, sourceUuid: '另一机位' });
+    expect(changed.mock.calls).toEqual([[item.sceneName], [item.sceneName], [item.sceneName, { sceneItemId: 2, sourceUuid: '另一机位' }]]);
   });
 
   it('读回时 OBS 更换场景集合，不能把前一个集合的节目场景算作仍在跟随', async () => {

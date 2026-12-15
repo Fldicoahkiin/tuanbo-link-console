@@ -1692,3 +1692,27 @@ it('读取归属时机位被替换，不能沿用旧编号写入同名机位', a
   await expect(scenes.prepareComposition('团播联动台·叠加·测试', ['近景'])).rejects.toThrow('机位已变化');
   expect(calls.some(call => call.requestType === 'CreateSceneItem' || call.requestType === 'SetPersistentData')).toBe(false);
 });
+
+it.each(['原机位', '新增机位'])('特效引用新增来源后停止切换，保留新增内容和上一画面（%s）', async sourceUuid => {
+  const { scenes, calls, responses, client } = fixture();
+  const camera = '原机位', wrapper = CAMERA_LOOK_PREFIX + camera;
+  responses.set('GetSceneList', { scenes: [{ sceneName: camera }] });
+  const send = client.call.bind(client);
+  const own = { sourceUuid: camera, sceneItemId: 1 };
+  vi.spyOn(client, 'call').mockImplementation(async (type, data) => {
+    if (type === 'CreateSceneItem' && typeof data === 'object' && data && 'sceneName' in data && data.sceneName === wrapper)
+      scenes.cameraReferenceChanged(wrapper, own);
+    return send(type, data);
+  });
+  await scenes.prepareCameraLooks([camera]);
+  calls.length = 0;
+  scenes.cameraReferenceChanged(wrapper, own);
+  await scenes.prepareCameraLooks([camera]);
+  expect(calls).toHaveLength(0);
+  scenes.cameraReferenceChanged(wrapper, { sourceUuid, sceneItemId: 2 });
+  responses.set('GetSceneItemList', { sceneItems: [{ sourceName: '新增来源', sceneItemId: 2, sceneItemEnabled: true }] });
+  await expect(scenes.compose('团播联动台·叠加·测试', [camera], {
+    sceneName: camera, transform: DEFAULT_REFERENCE_CANVAS_TRANSFORM
+  })).rejects.toThrow('机位已变化');
+  expect(calls.every(call => call.requestType.startsWith('Get'))).toBe(true);
+});

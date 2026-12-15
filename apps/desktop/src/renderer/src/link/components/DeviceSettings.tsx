@@ -10,7 +10,6 @@ import { Button, Card, Disclosure, Field, Notice, Select, Switch } from '../ui';
 import { IntegrationFooter } from './IntegrationOverview';
 import { LightingPortField, MscDeviceField } from './LightingMidiSettings';
 import { Ma2ConnectionSettings, type Ma2SettingsPane } from './Ma2ConnectionSettings';
-import { Ma2ReadResults } from './Ma2ReadResults';
 import { MtcPortField } from './TimecodeSettings';
 import { usePlayerConnections } from './usePlayerConnections';
 import type { SettingsCategory } from './settings-navigation';
@@ -85,7 +84,6 @@ export function Ma2Settings({ disabled, notify, onBusy, onNavigate }: Common & {
     </nav>
     <div className={pane === 'songs' ? 'settings-stack' : 'settings-columns'}>
       <Ma2ConnectionSettings pane={pane} onConnection={() => setPane('connection')} disabled={disabled} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={() => setPane('maintenance')} onAudioSettings={() => onNavigate('audio')}>
-        {method !== 'midi' && <Ma2ReadResults />}
         <Card title="Cue 试听">
           <Switch label="时间线选中 Cue 试听" help="开启后，单击时间线上的 Cue 可以试听。拖动只调整位置。" checked={auditionTimelineCue} onChange={event => {
             try { useDisplayPreferences.getState().setAuditionTimelineCue(event.currentTarget.checked); }

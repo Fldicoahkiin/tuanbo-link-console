@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Ma2Catalog, Ma2EffectLibrary } from '@tb/schema';
-import { materialReadResult, timelineReadResult } from './ma2-read-results';
+import { materialReadResult, readIndicator, timelineReadResult } from './ma2-read-results';
 
 const directory = { show: '排练', generation: '1', version: '3.9', entries: [1, 2, 3].map(target => ({ target, name: String(target) })) };
 const readAt = '2026-11-27T00:00:00Z';
@@ -37,4 +37,21 @@ describe('工程最近读取结果', () => {
       status: '未读完整', count: '1 / 1 个序列 · 1 个 Cue', detail: '读取中断',
     });
   });
+});
+
+it('只有已确认、无失败和转换错误的完整结果才标绿，当前状态优先于上次记录', () => {
+  const one = { ...catalog, directory: { ...directory, entries: directory.entries.slice(0, 1) } };
+  const done = timelineReadResult(one);
+  const job = { busy: false, error: '', message: '' };
+  expect(readIndicator(undefined).tone).toBe('idle');
+  expect(readIndicator(done).tone).toBe('success');
+  expect(readIndicator(done, { ...job, busy: true }).tone).toBe('reading');
+  expect(readIndicator(done, { ...job, busy: true, waiting: true }).tone).toBe('waiting');
+  expect(readIndicator(done, { ...job, error: '连接已断开' }).tone).toBe('failed');
+  expect(readIndicator(done, job, 'failed').tone).toBe('failed');
+  expect(readIndicator(done, job, 'skipped').tone).toBe('idle');
+  expect(readIndicator(timelineReadResult(catalog)).tone).toBe('warning');
+  expect(readIndicator(timelineReadResult({ ...one, sourceUnverified: true })).tone).toBe('warning');
+  expect(readIndicator(timelineReadResult({ ...one, entries: [{ ...timecode, conversionError: '转换失败' }] })).tone).toBe('warning');
+  expect(readIndicator(timelineReadResult({ ...one, entries: [{ ...timecode, error: '控台无响应' }] })).tone).toBe('failed');
 });

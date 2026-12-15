@@ -6,14 +6,14 @@ import { useDocumentStore } from './document-store';
 import { readMa2Programs, type Ma2ImportFailure } from '../view-models/read-ma2-programs';
 import { requireProjectLocation } from '../project-document';
 
-export const useMa2ReadStore = create<{ documentId: number | null; busy: boolean; progress: Ma2ReadProgress | null; activeId: string | null; message: string; openWorkspace: boolean; browserOpen: boolean }>(() => ({ documentId: null, busy: false, progress: null, activeId: null, message: '', openWorkspace: false, browserOpen: false }));
+export const useMa2ReadStore = create<{ documentId: number | null; busy: boolean; progress: Ma2ReadProgress | null; activeId: string | null; error: string; message: string; openWorkspace: boolean; browserOpen: boolean }>(() => ({ documentId: null, busy: false, progress: null, activeId: null, error: '', message: '', openWorkspace: false, browserOpen: false }));
 
 /** Component unmount is not a cancellation. The document owns results, this store owns the job. */
 export async function scanMa2(source: Ma2CatalogRequest, retry = false): Promise<void> {
   if (useMa2ReadStore.getState().busy) return;
-  useMa2ReadStore.setState({ documentId: useDocumentStore.getState().documentId, busy: true, message: '正在准备读取' });
+  useMa2ReadStore.setState({ documentId: useDocumentStore.getState().documentId, busy: true, error: '', message: '正在准备读取' });
   try { await runScan(source, retry); }
-  catch (error) { useMa2ReadStore.setState({ message: `读取未完成：${error instanceof Error ? error.message : String(error)}` }); throw error; }
+  catch (error) { useMa2ReadStore.setState({ error: error instanceof Error ? error.message : String(error), message: `读取未完成：${error instanceof Error ? error.message : String(error)}` }); throw error; }
   finally { useMa2ReadStore.setState({ busy: false, activeId: null, progress: null }); }
 }
 
@@ -72,7 +72,7 @@ async function runScan(source: Ma2CatalogRequest, retry: boolean): Promise<void>
     const message = state.message;
     current.executeForDocument(before.documentId, saveMa2ReadStateCommand(state, progressId));
     useMa2ReadStore.setState({ message });
-  } catch (error) { publications.flush(); useMa2ReadStore.setState({ message: `读取未完成：${error instanceof Error ? error.message : String(error)}` }); throw error; }
+  } catch (error) { publications.flush(); throw error; }
   finally { unsubscribe(); useMa2ReadStore.setState({ busy: false, activeId: null, progress: null }); }
 }
 

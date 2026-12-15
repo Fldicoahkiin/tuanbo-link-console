@@ -1,3 +1,4 @@
+import { Ma2ReadResults } from './Ma2ReadResults';
 import { Button, Card, ChoiceGroup, Notice, StatusBadge } from '../ui';
 import { setMa2Method, useMa2ModeStore, type Ma2EditorTransport } from '../stores/ma2-mode-store';
 import { P1ProjectSyncPanel } from './P1ProjectSyncPanel';
@@ -90,7 +91,7 @@ export function Ma2ConnectionSettings({ pane, onConnection, disabled, notify, ma
           <Button variant="ghost" disabled={locked} onClick={() => void setMethod('network')}>查看地址和登录设置</Button>
         </div>
       </> : null}
-      {method !== 'local' ? <Ma2NetworkSettings key={transport} transport={transport} onInvalidDraft={onConnection} onStatus={setNetwork} onBusy={setNetworkBusy} disabled={disabled || busy} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={onMaintenance} /> : null}
+      {method !== 'local' ? <Ma2NetworkSettings key={transport} transport={transport} onInvalidDraft={onConnection} onStatus={setNetwork} onBusy={setNetworkBusy} disabled={disabled || busy} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={onMaintenance} /> : <Ma2ReadResults />}
     </Card>
     {method === 'midi' && pane === 'songs' ? <Card title="MIDI 连接说明" description="控台接收设置与 P1 歌曲导入">
       <p>联动台播放时，在“MIDI 输出（到灯控台）”选择发给控台的 MIDI 接口。跟随 P1 时，让控台接收 P1 发出的时间码。播放后查看控台的时码槽是否在走，再打开起始码相同的 Timecode，查看执行器是否按顺序切换 Cue。</p>

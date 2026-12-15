@@ -174,6 +174,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     });
     this.client.on('SceneItemCreated', ({ sceneName, sceneUuid, sceneItemId, sourceName, sourceUuid }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeCreated(sceneUuid, sourceName, sceneItemId, sourceUuid);
+      else this.mediaScenes.cameraReferenceChanged(sceneName, { sourceUuid, sceneItemId });
     });
     this.client.on('SceneItemRemoved', ({ sceneName, sceneItemId, sourceName }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) {
