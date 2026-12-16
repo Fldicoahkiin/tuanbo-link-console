@@ -13,7 +13,7 @@ for (const [key, value] of Object.entries(extra)) {
 }
 const names = async (relative, pattern) => [...(await readFile(join(base, relative), 'utf8')).matchAll(pattern)].map(match => match[1]);
 const templates = await names('phosphor-engine/src/model/templates.rs', /^\s*\("([^"]+)", "/gm);
-const editorTemplates = await names('phosphor-engine/src/custom.rs', /^        name: "([^"]+)"/gm);
+const editorTemplates = await names('phosphor-engine/src/custom.rs', /^ {8}name: "([^"]+)"/gm);
 const quick = (await names('phosphor/src/app/quick.rs', /Quick::\w+ => "([^"]+)"/g)).slice(0, 7);
 if (templates.length !== 6 || editorTemplates.length !== 11 || quick.length !== 7) throw new Error('请核对工程模板、着色器模板和快捷画面');
 const presets = await names('phosphor-engine/src/model/shader_presets.rs', /^\s*b\("[^"]+", "([^"]+)"/gm);
