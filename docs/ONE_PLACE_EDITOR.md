@@ -80,7 +80,7 @@ VJ 视频循环用同一条内容时间线命令放置。按帧算每次开始�
 
 ## 时间线滚动到哪
 
-2026-12-16，内容编辑器和灯光工作台共用 `DeskCueLane.tsx`，只显示窗口内和跨过窗口左边缘的软件控台场景。按 `packages/core/src/desk.ts` 中的 `deskCueTime` 和 `deskPoint` 计算含延迟的位置，不额外推动节目时钟。见 `apps/desktop/src/renderer/src/link/components/desk-cue-lane.test.ts` 和 `apps/desktop/test-e2e/lighting-desk-timeline.browser.spec.ts`。
+2026-12-16，软件控台和灯光工作台共用 `ReferenceTimeline.tsx`，切换时保留同一个播放头和 `useTimelineViewport`。两页都能修改 MA2 Cue 和场景点，内容编辑器保留只读场景轨。三处共用 `DeskCueLane.tsx`，只显示窗口内和跨过窗口左边缘的软件控台场景。按 `packages/core/src/desk.ts` 中的 `deskCueTime` 和 `deskPoint` 计算含延迟的位置，不额外推动节目时钟。见 `apps/desktop/src/renderer/src/link/components/desk-cue-lane.test.ts`、`apps/desktop/test-e2e/lighting-desk-timeline.browser.spec.ts` 和 `apps/desktop/test-e2e/lighting-desk.browser.spec.ts`。
 
 2026-12-13 内容编辑器内，轨道和轨道头的滚轮默认左右移动，Shift 上下滚动，Ctrl 缩放。灯光工作台原有的滚轮定位不变。自动排列的特效行和轨道头以行位保留界面节点，删除首块不重建整行。见 `editor-effects.browser.spec.ts`。
 

@@ -11,10 +11,12 @@ import type { LightingTimelineProps } from './LightingTimeline';
 import { stampTimeline } from './timeline-stamp';
 import { useKeyCommands } from '../keys/useKeyCommands';
 import { keyRouter } from '../keys/key-router';
+import { useDeskTrack } from './DeskTrackEditor';
 
 /** `onPlayPause` is the timeline's play button, which the play key presses. */
 type Props = { lighting: LightingTimelineProps | undefined; playheadMs: number; durationMs: number; playing: boolean; frameRate: MtcFrameRate; clock: PlaybackClock; onPlayPause: () => void; onPlayingChange: (playing: boolean) => void; seek: TimelineSeek };
 export function useTimelineStamp(props: Props) {
+  const scene = useDeskTrack();
   const { lighting } = props;
   const error = useShortcutStore(state => state.error);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -26,6 +28,7 @@ export function useTimelineStamp(props: Props) {
     try {
       const output = props.clock.read();
       const ms = positionMs ?? (props.playing && output.ready ? output.positionMs : props.playheadMs);
+      if (scene?.visible && scene.target) { scene.add(ms); return; }
       if (lighting.onCreateCue) {
         if (!Number.isFinite(ms) || ms < 0 || ms >= props.durationMs) throw new Error('请在歌曲范围内添加 Cue');
         lighting.onCreateCue(ms);

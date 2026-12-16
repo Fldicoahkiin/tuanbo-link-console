@@ -26,10 +26,12 @@
   .timeline-display-panel { display: grid; gap: var(--space-half); }
   .timeline-panel-note { margin: 0; color: var(--color-text-secondary); font: 400 var(--type-caption)/1.8 var(--font-ui); overflow-wrap: anywhere; }
 
-  .reference-timeline[data-lighting-timeline='true'] .timeline-toolbar { flex-wrap: nowrap; gap: var(--space-2); height: 48px; min-height: 48px; padding: 8px var(--space-2); border-radius: 0; }
+  .lighting-workbench .reference-timeline { grid-template-columns: minmax(0, 1fr); }
+  .reference-timeline[data-lighting-timeline='true'] .timeline-toolbar > * { flex-shrink: 0; }
+  .reference-timeline[data-lighting-timeline='true'] .timeline-toolbar { overflow-x: auto; flex-wrap: nowrap; gap: var(--space-2); height: 48px; min-height: 48px; padding: 8px var(--space-2); border-radius: 0; }
   .reference-timeline[data-lighting-timeline='true'] .timeline-transport { padding: 0; border: 0; }
   .reference-timeline[data-lighting-timeline='true'] .timeline-transport > code { min-width: 96px; margin: 0; padding-inline: var(--space-1); font-size: 16px; font-weight: 600; }
-  @container lighting-timeline (max-width: 1050px) {
+  @container lighting-timeline (max-width: 1200px) {
     .reference-timeline[data-lighting-timeline='true'] .timeline-toolbar { gap: var(--space-1); padding-inline: var(--space-1); }
     .reference-timeline[data-lighting-timeline='true'] :is(.timeline-edit-controls, .timeline-view-controls, .timeline-transport) { gap: 2px; }
     .reference-timeline[data-lighting-timeline='true'] .timeline-transport > :is([aria-label='上一帧'], [aria-label='下一帧'], [aria-label='跳到时间线结尾']) { display: none; }

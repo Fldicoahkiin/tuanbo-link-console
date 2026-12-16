@@ -56,9 +56,9 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   useEffect(() => { if (external && player.state.error) notify(player.state.error, 'error'); }, [external, player.state.error, notify]);
   useEffect(() => { if (external) notify(player.state.status === 'preparing' ? '' : player.state.notice ?? '', 'info', 'player-notice'); }, [external, player.state.notice, player.state.status, notify]);
   const report = (error: unknown): void => notify(error instanceof Error ? error.message : String(error), 'error');
-  const reset = useCallback(() => {
-    seekQueue.current?.cancel(); seekQueue.current = null; runningSeek.current = null; dragPosition.current = null; setSeeking(false); cursorRef.current = 0; setLocalTransport('stopped');
-    if (!activeRef.current) playhead.set(0);
+  const reset = useCallback((startMs = 0) => {
+    seekQueue.current?.cancel(); seekQueue.current = null; runningSeek.current = null; dragPosition.current = null; setSeeking(false); cursorRef.current = startMs; setLocalTransport('stopped');
+    if (!activeRef.current) playhead.set(startMs);
   }, [playhead]);
   /** A seek starts: the cursor shows at once, before the render that stops following the clock. */
   const showSeek = (position: number): void => { followRef.current = false; setSeeking(true); playhead.set(position); };

@@ -12,7 +12,7 @@ type Props = {
   duration: number;
   playing: boolean;
   seek: (ms: number) => void;
-  edit?: { selected: number | null; pick: (at: number, ms: number) => void };
+  edit?: { selected: number | null; pick: (at: number, ms: number) => void; handlers: React.DOMAttributes<HTMLDivElement>; overlay: React.ReactNode };
 };
 
 export function deskCueWindow({ track, view, scale, duration }: Pick<Props, 'track' | 'view' | 'scale' | 'duration'>) {
@@ -34,7 +34,7 @@ export function deskCueWindow({ track, view, scale, duration }: Pick<Props, 'tra
 export function DeskCueLane(props: Props) {
   const scenes = useDocumentStore(s => s.project?.desk?.scenes);
   const names = new Map(scenes?.map(s => [s.slot, s.name]));
-  return <div className="desk-cue-lane" aria-label="软件控台场景" role="group">
+  return <div className="desk-cue-lane" aria-label="软件控台场景" role="group" tabIndex={props.edit ? 0 : undefined} {...props.edit?.handlers}>
     {deskCueWindow(props).map(({ cue, ms, left, width }) => {
       const name = names.get(cue.slot) ?? '场景 ' + (cue.slot + 1);
       const label = '软件控台 · ' + name + ' · ' + (ms / 1000).toFixed(3) + ' 秒';
@@ -48,5 +48,6 @@ export function DeskCueLane(props: Props) {
         <span>{name}</span>
       </Button>;
     })}
+    {props.edit?.overlay}
   </div>;
 }

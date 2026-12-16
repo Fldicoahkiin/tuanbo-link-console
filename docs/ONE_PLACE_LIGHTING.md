@@ -10,6 +10,8 @@
 
 2026-12-16，`apps/desktop/src/main/link/ma2-stage-service.ts` 只在手动读取时导出本机当前 Show 的 Fixture 和 Group。实体控台复用灯光工作台的网线连接，`apps/desktop/src/main/link/ma2-desk-stage.ts` 只读取 Fixture 和 Group。本机 MA 3D 匹配模式用本机 onPC 的 Fixture 提供三维灯位，保留实体控台的配接和灯组，不写回。`apps/desktop/src/main/link/ma2-desk-stage.test.ts` 核对连接、取消和切换 Show。离线 XML 使用相同的 `readStageInventory`。灯号、组、域地址和灯型副本由 `packages/core/src/desk-stage-import.ts` 转换，导入只执行一次工程命令。配接是否满足输出条件由 `deskPatchIssue` 检查。测试见 `apps/desktop/src/main/link/desk-stage.test.ts`、`packages/core/src/desk-stage-import.test.ts`。
 
+2026-12-16，用户确认两页都编辑 MA2 灯光轨和软件控台场景轨。两页共用 `CueWorkspace`、`ReferenceTimeline`、`useEditorTransport` 和 `useTimelineViewport`，切换只换上方面板。打点经 `useTimelineStamp` 按目标分发，MA2 沿用 `lightingEditHandler`，软件控台由 `DeskTrackEditor` 提交 `deskEditCommand`。内容编辑器保留只读场景轨。跨页打点、微调、撤销和播放头由 `apps/desktop/test-e2e/lighting-desk.browser.spec.ts` 验证。
+
 2026-12-16，GO 和空格复用首页的播放判断。未手动定位时采用节目设置的起播位置。自检和开启实灯都核对工程、会话和版本。离开工作区后，尚未写入的 RDM 改址任务取消，包括还在等授权的操作。批量改址在 `apps/desktop/src/main/link/desk-nodes.ts` 先复核原地址和占用范围，排出过程中不会重叠的顺序，再逐台写入并回读。模拟设备验证见 `apps/desktop/src/main/link/desk-nodes.test.ts`。
 
 实灯的启停、工程核对、错误和释放由 `apps/desktop/src/main/link/desk-output.ts` 管理。输出期间配灯或软件控台编排发生变化时发黑场并停止，歌曲改名、重排不受影响。配置和发现设备走 `desk.configure`，正式节目和 P1 不自动启动直出。详见 [软件控台](./SOFTWARE_LIGHTING_DESK.md)。由 `packages/core/src/desk.test.ts`、`apps/desktop/src/main/link/desk-output.test.ts` 和 `apps/desktop/src/main/link/desk-ai.test.ts` 验证。

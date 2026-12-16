@@ -14,6 +14,7 @@ import { DeskStageImport } from './DeskStageImport';
 import { DeskOutputPanel } from './DeskOutput';
 import { DeskProgrammer, DeskScenes } from './DeskScenes';
 import { DeskTimeline } from './DeskTimeline';
+import { useDeskTrack } from './DeskTrackEditor';
 import type { ProjectPlayer } from './ProjectPlayerControls';
 
 const pages = [['控台', SlidersHorizontal], ['场景', Grid2X2], ['平面图', MapPin], ['3D 舞台', Box], ['节目单', ListMusic], ['配接', Network], ['灯库', SquareLibrary], ['输出', MonitorPlay]] as const;
@@ -37,7 +38,7 @@ function DMX({ frame, full }: { frame: DeskFrame; full: boolean }) {
     })}</div></div>;
 }
 function Preview({ page, player, live, track, position, output, monitor, watch, ...props }: DeskEdit & DeskSelection & {
-  player: ProjectPlayer; page: Page; live: DmxLive; track: DeskTrack | undefined; position: number; output: boolean; monitor: boolean; watch: (open: boolean) => void;
+  player: ProjectPlayer; page: Page; live: DmxLive; track: DeskTrack | undefined; position: () => number; output: boolean; monitor: boolean; watch: (open: boolean) => void;
 }) {
   const { rig } = props;
   const [tick, set] = useState(() => performance.now());
@@ -53,7 +54,7 @@ function Preview({ page, player, live, track, position, output, monitor, watch, 
     return () => { bus.close(); channel.current = undefined; };
   }, [monitor, watch]);
   const moving = player.state.status === 'playing' || player.state.status === 'paused';
-  const ms = live.follow && moving ? player.view.readClock().positionMs : live.follow && !output ? position : performance.timeOrigin + tick;
+  const ms = live.follow && moving ? player.view.readClock().positionMs : live.follow && !output ? position() : performance.timeOrigin + tick;
   const frame = renderDesk(rig, live, ms, !output || moving ? track : undefined);
   const data = { lamps: frame.lamps, ms, width: rig.width, depth: rig.depth };
   useEffect(() => { channel.current?.postMessage(data); });
@@ -109,9 +110,8 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
   const status = observation?.output ?? initial;
   const [monitor, watch] = useState(false);
   const [selected, choose] = useSelectedProgram(notify);
-  const [cursor, seek] = useState({ id: '', at: 0 });
-  const held = player.state.status === 'playing' || player.state.status === 'paused';
-  const item = project?.rundown.find(s => s.id === (held ? player.state.itemId : selected)) ?? null;
+  const editor = useDeskTrack();
+  const item = editor?.item ?? null;
   const opening = observation?.phase === 'opening';
   const sending = deskSending(observation);
   const locked = sending || editingLocked;
@@ -156,7 +156,7 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
     if (status.active && observation?.phase !== 'stopping' && observation?.phase !== 'unknown') void control(!live.blackout && next.blackout ? { kind: 'blackout' } : { kind: 'mix', live: next });
   };
   // Only explicit adoption may take a trial rig across the project boundary.
-  const save = (next: Rig, track?: DeskTrack, adopt = false) => {
+  const save = (next: Rig, adopt = false) => {
     try {
       if (project !== useDocumentStore.getState().project) throw new Error('工程已经修改，请重新操作');
       if (editingLocked) throw new Error('P1 正在跟随，停止后再修改工程');
@@ -164,13 +164,11 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
       const checked = lightingDeskSchema.safeParse(next);
       if (!checked.success) throw new Error(checked.error.issues[0]?.message);
       if (previewing && !adopt) {
-        if (track) throw new Error('请先采用示例舞台，再给节目加灯光点。');
         setSample(current => current === sample ? checked.data : current);
         return true;
       }
       if (!project) throw new Error('请先新建或打开工程。');
-      if (track && (!project.desk || next !== project.desk)) throw new Error('请先完成配灯，再编排节目。');
-      useDocumentStore.getState().execute(deskEditCommand(next, track && item ? { id: item.id, track } : undefined));
+      useDocumentStore.getState().execute(deskEditCommand(next));
       return true;
     } catch (e) { fail(e); return false; }
   };
@@ -182,11 +180,7 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
     mix({ ...deskIdle, master: live.master, blackout: live.blackout, follow: !next, base: next ? 0 : null });
     show('控台');
   };
-  const position = cursor.id === item?.id ? cursor.at : item?.playback?.startMs ?? 0;
-  // The stopped cursor is a one-shot start position. Stop, Escape and natural song end share the same reset.
-  useEffect(() => {
-    if (cursor.id && (held || cursor.id !== item?.id)) seek({ id: '', at: 0 });
-  }, [held, cursor.id, item?.id]);
+  const position = () => editor?.playhead.read() ?? item?.playback?.startMs ?? 0;
   const tools = (node: ReactNode) => sidebar ? createPortal(node, sidebar) : node;
   const board = page === '控台' || page === '场景';
   const setup = !previewing && (!project || (!rig.fixtures.length && (board || page === '平面图' || page === '3D 舞台')));
@@ -205,8 +199,7 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
     </div>
     {!project?.desk && <Button size="sm" variant="ghost" disabled={locked || busy} onClick={() => trial(demoDesk())}>试用示例舞台</Button>}
   </div>;
-  const timeline = <DeskTimeline {...props} locked={locked || previewing} key={item?.id + (previewing ? ':sample' : ':project')} player={player} item={item} notify={notify} expanded={page === '节目单'} position={position}
-    seek={at => seek({ id: item?.id ?? '', at })} commit={track => save(rig, track)} />;
+  const timeline = <DeskTimeline {...props} locked={locked || previewing} key={item?.id + (previewing ? ':sample' : ':project')} player={player} item={item} notify={notify} expanded={page === '节目单'} />;
   return <section className="dmx" aria-label="软件控台工作区">
     {tools(<nav className="dmx-nav">{pages.map(([name, icon]) =>
       <Button variant="ghost" key={name} icon={icon} aria-current={name === page ? 'page' : undefined} onClick={() => show(name)}>{name}</Button>)}
@@ -216,7 +209,7 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
       <span data-active={status.active}>{observation?.phase === 'unknown' ? '输出状态无法确认' : observation?.phase === 'stopping' ? '正在停止输出' : opening ? '正在开启，调整灯光会取消' : status.active ? '实灯输出 · ' + status.sent + ' 帧' : previewing ? '示例试用 · 仅预演' : '离线预演'}</span>
       {previewing && <>
         {project && <Button size="sm" variant="primary" disabled={locked} onClick={() => {
-          if (save(rig, undefined, true)) { setSample(null); clearMix(); show('控台'); }
+          if (save(rig, true)) { setSample(null); clearMix(); show('控台'); }
         }}>采用示例舞台</Button>}
         <Button size="sm" variant="secondary" onClick={() => trial(null)}>退出示例</Button>
       </>}

@@ -117,7 +117,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
-    min-height: 300px;
+    min-height: 0;
     gap: var(--space-1);
   }
   .dmx-main:is([data-page='控台'], [data-page='场景'], [data-page='平面图']) {
@@ -378,116 +378,37 @@
     flex: none;
     max-height: 36%;
   }
+  .lighting-workbench .timeline-workbench > .dmx {
+    grid-area: 1 / 1;
+    container-type: size;
+  }
+  .lighting-workbench .desk-lighting-panel {
+    grid-area: 1 / 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    background: var(--color-surface);
+  }
+  .desk-lighting-panel + .dmx { visibility: hidden; }
   .dmx .dmx-timeline {
     display: grid;
     align-content: start;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: max-content;
     gap: var(--space-half);
-    container-type: inline-size;
   }
-  .dmx-timeline > * {
-    grid-column: 1 / -1;
-  }
-  .dmx-timeline > .dmx-row:first-child {
-    grid-area: 1 / 1;
-  }
-  .dmx-timeline > .dmx-song-tools {
-    grid-area: 1 / 2;
-    gap: var(--space-half);
-  }
-  .dmx-song-tools strong, .dmx-timeline > .dmx-row:first-child > span {
+  .dmx-song-name, .dmx-timeline > .dmx-row:first-child > span {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
     max-inline-size: 12em;
   }
-  .dmx-song-tools strong {
-    max-inline-size: 9em;
-  }
-  .dmx-song-tools output {
-    font-family: var(--font-numeric);
-    color: var(--color-text-secondary);
-    margin-inline-end: var(--space-half);
-  }
-  @container (max-width: 960px) {
-    .dmx-timeline > .dmx-row:first-child {
-      grid-area: 1 / 1 / 2 / -1;
+  .lighting-workbench .timeline-viewport { direction: ltr; }
+  .dmx .dmx-timeline > .dmx-row:first-child { margin-block: 0; }
+  @container (max-height: 440px) {
+    .dmx .dmx-main:is([data-page='控台'], [data-page='场景']) {
+      grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
     }
-    .dmx-timeline > .dmx-song-tools {
-      grid-area: 2 / 1 / 3 / -1;
-    }
-  }
-  .dmx-timeline .dmx-wave {
-    display: block;
-    grid-row: auto;
-    min-width: 0;
-    border-radius: var(--radius-sm);
-    background: var(--color-canvas);
-    touch-action: none;
-    user-select: none;
-  }
-  .dmx-wave .timeline-viewport {
-    overflow-y: hidden;
-    direction: ltr;
-  }
-  .dmx-wave .timeline-content {
-    cursor: crosshair;
-    overflow: hidden;
-  }
-  .dmx-wave .timeline-ruler {
-    height: var(--space-4);
-  }
-  .dmx-wave .timeline-ruler > span {
-    bottom: var(--space-1);
-  }
-  .dmx-wave .dmx-music {
-    height: var(--space-6);
-    cursor: crosshair;
-  }
-  .dmx-wave .dmx-music > :where(i, span, .dmx-region) {
-    position: absolute;
-    inset-block: 0;
-    pointer-events: none;
-  }
-  .dmx-music i {
-    border-left: 1px solid var(--color-beat);
-    opacity: 0.2;
-  }
-  .dmx-music i[data-strong='true'] {
-    opacity: 0.65;
-  }
-  .dmx-music span {
-    z-index: 2;
-    white-space: nowrap;
-    overflow: hidden;
-    color: var(--color-section);
-    font-size: var(--type-caption);
-  }
-  .dmx-music .dmx-region {
-    z-index: 3;
-    background: var(--color-accent-soft-strong);
-    border-inline: 1px solid var(--color-accent);
-  }
-  .dmx-wave .desk-cue-lane {
-    height: var(--space-4);
-  }
-  .dmx-wave .desk-cue-lane > .ui-button {
-    inset-block: var(--space-half);
-    min-height: 0;
-    cursor: ew-resize;
-    gap: 0;
-  }
-  .dmx-wave .desk-cue-lane small {
-    padding-inline-start: var(--space-half);
-    font: var(--type-caption) var(--font-numeric);
-  }
-  .dmx-wave .timeline-playhead {
-    top: 0;
-    z-index: 13;
-  }
-  .dmx-timeline[data-expanded='true'] .dmx-music {
-    height: calc(3 * var(--space-6));
   }
   @media (max-height: 800px) {
     .dmx-main:is([data-page='控台'], [data-page='场景']) {

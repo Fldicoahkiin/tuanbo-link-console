@@ -2,6 +2,41 @@
   .desk-cue-heading, .desk-cue-lane {
     order: 999998;
   }
+  .desk-track-tools, .desk-track-tools fieldset, .desk-track-tools label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+    gap: var(--space-1);
+    font: var(--type-control) var(--font-ui);
+    color: var(--color-text-secondary);
+  }
+  .desk-track-tools {
+    padding: var(--space-half) var(--space-2);
+    border-top: 1px solid var(--color-separator);
+  }
+  .desk-track-tools fieldset {
+    margin: 0;
+    border: 0;
+    padding: 0;
+  }
+  .desk-track-tools .ui-select { max-inline-size: 12em; }
+  .desk-track-tools .ui-input { inline-size: calc(var(--space-6) * 1.5); }
+  .desk-cue-lane[tabindex] { touch-action: none; }
+  .desk-cue-lane[tabindex] .ui-button { cursor: ew-resize; gap: 0; }
+  .desk-cue-lane[tabindex] small { padding-inline-start: var(--space-half); }
+  .desk-cue-lane .ui-button[aria-pressed=true], .desk-track-range {
+    background: var(--color-selection);
+    border-color: var(--color-accent-border);
+    color: var(--color-on-accent);
+  }
+  .desk-track-range {
+    position: absolute;
+    inset-block: 0;
+    pointer-events: none;
+    border-inline: 1px solid var(--color-accent);
+    opacity: 0.7;
+  }
   .desk-cue-lane {
     position: relative;
     background: var(--color-surface);

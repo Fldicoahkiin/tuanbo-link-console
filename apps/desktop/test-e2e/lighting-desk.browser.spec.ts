@@ -17,12 +17,19 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
     import './src/renderer/src/styles/layers.css';
     import './src/renderer/src/styles/tokens.css';
     import './src/renderer/src/link/ui/ui.css';
+    import { CueWorkspace } from './src/renderer/src/link/components/CueWorkspace';
     import './src/renderer/src/link/link.css';
+    import './src/renderer/src/link/project-workspace.css';
+    import './src/renderer/src/link/home-layout.css';
     import './src/renderer/src/link/appearance.css';
     import './src/renderer/src/link/interface.css';
     import { DeskCueLane } from './src/renderer/src/link/components/DeskCueLane';
     import { TitlebarStatus } from './src/renderer/src/link/components/TitlebarStatus';
     import './src/renderer/src/link/components/titlebar.css';
+    import './src/renderer/src/link/lighting.css';
+    import './src/renderer/src/link/timeline-editing.css';
+    import './src/renderer/src/link/lighting-workbench.css';
+    import './src/renderer/src/link/lighting-workbench-appearance.css';
     import LightingDesk from './src/renderer/src/link/components/LightingDesk';
     import { acceptMusicStructure } from '@tb/core/link';
     import { useShowStateStore } from './src/renderer/src/link/stores/show-state-store';
@@ -61,9 +68,16 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
     createRoot(document.getElementById('shared')).render(<Shared/>);
     const root=createRoot(document.getElementById('app'));
     window.addEventListener('test-leave',()=>root.unmount());
-    root.render(<LightingDesk editingLocked={false} sidebar={document.getElementById('side')}
+    const player={view,state:view.readControl(),controller};
+    const software=<LightingDesk editingLocked={false} sidebar={document.getElementById('side')}
       create={()=>notify('新建')} open={()=>notify('打开')} write={()=>notify('保存')}
-      player={{view,state:view.readControl(),controller}} notify={notify}/>);
+      player={player} notify={notify}/>;
+    const render=desk=>root.render(<CueWorkspace workspace="lighting" softwareDesk={desk?software:null} player={player}
+      playbackProject={null} coordinator={null} notify={notify} documentActions={{}} sidebarHost={document.getElementById('side')} toolbarHost={null} syncHost={null}
+      onOpenProject={()=>{}} onIndependent={()=>{}} onShowProject={()=>{}}/>);
+    window.addEventListener('test-workbench',()=>render(false));
+    window.addEventListener('test-desk',()=>render(true));
+    render(true);
     `
     },
     bundle: true,
@@ -77,6 +91,7 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
       '@tb/core/link': resolve('../../packages/core/src/link-public.ts')
     }
   });
+  page.setDefaultTimeout(5000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -84,11 +99,12 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
     route.fulfill({
       contentType: 'text/html',
       body: `<meta charset="UTF-8">
-    <div style="height:655px;display:grid;grid-template-columns:220px 1fr"><aside id="side"></aside><main style="min-height:0" id="app"></main></div><p id="notice"></p><div id="shared"></div>
+    <div style="height:655px;display:grid;grid-template-columns:220px 1fr"><aside id="side"></aside><main style="min-height:0;min-width:0" id="app"></main></div><p id="notice"></p><div id="shared"></div>
     <script>
     let active=false,blackout=false;
     const commands=[];
-    window.tbLink={getAutomaticMusicStatus:async()=>({jobs:[]}),onAutomaticMusicJob:()=>()=>{},
+    window.tbLink={onMa2AuditionState:()=>()=>{},controlMa2Audition:async()=>({version:1,revision:0,generation:0,phase:'idle',targets:[]}),prepareSelectedLights:async()=>{},chooseMa2ExecutorChannel:async()=>{},
+      getAutomaticMusicStatus:async()=>({jobs:[]}),onAutomaticMusicJob:()=>()=>{},
       resolveReferenceAudioUrl:async()=> 'song.wav',
       generateWaveform:async()=>({state:'verified',waveform:{sampleRate:1000,sampleCount:20000,spectrum:null,levels:[
         {samplesPerBucket:20,rhythm:null,wave:Int16Array.from({length:2000},(_,i)=>{
@@ -159,7 +175,7 @@ test('未开工程时默认空白，可以单独试用和退出示例', async ({
 test('示例可试调，未采用时不写工程、不允许加点、编排或直出', async ({ page }, info) => {
   const { btn, errors } = await deskPage(page);
   const badge = page.locator('.titlebar-overview');
-  await expect(page.locator('.dmx-wave canvas')).toBeVisible();
+  await expect(page.locator('.reference-timeline canvas')).toBeVisible();
   await expect(page.locator('.dmx-plot g')).toHaveCount(0);
   await expect(btn('加 Cue')).toBeDisabled();
   await expect(btn('一键编排')).toBeDisabled();
@@ -207,14 +223,14 @@ test('时间线共用吸附、缩放和逐帧定位，按选中场景打点，�
   await btn('采用示例舞台').click();
   await page.locator('.dmx-grid button').nth(1).click();
   await expect(page.getByLabel('灯光点场景')).toHaveValue('1');
-  const wave = page.locator('.dmx-wave');
+  const wave = page.locator('.reference-timeline');
   const cue = wave.locator('[data-at]');
   const width = () => wave.locator('.timeline-content').evaluate(el => el.clientWidth);
   const fit = await width();
-  await wave.locator('.dmx-music').click();
+  await wave.locator('.waveform-lane').click();
   await expect(wave).toBeFocused();
   await page.keyboard.press('n');
-  await expect(btn('吸附')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('.timeline-snap-state')).toHaveAttribute('aria-pressed', 'false');
   await page.keyboard.press('n');
   await page.keyboard.press('Control+Equal');
   await expect.poll(width).toBeGreaterThan(fit);
@@ -242,13 +258,13 @@ test('时间线共用吸附、缩放和逐帧定位，按选中场景打点，�
   await cue.click();
   await page.keyboard.press('Delete');
   await expect(cue).toHaveCount(0);
-  const music = wave.locator('.dmx-music');
+  const music = wave.locator('.waveform-lane');
   await music.dragTo(music, { sourcePosition: { x: 56, y: 15 }, targetPosition: { x: 270, y: 15 } });
   await expect(btn('重排选区')).toBeVisible();
   await btn('停用的节目').click();
   await expect(btn('一键编排')).toBeVisible();
-  await expect(page.locator('.dmx-song-tools')).toContainText('停用的节目');
-  await expect(wave.locator('.dmx-region')).toHaveCount(0);
+  await expect(page.locator('.dmx-song-name')).toContainText('停用的节目');
+  await expect(wave.locator('.desk-track-range')).toHaveCount(0);
   for (const size of [1024, 1280, 1536, 1920]) {
     await page.setViewportSize({ width: size, height: 720 });
     await expect.poll(() => page.locator('.dmx-timeline').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -303,9 +319,9 @@ test('P1 工程保留离线编排，播放键、输出自检和实灯都不可�
   await btn('采用示例舞台').click();
   await btn('节目单').click();
   await btn('加 Cue').click();
-  await expect(page.locator('.dmx-wave [data-at]')).toHaveCount(1);
+  await expect(page.locator('.reference-timeline [data-at]')).toHaveCount(1);
   await expect(btn('GO')).toBeDisabled();
-  await expect(btn('停止')).toBeDisabled();
+  await expect(page.locator('.dmx-timeline').getByRole('button', { name: '停止', exact: true })).toBeDisabled();
   await btn('输出').click();
   await expect(btn('输出自检')).toBeDisabled();
   await expect(btn('开启实灯输出')).toBeDisabled();
@@ -316,8 +332,8 @@ test('空格使用控台位置，停止键回到起播点，独立窗在配接�
   const { btn, errors } = await deskPage(page);
   await btn('试用示例舞台').click();
   await btn('采用示例舞台').click();
-  const wave = page.locator('.dmx-wave');
-  await wave.click({ position: { x: Math.floor((await wave.boundingBox())!.width / 2), y: 28 } });
+  const wave = page.locator('.reference-timeline');
+  await wave.locator('.waveform-lane').first().click();
   await page.keyboard.press('Space');
   await expect(page.locator('#notice')).toHaveText(/item@(99\d\d|10000)/);
   await page.keyboard.press('Escape');
@@ -446,7 +462,7 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await page.locator('.dmx-grid button').nth(1).click();
   await expect(page.locator('.dmx-grid button').nth(1)).toHaveAttribute('aria-pressed', 'true');
   expect(await page.locator('.dmx-plot svg').evaluate((e) => e.clientWidth)).toBeGreaterThan(200);
-  await expect(page.locator('.dmx-wave canvas')).toBeVisible();
+  await expect(page.locator('.reference-timeline canvas')).toBeVisible();
   await page.screenshot({ path: info.outputPath('desk.png') });
   expect(errors).toEqual([]);
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -497,36 +513,36 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText('item@1500');
   await btn('加 Cue').click();
-  await expect(page.locator('.dmx-wave [data-at]')).toHaveCount(1);
+  await expect(page.locator('.reference-timeline [data-at]')).toHaveCount(1);
   await btn('+10 ms').click();
-  await expect(page.locator('.dmx-wave [data-at]')).toHaveAttribute('data-at', '1510');
-  const wave = page.locator('.dmx-wave');
+  await expect(page.locator('.reference-timeline [data-at]')).toHaveAttribute('data-at', '1510');
+  const wave = page.locator('.reference-timeline');
   const box = (await wave.boundingBox())!;
-  await page.locator('.dmx-wave [data-at]').dragTo(wave, { sourcePosition: { x: 3, y: 9 }, targetPosition: { x: Math.floor(box.width / 2), y: 35 } });
-  await expect.poll(async () => Number(await page.locator('.dmx-wave [data-at]').getAttribute('data-at'))).toBeGreaterThan(9000);
+  await page.locator('.reference-timeline [data-at]').dragTo(wave, { sourcePosition: { x: 3, y: 9 }, targetPosition: { x: Math.floor(box.width / 2), y: 35 } });
+  await expect.poll(async () => Number(await page.locator('.reference-timeline [data-at]').getAttribute('data-at'))).toBeGreaterThan(9000);
   await btn('删除点').click();
-  await expect(page.locator('.dmx-wave [data-at]')).toHaveCount(0);
-  await wave.click({ position: { x: Math.floor(box.width / 2), y: 35 } });
+  await expect(page.locator('.reference-timeline [data-at]')).toHaveCount(0);
+  await wave.locator('.waveform-lane').first().click();
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText(/item@(99\d\d|10000)/);
-  await btn('停止').click();
+  await page.locator('.dmx-timeline').getByRole('button', { name: '停止', exact: true }).click();
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText('item@1500');
   await btn('一键编排').click();
-  await expect(page.locator('.dmx-wave [data-at]').first()).toBeVisible();
-  const count = await page.locator('.dmx-wave [data-at]').count();
+  await expect(page.locator('.reference-timeline [data-at]').first()).toBeVisible();
+  const count = await page.locator('.reference-timeline [data-at]').count();
   expect(count).toBeGreaterThanOrEqual(3);
   await btn('AI 分析乐句').click();
   await expect(page.getByText(/乐句分析 ·/)).toBeVisible();
   await btn('AI 编排').click();
-  await expect(page.locator('.dmx-wave [data-at]')).toHaveCount(count);
+  await expect(page.locator('.reference-timeline [data-at]')).toHaveCount(count);
   await page.getByLabel('延迟 ms').fill('200');
   const shared = page.locator('#shared .desk-cue-lane button').first();
-  const expected = Number(await page.locator('.dmx-wave [data-at]').first().getAttribute('data-at')) + 200;
-  await page.locator('.dmx-wave [data-at]').first().click();
+  const expected = Number(await page.locator('.reference-timeline [data-at]').first().getAttribute('data-at')) + 200;
+  await page.locator('.reference-timeline [data-at]').first().click();
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText('item@' + expected);
-  await btn('停止').click();
+  await page.locator('.dmx-timeline').getByRole('button', { name: '停止', exact: true }).click();
   await page.locator('.dmx-timeline .dmx-row').filter({ hasText: '渐变' }).getByRole('button', { name: / s$/ }).first().click();
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText('item@' + expected);
@@ -551,5 +567,73 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await expect(page.getByRole('dialog')).toContainText('127.0.0.1');
   await btn('取消').click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('灯光工作台和软件控台保留同一个播放头与缩放，两边都能编辑两轨并撤销', async ({ page }, info) => {
+  const { btn, errors } = await deskPage(page);
+  await btn('试用示例舞台').click();
+  await btn('采用示例舞台').click();
+  const timeline = page.locator('.reference-timeline');
+  const target = page.getByLabel('打点轨道', { exact: true });
+  const scene = timeline.locator('.desk-cue-lane [data-at]');
+  const ma2 = timeline.locator('.waveform-cue-point');
+  await expect(btn('GO')).toBeInViewport();
+  await btn('音乐分析').click();
+  await expect(page.getByRole('region', { name: '音乐节拍分段' })).toBeVisible();
+  await btn('关闭节拍分段').click();
+  await expect(btn('GO')).toBeInViewport();
+  await expect(target).toHaveValue('desk');
+  await timeline.locator('.waveform-lane').click();
+  await page.keyboard.press('m');
+  await expect(scene).toHaveAttribute('data-at', '10000');
+  await expect(scene).toBeInViewport();
+  await timeline.evaluate(el => el.setAttribute('data-linked', 'yes'));
+  const width = () => timeline.locator('.timeline-content').evaluate(el => el.clientWidth);
+  const fit = await width();
+  await page.keyboard.press('Control+Equal');
+  await expect.poll(width).toBeGreaterThan(fit);
+  const zoom = await width();
+  const offset = () => timeline.locator('.timeline-viewport').evaluate(el => el.scrollLeft);
+  await expect.poll(offset).toBeGreaterThan(0);
+  const left = await offset();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-workbench')));
+  await expect(target).toHaveValue('ma2');
+  await expect(timeline).toHaveAttribute('data-linked', 'yes');
+  await expect.poll(width).toBe(zoom);
+  await expect.poll(offset).toBe(left);
+  await timeline.focus();
+  await page.keyboard.press('m');
+  await expect(ma2).toHaveCount(1);
+  await scene.click();
+  await expect(target).toHaveValue('desk');
+  await btn('+10 ms').click();
+  await expect(scene).toHaveAttribute('data-at', '10010');
+  await page.getByLabel('灯光点场景').selectOption('1');
+  await expect(scene).toContainText('水波');
+  await timeline.screenshot({ path: info.outputPath('workbench.png') });
+  await expect(target).toBeInViewport({ ratio: 1 });
+  await scene.click();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-desk')));
+  await expect(btn('GO')).toBeVisible();
+  await expect(timeline).toHaveAttribute('data-linked', 'yes');
+  await expect.poll(width).toBe(zoom);
+  await expect(ma2).toHaveCount(1);
+  await expect(scene).toContainText('水波');
+  await timeline.screenshot({ path: info.outputPath('linked-desk.png') });
+  await btn('GO').click();
+  await expect(page.locator('#notice')).toHaveText('item@10010');
+  await target.selectOption('ma2');
+  await timeline.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('m');
+  await expect(ma2).toHaveCount(2);
+  await btn('撤销导入').click();
+  await expect(ma2).toHaveCount(1);
+  await expect(scene).toHaveAttribute('data-at', '10010');
+  await page.evaluate(() => window.dispatchEvent(new Event('test-workbench')));
+  await expect(target).toHaveValue('ma2');
+  await expect(ma2).toHaveCount(1);
+  await expect(scene).toContainText('水波');
   expect(errors).toEqual([]);
 });

@@ -17,14 +17,15 @@ export function useLightingCueSplit() {
 /** Space kept for the timeline until the operator drags the divider: its toolbar, ruler, Cue rows and some waveform, also in a 720-pixel-high window. */
 const TIMELINE_MINIMUM = 260;
 
-export function useLightingLibrarySplit() {
+export function useLightingLibrarySplit(scenes = false) {
+  const minimum = TIMELINE_MINIMUM + (scenes ? 48 : 0);
   const [ratio, setRatio] = useState(0.68);
   const [adjusted, setAdjusted] = useState(false);
   const [divider, setDivider] = useState<HTMLButtonElement | null>(null);
   const resize = (value: number): void => { setAdjusted(true); setRatio(Math.max(0.25, Math.min(0.8, value))); };
   const reset = (): void => { setAdjusted(false); setRatio(0.68); };
-  const minimumLibrary = adjusted ? '220px' : `min(560px, calc(100% - ${TIMELINE_MINIMUM + 8}px))`;
-  const style: CSSProperties = { gridTemplateRows: `minmax(${minimumLibrary}, ${ratio * 100}fr) 8px minmax(${adjusted ? 160 : TIMELINE_MINIMUM}px, ${(1 - ratio) * 100}fr)` };
+  const minimumLibrary = adjusted ? '220px' : `min(560px, calc(100% - ${minimum + 8}px))`;
+  const style: CSSProperties = { gridTemplateRows: `minmax(${minimumLibrary}, ${ratio * 100}fr) 8px minmax(${adjusted ? 160 : minimum}px, ${(1 - ratio) * 100}fr)` };
   // Notices sit above the timeline, never over its Cues (2026-10-30): the toast stack reads this distance.
   useLayoutEffect(() => {
     if (!divider) return;
