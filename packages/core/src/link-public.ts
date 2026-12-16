@@ -1,3 +1,4 @@
+export * from './desk-stage-import';
 export * from './desk';
 export * from './desk-effects';
 export * from './desk-score';

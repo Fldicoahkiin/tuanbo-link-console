@@ -205,6 +205,7 @@ export type LinkDesktopApi = {
   onNativeObsStatus(listener: (status: import('@tb/schema').NativeObsStatus) => void): () => void;
   onObsMediaPreparation(listener: (progress: import('@tb/schema').ObsMediaPreparation) => void): () => void;
   getNativePlaybackDevices(scope?: import('@tb/schema').NativeDeviceQueryRequest['scope'], recheck?: boolean): Promise<import('@tb/schema').NativePlaybackDevices>;
+  readDeskStage(input: import('@tb/schema').DeskStageRequest): Promise<import('@tb/schema').DeskStageSnapshot>;
   controlDesk(input: import('@tb/schema').DmxRequest): Promise<import('@tb/schema').DeskStatus>;
   discoverDesk(input: import('@tb/schema').DeskNodeRequest): Promise<import('@tb/schema').DeskNodes>;
   listenDesk(input: import('@tb/schema').DeskListen): Promise<import('@tb/schema').DeskNotes>;

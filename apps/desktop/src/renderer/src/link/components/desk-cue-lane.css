@@ -1,0 +1,30 @@
+@layer pages {
+  .desk-cue-heading, .desk-cue-lane {
+    order: 999998;
+  }
+  .desk-cue-lane {
+    position: relative;
+    background: var(--color-surface);
+    border-block-end: 1px solid var(--color-separator);
+  }
+  .desk-cue-lane > .ui-button {
+    position: absolute;
+    top: var(--space-1);
+    bottom: var(--space-1);
+    height: auto;
+    min-width: 0;
+    overflow: hidden;
+    justify-content: flex-start;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    border-inline-start: 2px solid var(--color-accent);
+    background: var(--color-input);
+    font-size: var(--type-caption);
+  }
+  .desk-cue-lane > .ui-button > span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding-inline: var(--space-1);
+  }
+}

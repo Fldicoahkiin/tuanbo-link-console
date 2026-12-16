@@ -1,6 +1,7 @@
 import { usePhosphorTimelineDrop } from './usePhosphorTimelineDrop';
 import { stageTimelineDrop, type StageClipPlacement } from './stage-file-drop';
 import { useWorkspaceTimeline } from './workspace-timeline-scope';
+import { DeskCueLane } from './DeskCueLane';
 import { PixelLane } from './PixelLane';
 import { useAutomaticMusicAnalysis } from '../runtime/use-automatic-music-analysis';
 import { MusicBeatMarkers } from './MusicBeatMarkers';
@@ -253,7 +254,8 @@ export function ReferenceTimeline(source: Props): JSX.Element {
   const musicRow = props.workspaceMode !== 'stage' && musicDisplay.sections && beatSegments.points.length > 0;
   const { sectionRow, rulerHeight } = timelineMusicLayout({ ...props, musicRow }, musicDisplay);
   const cuePoints = useTimelineCuePoints(props);
-  const { audioTop, contentStyle, headingStyle, visualTracks, showAudioTracks } = timelineLayout({ ...props, sectionRow, musicRow, pixelRow: Boolean(props.onPixelSelect && (props.showPixelLane || props.musicItem?.pixelTrack?.cues.length)) }, viewport.contentWidth, viewport.pixelsPerSecond, viewport.gridSize);
+  const desk = props.workspaceMode === 'visual' || props.lightingWorkspace ? props.musicItem?.deskTrack : undefined;
+  const { audioTop, contentStyle, headingStyle, visualTracks, showAudioTracks } = timelineLayout({ ...props, sectionRow, musicRow, deskRow: !!desk?.cues.length, pixelRow: Boolean(props.onPixelSelect && (props.showPixelLane || props.musicItem?.pixelTrack?.cues.length)) }, viewport.contentWidth, viewport.pixelsPerSecond, viewport.gridSize);
   // The playhead line, the time above it and the page turning while playing follow the playhead straight into the DOM.
   const playheadLine = useRef<HTMLSpanElement>(null);
   const playheadTime = useRef<HTMLElement>(null);
@@ -351,6 +353,7 @@ export function ReferenceTimeline(source: Props): JSX.Element {
           onDeleteLayer={props.onDeleteLayer}
         />)}
         {props.lighting ? <LightingHeadings {...props.lighting} durationMs={props.durationMs} /> : null}
+        {!!desk?.cues.length && <div className="track-heading desk-cue-heading">软件控台</div>}
         {pixels?.heading}
         <div className="timeline-new-layer-heading">{props.workspaceMode === 'stage' && !props.layers.length && <span className="track-heading">VJ</span>}</div>
       </div></div>
@@ -378,6 +381,7 @@ export function ReferenceTimeline(source: Props): JSX.Element {
             onOpenMenu={(target, x, y) => setClipContext({ target, x, y })} onSelectClip={props.onSelectClip} onSelectCue={props.onSelectCue}
             onMoveClip={props.onMoveClip} onMoveCue={props.onMoveCue} onTrim={props.onTrim} onDropAsset={props.onDropAsset} onDropObsResource={props.onDropObsResource} />}
           {props.lighting ? <LightingLanes {...props.lighting} cueNumbers={cuePoints.editorCues} cueEndMs={props.referenceAudio ? props.durationMs : 86_399_000} snapTime={(ms) => snap({ ...props, durationMs: 86_399_000 }, ms, snapEnabled, props.lightingWorkspace ? [] : props.audioEditor?.snapPoints ?? [], snapThresholdMs)} getPlaybackPosition={() => props.playing && clock.read().ready ? clock.read().positionMs : props.playheadMs} scrollLeft={viewport.view.left} viewportWidth={viewport.view.width} playhead={props.playhead} timeAtClientX={viewport.editTimeAtClientX} onSeek={(ms) => { props.onPlayheadChange(ms); if (!props.externalTransport && audioRef.current) seekTimelineAudio(audioRef.current, ms); }} pixelsPerSecond={viewport.pixelsPerSecond} /> : null}
+          {!!desk?.cues.length && <DeskCueLane track={desk} view={viewport.view} scale={pixelsPerSecond} playing={props.playing} duration={props.durationMs} seek={ms => seekTo(ms, true, false)} />}
           {pixels?.lane}
           {props.lightingWorkspace ? <div className="timeline-new-layer-drop" /> : null}
           {!props.lightingWorkspace && props.referenceAudio ? <div className="timeline-audio-end" style={{ left: props.referenceAudio.durationMs / 1000 * viewport.pixelsPerSecond }}><span>音频结束{props.durationMs > props.referenceAudio.durationMs ? ` · 内容超出 ${((props.durationMs - props.referenceAudio.durationMs) / 1000).toFixed(2)} 秒` : ''}</span></div> : null}

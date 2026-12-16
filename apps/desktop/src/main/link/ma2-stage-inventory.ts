@@ -96,6 +96,25 @@ function positionChannels(preset: XmlElement, known: Set<number>, unresolved: Se
     return [{ id, attribute, ...(part > 1 && { instance: part }), value }];
   });
 }
+export function readDeskStageFiles(files: string[]) {
+  let fixtures: string | undefined, groups: string | undefined, show: string | undefined;
+  for (const xml of files) {
+    const { root } = parseMa2Xml(xml);
+    const name = child(root, 'Info')?.getAttribute('showfile');
+    if (!name?.trim()) throw new Error('导出文件缺少 Show 名称，请从 onPC 重新导出。');
+    if (show && name.toLowerCase() !== show.toLowerCase()) throw new Error('灯具和灯组来自不同的 Show，请重新选择。');
+    show = name;
+    const hasFixtures = children(root, 'Fixture').length > 0;
+    const hasGroups = children(root, 'Group').some(g => child(g, 'Subfixtures'));
+    if (hasFixtures && hasGroups) throw new Error('请分别导出 Fixture 和 Group。');
+    if (hasFixtures && !fixtures) fixtures = xml;
+    else if (hasGroups && !groups) groups = xml;
+    else throw new Error('请选择一份 Fixture XML，另可同时选择一份 Group XML。');
+  }
+  if (!fixtures || !show) throw new Error('请选择含有灯号的 Fixture XML。');
+  return { show, inventory: readStageInventory(show, fixtures, groups) };
+}
+
 export function readStageInventory(
   show: string,
   fixtures: string,

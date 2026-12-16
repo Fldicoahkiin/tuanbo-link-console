@@ -1,3 +1,4 @@
+import { deskGroups } from '@tb/core/link';
 import { useState } from 'react';
 import { deskDefault, deskEffects, deskSupports, deskToggle } from '@tb/core/link';
 import type { DeskLook, DmxLive } from '@tb/schema';
@@ -62,7 +63,7 @@ export function DeskProgrammer({ live, mix, ids, select, rig }: Props) {
     <strong>选灯 {ids.length}</strong><Button size="sm" variant="secondary" onClick={() => select(rig.fixtures.map(f => f.id))}>全选</Button>
     <Button size="sm" variant="ghost" onClick={() => select([])}>清空</Button>
     <Button size="sm" variant="ghost" disabled={!live.programmer} onClick={() => mix({ ...live, programmer: null })}>释放调节</Button></div>
-    <div className="dmx-row">{[...new Set(rig.fixtures.map(f => f.group))].map(g => <Button key={g} variant="secondary" size="sm" onClick={() => select(rig.fixtures.filter(f => f.group === g).map(f => f.id))}>{g}</Button>)}</div>
+    <div className="dmx-row">{[...new Set(rig.fixtures.flatMap(deskGroups))].map(g => <Button key={g} variant="secondary" size="sm" onClick={() => select(rig.fixtures.filter(f => deskGroups(f).includes(g)).map(f => f.id))}>{g}</Button>)}</div>
     <fieldset disabled={!ids.length}>
       <div className="dmx-row"><input aria-label="灯光颜色" type="color" value={look.color} onChange={e => change({ color: e.target.value })} />
         {['#ffffff', '#ffb458', '#ff3244', '#48dcff', '#6271ff', '#b77bff'].map(color => <Button aria-label={color} key={color} style={{ backgroundColor: color }} className="dmx-swatch" onClick={() => change({ color })} />)}</div>

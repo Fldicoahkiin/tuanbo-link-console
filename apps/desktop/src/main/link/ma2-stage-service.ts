@@ -167,13 +167,15 @@ export class Ma2StageService {
     await run(guard(from) + `gma.cmd('SelectDrive 1');gma.cmd('LoadShow ${to} /nc');return 'sent'`, 'show-file');
     await this.loaded(run, to);
   }
-  private async inventory(run: StageRun, dir: string, show: string, full: boolean) {
+  private async inventory(run: StageRun, dir: string, show: string, full: boolean | 'desk') {
     const key = 'tbl_inv_' + unique();
     const file = async (pool: string, folder: string, range: string, required: boolean) => {
       const name = key + pool;
       const path = join(dir, folder, name + '.xml');
-      await run(guard(show) + `gma.cmd('SelectDrive 1');gma.cmd('Export ${range} ${name} /nc');return 'sent'`);
+      const drive = full === 'desk' ? '' : "gma.cmd('SelectDrive 1');";
+      await run(guard(show) + drive + `gma.cmd('Export ${range} ${name} /nc');return 'sent'`);
       if (!(await exists(path))) {
+        if (full === 'desk' && required) throw new Error('未在本机读到配接，请在 onPC 选择本机盘并检查灯号，或改用 XML。');
         if (required) throw new Error('onPC 没有导出配接，请确认 Show 已加载并含有 Fixture ID');
         return undefined;
       }
@@ -186,10 +188,10 @@ export class Ma2StageService {
     };
     const f = await file('f', 'fixtures', 'Fixture 1 Thru 99999', true);
     const groups = full ? await file('g', 'importexport', 'Group 1 Thru 9999', false) : undefined;
-    const layouts = full ? await file('l', 'importexport', 'Layout 1 Thru 9999', false) : undefined;
-    const presets = full ? await file('p', 'importexport', 'Preset 2.1 Thru 2.9999', false) : undefined;
+    const layouts = full === true ? await file('l', 'importexport', 'Layout 1 Thru 9999', false) : undefined;
+    const presets = full === true ? await file('p', 'importexport', 'Preset 2.1 Thru 2.9999', false) : undefined;
     const inventory = readStageInventory(show, f!, groups, layouts, presets);
-    if (full) {
+    if (full === true) {
       const types = [...new Set(inventory.fixtures.flatMap((f) => (f.typeNumber ? [f.typeNumber] : [])))];
       for (const number of types) {
         const xml = await file('t' + number, 'library', 'FixtureType ' + number, false);
@@ -204,10 +206,7 @@ export class Ma2StageService {
     }
     return inventory;
   }
-  readLiveRig() {
-    return this.exclusive(async () => {
-      this.rig = null;
-      await this.identify.stop();
+  private async currentStage() {
       const { run, directory, generation } = this.connect('preview');
       const dir = await directory();
       const local = await run("return gma.show.getvar('PATH')");
@@ -215,6 +214,24 @@ export class Ma2StageService {
         throw new Error('请连接本机正在运行的 onPC。');
       const show = await run("return gma.show.getvar('SHOWFILE')");
       if (!show) throw new Error('请先在 onPC 打开要试跑的 Show。');
+      return { run, dir, generation, show };
+  }
+  readDeskStage(check: () => void) {
+    return this.exclusive(async () => {
+      check();
+      const { run, dir, show } = await this.currentStage();
+      const guarded: StageRun = script => { check(); return run(script); };
+      const inventory = await this.inventory(guarded, dir, show, 'desk');
+      await guarded(guard(show) + "return 'ok'");
+      check();
+      return { show, inventory };
+    });
+  }
+  readLiveRig() {
+    return this.exclusive(async () => {
+      this.rig = null;
+      await this.identify.stop();
+      const { run, dir, generation, show } = await this.currentStage();
       const inventory = await this.inventory(run, dir, show, true);
       const camera = await run(guard(show) + "local o=gma.show.getobj;local p=gma.show.property;" +
         "local h=o.handle('Camera 1');if not h or p.get(h,'Name')~='Front' then h=o.handle('Camera Front') end;" +

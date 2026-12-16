@@ -1,3 +1,5 @@
+import { deskStageRequestSchema, deskStageSnapshotSchema } from '@tb/schema';
+import { readDeskStageFiles } from './link/ma2-stage-inventory';
 import { DeskOutput } from './link/desk-output';
 import { deskNodes } from './link/desk-nodes';
 import { arrangeWithModel, listenWithModel } from './link/desk-ai';
@@ -1342,6 +1344,12 @@ function registerIpc(
     const programData=process.env.ProgramData;
     return {...local,directory:()=>detectMa2DataDirectory(join(programData,'MA Lighting Technologies','grandma'),local.version)};
   },join(app.getPath('userData'),'stage-layouts'),message=>{void logger.record({level:'warning',category:'device',device:'MA2',message}).catch(console.error);});
+  handle('link:desk-stage', (_event, raw: unknown) => lightingDesk!.withNodes(async check => {
+    const request = deskStageRequestSchema.parse(raw);
+    if (request.kind === 'files') return deskStageSnapshotSchema.parse(readDeskStageFiles(request.xml));
+    await ma2NetworkReady;
+    return deskStageSnapshotSchema.parse(await stageService.readDeskStage(check));
+  }));
   handle('link:ma2-stage-live-rig', async () => { await ma2NetworkReady; return stageService.readLiveRig(); });
   if (includesAiLighting && ma2Network.songLighting) {
     const songs = ma2Network.songLighting;
