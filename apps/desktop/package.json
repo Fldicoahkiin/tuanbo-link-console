@@ -30,7 +30,9 @@
       "onlyLoadAppFromAsar": true
     },
     "files": [
-      "out/**",
+      "out/main/**",
+      "out/preload/**",
+      "out/renderer/**",
       "!out/**/*.map",
       "build/icon.ico",
       "package.json"

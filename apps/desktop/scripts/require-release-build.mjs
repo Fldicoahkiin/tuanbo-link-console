@@ -1,6 +1,21 @@
 import { readFile, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, matchesGlob } from 'node:path'
 import { developmentAccessIn } from '../../../scripts/release-config.mjs'
+
+// electron-builder merges adjacent file patterns into one FileSet. Scan all output if
+// the configuration has additional platform rules, remapped paths or no allowlist.
+function outputIncluded(packager) {
+  const files = packager.config.files
+  if (!Array.isArray(files) || packager.platformSpecificBuildOptions?.files) return () => true
+  const patterns = []
+  for (const item of files) {
+    if (typeof item === 'string') patterns.push(item)
+    else if (item?.from == null && item?.to == null && Array.isArray(item?.filter)) patterns.push(...item.filter)
+    else return () => true
+  }
+  const include = patterns.filter(pattern => !pattern.startsWith('!'))
+  return file => !include.length || include.some(pattern => matchesGlob(join('out', file), pattern))
+}
 
 /** electron-builder beforePack. Only an `electron-vite build --mode release` bundle may become a package: a development
  * build keeps the local test entry (TBLINK_LOCAL_TEST_ACCESS, .local-test-access) that unpackaged e2e runs rely on. */
@@ -18,7 +33,9 @@ export default async function requireReleaseBuild(context) {
   const output = join(context.packager.projectDir, 'out')
   const resources = [context.packager.config.extraResources, context.packager.platformSpecificBuildOptions?.extraResources]
   if (feature.test(JSON.stringify(resources))) throw new Error(`${version} 的打包资源中含有 AI 编灯组件`)
+  const included = outputIncluded(context.packager)
   for (const file of await readdir(output, { recursive: true })) {
+    if (!included(file)) continue
     if (/\.(?:[cm]?js|html|css)$/.test(file) && feature.test(await readFile(join(output, file), 'utf8'))) {
       throw new Error(`${version} 的 ${file} 中含有 AI 编灯组件`)
     }

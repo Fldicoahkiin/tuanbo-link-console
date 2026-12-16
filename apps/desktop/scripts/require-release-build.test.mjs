@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -20,6 +20,32 @@ test('打包只接受 release 构建：开发构建的本机测试入口一律�
   }
   await assert.rejects(requireReleaseBuild(await project(undefined)), /ENOENT/)
   await requireReleaseBuild(await project('const getLicenseStatus = async () => (await getLicenseService()).status();'))
+})
+
+test('安装包只收录正式的主进程、预加载和界面构建，仍检查每个正式目录', async () => {
+  const { build } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.deepEqual(build.files.filter(file => file.startsWith('out/')), ['out/main/**', 'out/preload/**', 'out/renderer/**'])
+  const context = await project('const ready = true')
+  context.packager.appInfo.version = '0.5.31'
+  const out = join(context.packager.projectDir, 'out')
+  const addChunk = async dir => {
+    await mkdir(join(out, dir), { recursive: true })
+    const file = join(out, dir, 'chunk.js')
+    await writeFile(file, 'const page = "AI 编灯"')
+    return file
+  }
+  await addChunk('toolbar-e2e/renderer/assets')
+  for (const files of [build.files, [{ filter: build.files }]]) {
+    context.packager.config.files = files
+    await requireReleaseBuild(context)
+    for (const dir of ['main/chunks', 'preload', 'renderer/assets']) {
+      const file = await addChunk(dir)
+      await assert.rejects(requireReleaseBuild(context), /chunk\.js 中含有 AI 编灯/)
+      await writeFile(file, 'const page = "软件控台"')
+    }
+  }
+  context.packager.config.files = ['out/**']
+  await assert.rejects(requireReleaseBuild(context), /toolbar-e2e/)
 })
 
 test('0.5.19 的资源、控台接口和异步页面都按稳定版范围核对', async () => {
