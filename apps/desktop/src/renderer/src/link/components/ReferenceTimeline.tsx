@@ -21,15 +21,15 @@ import { LightingMusicSectionRow } from './LightingMusicSections';
 import { cueEventEntries } from './cue-event-view';
 import { WaveformCuePoints } from './WaveformCuePoints';
 import { lightingMaterialDropHandlers, type ConsoleCueDrag } from './lighting-material-drag';
+import { useRulerDrag, playheadPlace } from './useRulerDrag';
 import { useFrameValue } from './useFrameValue';
-import { timelineMotion } from './timeline-motion';
 import { AudioTimelineSegments } from './AudioTimelineSegments';
 import { AudioTrackLane } from './AudioTrackLane';
 import { DEFAULT_TIMELINE_BEAT_LEVEL, type AudioEditor } from './useAudioEditor';
 import { SongPaddingHandles } from './SongPaddingHandles';
 import { lightingSnapPoints, markerSnapPoints, timelineSnapPoints } from './timeline-snap-points';
 import { useTimelineSnap } from '../stores/timeline-view-store';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTimelineAudio, type PlaybackClock } from './useTimelineAudio';
 import {
   lightingTrackEnabled, songMusicSource,
@@ -63,8 +63,6 @@ import { keyInTimeline } from '../keys/key-owner';
 import { editorEditKeys, editorTransportKeys, timelineEditKeys, timelineTransportKeys, type TimelineSeek } from './timeline-commands';
 import { commandKeyLabel, markSplitHintShown, splitHintShown } from '../stores/shortcut-store';
 import { usePlayheadPaint, type EditorPlayhead } from './editor-playhead';
-import { DragSession } from './drag-session';
-import { keyRouter } from '../keys/key-router';
 import type { PendingMark } from '../view-models/picture-on-air';
 
 // Animate the two overlays without laying out the timeline on every playback frame.
@@ -412,37 +410,6 @@ export function ReferenceTimeline(source: Props): JSX.Element {
   </section>;
 }
 
-function useRulerDrag(props: Pick<Props, 'lightingWorkspace' | 'onPlayingChange' | 'onPlayheadChange' | 'timelineState'>,
-  focus: () => void, seek: (clientX: number, phase: 'moving' | 'released') => void) {
-  const latest = useRef(props);
-  latest.current = props;
-  const [drag] = useState(() => new DragSession<number>(globalThis, pointer => {
-    if (pointer === null && !latest.current.lightingWorkspace) latest.current.onPlayheadChange(0, 'cancelled');
-  }, keyRouter));
-  const frame = useFrameValue((x: number) => { if (drag.current() !== null) seek(x, 'moving'); });
-  const cancel = frame.cancel;
-  useEffect(() => { cancel(); drag.end(); }, [props.timelineState.itemId, cancel, drag]);
-  useEffect(() => () => { drag.dispose(); }, [drag]);
-  return {
-    onPointerDown(event: PointerEvent<HTMLElement>): void {
-      if (event.button !== 0) return;
-      if (props.lightingWorkspace) props.onPlayingChange(false);
-      focus(); drag.begin(event.currentTarget, event.pointerId, event.pointerId); frame.flush(event.clientX);
-    },
-    onPointerMove(event: PointerEvent<HTMLElement>): void {
-      if (drag.current() !== event.pointerId) return;
-      timelineMotion.moved(); frame.push(event.clientX);
-    },
-    onPointerUp(event: PointerEvent<HTMLElement>): void {
-      if (drag.current() !== event.pointerId) return;
-      cancel(); seek(event.clientX, 'released'); drag.end();
-    },
-    onPointerCancel(event: PointerEvent<HTMLElement>): void {
-      if (drag.current() === event.pointerId) { cancel(); drag.end(); }
-    }
-  };
-}
-
 function snap(
   props: Pick<Props, 'durationMs' | 'frameRate'> & Partial<Pick<Props, 'lightingWorkspace' | 'lighting'>>,
   milliseconds: number,
@@ -453,14 +420,6 @@ function snap(
   return timelineInteractionTime(milliseconds, props.durationMs, props.frameRate, enabled, enabled ? snapPointsNear(snapPointsMs, [milliseconds], snapThresholdMs + 1) : [], snapThresholdMs);
 }
 
-
-/** Where the playhead line and the time above it go: the time keeps `inset` inside the
- * visible part and hides when the playhead is scrolled out of view. */
-function playheadPlace(playheadMs: number, pixelsPerSecond: number, scrollLeft: number, viewportWidth: number, inset: number): { left: number; timeLeft: number; visible: boolean } {
-  const left = playheadMs / 1_000 * pixelsPerSecond;
-  return { left, timeLeft: Math.min(Math.max(left, scrollLeft + inset), scrollLeft + viewportWidth - inset),
-    visible: left >= scrollLeft && left <= scrollLeft + viewportWidth };
-}
 
 function useTimelineDisplay(input: Props) {
   const { timelineRef, audioHeight, setAudioHeight } = useAudioRowHeight(Math.max(1, input.audioEditor?.tracks.length ?? 0), timelineRulerHeight(input));

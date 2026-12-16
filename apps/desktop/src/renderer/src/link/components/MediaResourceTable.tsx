@@ -18,7 +18,7 @@ import {
 import { OBS_DRAG_TYPE, setMediaDrag, type ObsResource } from './resource-library-model';
 import { ownKeys } from '../keys/key-owner';
 
-import { indexResources, type MediaAvailability, type MediaFilter, type MediaRow, type MediaSort } from './media-resource-index';
+import { indexResources, type MediaFilter, type MediaRow, type MediaSort } from './media-resource-index';
 export type { MediaFilter, MediaSort } from './media-resource-index';
 export type MediaRenameTarget = { kind: 'asset' | 'folder'; id: string } | null;
 export type MediaContextTarget =

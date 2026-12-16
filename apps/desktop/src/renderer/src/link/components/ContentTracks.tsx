@@ -6,8 +6,8 @@ import { useClipTransitions } from './ClipTransitions';
 import type { PictureRows } from './picture-tracks';
 import { placementProbe, contentTrimBounds, frameAtMilliseconds, playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds, type ContentRef, type ResolvedTimelineState, type TimelineSpan } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, LinkProject, MtcFrameRate, ReferenceMediaClip, RundownItem, VisualLayer } from '@tb/schema';
-import { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE, type ObsResource } from './ResourceLibrary';
-import { parseObsResource } from './resource-library-model';
+import { OBS_DRAG_TYPE, type ObsResource } from './ResourceLibrary';
+import { parseObsResource, readMediaDrag } from './resource-library-model';
 import { clipLabel, cueLabel, TimelineClip, TimelineCue, timelineCueSpan, type TimelineItemHeld } from './TimelineItems';
 import { TimelineNewLayerDrop, type NewLayerDrop } from './TimelineNewLayerDrop';
 import type { TimelineTarget } from './TimelineContextMenu';
@@ -220,14 +220,15 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
   const drop = (event: DragEvent<HTMLElement>, layer?: VisualLayer): void => {
     event.preventDefault();
     event.stopPropagation();
-    const assetId = event.dataTransfer.getData(MEDIA_DRAG_TYPE);
+    const asset = readMediaDrag(event.dataTransfer);
+    const assetId = asset?.assetId;
     if (assetId && event.altKey) return replaceDroppedPicture(event, props.group, assetId);
     const startMs = timelineInteractionTime(viewport.timeAtClientX(event.clientX), props.durationMs, props.frameRate, snap.enabled, snapPoints(), snap.thresholdMs);
     if (event.dataTransfer.files.length) {
       props.onDropFiles(Array.from(event.dataTransfer.files), startMs, layer?.id ?? null, event.shiftKey);
       return;
     }
-    if (assetId) { props.onDropAsset(assetId, startMs, layer?.id ?? null, event.shiftKey); return; }
+    if (assetId) { props.onDropAsset(assetId, startMs, layer?.id ?? null, asset.pictureOnly || event.shiftKey); return; }
     const value = event.dataTransfer.getData(OBS_DRAG_TYPE);
     if (value) props.onDropObsResource(parseObsResource(value), startMs, layer?.id ?? null);
   };

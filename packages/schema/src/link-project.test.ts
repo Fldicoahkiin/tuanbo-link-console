@@ -41,7 +41,14 @@ describe('link project schema', () => {
     const withTrack = { ...beat, rundown: [{ ...beat.rundown[0]!, deskTrack }] };
     expect(requiredSchemaVersion(withTrack)).toBe(23);
     expect(linkProjectSchema.safeParse({ ...withTrack, schemaVersion: 19 }).success).toBe(false);
-    expect(parseLinkProject({ ...withTrack, schemaVersion: 20 }).rundown[0]?.deskTrack).toEqual(deskTrack);
+    const legacyDesk = parseLinkProject({ ...withTrack, schemaVersion: 20 });
+    expect(legacyDesk.rundown[0]?.deskTrack).toEqual(deskTrack);
+    expect(legacyDesk.schemaVersion).toBe(23);
+    const picture = { ...beat, rundown: [{ ...beat.rundown[0]!, visualLayers: [{ id: 'v', name: '画面', muted: true }] }] };
+    expect(parseLinkProject({ ...picture, schemaVersion: 20 }).schemaVersion).toBe(20);
+    const combined = { ...picture, rundown: [{ ...picture.rundown[0]!, pixelTrack: { cues: [] } }] };
+    expect(requiredSchemaVersion(parseLinkProject({ ...combined, schemaVersion: 23 }))).toBe(23);
+    expect(linkProjectSchema.safeParse({ ...combined, schemaVersion: 20 }).success).toBe(false);
     expect(legacyReadableSchemaVersion).toBe(2);
     expect(parseLinkProject({ ...empty, schemaVersion: 3 }).schemaVersion).toBe(3);
     expect(beat.rundown[0]?.music).toEqual(music);

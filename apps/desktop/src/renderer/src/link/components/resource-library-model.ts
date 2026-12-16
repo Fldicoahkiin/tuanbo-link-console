@@ -24,7 +24,7 @@ export function parseObsResource(value: string): ObsResource {
 }
 
 export function buildObsVisualResources(inventory: LinkObsInventory | null): ObsResource[] {
-  return inventory?.scenes.filter(name => name !== MANAGED_OBS_SCENE_NAME && !name.startsWith(VJ_OBS_PREFIX)).map(obsSceneResource) ?? [];
+  return inventory?.scenes.filter(name => name !== MANAGED_OBS_SCENE_NAME && !name.startsWith(VJ_OBS_PREFIX) && !name.startsWith(CAMERA_LOOK_PREFIX)).map(obsSceneResource) ?? [];
 }
 
 function obsSceneResource(name: string): ObsResource {

@@ -15,8 +15,6 @@ import { basename, extname, join } from 'node:path';
 import { obsProjectorDisplaysSchema, type LinkAction, type ObsProjectorDisplays, type ObsProjectorSelection } from '@tb/schema';
 import {
   MANAGED_OBS_SCENE_NAME,
-  VJ_MIXER_LABEL,
-  VJ_OBS_PREFIX,
   sameObsProjectorMonitor,
   type DecoderReading,
   type LinkActionExecutor,

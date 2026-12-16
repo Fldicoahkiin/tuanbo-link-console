@@ -1,3 +1,4 @@
+import { VjResourcePanel, type VjWorkspace } from './VjResourcePanel';
 import { mediaAccept } from '@tb/core/link';
 import type { ObsSourceKind } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
@@ -46,8 +47,8 @@ const noAssets: LinkMediaAsset[] = [];
 const noScenes: ObsResource[] = [];
 
 export type ResourceSection = 'local' | 'obs';
-type Props = {
-  section: ResourceSection;
+type Props = ({ section: ResourceSection } | { section: 'vj'; hasProgram: boolean; vjWorkspace: VjWorkspace; midiTrigger: React.ReactNode;
+  onAddVjMaterial: (assetId: string, count: number, stillDurationMs?: number) => void }) & {
   onSection: ((section: ResourceSection) => void) | undefined;
   folders: LinkMediaFolder[];
   assets: LinkMediaAsset[];
@@ -58,7 +59,7 @@ type Props = {
   selectedAssetId: string | null;
   selectedObsResourceId: string | null;
   pictureTools: PictureTools;
-  onImport: (files: File[], folderId: string | null) => void;
+  onImport: (files: File[], folderId: string | null, mode?: 'vj-library') => void;
   onAddFolder: (name: string, parentId: string | null) => void;
   onRenameFolder: (folderId: string, name: string) => void;
   onMoveFolder: (folderId: string, parentId: string | null) => void;
@@ -94,8 +95,10 @@ export function ResourceLibrary(props: Props): JSX.Element {
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState('');
   const [query, setQuery] = useState('');
-  const [panel, setSection] = useState<Section>(props.section);
-  const section = panel === 'local' || panel === 'obs' ? props.section : panel;
+  const vj = props.section === 'vj';
+  const [panel, setSection] = useState<Section>(vj ? 'local' : props.section);
+  const assets = useMemo(() => vj ? props.assets.filter(asset => asset.kind !== 'audio') : props.assets, [props.assets, vj]);
+  const section = vj ? 'local' : panel === 'local' || panel === 'obs' ? props.section : panel;
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [grid, setGrid] = useState(false);
   const [sort, setSort] = useState<MediaSort>('name');
@@ -114,7 +117,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
 
   const requestImport = (kind: LinkMediaKind | 'all', folderId: string | null): void => {
     importFolderId.current = folderId;
-    if (inputRef.current) inputRef.current.accept = mediaAccept(kind);
+    if (inputRef.current) inputRef.current.accept = vj ? [mediaAccept('video'), mediaAccept('image')].join(',') : mediaAccept(kind);
     inputRef.current?.click();
     setContext(null);
   };
@@ -135,17 +138,17 @@ export function ResourceLibrary(props: Props): JSX.Element {
 
   const show = (next: typeof section) => { if (next === 'local' || next === 'obs') props.onSection?.(next); setSection(next); setContext(null); setQuery(''); setRenameTarget(null); setNewFolderParentId(undefined); };
   const local = section === 'local';
-  return <div className="editor-resource-sidebar">
-    <EditorTools section={section} show={show} />
+  const browser = <>
+    {!vj && <EditorTools section={section} show={show} />}
     <input ref={inputRef} hidden multiple type="file" onChange={(event) => {
       const files = Array.from(event.currentTarget.files ?? []);
       event.currentTarget.value = '';
-      if (files.length) props.onImport(files, importFolderId.current);
+      if (files.length) props.onImport(files, importFolderId.current, vj ? 'vj-library' : undefined);
     }} />
     {section === 'transition' ? <TransitionLibrary tools={props.pictureTools} connected={props.obsStatus === 'connected'}
       transitions={props.inventory?.transitions ?? []} refresh={props.onRefreshObs} /> :
       section === 'effect' ? <EffectLibrary tools={props.pictureTools} /> :
-    <aside aria-label={local ? '本地素材库' : 'OBS 场景列表'}
+    <aside aria-label={vj ? 'VJ 素材库' : local ? '本地素材库' : 'OBS 场景列表'}
     className={`resource-library panel ${fileDropActive ? 'is-file-drop-active' : ''}`}
     onDragEnter={(event) => {
       if (event.dataTransfer.types.includes('Files')) setFileDropActive(true);
@@ -163,10 +166,11 @@ export function ResourceLibrary(props: Props): JSX.Element {
       event.preventDefault();
       setFileDropActive(false);
       const files = Array.from(event.dataTransfer.files);
-      if (files.length > 0) props.onImport(files, selectedFolderId);
+      if (files.length > 0) props.onImport(files, selectedFolderId, vj ? 'vj-library' : undefined);
     }}
   >
-    <div className="asset-tools">
+    {vj ? <div className="vj-video-toolbar"><AssetSearch label="搜索素材" placeholder="搜索素材" query={query} setQuery={setQuery} />
+      <Button variant="secondary" size="sm" onClick={() => requestImport('all', null)}>导入素材</Button></div> : <div className="asset-tools">
       {section === 'local' && <div className="asset-types" role="group" aria-label="素材类型">
         {filters.map(([value, label]) => <Button key={value} variant="ghost" size="sm" aria-pressed={filter === value}
           onClick={() => setFilter(value)}>{label}</Button>)}
@@ -178,7 +182,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
         {local ? <IconButton size="sm" label="新建文件夹" icon={FolderPlus} onClick={() => setNewFolderParentId(selectedFolderId)} />
           : <IconButton size="sm" label="刷新场景" icon={RefreshCw} disabled={props.obsStatus !== 'connected'} onClick={props.onRefreshObs} />}
       </div>
-    </div>
+    </div>}
     {local && selectedFolderId ? <div className="resource-folder-location"><span>导入到：{props.folders.find((folder) => folder.id === selectedFolderId)?.name}</span><button onClick={() => setSelectedFolderId(null)}>返回根目录</button></div> : null}
     {newFolderParentId !== undefined ? <NewFolderEditor
       parentName={props.folders.find((folder) => folder.id === newFolderParentId)?.name ?? '资源库根目录'}
@@ -194,7 +198,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
       key={section}
       rowHeight={section === 'obs' ? 32 : grid ? 104 : 56}
       folders={local ? props.folders : noFolders}
-      assets={local ? props.assets : noAssets}
+      pictureOnly={vj} assets={local ? assets : noAssets}
       view={local && grid ? 'grid' : 'list'}
       emptyMessage={query ? '没有找到匹配的素材，试试其他名称' : section === 'obs' ? props.obsStatus === 'connected' ? 'OBS 中暂无场景' : '连接 OBS 后，可在这里选择场景' : filter === 'audio' ? '点导入或拖入音频文件' : filter === 'folder' ? '点新建文件夹来整理素材' : '点导入，或把素材拖到这里'}
       availability={props.assetAvailability}
@@ -211,7 +215,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
       onToggleFolder={(folderId) => setExpandedFolderIds((current) => toggleSetValue(current, folderId))}
       onSelectFolder={setSelectedFolderId}
       onSelectAsset={props.onSelectAsset}
-      onAddAssetToTimeline={props.onAddAssetToTimeline}
+      onAddAssetToTimeline={id => props.onAddAssetToTimeline(id, vj ? 'picture' : 'cursor')}
       onRenameAsset={(assetId, name) => { props.onRenameAsset(assetId, name); setRenameTarget(null); }}
       onRenameFolder={(folderId, name) => { props.onRenameFolder(folderId, name); setRenameTarget(null); }}
       onCancelRename={() => setRenameTarget(null)}
@@ -246,6 +250,13 @@ export function ResourceLibrary(props: Props): JSX.Element {
     /> : null}
     {sourceKind ? <ObsSourceDialog kind={sourceKind} scenes={props.inventory?.scenes ?? []} onClose={() => setSourceKind(null)} /> : null}
     </aside>}
+  </>;
+  return <div className="editor-resource-sidebar">{props.section === 'vj' ?
+      <VjResourcePanel inventory={props.inventory} obsStatus={props.obsStatus} scenes={obsVisuals} onRefresh={props.onRefreshObs}
+        matrix={{ assets: props.assets, projectPath: props.projectPath, preview: props.onSelectAsset, missing: id => props.assetAvailability?.[id]?.fileAvailable === false }}
+        workspace={props.vjWorkspace} asset={props.assets.find(asset => asset.id === props.selectedAssetId) ?? null}
+        assetMissing={Boolean(props.selectedAssetId && props.assetAvailability?.[props.selectedAssetId]?.fileAvailable === false)}
+        addMaterial={props.onAddVjMaterial} onAddScene={props.onAddObsResource} hasProgram={props.hasProgram} midiTrigger={props.midiTrigger}>{browser}</VjResourcePanel> : browser}
   </div>;
 }
 

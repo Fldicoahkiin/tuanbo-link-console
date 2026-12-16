@@ -1,8 +1,8 @@
 import type { LinkAction, ReferenceAudio } from '@tb/schema';
-import { addMediaAssetsCommand, type VjTimelineAction, type LinkCommand } from '@tb/core/link';
+import { isVjTimelineAction, vjTimelineMedia, vjGroupMedia, addMediaAssetsCommand, type VjTimelineAction, type LinkCommand } from '@tb/core/link';
 import { currentShowWait } from '../stores/show-state-store';
 import { videoSound, type PreparedMedia } from './video-audio-import';
-import { assertDocumentSession } from '../stores/document-store';
+import { assertDocumentSession, useDocumentStore } from '../stores/document-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
@@ -142,4 +142,46 @@ export function actionsFromObsResource(resource: ObsResource): LinkAction[] {
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export function createIntegrationActions(input: WorkspaceActionsInput) {
+  const refreshObs = async (): Promise<void> => {
+    try {
+      const next = await linkDesktopViewModel.readObsInventory();
+      useIntegrationStore.getState().setInventory(next);
+      input.notify(`OBS 资源已刷新：${next.scenes.length} 个场景，${next.inputs.length} 个输入。`);
+    } catch (error) {
+      input.notify(toMessage(error), 'error');
+    }
+  };
+  const testAction = async (action: LinkAction): Promise<void> => {
+    if (!input.coordinator && !isVjTimelineAction(action)) return;
+    try {
+      if (isVjTimelineAction(action)) {
+        if (!input.projectPath) throw new Error('请先保存工程，再触发 VJ 素材');
+        if (action.kind === 'vj.phosphorColumn') {
+          await linkDesktopViewModel.triggerPhosphorColumn(action.column, action.layer);
+          input.notify(`已发送：${action.label}`);
+          return;
+        }
+        if (action.kind === 'vj.launch') await linkDesktopViewModel.launchVjClip(vjTimelineMedia(input.project, input.projectPath, action));
+        else await linkDesktopViewModel.launchVjGroup(vjGroupMedia(input.project, input.projectPath, action.groupId));
+      } else await input.coordinator?.testAction(action);
+      input.notify(`测试成功：${action.label}`);
+    } catch (error) {
+      input.notify(toMessage(error), 'error');
+    }
+  };
+  return { refreshObs, testAction };
+}
+
+export function runMutation(input: WorkspaceActionsInput, operation: () => void): boolean {
+  try {
+    operation();
+    return true;
+  } catch (error) {
+    useDocumentStore.getState().clearError();
+    input.notify(toMessage(error), 'error');
+    return false;
+  }
 }

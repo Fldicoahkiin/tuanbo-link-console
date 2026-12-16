@@ -35,7 +35,10 @@ describe('LinkProjectService', () => {
     const next = deskEditCommand(demoDesk(), { id: 'song', track: {
       bpm: 118, delay: 200, cues: [{ at: 1500, slot: 2, fade: 300, auto: false }]
     } }).execute(old);
-    expect(await service.save(path, next)).toBe(backup);
+    await expect(service.olderFormatFile(path, next.schemaVersion)).resolves.toMatchObject({ pictureEffects: 'combined' });
+    await expect(service.save(path, next)).rejects.toThrow('需要确认');
+    expect(await readFile(path, 'utf8')).toBe(content);
+    expect(await service.save(path, next, { replaceOlderFormat: true })).toBe(backup);
     const reopened = await new LinkProjectService().open(path);
     expect(reopened.schemaVersion).toBe(23);
     expect(reopened.desk).toEqual(next.desk);

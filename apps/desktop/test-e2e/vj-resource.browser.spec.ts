@@ -91,7 +91,7 @@ test('VJ 在窄侧栏挑视频、拖放静音片段，与实时场景和输出�
         onAddVjMaterial={actions.addVjMaterial} onAddAssetToTimeline={(id,quiet)=>actions.addAssetClip(id,4000,undefined,quiet)} /></aside>
         <main id="workbench"><div id="panels"><VjPreviewStage asset={project.mediaAssets.find(a=>a.id===selectedAssetId)??null} assets={project.mediaAssets} mixer={mixer} projectPath="C:/project.tblink" lowPower={false}/>
           <div id="program-picture"/><VjOutputStage mixer={mixer} lowPower={false} mappingPreview/><aside className="vj-inspector-host" id="inspector" ref={setInspectorHost}/></div>
-          <div id="tracks"><ContentTracks layers={item.visualLayers} clips={item.referenceMediaClips} cues={item.cues}
+          <div id="tracks"><ContentTracks group={{ selected: new Set(), select: noop }} layers={item.visualLayers} clips={item.referenceMediaClips} cues={item.cues}
           assets={new Map(project.mediaAssets.map(asset=>[asset.id,asset]))} frameRate={project.timebase.frameRate} durationMs={20000}
           playhead={playhead} timelineState={new TimelineStateIndex(project,item).at(0)} airtime={new Map()} onAirtime={null}
           pending={new Set()} pendingMark={{text:'',title:''}} selectedClipId={null} selectedCueId={null} beatSnapPoints={[]} markerSnapPoints={[]} playing={false}

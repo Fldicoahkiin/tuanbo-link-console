@@ -16,8 +16,6 @@ import {
   splitContentCommand,
   timecodeToMilliseconds,
   trimContentCommand,
-  vjTimelineMedia,
-  vjGroupMedia,
   isVjTimelineAction, vjTrackIds,
   type VjTimelineAction,
   type ContentRef,
@@ -30,13 +28,11 @@ import {
   type ReferenceCanvasTransform,
   type ReferenceMediaClip
 } from '@tb/schema';
-import { useIntegrationStore } from '../stores/integration-store';
 import { useDocumentStore } from '../stores/document-store';
 import type { LinkRuntimeCoordinator } from '../runtime/link-runtime-coordinator';
-import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { formatMilliseconds } from './media-utils';
 import type { ObsResource } from './ResourceLibrary';
-import { actionsFromObsResource, importWorkspaceMedia, placeVjFiles, type WorkspaceMediaImportMode } from './workspace-action-helpers';
+import { runMutation, createIntegrationActions, actionsFromObsResource, importWorkspaceMedia, placeVjFiles, type WorkspaceMediaImportMode } from './workspace-action-helpers';
 import { importVideoAudio, mediaPlacement } from './video-audio-import';
 
 export type WorkspaceActionsInput = {
@@ -359,37 +355,6 @@ function createCueActions(input: WorkspaceActionsInput, addAssetClip: (assetId: 
     addObsResource, moveCue, removeCue, duplicateCue };
 }
 
-function createIntegrationActions(input: WorkspaceActionsInput) {
-  const refreshObs = async (): Promise<void> => {
-    try {
-      const next = await linkDesktopViewModel.readObsInventory();
-      useIntegrationStore.getState().setInventory(next);
-      input.notify(`OBS 资源已刷新：${next.scenes.length} 个场景，${next.inputs.length} 个输入。`);
-    } catch (error) {
-      input.notify(toMessage(error), 'error');
-    }
-  };
-  const testAction = async (action: LinkAction): Promise<void> => {
-    if (!input.coordinator && !isVjTimelineAction(action)) return;
-    try {
-      if (isVjTimelineAction(action)) {
-        if (!input.projectPath) throw new Error('请先保存工程，再触发 VJ 素材');
-        if (action.kind === 'vj.phosphorColumn') {
-          await linkDesktopViewModel.triggerPhosphorColumn(action.column, action.layer);
-          input.notify(`已发送：${action.label}`);
-          return;
-        }
-        if (action.kind === 'vj.launch') await linkDesktopViewModel.launchVjClip(vjTimelineMedia(input.project, input.projectPath, action));
-        else await linkDesktopViewModel.launchVjGroup(vjGroupMedia(input.project, input.projectPath, action.groupId));
-      } else await input.coordinator?.testAction(action);
-      input.notify(`测试成功：${action.label}`);
-    } catch (error) {
-      input.notify(toMessage(error), 'error');
-    }
-  };
-  return { refreshObs, testAction };
-}
-
 function timecodeAt(input: WorkspaceActionsInput, milliseconds: number): LinkCue['timecode'] {
   return frameNumberToTimecode(millisecondsToFrameNumber(milliseconds, input.project.timebase.frameRate), input.project.timebase.frameRate);
 }
@@ -411,17 +376,6 @@ function trackTarget(layerId: string | null | undefined, fallback: { track: stri
   if (layerId === null) return { newTrack: 'bottom' };
   const track = layerId ?? (fallback === 'top' ? undefined : fallback.track);
   return track === undefined ? { newTrack: 'top' } : { track };
-}
-
-function runMutation(input: WorkspaceActionsInput, operation: () => void): boolean {
-  try {
-    operation();
-    return true;
-  } catch (error) {
-    useDocumentStore.getState().clearError();
-    input.notify(toMessage(error), 'error');
-    return false;
-  }
 }
 
 function assertLayerUnlocked(input: WorkspaceActionsInput, layerId: string | undefined): void {
