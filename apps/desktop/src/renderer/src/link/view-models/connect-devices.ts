@@ -47,11 +47,17 @@ function withDeadline<T>(operation: Promise<T>, deadlineMs: number, label: strin
   return Promise.race([operation, deadline]).finally(() => clearTimeout(timer));
 }
 
-async function connectPixelDevice(profile: IntegrationProfile, run: ConnectionStep, skip: (id: string, detail: string) => void): Promise<void> {
+async function connectPixelDevice(
+  profile: IntegrationProfile, project: LinkProject | null, run: ConnectionStep,
+  skip: (id: string, detail: string) => void, issues: string[]
+): Promise<void> {
+  if (!includesPixelDesk) return;
   const wait = currentShowWait('connections.check');
   if (wait) useConnectionCheckStore.getState().waitForShow('pixel', wait);
   else if (profile.pixelDestination) await run('pixel', '灯箱输出', checkPixelOutput, detail => detail);
   else skip('pixel', '本机未启用灯箱输出');
+  const pixel = pixelOutputStatus(profile.pixelDestination, undefined, project);
+  if (pixel.state === 'error') issues.push(pixel.detail);
 }
 
 async function connectMa2Devices(run: ConnectionStep, skip: (id: string, detail: string) => void): Promise<void> {
@@ -133,11 +139,7 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
   const internal = !options.project || options.project.playbackSource === 'internal';
 
   try {
-    if (includesPixelDesk) {
-      await connectPixelDevice(profile, run, skip);
-      const pixel = pixelOutputStatus(profile.pixelDestination, undefined, options.project);
-      if (pixel.state === 'error') issues.push(pixel.detail);
-    }
+    await connectPixelDevice(profile, options.project, run, skip, issues);
     const detection = await run('discovery', '程序识别', () => desktop.detectLocalIntegrations());
     if (detection) {
       options.onDetection(detection.value);
