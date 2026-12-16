@@ -127,6 +127,7 @@
         "to": "music-analysis",
         "filter": [
           "runtime/**",
+          "!runtime/**/__pycache__/**",
           "models/**",
           "licenses/**"
         ]
