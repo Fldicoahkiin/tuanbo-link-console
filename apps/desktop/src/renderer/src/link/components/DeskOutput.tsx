@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { deskRouteSchema, type DeskRoute, type DeskNodes, type DeskNodeRequest, type DeskStatus, type DmxRequest } from '@tb/schema';
+import { invalidateDeskCheck } from '../stores/desk-status-store';
 import { useShowGate } from '../stores/show-state-store';
 import { useDocumentStore } from '../stores/document-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
@@ -19,7 +20,7 @@ export function DeskOutputPanel({ control, status, live, fail, rig, locked }: De
   const gate = useShowGate('desk.configure');
   const internal = useDocumentStore(s => s.project?.playbackSource === 'internal');
   const configured = useDocumentStore(s => !!s.project?.desk);
-  const change = (patch: Partial<DeskRoute>) => { set({ ...route, ...patch }); list([]); edit({}); };
+  const change = (patch: Partial<DeskRoute>) => { invalidateDeskCheck(); set({ ...route, ...patch }); list([]); edit({}); };
   const changes = nodes.flatMap(n => n.uid && addresses[n.uid] !== undefined && addresses[n.uid] !== n.address ? [{ uid: n.uid, address: addresses[n.uid]! }] : []);
   const search = async (request: DeskNodeRequest) => {
     wait(true);

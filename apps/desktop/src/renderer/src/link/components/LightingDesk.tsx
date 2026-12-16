@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Box, Grid2X2, ListMusic, MapPin, MonitorPlay, Network, SlidersHorizontal, SquareLibrary, Save } from 'lucide-react';
 import { deskEditCommand, demoDesk, deskIdle, renderDesk, type DeskFrame } from '@tb/core/link';
 import { lightingDeskSchema, type DeskStatus, type DeskTrack, type DmxRequest, type DmxLive, type LightingDesk as Rig } from '@tb/schema';
+import { observeDesk, useDeskObservation } from '../stores/desk-status-store';
 import { useSelectedProgram } from '../useSelectedProgram';
 import { useDocumentStore } from '../stores/document-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
@@ -73,46 +74,49 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
   const [page, show] = useState<Page>('控台');
   const [ids, select] = useState<string[]>(() => rig.fixtures.map(f => f.id));
   const [live, update] = useState<DmxLive>({ ...deskIdle, follow: !!project?.desk, base: project?.desk ? null : 0 });
-  const [status, report] = useState(initial), [monitor, watch] = useState(false);
+  const observation = useDeskObservation();
+  const status = observation?.output ?? initial;
+  const [monitor, watch] = useState(false);
   const [selected, choose] = useSelectedProgram(notify);
-  const command = useRef(0);
   const [cursor, seek] = useState({ id: '', at: 0 });
   const held = player.state.status === 'playing' || player.state.status === 'paused';
   const item = project?.rundown.find(s => s.id === (held ? player.state.itemId : selected)) ?? null;
-  const [opening, setOpening] = useState(false);
-  const sending = status.active || opening;
+  const opening = observation?.phase === 'opening';
+  const sending = status.active || opening || observation?.phase === 'unknown' || observation?.phase === 'stopping';
   const locked = sending || editingLocked;
   const fail = (error: unknown) => notify(error instanceof Error ? error.message : String(error), 'error');
   const control = async (req: DmxRequest): Promise<void> => {
-    const ticket = req.kind === 'monitor' ? command.current : ++command.current;
-    if (req.kind === 'start') setOpening(true);
     try {
-      const result = await desktop.controlDesk(req);
-      if (req.kind === 'monitor') { watch(req.open); return; }
-      if (ticket === command.current) report(result);
-      if (result.error) fail(result.error);
+      if (req.kind === 'monitor') { await desktop.controlDesk(req); watch(req.open); return; }
+      const error = await observeDesk(req);
+      if (error) fail(error);
     } catch (e) {
       fail(e);
-      if (req.kind === 'mix' && ticket === command.current) {
+      if (req.kind === 'mix' || req.kind === 'start' || req.kind === 'blackout') {
         update(prev => ({ ...prev, blackout: true }));
         await control({ kind: 'stop' });
       }
-    } finally { if (req.kind === 'start') setOpening(false); }
+    }
   };
   useEffect(() => {
     if (!status.active) return;
-    let gone = false;
+    let pending = false;
     const timer = setInterval(() => {
-      const ticket = command.current;
-      void desktop.controlDesk({ kind: 'status' }).then(next => {
-        if (gone || ticket !== command.current) return;
-        report(next); if (next.error) notify(next.error, 'error');
-      }).catch((e: unknown) => { clearInterval(timer); notify(String(e), 'error'); });
+      if (pending) return;
+      pending = true;
+      void observeDesk({ kind: 'status' }).then(error => {
+        if (error) notify(error, 'error');
+      }).catch(async (e: unknown) => {
+        clearInterval(timer);
+        notify(String(e), 'error');
+        const error = await observeDesk({ kind: 'stop' }).catch(String);
+        if (error) notify(error, 'error');
+      }).finally(() => { pending = false; });
     }, 500);
-    return () => { gone = true; clearInterval(timer); };
+    return () => clearInterval(timer);
   }, [status.active, notify]);
   useEffect(() => () => {
-    void desktop.controlDesk({ kind: 'stop' }).then(s => { if (s.error) notify(s.error, 'error'); }).catch((e: unknown) => notify(String(e), 'error'));
+    void observeDesk({ kind: 'stop' }).then(error => { if (error) notify(error, 'error'); }).catch((e: unknown) => notify(String(e), 'error'));
     void desktop.controlDesk({ kind: 'monitor', open: false }).catch((e: unknown) => notify(String(e), 'error'));
   }, [notify]);
   const mix = (next: DmxLive) => {
@@ -145,7 +149,7 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
       <div className="dmx-songs">{project?.rundown.map(s => <Button variant="ghost" key={s.id} title={s.title} aria-pressed={selected === s.id} onClick={() => choose(s.id)}>{s.title}</Button>)}</div>
     </nav>)}
     <header className="dmx-row">
-      <span data-active={status.active}>{opening ? '正在开启，调整灯光会取消' : status.active ? '实灯输出 · ' + status.sent + ' 帧' : project?.desk ? '离线预演' : project ? '示例舞台' : '示例舞台 · 未保存'}</span>
+      <span data-active={status.active}>{observation?.phase === 'unknown' ? '输出状态无法确认' : observation?.phase === 'stopping' ? '正在停止输出' : opening ? '正在开启，调整灯光会取消' : status.active ? '实灯输出 · ' + status.sent + ' 帧' : project?.desk ? '离线预演' : project ? '示例舞台' : '示例舞台 · 未保存'}</span>
       {!project ? <><Button size="sm" variant="secondary" onClick={create}>新建工程</Button><Button size="sm" variant="secondary" onClick={open}>打开工程</Button></> :
         !project.desk ? <><Button size="sm" variant="secondary" disabled={locked} onClick={() => save(rig)}>采用示例舞台</Button>
           <Button size="sm" variant="secondary" disabled={locked} onClick={() => { save({ ...rig, scenes: [], fixtures: [] }); select([]); mix(deskIdle); show('配接'); }}>空白配灯</Button></> :
