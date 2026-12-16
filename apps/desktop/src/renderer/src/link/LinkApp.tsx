@@ -130,7 +130,7 @@ export function LinkApp(): JSX.Element {
 
   const midiMonitor = useDesktopIntegrationEvents(notify); useEffect(() => { try { useDisplayPreferences.getState().load(); } catch (error) { notify(`显示设置读取失败：${String(error)}`, 'error'); } }, [notify]);
   useMa2Sync(notify);
-  useConsoleFollow(internalPlayer, internalPlayer.pictureProject); useStatusSources(page === 'lighting'); useShowStateMirror(notify);
+  useConsoleFollow(internalPlayer, internalPlayer.pictureProject); useStatusSources(page === 'lighting' || page === 'desk'); useShowStateMirror(notify);
   useProjectPersistence(notify); useRecoveryCopyWriter(); useMediaAudioPreparation(playbackLocked, notify);
 
   useDocumentStateReport(notify);

@@ -1370,7 +1370,16 @@ function registerIpc(
     if (request.kind === 'files') return deskStageSnapshotSchema.parse(readDeskStageFiles(request.xml));
     await ma2NetworkReady;
     check();
-    return deskStageSnapshotSchema.parse(await stageService.readDeskStage(check));
+    try {
+      const stage = deskStageSnapshotSchema.parse(await ma2Network.readDeskStage(request.kind, stageService, check));
+      await logger.record({ level: 'info', category: 'device', device: 'MA2', message: '已读取软件控台灯位',
+        details: { show: stage.show, model: stage.model?.show, fixtures: stage.inventory.fixtures.length } });
+      check();
+      return stage;
+    } catch (error) {
+      await logger.record({ level: 'error', category: 'device', device: 'MA2', message: String(error), result: 'failed' });
+      throw error;
+    }
   }, () => authorizeProduct('link:desk-stage', raw)), 'listener');
   handle('link:ma2-stage-live-rig', async () => { await ma2NetworkReady; return stageService.readLiveRig(); });
   if (includesAiLighting && ma2Network.songLighting) {

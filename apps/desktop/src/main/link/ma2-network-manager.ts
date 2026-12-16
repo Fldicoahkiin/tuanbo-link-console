@@ -1,4 +1,7 @@
 import { createDeskSongLights, readSongRig, readSongStage } from './ma2-song-light-network';
+import { readDeskStation } from './ma2-desk-stage';
+import type { Ma2StageService } from './ma2-stage-service';
+import type { DeskStageSnapshot } from '@tb/schema';
 import type { LightingSongSource } from '@tb/schema';
 import { selectionPoints, ma2MtcSequenceSettings, matchesMa2MtcSongSelection, Ma2MtcSelectionService, type Ma2ConfirmedTimecode, type Ma2MtcPreparationTask } from './ma2-mtc-selection';
 import { ma2MtcPlaybackSettings } from './ma2-timecode-xml';
@@ -735,21 +738,50 @@ export class Ma2NetworkManager {
     finally { this.busy = false; }
     return this.status();
   }
-  readonly songLighting = includesAiLighting ? (() => {
-    const localSongModel = async (current: () => void) => {
-      const profiles = this.profiles.filter(profile => ma2UsesLocalFiles(profile.host));
-      const profile = profiles.find(p => p.username === this.settings?.username) ?? profiles[0];
-      if (!profile) throw new Error('请先在设备设置保存本机 onPC 的连接，或选择控台当前舞台。');
-      const connection = this.line(profile, await this.resolveLocalAddress(profile.host));
-      try {
-        const password = await this.secrets.loadCredential(this.credentialId(profile));
-        await connection.connect(profile.username, password ?? '');
-        const source = await readMa2ShowSource(connection);
-        const rig = await readSongRig({ ...source, connection, current, run: script => runMa2GuardedLua(connection, script, current) });
-        if ((await readMa2ShowSource(connection)).show !== source.show) throw new Error('本机 onPC 已切换舞台，请重新编灯。');
-        return {show: source.show, rig};
-      } finally { connection.disconnect(); }
+  private async withLocalStage<T>(current: () => void, read: (connection: Ma2Telnet) => Promise<T>) {
+    const profiles = this.profiles.filter(p => !p.midi && ma2UsesLocalFiles(p.host));
+    const profile = profiles.find(p => p.username === this.settings?.username) ?? profiles[0];
+    if (!profile) throw new Error('请先在设备设置保存本机 onPC 的网线连接，或直接读取当前 MA2。');
+    current();
+    const connection = this.line(profile, await this.resolveLocalAddress(profile.host));
+    try {
+      const id = this.credentialId(profile);
+      const password = await this.secrets.hasCredential(id) ? await this.secrets.loadCredential(id) : '';
+      current();
+      await connection.connect(profile.username, password ?? '');
+      current();
+      return await read(connection);
+    } finally { connection.disconnect(); }
+  }
+
+  async readDeskStage(kind: 'connected' | 'matched', local: Pick<Ma2StageService, 'readDeskStage'>, check: () => void): Promise<DeskStageSnapshot> {
+    const line = this.connection, settings = this.settings, connection = this.generation;
+    if (!settings || !line || line.state !== 'connected' || !this.version) throw new Error('请先在设备设置连接 MA2 控台或本机 onPC。');
+    if (line instanceof Ma2MidiLine) throw new Error('读取舞台需要 MA2 网线连接。也可以导入 MA2 XML。');
+    const current = () => {
+      check();
+      if (line !== this.connection || line.state !== 'connected' || connection !== this.generation)
+        throw new Error('MA2 连接已变化，请重新读取灯位。');
     };
+    current();
+    const station = { host: settings.host, connection };
+    if (ma2UsesLocalFiles(settings.host)) {
+      if (kind === 'matched') throw new Error('当前连接的是本机 onPC。请直接读取当前 MA2，或先连接要匹配的实体控台。');
+      return { ...await local.readDeskStage(current), station };
+    }
+    const model = kind === 'matched' ? await this.withLocalStage(current, line => readDeskStation(line, current, 'model')) : null;
+    const physical = await readDeskStation(line, current, 'station');
+    current();
+    return { ...physical, station, ...(model && { model: { show: model.show, fixtures: model.inventory.fixtures } }) };
+  }
+
+  readonly songLighting = includesAiLighting ? (() => {
+    const localSongModel = (current: () => void) => this.withLocalStage(current, async connection => {
+      const source = await readMa2ShowSource(connection);
+      const rig = await readSongRig({ ...source, connection, current, run: script => runMa2GuardedLua(connection, script, current) });
+      if ((await readMa2ShowSource(connection)).show !== source.show) throw new Error('本机 onPC 已切换舞台，请重新编灯。');
+      return {show: source.show, rig};
+    });
     const songStageContext = async (stageSource: LightingSongSource['stageSource']) => {
       const settings = this.settings, line = this.connection;
       if (!settings || !line) throw new Error('请先连接现场的 MA2 控台。');

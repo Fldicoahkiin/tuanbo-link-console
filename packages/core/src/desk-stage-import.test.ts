@@ -11,6 +11,23 @@ const stage: StageInventory = {
     { source: 'group', group: 4, name: '后排', ids: [101] }]
 };
 const map = new Map<string, DeskMapping>([['Wash', { profile: rig.profiles[1]!.id, mount: 'hanging' }]]);
+it('按灯号、灯型、单元数和配接核对 MA 3D，位置取自本机，配接与灯组取自控台', () => {
+  const head = { ...f, name: '模型', position: { x: 6, y: 4, z: 5 }, patches: ['2.001'] };
+  const rows = deskStageRows(rig, { ...stage, fixtures: [{ ...f, position: null }, stage.fixtures[1]!] }, 1,
+    { show: '本机', fixtures: [head, { ...head, id: 111 }] });
+  expect(rows[0]).toMatchObject({ reason: '', source: { name: 'A', patches: ['513'], position: head.position } });
+  expect(rows[1]?.reason).toContain('本机没有');
+  const next = importDeskStage(rig, [rows[0]!], map);
+  expect(next.fixtures.at(-1)).toMatchObject({ id: '101', universe: 2, address: 1, ...head.position, group: 'G3 · 后排' });
+  expect(f.position.x).toBe(12);
+  for (const change of [{ type: 'Spot' }, { type: '' }, { instances: 2 }, { position: null },
+    { patches: [] }, { patches: ['2.002'] }, { patches: ['513', '514'] }]) {
+    const row = deskStageRows(rig, stage, 1, { show: '本机', fixtures: [{ ...head, ...change }] })[0]!;
+    expect(row.reason).toBeTruthy();
+    expect(() => importDeskStage(rig, [row], map)).toThrow('无法导入');
+  }
+});
+
 it('在保留已有配接和场景的同时带入多个灯组，安装方向明确选择，新灯型需核对', () => {
   const rows = deskStageRows(rig, stage, 1);
   const copy = importDeskStage(rig, rows, map);

@@ -198,7 +198,7 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
     return true;
   };
   const start = (imports?: ReactNode, busy = false) => <div className="dmx-setup">
-    <p>{project ? '还没有配灯。可以手动配接，也可以从本机 onPC 或 XML 导入灯位。' : '新建或打开工程，给节目配灯。也可以先试用示例舞台。'}</p>
+    <p>{project ? '还没有配灯。可读取灯光工作台已连接的 MA2，或用本机 MA 3D 灯位匹配控台灯具。' : '新建或打开工程，给节目配灯。也可以先试用示例舞台。'}</p>
     <div className="dmx-row">
       {project && <Button size="sm" variant="primary" disabled={locked || busy} onClick={() => show('配接')}>{project.desk ? '继续配灯' : '空白配灯'}</Button>}
       {imports}
@@ -235,7 +235,7 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
         {board && <DeskScenes key={previewing ? 'sample' : 'project'} {...props} />}
         {(board || page === '平面图') && <DeskProgrammer {...props} />}
         {page === '配接' && <fieldset className="dmx-list" disabled={locked}>{project && !previewing ? <DeskStageImport {...props} accept={accept}>
-          {(buttons, busy) => <><div className="dmx-row">{buttons}{!busy && <span>在 onPC 选本机盘，或同时选择 Fixture 和 Group 文件。灯组可选。</span>}</div>
+          {(buttons, busy) => <><div className="dmx-row">{buttons}{!busy && <span>沿用灯光工作台的连接。导入 XML 时可同时选择 Fixture 和 Group 文件。</span>}</div>
             {!busy && <DeskPatch {...props} />}</>}
         </DeskStageImport> : <DeskPatch {...props} />}</fieldset>}
         {page === '灯库' && <DeskLibrary {...props} />}

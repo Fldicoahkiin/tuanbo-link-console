@@ -26,6 +26,9 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
     import LightingDesk from './src/renderer/src/link/components/LightingDesk';
     import { acceptMusicStructure } from '@tb/core/link';
     import { useShowStateStore } from './src/renderer/src/link/stores/show-state-store';
+    import { useMa2NetworkStatusStore } from './src/renderer/src/link/stores/ma2-network-status-store';
+    useMa2NetworkStatusStore.setState({status:{connection:1,state:'connected',settings:{host:'192.0.2.8'}}});
+    window.addEventListener('test-ma2-change',()=>useMa2NetworkStatusStore.setState({status:{connection:2,state:'connected'}}));
     import { keyRouter } from './src/renderer/src/link/keys/key-router';
     keyRouter.install(window);
     keyRouter.setPage('lighting');
@@ -102,7 +105,12 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
       planDesk:async({analysis})=>analysis.map((_,index)=>({index,slot:index%2})),
       readDeskStage:async request=> {
         if(request.kind==='files' && request.xml[0]!=='test-fixture')throw Error('文件不一致');
-        return {show:'练习舞台',inventory:{fixtures:[
+        const station=request.kind==='files'?undefined:{host:'192.0.2.8',connection:1};
+        const model=request.kind!=='matched'?undefined:{show:'本机模型',fixtures:[
+          {id:101,type:'Wash',name:'一号',instances:1,patches:['2.001'],position:{x:6,y:-1,z:5},rotation:null},
+          {id:102,type:'Wash',name:'二号',instances:1,patches:['2.099'],position:{x:-3,y:2,z:5},rotation:null}
+        ]};
+        return {show:'练习舞台',station,model,inventory:{fixtures:[
           {id:101,type:'Wash',name:'一号',instances:1,patches:['513'],position:{x:1,y:2,z:3},rotation:null},
           {id:102,type:'Wash',name:'二号',instances:1,patches:['517'],position:null,rotation:null}
         ],candidates:[{source:'group',group:1,ids:[101],name:'侧光'},{source:'group',group:2,ids:[101],name:'逆光'}],
@@ -156,7 +164,7 @@ test('示例可试调，未采用时不写工程、不允许加点、编排或�
   await expect(btn('加 Cue')).toBeDisabled();
   await expect(btn('一键编排')).toBeDisabled();
   await page.screenshot({ path: info.outputPath('empty.png') });
-  await btn('读取本机 MA2 灯位').click();
+  await btn('读取当前 MA2').click();
   await expect(page.getByLabel('核对 MA2 灯位')).toContainText('缺少灯位');
   await btn('取消导入').click();
   await btn('试用示例舞台').click();
@@ -251,6 +259,41 @@ test('时间线共用吸附、缩放和逐帧定位，按选中场景打点，�
   });
   await expect(wave.locator('.timeline-viewport')).toHaveCSS('direction', 'ltr');
   await expect.poll(() => page.locator('.dmx-timeline').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('本机 MA 3D 匹配当前控台，禁用冲突灯，核对后只追加选中的灯，换连接时拦截旧预览', async ({ page }, info) => {
+  const { btn, errors } = await deskPage(page);
+  await page.evaluate(() => window.dispatchEvent(new Event('test-running')));
+  await expect(btn('读取当前 MA2')).toBeDisabled();
+  await expect(btn('匹配本机 MA 3D')).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-idle')));
+  await btn('匹配本机 MA 3D').click();
+  const preview = page.getByLabel('核对 MA2 灯位');
+  await expect(preview).toContainText('192.0.2.8');
+  await expect(preview).toContainText('本机模型');
+  await expect(preview).toContainText('6, -1, 5 m');
+  await expect(preview).toContainText('两边配接不同');
+  await expect(page.getByLabel('导入灯 102')).toBeDisabled();
+  await expect(page.locator('.titlebar-overview')).not.toContainText('软件控台');
+  await page.getByLabel('Wash 对应灯型').selectOption({ index: 2 });
+  await page.getByLabel('Wash 安装方向').selectOption('hanging');
+  await page.screenshot({ path: info.outputPath('matched.png') });
+  await btn('导入 1 台').click();
+  await expect(page.locator('.dmx-plot g')).toHaveCount(1);
+  await btn('配接').click();
+  await expect(page.getByLabel('灯型 101')).toHaveCount(1);
+  await expect(page.getByLabel('灯型 102')).toHaveCount(0);
+  await expect(page.getByLabel('左右', { exact: true })).toHaveValue('6');
+  await btn('撤销导入').click();
+  await btn('读取当前 MA2').click();
+  await page.getByLabel('Wash 对应灯型').selectOption({ index: 2 });
+  await page.getByLabel('Wash 安装方向').selectOption('hanging');
+  await expect(btn('导入 1 台')).toBeEnabled();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-ma2-change')));
+  await expect(preview).toContainText('连接已变化');
+  await expect(btn('导入 1 台')).toBeDisabled();
+  await expect(page.locator('body')).not.toHaveAttribute('data-commands');
   expect(errors).toEqual([]);
 });
 
@@ -378,7 +421,7 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   const { btn, errors } = await deskPage(page);
   await expect(page.locator('.titlebar-overview')).not.toContainText('软件控台');
   await btn('配接').click();
-  await btn('读取本机 MA2 灯位').click();
+  await btn('读取当前 MA2').click();
   await expect(page.getByLabel('核对 MA2 灯位')).toContainText('缺少灯位');
   await btn('取消导入').click();
   await page.getByLabel('灯具和灯组 XML').setInputFiles({ name: '灯具.xml', mimeType: 'text/xml', buffer: Buffer.from('test-fixture') });

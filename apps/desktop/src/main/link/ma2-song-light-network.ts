@@ -1,39 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { compileSongLights, sameStagePoint } from '@tb/core/link';
 import { MA2_PLAIN_SEQUENCE_BYTES, type LightingSongSource, type StageInventory } from '@tb/schema';
-import { ma2ExchangePath, ma2LuaString } from './ma2-lua-command';
-import { responseChunks } from './ma2-network-wire';
+import { ma2ExchangePath } from './ma2-lua-command';
+import { deskExport, deskGuard, uniqueFile, filePath, type ReadDesk } from './ma2-stage-export';
 import { songLightSequence, verifySongLights } from './ma2-song-light-material';
 import { applyStageFixtureType, readStageFixtureType, readStageInventory } from './ma2-stage-inventory';
-import type { StageRun } from './ma2-stage-service';
-import type { Ma2Telnet } from './ma2-telnet';
 
-type Desk = {
-  show: string; version: string; run: StageRun; connection: Pick<Ma2Telnet, 'command'>;
-  current: () => void; upload: (file: string, xml: string) => Promise<void>;
-};
-const uniqueFile = () => 'tbl_song_' + randomBytes(12).toString('hex');
-const deskGuard = (show: string) => `assert(gma.show.getvar('SHOWFILE')==${ma2LuaString(show)},'Show changed');`;
-const filePath = (file: string) => `gma.show.getvar('PATH')..'/importexport/${file}.xml'`;
-
-/** Export and read on the selected station. The renderer never supplies a file or a desk command. */
-type ReadDesk = Omit<Desk, 'upload'>;
-export async function deskExport(desk: ReadDesk, object: string) {
-  const file = uniqueFile(), path = filePath(file);
-  const size = Number(await desk.run(deskGuard(desk.show) + `gma.cmd('Export ${object} ${file} /nc'..${ma2ExchangePath});local f=assert(io.open(${path},'rb'),'Export missing');local n=f:seek('end');f:close();return n`));
-  try {
-    if (!Number.isSafeInteger(size) || size < 1 || size > MA2_PLAIN_SEQUENCE_BYTES) throw new Error('控台导出的灯光文件大小无效');
-    const blocks: Buffer[] = [];
-    for (let offset = 0; offset < size; offset += 8192) {
-      const token = 'TBSONG_' + randomBytes(9).toString('hex');
-      const count = Math.min(32, Math.ceil((size - offset) / 256));
-      const script = `local f=assert(io.open(${path},'rb'));f:seek('set',${offset});for i=0,${count - 1} do local s=assert(f:read(256));local h=s:gsub('.',function(c)return string.format('%02x',c:byte())end);gma.echo('${token}'..string.format('%04x',i)..':DATA:'..h) end;f:close()`;
-      const hex = await desk.connection.command(`Lua "${script}"`, text => responseChunks(text, token, offset, size), desk.current);
-      blocks.push(Buffer.from(hex, 'hex'));
-    }
-    return Buffer.concat(blocks).toString('utf8');
-  } finally { await desk.run(`os.remove(${path});return 'done'`); }
-}
+type Desk = ReadDesk & { upload: (file: string, xml: string) => Promise<void> };
 
 export async function readSongRig(desk: ReadDesk) {
   const fixtures = await deskExport(desk, 'Fixture 1 Thru 99999');

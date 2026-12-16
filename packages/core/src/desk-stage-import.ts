@@ -1,4 +1,4 @@
-import { lightingDeskSchema, type DeskFixture, type LightingDesk, type StageInventory } from '@tb/schema';
+import { lightingDeskSchema, type DeskFixture, type DeskStageSnapshot, type LightingDesk, type StageInventory } from '@tb/schema';
 
 export type DeskMapping = { profile: string; mount: '' | 'floor' | 'hanging' };
 export function deskGroups(f: DeskFixture): string[] {
@@ -15,7 +15,22 @@ function addressOf(patches: string[], base: 0 | 1) {
   return universe >= 1 && universe <= 32 && address >= 1 && address <= 512 ? { universe, address } : null;
 }
 
-export function deskStageRows(rig: LightingDesk, source: StageInventory, base: 0 | 1) {
+type Head = StageInventory['fixtures'][number];
+
+// Physical patch and groups always come from the connected station. Only take the pose from the local Show.
+function conflict(head: Head, model: Head | undefined, base: 0 | 1): string {
+  if (!model) return '本机没有这个灯号';
+  if (!head.type.trim() || !model.type.trim()) return '缺少灯型，无法核对';
+  if (head.type.trim() !== model.type.trim() || head.instances !== model.instances || head.mode !== model.mode) return '两边灯型或模式不同';
+  const patch = addressOf(head.patches, base);
+  const local = addressOf(model.patches, base);
+  if (!local || !patch) return '无法核对两边的单个地址';
+  if (patch.universe !== local.universe || patch.address !== local.address) return '两边配接不同';
+  return model.position ? '' : '本机缺少灯位';
+}
+
+export function deskStageRows(rig: LightingDesk, source: StageInventory, base: 0 | 1, model?: DeskStageSnapshot['model']) {
+  const positions = model && new Map(model.fixtures.map(f => [f.id, f]));
   const used = new Set(rig.fixtures.map(f => f.id));
   const members = new Map<number, string[]>();
   for (const g of source.candidates) {
@@ -27,17 +42,20 @@ export function deskStageRows(rig: LightingDesk, source: StageInventory, base: 0
       members.set(id, groups);
     }
   }
-  return source.fixtures.map(f => {
+  return source.fixtures.map(head => {
+    const local = positions?.get(head.id);
+    const mismatch = positions ? conflict(head, local, base) : '';
+    const f = positions ? { ...head, position: local?.position ?? null, rotation: local?.rotation ?? null } : head;
     const id = String(f.id);
     const type = (f.typeNumber ? '#' + f.typeNumber + ' ' : '') + (f.type.trim() || '未命名灯型 ' + id);
     const patch = addressOf(f.patches, base);
     const position = f.position;
     const groups = members.get(f.id) ?? [];
-    const reason = used.has(id) ? '灯号已存在' : !position ? '缺少灯位' :
+    const reason = used.has(id) ? '灯号已存在' : mismatch ? mismatch : !position ? '缺少灯位' :
       Math.abs(position.x) > 50 || Math.abs(position.y) > 50 || position.z < 0 || position.z > 50 ? '超出舞台范围' :
       f.patches.length > 1 ? '有多个地址，请手动配接' :
       !patch ? '地址缺失或超出 32 域' : groups.length > 513 ? '所属灯组过多' : '';
-    return { id, type, patch, groups, source: f, reason };
+    return { id, type, patch, groups, source: f, local, reason };
   });
 }
 
