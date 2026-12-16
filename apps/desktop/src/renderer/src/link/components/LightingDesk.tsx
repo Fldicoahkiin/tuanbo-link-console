@@ -16,7 +16,7 @@ import type { ProjectPlayer } from './ProjectPlayerControls';
 
 const pages = [['控台', SlidersHorizontal], ['场景', Grid2X2], ['平面图', MapPin], ['3D 舞台', Box], ['节目单', ListMusic], ['配接', Network], ['灯库', SquareLibrary], ['输出', MonitorPlay]] as const;
 type Page = typeof pages[number][0];
-type Props = { player: ProjectPlayer; sidebar: HTMLElement | null; create: () => void; open: () => void; write: () => void; notify: (message: string, tone?: 'error' | 'info') => void };
+type Props = { editingLocked: boolean; player: ProjectPlayer; sidebar: HTMLElement | null; create: () => void; open: () => void; write: () => void; notify: (message: string, tone?: 'error' | 'info') => void };
 const initial: DeskStatus = { active: false, blackout: false, error: '', message: '离线预演', sent: 0 };
 
 function DMX({ frame, full }: { frame: DeskFrame; full: boolean }) {
@@ -65,7 +65,7 @@ function Preview({ page, player, live, track, position, output, monitor, ...prop
     <DMX frame={frame} full={false} />
   </div>;
 }
-export default function LightingDesk({ player, sidebar, create, open, write, notify }: Props) {
+export default function LightingDesk({ editingLocked, player, sidebar, create, open, write, notify }: Props) {
   const project = useDocumentStore(s => s.project);
   const [sample, setSample] = useState(demoDesk);
   const rig = project?.desk ?? sample;
@@ -79,7 +79,8 @@ export default function LightingDesk({ player, sidebar, create, open, write, not
   const held = player.state.status === 'playing' || player.state.status === 'paused';
   const item = project?.rundown.find(s => s.id === (held ? player.state.itemId : selected)) ?? null;
   const [opening, setOpening] = useState(false);
-  const locked = status.active || opening;
+  const sending = status.active || opening;
+  const locked = sending || editingLocked;
   const fail = (error: unknown) => notify(error instanceof Error ? error.message : String(error), 'error');
   const control = async (req: DmxRequest): Promise<void> => {
     const ticket = req.kind === 'monitor' ? command.current : ++command.current;
@@ -121,7 +122,8 @@ export default function LightingDesk({ player, sidebar, create, open, write, not
   const save = (next: Rig, track?: DeskTrack) => {
     try {
       if (project !== useDocumentStore.getState().project) throw new Error('工程已经修改，请重新操作');
-      if (locked) throw new Error('请先停止实灯输出再修改配灯和节目');
+      if (editingLocked) throw new Error('P1 正在跟随，停止后再修改工程');
+      if (sending) throw new Error('请先停止实灯输出再修改配灯和节目');
       const checked = lightingDeskSchema.safeParse(next);
       if (!checked.success) throw new Error(checked.error.issues[0]?.message);
       if (!project) { setSample(checked.data); return; }
@@ -129,7 +131,7 @@ export default function LightingDesk({ player, sidebar, create, open, write, not
     } catch (e) { fail(e); }
   };
   const props = { rig, save, fail, locked, live, mix, ids: ids.filter(id => rig.fixtures.some(f => f.id === id)), select };
-  const position = cursor.id === item?.id ? cursor.at : 0;
+  const position = cursor.id === item?.id ? cursor.at : item?.playback?.startMs ?? 0;
   const tools = (node: ReactNode) => sidebar ? createPortal(node, sidebar) : node;
   const board = page === '控台' || page === '场景';
   const viewport = board || page === '平面图' || page === '3D 舞台' || page === '输出';
@@ -143,17 +145,17 @@ export default function LightingDesk({ player, sidebar, create, open, write, not
     <header className="dmx-row">
       <span data-active={status.active}>{opening ? '正在开启，调整灯光会取消' : status.active ? '实灯输出 · ' + status.sent + ' 帧' : project?.desk ? '离线预演' : project ? '示例舞台' : '示例舞台 · 未保存'}</span>
       {!project ? <><Button size="sm" variant="secondary" onClick={create}>新建工程</Button><Button size="sm" variant="secondary" onClick={open}>打开工程</Button></> :
-        !project.desk ? <><Button size="sm" variant="secondary" onClick={() => save(rig)}>采用示例舞台</Button>
-          <Button size="sm" variant="secondary" onClick={() => { save({ ...rig, scenes: [], fixtures: [] }); select([]); mix(deskIdle); show('配接'); }}>空白配灯</Button></> :
+        !project.desk ? <><Button size="sm" variant="secondary" disabled={locked} onClick={() => save(rig)}>采用示例舞台</Button>
+          <Button size="sm" variant="secondary" disabled={locked} onClick={() => { save({ ...rig, scenes: [], fixtures: [] }); select([]); mix(deskIdle); show('配接'); }}>空白配灯</Button></> :
           <Button size="sm" variant="secondary" icon={Save} onClick={write}>保存工程</Button>}
       <Button variant="secondary" size="sm" onClick={() => void control({ kind: 'monitor', open: !monitor })}>{monitor ? '关闭独立窗' : '独立 3D 窗'}</Button>
       <label>总控<input type="range" min="0" max="1" step=".01" value={live.master} onChange={e => mix({ ...live, master: +e.target.value })} />{Math.round(live.master * 100)}%</label>
       <Button size="sm" variant={live.blackout ? 'danger' : 'secondary'} aria-pressed={live.blackout} onClick={() => mix({ ...live, blackout: !live.blackout })}>{live.blackout ? '恢复亮灯' : '黑场'}</Button>
-      {locked && <Button size="sm" variant="danger" onClick={() => void control({ kind: 'stop' })}>{opening ? '取消开启' : '停止输出'}</Button>}
+      {sending && <Button size="sm" variant="danger" onClick={() => void control({ kind: 'stop' })}>{opening ? '取消开启' : '停止输出'}</Button>}
     </header>
     {status.error && <span role="alert">{status.error}</span>}
     <div className="dmx-main" data-page={page}>
-      {(viewport || monitor) && <Preview {...props} page={page} player={player} track={item?.deskTrack} position={position} output={locked} monitor={monitor} />}
+      {(viewport || monitor) && <Preview {...props} page={page} player={player} track={item?.deskTrack} position={position} output={sending} monitor={monitor} />}
       {board && <DeskScenes {...props} />}
       {(board || page === '平面图') && <DeskProgrammer {...props} />}
       {page === '配接' && <DeskPatch {...props} />}
