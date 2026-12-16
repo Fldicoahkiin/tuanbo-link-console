@@ -3,6 +3,7 @@ import { resolveSelectedEffect } from '@tb/core/link';
 import { effectRequirementsSchema, type SelectedLightRequest } from '@tb/schema';
 import { nativeCue, nativeSequence } from './ma2-dimmer-sequence';
 import { ma2LuaString } from './ma2-lua-command';
+import { midiEffectRows, midiPresetKey, midiPresetSlot } from './ma2-midi-presets';
 import type { StageRun } from './ma2-stage-service';
 import render from './ma2-selected-lights.lua?raw';
 import saveCueScript from './ma2-selected-cue-save.lua?raw';
@@ -64,33 +65,54 @@ export function selectedTool(version: string, playback: string, midi = false) {
   return { key, program };
 }
 export async function selectedLightCoverage(requirements: string[][], version: string, playback: string, run: StageRun) {
-  const rows = effectRequirementsSchema.parse(requirements);
+  // A whole bank often needs only a few distinct attribute sets. Keep the original
+  // card indices, including repeated rows, without sending their names over and over.
+  const requested = effectRequirementsSchema.parse(requirements).map(attrs => [...new Set(attrs)].sort().join(','));
+  const rows = [...new Set(requested)];
   const { key, install } = run.edit ? { key: '', install: '' } : await toolDefinition(version, playback, run);
-  const table = rows.map(attrs => '{'+attrs.map(attr => "'"+attr+"'").join(',')+'}').join(',');
+  const table = rows.map(attrs => "{'" + attrs.replaceAll(',', "','") + "'}").join(',');
   const tag = 'tbl_sel_'+randomUUID().replaceAll('-', '');
-  const result = run.edit ? await run.edit(['coverage', ...rows.map(attrs => attrs.join(','))])
+  const result = run.edit ? await run.edit(['coverage', ...rows])
     : await run(`${install}return _G.${key}('${tag}',{},0,false,{${table}})`);
   const parts = result.split('/');
   const [total, ...counts] = parts.map(Number);
   if (total === undefined || counts.length !== rows.length || parts.some(value => !/^\d+$/.test(value)) || counts.some(n => n > total))
     throw new Error('控台没有返回完整的选灯结果，请刷新选灯。');
-  return { total, counts };
+  return { total, counts: requested.map(attrs => counts[rows.indexOf(attrs)]!) };
 }
 async function toolDefinition(version: string, playback: string, run: StageRun) {
   const { key, program } = selectedTool(version, playback);
+  if (run.selectedKey === key) return { key, install: '' };
   const present = await run(`return type(_G.${key})`);
   if (present !== 'function' && present !== 'nil') throw new Error('控台没有确认跑灯工具状态');
   const install = present === 'nil' ? `_G.${key}=${program};` : '';
   return { key, install };
 }
-/** Prepare only code in the desk's Lua VM. No selection, files or playback are touched. */
+/** Pin the Show and the verified tool, never a selection or a generated Cue. */
 export async function prepareSelectedLights(version: string, playback: string, run: StageRun) {
   if (run.edit) {
-    if (await run.edit(['selectedready']) !== 'ready') throw new Error('控台没有确认跑灯工具已就绪');
-    return;
+    const reply = await run.edit(['selectedready', 'fx']);
+    // A plugin without the built-in bank accepts full rows only.
+    if (reply === 'ready') return { show: await run.edit(['selectedshow']), key: undefined };
+    const match = /^ready\/([a-f0-9]{24})\/(.*)$/.exec(reply);
+    if (!match) throw new Error('控台没有确认跑灯工具已就绪');
+    return { show: match[2]!, key: match[1] };
   }
   const { key, install } = await toolDefinition(version, playback, run);
-  if (install && await run(install + `return type(_G.${key})`) !== 'function') throw new Error('控台没有确认跑灯工具已就绪');
+  const show = await run(install + `assert(type(_G.${key})=='function','控台没有确认跑灯工具已就绪');return gma.show.getvar('SHOWFILE') or ''`);
+  return { show, key };
+}
+// A repeating fraction written out for every RGB phase can split one click into
+// several Telnet requests. Use a Lua fraction only when the value is identical.
+function luaPhase(value: number): string {
+  const decimal = String(value);
+  if (decimal.length > 5) {
+    for (let beats = 2; beats <= 48; beats++) {
+      const step = Math.round(value * beats);
+      if (step / beats === value) return step + '/' + beats;
+    }
+  }
+  return decimal;
 }
 async function sendSelectedLights(input: SelectedLightRequest, version: string, tag: string, playback: string,
   run: StageRun, materialShow?: string) {
@@ -98,12 +120,12 @@ async function sendSelectedLights(input: SelectedLightRequest, version: string, 
   const keepDimmer = input.keepDimmer === true;
   if (keepDimmer && resolved.some(line=>line.attribute==='DIM')) throw new Error('要沿用亮度，请先移除亮度行。');
   if (run.edit) {
-    const rows = resolved.map(line => [
-      line.attribute, line.form, line.low, line.high, line.rate, line.phase, line.span, line.width,
-      line.groups, line.blocks, line.wings, line.graph, line.attack, line.decay, line.lowEnd, line.highEnd,
-      line.widthEnd, line.phaseMap?.join(','), line.order, line.mode, Number(line.mirrorAxis),
-      Number(line.reverse), Number(line.autoWidth)
-    ].join('|'));
+    const rows = midiEffectRows(resolved);
+    const slot = !materialShow && run.selectedKey === midiPresetKey && midiPresetSlot(beats, rows);
+    if (slot) {
+      const flags = [input.destination === 'programmer', input.once === true, keepDimmer].map(Number).join('');
+      return run.edit(['fx', tag.slice('tbl_ident_'.length), slot, input.bpm, flags]);
+    }
     // An older MIDI plugin must reject this choice instead of silently filling DIM at 100%.
     return run.edit([keepDimmer ? 'selectedlayer' : 'selectedstart', tag, input.bpm / 60 / beats, materialShow ? 'material' : input.destination ?? 'preview',
       Number(input.once === true), materialShow ?? '', ...rows]);
@@ -117,7 +139,7 @@ async function sendSelectedLights(input: SelectedLightRequest, version: string, 
       ['attack',line.attack,0],['decay',line.decay,0],['lowEnd',line.lowEnd,line.low],
       ['highEnd',line.highEnd,line.high],['widthEnd',line.widthEnd,line.width],
     ] as const) if (value !== undefined && value !== normal) fields.push(key+'='+value);
-    if (line.phaseMap) fields.push('stops={'+line.phaseMap.join(',')+'}');
+    if (line.phaseMap) fields.push('stops={'+line.phaseMap.map(luaPhase).join(',')+'}');
     if (line.order && line.order !== 'straight') fields.push(`order='${line.order}'`);
     if (line.mode !== 'absolute') fields.push(`mode='${line.mode}'`);
     if (line.mirrorAxis) fields.push('mirror=true');

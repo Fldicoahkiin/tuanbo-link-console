@@ -4,6 +4,7 @@ import { crc32 } from 'node:zlib';
 import { changedRange, word } from './ma2-midi-codec';
 import { Ma2CommandQueue, type Ma2CommandPriority, type Ma2QueueWait } from './ma2-command-queue';
 import { Ma2MidiLink } from './ma2-midi-link';
+import { midiPresetPacket } from './ma2-midi-presets';
 import { Ma2BridgeFailure, type Ma2Wire } from './ma2-onpc-bridge';
 import { encodeMa2SnapshotDelta } from './ma2-snapshot-delta';
 import type { Ma2Telnet, Ma2TelnetState } from './ma2-telnet';
@@ -100,7 +101,8 @@ export class Ma2MidiLine implements Ma2Wire, Pick<Ma2Telnet, 'command' | 'readTr
     if (!this.sourceHeader) await this.direct('S', gate);
     check();
     if (!fields.length || fields.some(f => String(f).includes('\0'))) throw new Error('控台操作包含无效字符');
-    return this.send(bytes('W' + fields.join('\0')), { signal, progress, guard: check });
+    const data = fields[0] === 'fx' ? midiPresetPacket(fields) : bytes('W' + fields.join('\0'));
+    return this.send(data, { signal, progress, guard: check });
   }
 
   button(request: Ma2ExecutorInput, code: number, guard: () => void): Promise<string> {

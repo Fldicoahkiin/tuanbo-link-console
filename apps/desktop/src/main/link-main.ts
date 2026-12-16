@@ -1197,17 +1197,22 @@ function registerIpc(
     return stageService.selectedCoverage(effectRequirementsSchema.parse(requirements));
   });
   handle('link:ma2-selected-light-preview', async (_event, input: unknown) => {
+    const started = performance.now();
     await ma2NetworkReady;
     const request = selectedLightRequestSchema.parse(input);
-    if (request.destination !== 'programmer') return stageService.previewSelected(request);
-    const started = performance.now();
+    const programmer = request.destination === 'programmer';
+    let applied = started;
     try {
-      const result = await stageService.previewSelected(request);
-      await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: '已向控台发送效果供微调',
-        result: 'succeeded', details: { effect: request.effect, elapsedMs: Math.round(performance.now() - started), ...result } });
+      const result = await stageService.previewSelected(request, () => { applied = performance.now(); });
+      const finished = performance.now();
+      await logger.record({ level: 'info', category: 'operator', device: 'MA2',
+        message: programmer ? '已向控台发送效果供微调' : '控台已确认预设试听',
+        result: 'succeeded', details: { effect: request.effect, applyMs: Math.round(applied - started),
+          releaseMs: Math.round(finished - applied), elapsedMs: Math.round(finished - started), ...result } });
       return result;
     } catch (error) {
-      await logger.record({ level: 'error', category: 'device', device: 'MA2', message: '发送控台微调效果失败：' + String(error), result: 'failed' });
+      await logger.record({ level: 'error', category: 'device', device: 'MA2',
+        message: (programmer ? '发送控台微调效果失败：' : '控台预设试听失败：') + String(error), result: 'failed' });
       throw error;
     }
   });

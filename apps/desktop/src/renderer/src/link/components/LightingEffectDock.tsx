@@ -17,7 +17,7 @@ import { LightingCueComposer, cueIngredients, saveCueIngredients, type CueIngred
 import { EFFECT_DRAG, CONSOLE_CUE_DRAG, consoleCueDragSchema } from './lighting-material-drag';
 import type { EditorPlayhead } from './editor-playhead';
 import '../lighting-cue-composer.css';
-import { LiveRigWorkspace } from './LiveRigWorkspace';
+import { LiveRigWorkspace, usePreparePresets } from './LiveRigWorkspace';
 import { PresetCueShelf } from './PresetCueShelf';
 import { LightingCustomCategories, type FolderContext } from './LightingCustomCategories';
 import { Ma2LayoutPanel } from './Ma2LayoutPanel';
@@ -35,6 +35,7 @@ export function LightingEffectDock({ songLights, itemId, onCreated, document, di
   notify: (message: string, tone?: 'info' | 'error') => void;
 }): JSX.Element {
   const split = useLightingCueSplit();
+  usePreparePresets(notify);
   const [section, setSection] = useState<'console' | 'category' | 'presets' | 'picture' | 'songLights'>(() => window.location.hash === '#lighting-effects' ? 'presets' : 'console');
   const [layoutOpen,setLayoutOpen]=useState(false);
   const browseLayout = useCallback(() => setLayoutOpen(false), []);

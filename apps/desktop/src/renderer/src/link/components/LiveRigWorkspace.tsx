@@ -105,13 +105,22 @@ function effectRequest(recipe: EffectRecipe, formation: EffectFormation, size: n
     ...(keepEffectDimmer(recipe,keep) && {keepDimmer:true}), once: once && recipe.performance?.use==='炸点'};
 }
 
-function usePrepareSelection(ready:boolean, session:string | number | undefined, host:string | undefined, report:(reason:string)=>void) {
-  useEffect(()=>{
-    if(!ready)return;
-    let current=true;
-    void window.tbLink.prepareSelectedLights().catch((cause:unknown)=>{if(current)report(messageOf(cause));});
-    return ()=>{current=false;};
-  },[ready,session,host,report]);
+// Login alone must not start a Show read. After an operator read, prepare the
+// code while the workbench is open. The preset pane itself requests coverage.
+export function usePreparePresets(notify: (message: string, tone: 'error') => void) {
+  const status = useMa2NetworkStatusStore(s => s.status);
+  const gate = useShowGate('ma2.sync.write');
+  const ready = status?.state === 'connected' && !status.awaitingRead && !status.error && gate.kind !== 'wait';
+  const report = useRef(notify);
+  report.current = notify;
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    void window.tbLink.prepareSelectedLights().catch((cause: unknown) => {
+      if (current) report.current(messageOf(cause), 'error');
+    });
+    return () => { current = false; };
+  }, [ready, status?.connection, status?.settings?.host]);
 }
 function usePresetStop(owned:{current:string}, released:()=>void, report:(reason:string)=>void) {
   const generation=useRef(0);
@@ -207,7 +216,6 @@ export function LiveRigWorkspace({children}:{children?:ReactNode}) {
     mounted.current=true;
     return ()=>{mounted.current=false;if(owned.current)void window.tbLink.stopStageIdentification(owned.current).catch(console.error);};
   },[]);
-  usePrepareSelection(canPrepare,connection?.connection,connection?.settings?.host,setError);
   useReadPreview(preview,owned,setPreview,setConfirmed,setError,setFinished);
   async function perform(task:()=>Promise<void>){
     if(working.current)return;

@@ -187,6 +187,7 @@ local function install_midi()
     return (value:gsub('..',function(pair) return byte(tonumber(pair,16)) end))
   end
   local selected_tool=-- TBLINK_SELECTED_TOOL
+  local presets=-- TBLINK_PRESET_BANK
   local function selected_attr(value)
     assert(value and #value<=48 and value:match('^[A-Z][A-Z0-9_]*$'),'Invalid attribute')
     return value
@@ -219,7 +220,18 @@ local function install_midi()
   end
   local function work(data,request_nonce)
     local v={}
-    for val in (data..'\0'):gmatch('([^\0]*)\0') do v[#v+1]=val end
+    if data:sub(1,1)=='!' then
+      -- W! uses the same selection, ownership checks and line parser as a custom effect.
+      assert(#data>=21 and #data<=40,'Invalid preset packet')
+      local slot,flags=string.unpack('>I2B',data,18)
+      local preset=assert(presets[slot],'Invalid preset')
+      local bpm=tonumber(data:sub(21))
+      assert(bpm and bpm>=1 and bpm<=999 and flags<=7,'Invalid preset options')
+      v={flags&1==1 and 'selectedlayer' or 'selectedstart','tbl_ident_'..hex(data:sub(2,17)),bpm/60/preset[1],
+        flags&4==4 and 'programmer' or 'preview',flags&2==2 and '1' or '0','',table.unpack(preset,2)}
+    else
+      for val in (data..'\0'):gmatch('([^\0]*)\0') do v[#v+1]=val end
+    end
     local o,p=gma.show.getobj,gma.show.property
     local op=v[1]
     local function num(x,max)
@@ -254,7 +266,10 @@ local function install_midi()
     end
     local unique=hex(request_nonce)..hex(checksum(data))
     local tmp='tblink_midi_'..unique
-    if op=='selectedready' then assert(type(selected_tool)=='function');return 'ready' end
+    if op=='selectedready' then
+      assert(type(selected_tool)=='function')
+      return v[2]=='fx' and 'ready/'..presets.key..'/'..show or 'ready'
+    end
     if op=='selectedshow' then return show end
     if op=='coverage' then
       assert(#v>=2 and #v<=129,'Invalid selection')

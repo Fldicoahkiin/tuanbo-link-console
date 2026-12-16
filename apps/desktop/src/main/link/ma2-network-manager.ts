@@ -796,7 +796,7 @@ export class Ma2NetworkManager {
     return {
       generation, version: this.version,
       ...(line instanceof Ma2MidiLine && purpose === 'selection' && {
-        edit: async (fields: readonly (string | number)[], release = false) => {
+        edit: async (fields: readonly (string | number)[], release = false, expectedShow?: string) => {
           if (release && !current()) return 'ended';
           const gate = () => {
             if (!current()) throw new Error('控台连接已变化，请重新选灯');
@@ -804,6 +804,10 @@ export class Ma2NetworkManager {
           };
           gate();
           const source = this.identity?.source ?? await readMa2ShowSource(line);
+          if (expectedShow && source.show !== expectedShow) {
+            if (release) return 'ended';
+            throw new Error('Show 已变化，请刷新选灯。');
+          }
           return line.work(source, fields, gate);
         }
       }),
