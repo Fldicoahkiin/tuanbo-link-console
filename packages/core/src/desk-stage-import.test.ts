@@ -24,6 +24,8 @@ it('在保留已有配接和场景的同时带入多个灯组，安装方向明�
   expect(deskPatchIssue({ ...copy, fixtures: copy.fixtures.slice(-2) })).toContain('确认灯 101');
   const project = deskEditCommand(copy).execute(createEmptyLinkProject('导入'));
   const opened = parseLinkProject(JSON.parse(serializeLinkProject(project)));
+  expect(opened.schemaVersion).toBe(23);
+  expect(parseLinkProject({ ...opened, schemaVersion: 20 })).toEqual(opened);
   expect(deskGroups(opened.desk!.fixtures.at(-2)!)).toEqual(['G3 · 后排', 'G4 · 后排']);
   expect(deskGroups(opened.desk!.fixtures.at(-1)!)).toEqual(['G3 · 后排']);
   expect(deskStageRows(copy, stage, 1).every(row => row.reason === '灯号已存在')).toBe(true);

@@ -1,6 +1,7 @@
 import { usePhosphorTimelineDrop } from './usePhosphorTimelineDrop';
 import { stageTimelineDrop, type StageClipPlacement } from './stage-file-drop';
 import { useWorkspaceTimeline } from './workspace-timeline-scope';
+import { FirstCueHint } from './FirstCueHint';
 import { DeskCueLane } from './DeskCueLane';
 import { PixelLane } from './PixelLane';
 import './editor-timeline.css';
@@ -38,7 +39,7 @@ import {
   type ResolvedTimelineState
 } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, MtcFrameRate, ReferenceMediaClip, RundownItem, VisualLayer } from '@tb/schema';
-import { Music2, MousePointer2, SquareDashedMousePointer, AudioLines, X } from 'lucide-react';
+import { Music2, MousePointer2, SquareDashedMousePointer, AudioLines } from 'lucide-react';
 import type { ObsResource } from './ResourceLibrary';
 import { useSongWaveform, type ReferenceWaveformSource } from './ReferenceWaveform';
 import { useScrollPaint } from './timeline-scroll';
@@ -187,17 +188,6 @@ type Props = {
 
 /** The props as this timeline reads them: `playheadMs` is the playhead now, read when it is used (a key, a button). */
 type TimelineProps = Props & { readonly playheadMs: number };
-
-const firstCueHintSeen = 'tblink.first-cue-hint.seen.v1';
-function FirstCueHint({ message }: { message: string }): JSX.Element | null {
-  const [visible, setVisible] = useState(() => localStorage.getItem(firstCueHintSeen) !== '1');
-  useEffect(() => {
-    if (visible) localStorage.setItem(firstCueHintSeen, '1');
-  }, [visible]);
-  return visible ? <div className="first-cue-hint"><span>{message}</span>
-    <IconButton type="button" label="关闭首个 Cue 建议" icon={X} size="sm" onClick={() => setVisible(false)} />
-  </div> : null;
-}
 
 /** Both the hint and the markers use the same song-relative Cue positions. */
 function useTimelineCuePoints(props: TimelineProps) {

@@ -22,10 +22,14 @@ export function deskObservation(last: DeskObservation | null, document: Version,
   return last;
 }
 
+export function deskPixelBasis(profile: import('@tb/schema').IntegrationProfile | null) {
+  return includesPixelDesk ? JSON.stringify(profile?.pixelDestination) : undefined;
+}
+
 export function useDeskObservation() {
   const sessionId = useDocumentStore(s => s.sessionId);
   const revision = useDocumentStore(s => s.revision);
-  const pixel = useIntegrationStore(s => includesPixelDesk ? JSON.stringify(s.profile?.pixelDestination) : undefined);
+  const pixel = useIntegrationStore(s => deskPixelBasis(s.profile));
   return deskObservation(useDeskStatusStore(s => s.last), { sessionId, revision }, pixel);
 }
 
@@ -38,7 +42,7 @@ export function invalidateDeskCheck() {
 let command = 0;
 export async function observeDesk(req: Exclude<DmxRequest, { kind: 'monitor' }>) {
   const { sessionId, revision } = useDocumentStore.getState();
-  const pixel = includesPixelDesk ? JSON.stringify(useIntegrationStore.getState().profile?.pixelDestination) : undefined;
+  const pixel = deskPixelBasis(useIntegrationStore.getState().profile);
   const prior = useDeskStatusStore.getState().last;
   if (req.kind === 'status' && prior?.phase === 'stopping') return;
   const ticket = req.kind === 'status' ? command : ++command;

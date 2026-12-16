@@ -42,7 +42,7 @@ it.each([false, true])('只读本机灯具和灯组，不切盘、不换 Show、
   };
   const stage = new Ma2StageService(purpose => {
     expect(purpose).toBe('preview');
-    return { run, release: run, version: '3.7.0.5', generation: 1, directory: async () => dir };
+    return { run, release: run, version: '3.7.0.5', generation: 1, directory: () => Promise.resolve(dir) };
   }, dir);
   try {
     const result = stage.readDeskStage(() => { if (cancel && commands.length) throw new Error('已取消'); });
