@@ -236,6 +236,18 @@ export function useTimelineMusic(props: Pick<Props, 'projectPath' | 'musicItem' 
   return { musicSource, analysis, beatSegments };
 }
 
+function useCueSnapPoints(props: Props, beats: readonly number[]) {
+  return useMemo(() => {
+    const document = props.lighting?.document;
+    const duration = props.referenceAudio?.durationMs ?? props.durationMs;
+    let held: { id: string | undefined; points: number[] } | undefined;
+    return (id: string | undefined) => {
+      if (!held || held.id !== id) held = { id, points: lightingSnapPoints(document, beats, duration, id) };
+      return held.points;
+    };
+  }, [props.lighting?.document, beats, props.referenceAudio?.durationMs, props.durationMs]);
+}
+
 export function ReferenceTimeline(source: Props): JSX.Element {
   const input = useWorkspaceTimeline(source);
   const readOnlyAudio = input.workspaceMode === 'pixel' || input.workspaceMode === 'stage' || input.lightingWorkspace === true;
@@ -262,15 +274,7 @@ export function ReferenceTimeline(source: Props): JSX.Element {
   const [snapEnabled, setSnapEnabled] = useTimelineSnap(props.lightingWorkspace === true);
   const [snapDistance, setSnapDistance] = useState(14);
   const [clipContext, setClipContext] = useState<TimelineContext | null>(null);
-  const cueSnapPoints = useMemo(() => {
-    const document = props.lighting?.document;
-    const duration = props.referenceAudio?.durationMs ?? props.durationMs;
-    let held: { id: string | undefined; points: number[] } | undefined;
-    return (id: string | undefined) => {
-      if (!held || held.id !== id) held = { id, points: lightingSnapPoints(document, beatSegments.snapPoints, duration, id) };
-      return held.points;
-    };
-  }, [props.lighting?.document, beatSegments.snapPoints, props.referenceAudio?.durationMs, props.durationMs]);
+  const cueSnapPoints = useCueSnapPoints(props, beatSegments.snapPoints);
   const seekSnapPointsMs = useMemo(() => props.lightingWorkspace ? lightingSnapPoints(props.lighting?.document, beatSegments.snapPoints, props.referenceAudio?.durationMs ?? props.durationMs) : [...timelineSnapPoints(props.geometry, props.cues, props.frameRate), ...(props.audioEditor?.snapPoints ?? []), ...(props.onPixelSelect ? props.musicItem?.pixelTrack?.cues.flatMap(cue => [cue.startMs, cue.startMs + cue.durationMs]) ?? [] : [])], [props.onPixelSelect, props.musicItem?.pixelTrack, beatSegments.snapPoints, props.lightingWorkspace, props.lighting?.document, props.referenceAudio?.durationMs, props.durationMs, props.cues, props.frameRate, props.geometry, props.audioEditor?.snapPoints]);
   const snapThresholdMs = snapDistance / viewport.pixelsPerSecond * 1_000;
   const stageTimeAt = (x: number) => snap(props, viewport.editTimeAtClientX(x), snapEnabled, seekSnapPointsMs, snapThresholdMs);

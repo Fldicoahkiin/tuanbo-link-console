@@ -88,12 +88,27 @@ function EditorTools({ section, show }: { section: Section; show: (next: Section
   );
 }
 
+function usePublishMaterials(obsStatus: Props['obsStatus']) {
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState('');
+  const publish = async (): Promise<void> => {
+    if (publishing) return;
+    const document = useDocumentStore.getState();
+    setPublishError('');
+    if (useRuntimeStore.getState().state !== 'idle') { setPublishError('请先停止播放，再同步素材到 OBS。'); return; }
+    if (!document.path || !document.project || obsStatus !== 'connected') { setPublishError('请保存工程并连接 OBS，再同步素材到 OBS。'); return; }
+    setPublishing(true);
+    await synchronizeMaterials(document.path, document.project, setPublishError);
+    setPublishing(false);
+  };
+  return { publish, publishError };
+}
+
 export function ResourceLibrary(props: Props): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const importFolderId = useRef<string | null>(null);
   const [sourceKind, setSourceKind] = useState<ObsSourceKind | null>(null);
-  const [publishing, setPublishing] = useState(false);
-  const [publishError, setPublishError] = useState('');
+  const { publish, publishError } = usePublishMaterials(props.obsStatus);
   const [query, setQuery] = useState('');
   const vj = props.section === 'vj';
   const [panel, setSection] = useState<Section>(vj ? 'local' : props.section);
@@ -124,16 +139,6 @@ export function ResourceLibrary(props: Props): JSX.Element {
   const runAndClose = (action: () => void): void => {
     setContext(null);
     action();
-  };
-  const publish = async (): Promise<void> => {
-    if (publishing) return;
-    const document = useDocumentStore.getState();
-    setPublishError('');
-    if (useRuntimeStore.getState().state !== 'idle') { setPublishError('请先停止播放，再同步素材到 OBS。'); return; }
-    if (!document.path || !document.project || props.obsStatus !== 'connected') { setPublishError('请保存工程并连接 OBS，再同步素材到 OBS。'); return; }
-    setPublishing(true);
-    await synchronizeMaterials(document.path, document.project, setPublishError);
-    setPublishing(false);
   };
 
   const show = (next: typeof section) => { if (next === 'local' || next === 'obs') props.onSection?.(next); setSection(next); setContext(null); setQuery(''); setRenameTarget(null); setNewFolderParentId(undefined); };

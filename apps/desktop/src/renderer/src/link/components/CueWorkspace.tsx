@@ -212,6 +212,11 @@ function TimelineHeightSplitter({ layout }: { layout: ReturnType<typeof useWorks
 
 const SongLightWorkspace = includesAiLighting ? lazy(async () => ({ default: (await import('./SongLightWorkspace')).SongLightWorkspace })) : null;
 
+function workspacePanels(workspace: Props['workspace'], view: PixelDeskView) {
+  const pixelOpen = workspace === 'pixel';
+  return { pixelOpen, lampDesk: pixelOpen && view !== 'edit', dedicatedStage: workspace === 'stage', lightingWorkspace: workspace === 'lighting' };
+}
+
 function usePixelWorkspace(item: LinkProject['rundown'][number] | null, openPixel: (() => void) | undefined, locked: boolean,
   showProperties: () => void, notify: Props['notify']) {
   const [pixelId, setPixelId] = useState<string | null>(null);
@@ -226,10 +231,8 @@ function usePixelWorkspace(item: LinkProject['rundown'][number] | null, openPixe
 }
 
 export function CueWorkspace({ resourceMenu, pixelView = 'mix', workspace = 'visual', onIndependent, onOpenProject, onShowProject, syncHost, player, playbackProject, sidebarHost, toolbarHost, coordinator, notify, documentActions }: Props): JSX.Element {
-  const dedicatedStage = workspace === 'stage';
-  const lampDesk = workspace === 'pixel' && pixelView !== 'edit';
+  const { dedicatedStage, lightingWorkspace, pixelOpen, lampDesk } = workspacePanels(workspace, pixelView);
   const [stageTab, changeStageTab] = useState<StageTab>('phosphor');
-  const lightingWorkspace = workspace === 'lighting';
   const librarySplit = useLightingLibrarySplit();
   // Low power only unloads the video editor's preview; the lighting workbench keeps its full timeline layout.
   const lowPower = useDisplayPreferences((state) => state.lowPower) && !lightingWorkspace;
@@ -291,7 +294,6 @@ export function CueWorkspace({ resourceMenu, pixelView = 'mix', workspace = 'vis
   const clipGroup = { ...workspaceActions.clipGroup, selected, select: selectClips };
   const blocks = pictureRowActions(rows, selectedBlocks ?? selectedBlock, selectBlock, clipGroup, (id, scene) => { if (item) runCommand(replaceActionCommand(item.id, id, scene)); },
     timelineIndex, project.timebase.frameRate, message => notify(message, 'error'), selectedCueId);
-  const pixelOpen = workspace === 'pixel';
   const selectedPixelId = pixelOpen && !selectedClipId && !selectedCueId && !audioEditor.selected && !lightingSelection ? pixelId : null;
   const splitTimeline = lampDesk || pictureLayout;
   const canvas = obsCanvas ?? project.outputCanvas;

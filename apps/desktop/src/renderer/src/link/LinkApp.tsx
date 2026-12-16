@@ -20,6 +20,8 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useSt
 import {
   AudioLines,
   LampCeiling,
+  MonitorPlay,
+  Grid3X3,
   Lightbulb,
   ListMusic,
   Settings,
@@ -72,6 +74,8 @@ const NAVIGATION: NavigationItem[] = [
   { id: 'project', label: '节目单', caption: '安排节目与素材', icon: ListMusic },
   { id: 'cues', label: '编辑器', caption: '编排画面与动作', icon: SlidersHorizontal },
   { id: 'lighting', label: '灯光工作台', caption: '音频分段与灯光编排', icon: Lightbulb },
+  { id: 'stage', label: 'VJ', caption: '编排画面与大屏输出', icon: MonitorPlay },
+  { id: 'pixel', label: '灯箱', caption: '编排节目灯效', icon: Grid3X3 },
   { id: 'desk', label: '软件控台', caption: '配灯、场景和舞台预演', icon: LampCeiling }
 ];
 
