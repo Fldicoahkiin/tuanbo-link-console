@@ -2,6 +2,8 @@ import { collectCueMidiOutputProfileIds, expectedMa2Shows, preflightLogEntries, 
 import { ma2NetworkStatusSchema } from '@tb/schema';
 import type { LinkMidiAdapter } from '../../registry/link-midi-adapter';
 import { recordRuntimeOperator } from '../runtime/runtime-action-log';
+import { deskObservation, useDeskStatusStore } from '../stores/desk-status-store';
+import { deskOutputStatus, deskPreflight } from './status-center';
 import { useDocumentStore } from '../stores/document-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { useRuntimeStore } from '../stores/runtime-store';
@@ -107,6 +109,9 @@ export async function runDesktopPreflight(
     ...(ma2Show !== undefined ? { ma2Show } : {})
   });
   report.checks.push(...pictureProblems);
+  const last = deskObservation(useDeskStatusStore.getState().last, document, JSON.stringify(integration.profile.pixelDestination));
+  const desk = deskPreflight(deskOutputStatus(document.project, last));
+  if (desk) report.checks.push(desk);
   // One summary with every result in its details; blocking checks every time, advisories once per run.
   for (const entry of preflightLogEntries(report.checks, notedAdvisories, document.project.projectId)) {
     assertCurrent();

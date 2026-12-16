@@ -143,6 +143,18 @@ export function demoDesk(): LightingDesk {
   return { width: 16, depth: 10, profiles, fixtures, scenes };
 }
 
+export function deskPatchIssue(rig: LightingDesk, count?: number) {
+  if (!rig.fixtures.length) return '请先配接灯具';
+  for (const fixture of rig.fixtures) {
+    if (count !== undefined && fixture.universe > count) return '灯 ' + fixture.id + ' 超出了指定的输出域';
+    const profile = rig.profiles.find((p) => p.id === fixture.profile);
+    if (!profile?.reviewed) return '请先确认灯 ' + fixture.id + ' 的灯库和锁定值';
+    if (!profile.channels.some((c) => ['dimmer', 'red', 'green', 'blue', 'white'].includes(c.attribute)))
+      return '灯 ' + fixture.id + ' 无法控制亮度，请检查灯库';
+  }
+  return null;
+}
+
 export function deskEditCommand(desk: LightingDesk, song?: { id: string; track: DeskTrack }): LinkCommand {
   return {
     id: 'desk.edit',

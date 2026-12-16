@@ -8,7 +8,8 @@ import { useIntegrationStore } from '../stores/integration-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { useConnectionCheckStore } from '../stores/connection-check-store';
 import { useStatusCenter } from '../useStatusCenter';
-import { statusGroups, type StatusRow } from '../view-models/status-center';
+import { useDeskObservation } from '../stores/desk-status-store';
+import { deskOutputStatus, statusGroups, type StatusRow } from '../view-models/status-center';
 import { Button, Dialog, Popover, StatusBadge } from '../ui';
 
 type OpenSettings = (category: SettingsCategory, focus?: SettingsFocus) => void;
@@ -21,6 +22,7 @@ type Mtc = { status: string; active: boolean; portStatus: string; portDetail: st
  */
 export function TitlebarStatus({ player, onSettings }: { player: ProjectPlayer; onSettings: OpenSettings }): JSX.Element {
   const { rows, overview, midiTargets } = useStatusCenter(player);
+  const desk = deskOutputStatus(useDocumentStore(s => s.project), useDeskObservation());
   const profile = useIntegrationStore(state => state.profile);
   const checks = useConnectionCheckStore(state => state.checks);
   const [open, setOpen] = useState(false);
@@ -35,20 +37,24 @@ export function TitlebarStatus({ player, onSettings }: { player: ProjectPlayer; 
       const status = entry.status ?? { state: 'idle' as const, value: '未检查', detail: '' };
       return <StatusBadge key={entry.name} name={entry.name} status={status} showName label={`${entry.name}：${status.value}，前往设置`}
         title={`${entry.name}：${status.value}\n${status.detail}\n点击前往对应设置`} onOpen={() => onSettings(entry.destination.category, entry.destination.focus)} />;
-    })}</div>
+    })}{desk && <StatusBadge name="软件控台" status={desk} showName onOpen={() => setOpen(true)} />}</div>
     <Button ref={setTrigger} variant="ghost" className="titlebar-details" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(value => !value)}>详细<ChevronDown aria-hidden="true" /></Button>
     {open ? <Popover anchor={trigger} label="全部连接状态" className="status-panel" onClose={close}>
-      <StatusPanel rows={rows} mtc={{ ...mtc, portStatus, portDetail }} onSettings={(category) => { close(); onSettings(category); }} onMtc={() => { close(); setMtcOpen(true); }} />
+      <StatusPanel desk={desk} rows={rows} mtc={{ ...mtc, portStatus, portDetail }} onSettings={(category) => { close(); onSettings(category); }} onMtc={() => { close(); setMtcOpen(true); }} />
     </Popover> : null}
     {mtcOpen ? <MtcStatusDialog player={player} mtc={{ ...mtc, portStatus, portDetail }} onClose={() => setMtcOpen(false)} onSettings={() => { setMtcOpen(false); onSettings('audio'); }} /> : null}
   </div>;
 }
 
-function StatusPanel({ rows, mtc, onSettings, onMtc }: { rows: StatusRow[]; mtc: Mtc; onSettings: (category: SettingsCategory) => void; onMtc: () => void }): JSX.Element {
+function StatusPanel({ desk, rows, mtc, onSettings, onMtc }: { desk: ReturnType<typeof deskOutputStatus>; rows: StatusRow[]; mtc: Mtc; onSettings: (category: SettingsCategory) => void; onMtc: () => void }): JSX.Element {
   const [selected, setSelected] = useState<string | null>(null);
-  const problems = rows.filter(row => row.state === 'error').length;
+  const problems = rows.filter(row => row.state === 'error').length + Number(desk?.state === 'error');
   return <>
     <header className="status-panel-heading"><h2>连接状态</h2><span data-state={problems ? 'error' : 'ready'}>{problems ? `${problems} 项要处理` : '没有要处理的项'}</span></header>
+    {desk && <section className="status-panel-group" aria-label="软件控台开播前检查">
+      <h3>软件控台 · 开播前检查</h3>
+      <div className="status-panel-detail"><StatusBadge name="软件控台" status={desk} /><p>{desk.detail}</p></div>
+    </section>}
     {statusGroups(rows).map(group => <section key={group.id} className="status-panel-group" aria-label={group.name}>
       <h3>{group.name}</h3>
       <ul>
