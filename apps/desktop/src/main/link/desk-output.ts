@@ -1,4 +1,4 @@
-import { renderDesk, type ShowGate } from '@tb/core/link';
+import { deskPatchIssue, renderDesk, type ShowGate } from '@tb/core/link';
 import {
   dmxRequestSchema,
   type DeskRoute,
@@ -26,14 +26,8 @@ type Run = {
   sequence: number;
 };
 export function validateDeskRoute(rig: LightingDesk, route: DeskRoute, pixel?: PixelDestination) {
-  if (!rig.fixtures.length) throw new Error('请先配接灯具');
-  for (const fixture of rig.fixtures) {
-    if (fixture.universe > route.count) throw new Error('灯 ' + fixture.id + ' 超出了指定的输出域');
-    const profile = rig.profiles.find((p) => p.id === fixture.profile);
-    if (!profile?.reviewed) throw new Error('请先确认灯 ' + fixture.id + ' 的灯库和锁定值');
-    if (!profile.channels.some((c) => ['dimmer', 'red', 'green', 'blue', 'white'].includes(c.attribute)))
-      throw new Error('灯 ' + fixture.id + ' 无法控制亮度，请检查灯库');
-  }
+  const issue = deskPatchIssue(rig, route.count);
+  if (issue) throw new Error(issue);
   if (route.protocol === 'USB' || !pixel) return;
   for (const node of [pixel, ...(pixel.bindings ?? [])]) {
     if (route.host !== node.address || (route.protocol === 'Art-Net') !== (node.artNetAddress !== undefined)) continue;

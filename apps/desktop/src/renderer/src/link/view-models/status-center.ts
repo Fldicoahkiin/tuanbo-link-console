@@ -1,4 +1,5 @@
-import { groupDestination, projectPixelDemand, lightsStillRunningText, lightsUnconfirmedText, mtcOutputSettings, type ConsoleFollow, type LightingOffCheck, type LinkObsSnapshot } from '@tb/core/link';
+import type { DeskObservation } from '../stores/desk-status-store';
+import { deskPatchIssue, type PreflightCheck, groupDestination, projectPixelDemand, lightsStillRunningText, lightsUnconfirmedText, mtcOutputSettings, type ConsoleFollow, type LightingOffCheck, type LinkObsSnapshot } from '@tb/core/link';
 import type { IntegrationProfile, LinkProject, Ma2NetworkStatus, ObsPictureFollow, ObsPictureItem, P1FollowPicture, P1FollowState } from '@tb/schema';
 import type { ConnectionCheck } from '../stores/connection-check-store';
 import type { Ma2ConnectionMethod } from '../stores/ma2-mode-store';
@@ -48,6 +49,32 @@ const checkLabel = { checking: '连接中', ready: '已就绪', error: '待处�
 function checked(row: StatusRow, check: ConnectionCheck | undefined): StatusRow {
   if (check?.state === 'waiting' || check?.state === 'blocked') return { ...row, state: 'idle', value: check.state === 'waiting' ? '等待中' : '未执行', detail: check.detail };
   return check ? { ...row, state: check.state, value: checkLabel[check.state], detail: check.detail } : row;
+}
+
+export function deskOutputStatus(project: LinkProject | null, last: DeskObservation | null): ConnectionStatus | null {
+  if (last?.phase === 'unknown') return { state: 'error', value: '待确认', detail: '无法确认输出是否已停止。' + last.output.error };
+  if (last?.phase === 'stopping') return { state: 'checking', value: '停止中', detail: '正在发送黑场并关闭接口。' };
+  if (!project?.desk && !last?.output.active) return null;
+  if (last?.output.error) return { state: 'error', value: '请检查', detail: last.output.error };
+  if (last?.output.active) {
+    if (last.output.blackout) return { state: 'warning', value: '黑场', detail: '黑场已开启，输出接口仍在运行。请现场确认灯具响应。' };
+    return last.output.sent > 0
+      ? { state: 'ready', value: '本机已发', detail: '本机已发送 ' + last.output.sent + ' 帧，灯具响应需现场确认。离开软件控台将停止直出。' }
+      : { state: 'checking', value: '待发送', detail: '接口已打开，等待本机发送第一帧。' };
+  }
+  if (!project?.desk) return null;
+  if (project.playbackSource !== 'internal') return { state: 'skipped', value: '仅预演', detail: '跟随 P1 时不启用软件控台直出，原有时间码照常工作。' };
+  if (last?.phase === 'opening' || last?.phase === 'checking') return { state: 'checking', value: last.phase === 'opening' ? '开启中' : '自检中', detail: '正在检查配接和本机接口。' };
+  const issue = deskPatchIssue(project.desk);
+  if (issue) return { state: 'idle', value: '离线', detail: '当前仅预演。如需直出，' + issue + '。' };
+  if (last?.phase === 'checked') return { state: 'ready', value: '已自检', detail: '本次配灯与本机接口自检通过，未开启实灯。请现场确认接线和灯具响应。' };
+  return { state: 'idle', value: '离线', detail: '未开启实灯。如需直出，请到软件控台的「输出」做自检，确认后手动开启。' };
+}
+
+export function deskPreflight(status: ConnectionStatus | null): PreflightCheck | null {
+  if (!status) return null;
+  return { id: 'lighting-desk', label: '软件控台', detail: status.detail,
+    status: status.state === 'ready' || status.state === 'skipped' ? 'passed' : 'warning' };
 }
 
 export function pixelOutputStatus(destination: IntegrationProfile['pixelDestination'], check?: ConnectionCheck, project?: LinkProject | null): StatusRow {
