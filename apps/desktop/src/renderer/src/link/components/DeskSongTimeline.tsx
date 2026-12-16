@@ -53,7 +53,7 @@ export function useDeskSongTimeline(viewport: TimelineViewport, frameRate: MtcFr
       if (from === to) pick(cue, from);
       else if (canEdit) editor.shift(cue, deskPoint(track, to).at);
     } else if (from === to) { reset(); seek(to); }
-    else { select(null); mark([Math.min(from, to), Math.max(from, to)]); }
+    else { reset(); mark([Math.min(from, to), Math.max(from, to)]); }
   };
   const handlers = {
     onPointerDown: begin, onPointerMove: (e: PointerEvent<HTMLElement>) => { if (gesture.current()?.id === e.pointerId) gesture.move(e); },
@@ -62,7 +62,7 @@ export function useDeskSongTimeline(viewport: TimelineViewport, frameRate: MtcFr
   const region = drag ? [Math.min(drag.from, drag.to), Math.max(drag.from, drag.to)] as const : editor.range;
   const overlay = region && <div className="desk-track-range" style={{ left: timeToX(region[0], scale), width: timeToX(region[1] - region[0], scale) }} />;
   return {
-    points, reset, audio: editor.target && !playing ? handlers : null,
+    points, reset, audio: (editor.target || editor.selecting) && !playing ? handlers : null,
     lane: <DeskCueLane track={track} view={view} scale={scale} playing={playing} duration={length} seek={seek}
       edit={{ selected: selected?.at ?? null, pick, handlers, overlay }} />
   };

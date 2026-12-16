@@ -2,6 +2,7 @@ export * from './desk-stage-import';
 export * from './desk';
 export * from './desk-effects';
 export * from './desk-score';
+export * from './lighting-arrangement';
 export * from './mtc-timecode';
 export * from './audio-desk';
 export * from './mtc-output';

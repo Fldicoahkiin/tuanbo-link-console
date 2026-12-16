@@ -159,6 +159,24 @@ describe('独立软件控台', () => {
     moved.atMs += 10;
     expect(deskMusic(changed, result, wave).source).not.toBe(result.source);
   });
+  it('一键编排按最后覆盖到每盏灯的层判断收光，亮段也不会选到已被盖暗的场景', () => {
+    const ids = rig.fixtures.map(f => f.id);
+    const allDark = { ...deskDefault, fixtures: ids, brightness: 0 };
+    const solo = { ...deskDefault, fixtures: [ids[0]!], brightness: 0.9 };
+    const layered = lightingDeskSchema.parse({ ...rig, scenes: [
+      { slot: 0, name: '先收再亮一盏', layers: [allDark, solo] },
+      { slot: 1, name: '先亮再全收', layers: [solo, allDark] }
+    ] });
+    const analysis = [0.9, 0, 0.9].map((energy, i) => ({
+      start: i * 2000, end: (i + 1) * 2000, energy, attack: 0, bass: 0, mood: '乐句'
+    }));
+    const result = deskArrange(layered, { ...track, cues: [], analysis }, 0, 6000);
+    const levels = (ms: number) => renderDesk(layered, deskIdle, ms, result).lamps.map(l => l.values.brightness);
+    expect(levels(3000).every(value => value === 0)).toBe(true);
+    expect(levels(1000)[0]).toBeCloseTo(0.9);
+    expect(levels(5000)[0]).toBeCloseTo(0.9);
+    expect(result.cues.map(c => c.slot)).toEqual([0, 1, 0]);
+  });
   it('框选只重新生成区间内的自动点，手动调整后一直保留，模型不能指定任意场景', () => {
     const analyzed = {
       ...track,

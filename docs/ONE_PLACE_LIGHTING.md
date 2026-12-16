@@ -4,6 +4,12 @@
 >
 > 带日期的是用户定过的或当时定下的，不要悄悄改回去。改了哪一节对应的代码，在同一次提交里把这一节改过来；加了新的“只有一处”，在这里加一节，并在 AGENTS.md 的表里加一行（写明在哪、哪个测试守着）。
 
+## 共用时间线的一键编排
+
+2026-12-16，两页共用 `LightingArrangement.tsx`，按「打点轨道」生成本地预览。乐句只用 `song-light-phrases.ts` 的 `songLightPlan`。去重、延迟和选区按 `desk-score.ts`、`lighting-arrangement.ts` 计算。软件控台的预览和已有单场景的亮度判断共用 `desk.ts` 的灯具分层规则，已有场景不会被覆盖。采用时场景和点只提交一次 `deskEditCommand`。
+
+MA2 使用 `currentMa2MaterialLibrary` 核对已读素材，引用原 Sequence、Cue 编号和跟踪选项。只替换本功能生成且时间、名称、引用等仍一致的本地点。位置交给 `placeTimedConsoleCues`。实时或单次同步期间不能采用。采用时再次核对工程版本、输出与同步状态，复用 `commitLightingPlacement`，不发控台命令。由 `packages/core/src/lighting-arrangement.test.ts` 和 `apps/desktop/test-e2e/lighting-desk.browser.spec.ts` 验证。
+
 ## 软件控台如何出灯
 
 2026-12-16，用户选择在联动台内新增独立软件控台，保留原工作流。预演、地址监视、实灯都用 `packages/core/src/desk.ts` 的 `renderDesk`。单场景、叠加层、临时调节按灯号依次覆盖，总控和黑场最后生效。开泡、光闸与固定值随灯库锁定。歌曲灯光点只读原生节目的位置，跳转直接定位，停止直出时保留最后一帧角度并发黑场。工程只经 `deskEditCommand` 修改，带软件控台数据的工程按第 23 版保存。

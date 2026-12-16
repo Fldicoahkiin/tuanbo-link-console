@@ -3,7 +3,7 @@ import { zipSync } from 'fflate';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
 
-async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'internal', openProject = true) {
+async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'internal', openProject = true, withMaterials = false) {
   const bundle = await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -31,7 +31,8 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
     import './src/renderer/src/link/lighting-workbench.css';
     import './src/renderer/src/link/lighting-workbench-appearance.css';
     import LightingDesk from './src/renderer/src/link/components/LightingDesk';
-    import { acceptMusicStructure } from '@tb/core/link';
+    import { setMa2RealtimeEnabled, ma2SyncActive } from './src/renderer/src/link/runtime/ma2-realtime-preference';
+    import { acceptMusicStructure, saveMa2MaterialLibraryCommand } from '@tb/core/link';
     import { useShowStateStore } from './src/renderer/src/link/stores/show-state-store';
     import { useMa2NetworkStatusStore } from './src/renderer/src/link/stores/ma2-network-status-store';
     useMa2NetworkStatusStore.setState({status:{connection:1,state:'connected',settings:{host:'192.0.2.8'}}});
@@ -52,6 +53,13 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
         { id: 'item', title:'演出音乐', referenceAudio, music, playback:{volume:85,startMs:1500,endMs:0,mtcOffsetMs:480000,shortcut:'',endAction:'stop'} },
         { id: 'disabled', title:'停用的节目', enabled:false, referenceAudio, music }
       ]}), 'test.tblink');
+    if (${withMaterials}) useDocumentStore.getState().execute(saveMa2MaterialLibraryCommand('192.0.2.8:30000',{
+      directory:{show:'练习',generation:'session',version:'3.7.0.5',entries:[]},readAt:new Date().toISOString(),fixtureUsage:[],errors:[],
+      sequences:[{sequence:37,name:'舞曲',cues:[{index:0,number:'1.000',name:'开场'},{index:1,number:'2.500',name:'高潮'},{index:2,number:'3.000',name:'收光'}]},
+        {sequence:39,name:'独舞',cues:[{index:0,number:'5.000',name:'追光'}]}]
+    }));
+    window.addEventListener('test-sync-toggle',()=>setMa2RealtimeEnabled(!ma2SyncActive()));
+    window.addEventListener('test-undo',()=>useDocumentStore.getState().undo());
     const notify=msg=>document.getElementById('notice').textContent=msg;
     const controller={play:async (id,at)=>notify(id+'@'+at),stop:async()=>notify('已停止')};
     keyRouter.register('global',()=>({'transport.playPause':()=>notify('不应触发首页播放'),'transport.stop':()=>controller.stop()}));
@@ -313,6 +321,115 @@ test('本机 MA 3D 匹配当前控台，禁用冲突灯，核对后只追加选�
   expect(errors).toEqual([]);
 });
 
+test('导入 MA 3D 后没有已存场景也能离线预览，工作台选区重排可撤销，不接受过期编排', async ({ page }, info) => {
+  const { btn, errors } = await deskPage(page);
+  await btn('匹配本机 MA 3D').click();
+  await page.getByLabel('Wash 对应灯型').selectOption({ index: 2 });
+  await page.getByLabel('Wash 安装方向').selectOption('hanging');
+  await btn('导入 1 台').click();
+  const points = page.locator('.reference-timeline .desk-cue-lane [data-at]');
+  await btn('一键编排').click();
+  await expect(page.getByLabel('场景来源', { exact: true })).toHaveValue('stage');
+  await expect(page.locator('.arrange-counts')).toContainText(/新增 [1-9]/);
+  await expect(points).toHaveCount(0);
+  await page.locator('.arrange-rows button').last().click();
+  await expect(page.locator('.arrange-rows button').last()).toHaveAttribute('aria-pressed', 'true');
+  await btn('取消').click();
+  await expect(points).toHaveCount(0);
+  await btn('一键编排').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-running')));
+  await expect(btn('采用编排')).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-idle')));
+  await btn('采用编排').click();
+  await expect.poll(() => points.count()).toBeGreaterThan(1);
+  const count = await points.count();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-workbench')));
+  const target = page.getByLabel('打点轨道', { exact: true });
+  await expect(target).toHaveValue('ma2');
+  await btn('一键编排').click();
+  await expect(page.getByRole('dialog')).toContainText('读取当前 Show');
+  await expect(btn('采用编排')).toBeDisabled();
+  await btn('取消').click();
+  await target.selectOption('desk');
+  await expect(points).toHaveCount(count);
+  const music = page.locator('.reference-timeline .waveform-lane');
+  await music.dragTo(music, { sourcePosition: { x: 56, y: 15 }, targetPosition: { x: 670, y: 15 } });
+  await btn('重排选区').click();
+  await page.getByLabel('场景来源', { exact: true }).selectOption('stage');
+  await expect(page.locator('.arrange-counts')).toContainText('新增 0 个场景');
+  await page.screenshot({ path: info.outputPath('auto-range.png') });
+  await btn('采用编排').click();
+  await expect(points).toHaveCount(count);
+  await btn('一键编排').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-undo')));
+  await expect(page.getByRole('dialog')).toContainText('工程已修改');
+  await expect(btn('采用编排')).toBeDisabled();
+  await btn('取消').click();
+  await btn('撤销导入').click();
+  await expect(points).toHaveCount(0);
+  await expect(page.getByLabel('灯光点场景', { exact: true })).toContainText('暂无场景');
+  expect(errors).toEqual([]);
+});
+
+test('MA2 只用已读序列，实时同步时拦截采用，换页看到两轨，撤销一次只还原当前轨', async ({ page }, info) => {
+  const { btn, errors } = await deskPage(page, 'internal', true, true);
+  await btn('试用示例舞台').click();
+  await btn('采用示例舞台').click();
+  await btn('一键编排').click();
+  await page.getByLabel('场景来源', { exact: true }).selectOption('stage');
+  await expect(btn('采用编排')).toBeEnabled();
+  await page.screenshot({ path: info.outputPath('auto-stage.png') });
+  await btn('采用编排').click();
+  const timeline = page.locator('.reference-timeline');
+  const points = timeline.locator('.desk-cue-lane [data-at]');
+  await expect.poll(() => points.count()).toBeGreaterThan(1);
+  const count = await points.count();
+  const ma2 = timeline.locator('.waveform-cue-point');
+  await page.getByLabel('打点轨道', { exact: true }).selectOption('ma2');
+  await timeline.locator('.waveform-lane').click();
+  await page.keyboard.press('m');
+  await expect(ma2).toHaveCount(1);
+  await btn('一键编排').click();
+  const sequence = page.getByLabel('编排序列', { exact: true });
+  await sequence.selectOption('39');
+  await expect(page.locator('.arrange-rows')).toContainText('追光');
+  await sequence.selectOption('37');
+  await expect(page.locator('.arrange-counts')).toContainText('保留 1 个已有点');
+  await expect(page.locator('.arrange-rows strong').first()).toContainText('开场');
+  await expect(ma2).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath('auto-ma2.png') });
+  await btn('换 Cue').last().click();
+  await page.getByLabel('16.000 s 更换 Cue').selectOption('1.000');
+  await expect(page.locator('.arrange-rows small').last()).toContainText('手动选择，重排时保留');
+  await expect(ma2).toHaveCount(1);
+  await page.evaluate(() => window.dispatchEvent(new Event('test-sync-toggle')));
+  await expect(btn('采用编排')).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-sync-toggle')));
+  await btn('采用编排').click();
+  await expect.poll(() => ma2.count()).toBeGreaterThan(1);
+  await page.evaluate(() => window.dispatchEvent(new Event('test-workbench')));
+  await expect(page.getByLabel('打点轨道', { exact: true })).toHaveValue('ma2');
+  await expect.poll(() => ma2.count()).toBeGreaterThan(1);
+  await expect(points).toHaveCount(count);
+  await btn('一键编排').click();
+  await expect(page.locator('.arrange-counts')).toContainText('保留 2 个已有点');
+  await btn('取消').click();
+  await btn('框选编排').click();
+  const music = timeline.locator('.waveform-lane');
+  const width = (await music.boundingBox())!.width;
+  await music.dragTo(music, { sourcePosition: { x: width * 0.1, y: 15 }, targetPosition: { x: width * 0.45, y: 15 } });
+  await btn('重排选区').click();
+  await expect(page.getByRole('dialog')).toContainText('MA2 编排预览');
+  await expect(page.locator('.arrange-counts')).toContainText('替换 2 个自动点');
+  await expect(page.locator('.arrange-rows')).not.toContainText('0.000 s');
+  await btn('取消').click();
+  await btn('取消选区').click();
+  await btn('撤销导入').click();
+  await expect(ma2).toHaveCount(1);
+  await expect(points).toHaveCount(count);
+  expect(errors).toEqual([]);
+});
+
 test('P1 工程保留离线编排，播放键、输出自检和实灯都不可用', async ({ page }) => {
   const { btn, errors } = await deskPage(page, 'p1');
   await btn('试用示例舞台').click();
@@ -529,6 +646,9 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText('item@1500');
   await btn('一键编排').click();
+  await expect(page.getByRole('dialog', { name: '软件控台编排预览' })).toBeVisible();
+  await expect(page.locator('.reference-timeline [data-at]')).toHaveCount(0);
+  await btn('采用编排').click();
   await expect(page.locator('.reference-timeline [data-at]').first()).toBeVisible();
   const count = await page.locator('.reference-timeline [data-at]').count();
   expect(count).toBeGreaterThanOrEqual(3);

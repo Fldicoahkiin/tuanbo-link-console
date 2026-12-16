@@ -35,7 +35,7 @@ function useDeskArrangement({ item, commit, rig, locked, fail, waveform, track, 
   useEffect(() => {
     if (locked) planVersion.current++;
   }, [locked]);
-  const generate = async (action: 'local' | 'listen' | 'ai') => {
+  const generate = async (action: 'listen' | 'ai') => {
     if (!item || !waveform) return;
     const before = useDocumentStore.getState();
     const version = planVersion.current;
@@ -49,7 +49,7 @@ function useDeskArrangement({ item, commit, rig, locked, fail, waveform, track, 
         if (version !== planVersion.current || currentShowWait('lighting.plan') || deskSending(useDeskStatusStore.getState().last))
           throw new Error('播放或输出状态已变化，原编排已保留。请停播并停止实灯输出后再编排');
       };
-      if (action !== 'local' && music.analysis.some(a => !a.notes)) {
+      if (music.analysis.some(a => !a.notes)) {
         const notes = await desktop.listenDesk({ model, bpm: music.bpm, analysis: music.analysis });
         check();
         music = { ...music, analysis: music.analysis.map((part, i) => {
@@ -58,7 +58,7 @@ function useDeskArrangement({ item, commit, rig, locked, fail, waveform, track, 
         }) };
       }
       if (action === 'listen') { commit(music); return; }
-      const plan = action === 'ai' ? await desktop.planDesk({ model, analysis: music.analysis, scenes: rig.scenes.filter(s => s.slot < 24).map(({ name, slot }) => ({ name, slot })) }) : undefined;
+      const plan = await desktop.planDesk({ model, analysis: music.analysis, scenes: rig.scenes.filter(s => s.slot < 24).map(({ name, slot }) => ({ name, slot })) });
       check();
       const from = range ? deskPoint(track, range[0]).at : 0;
       const to = range ? deskPoint(track, range[1]).at : length;
@@ -152,7 +152,6 @@ export function DeskTimeline({ player, item, rig, live, mix, fail, locked, notif
       <Button size="sm" variant="secondary" aria-pressed={live.follow} onClick={() => mix({ ...live, follow: !live.follow, base: null, programmer: null })}>跟随节目</Button>
       <strong>{(now / 1000).toFixed(2)} / {(length / 1000).toFixed(2)} s</strong>
       {!!track.cues.length && <span>{point.cue ? name(point.cue.slot) : '待命'} → {point.next ? name(point.next.slot) : '结束'}</span>}
-      <Button variant="secondary" size="sm" disabled={!canArrange} onClick={() => void generate('local')}>{range ? '重排选区' : '一键编排'}</Button>
     </div>
     {error && <div role="alert">{error}</div>}
     {outside && <div role="alert">有灯光点超出歌曲时长，请在「节目单」中提前灯光点或减小延迟。</div>}

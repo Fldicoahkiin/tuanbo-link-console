@@ -7,6 +7,7 @@ import { Button, Select, TextInput } from '../ui';
 import { useKeyCommands } from '../keys/useKeyCommands';
 import type { ReferenceWaveformSource } from './ReferenceWaveform';
 import type { EditorPlayhead } from './editor-playhead';
+import { ArrangementButton } from './LightingArrangement';
 import './desk-cue-lane.css';
 
 export type DeskTransport = { playing: (next: boolean) => void; stop: () => void };
@@ -38,11 +39,12 @@ function useTrackEditor(input: Input) {
   const [slot, setSlot] = useState<number | null>(null);
   const [range, mark] = useState<[number, number] | null>(null);
   const [target, aim] = useState(software);
+  const [selecting, setSelecting] = useState(false);
   const [previous, remember] = useState({ item: item.id, software, rig: !!rig });
   if (previous.item !== item.id || previous.software !== software || previous.rig !== !!rig) {
     remember({ item: item.id, software, rig: !!rig });
     if (previous.item !== item.id || previous.rig !== !!rig) { choose(null); setSlot(null); mark(null); }
-    aim(software);
+    aim(software); setSelecting(false);
   }
   const selected = track.cues.find(c => c.at === chosen);
   const scenes = rig?.scenes ?? [];
@@ -59,7 +61,7 @@ function useTrackEditor(input: Input) {
     } catch (e) { fail(e); return false; }
   };
   const select = (at: number | null) => { choose(at); mark(null); aim(true); input.clearLighting(); };
-  const reset = () => { choose(null); mark(null); };
+  const reset = () => { choose(null); mark(null); setSelecting(false); };
   const add = (ms = playhead.read()) => {
     if (!canEdit || cueSlot === undefined) { fail('请先配灯并记录场景，停止实灯输出后再加 Cue。'); return; }
     const at = Math.max(0, Math.min(length - 1, Math.round(ms)));
@@ -78,10 +80,11 @@ function useTrackEditor(input: Input) {
     seek(ms);
   };
   return { item, waveform: input.waveform, transport, resetSong: input.resetSong, playhead, track, length, scenes, selected, cueSlot, setSlot, canEdit, commit,
-    add, shift, remove, jump, select, reset, range, mark, target, aim, visible: !!length && (software || !!rig) };
+    add, shift, remove, jump, select, reset, range, mark, target, aim, software, selecting, setSelecting, locked: input.locked,
+    visible: !!length && (software || !!rig || target || selecting || !!range) };
 }
-type Editor = ReturnType<typeof useTrackEditor>;
-const TrackContext = createContext<Editor | null>(null);
+export type DeskEditor = ReturnType<typeof useTrackEditor>;
+const TrackContext = createContext<DeskEditor | null>(null);
 export const useDeskTrack = () => useContext(TrackContext);
 export function DeskTrackHost({ item, ...input }: Omit<Input, 'item'> & { item: RundownItem | null; children: ReactNode }) {
   return item ? <DeskTrackProvider {...input} item={item} /> : <>{input.children}</>;
@@ -96,23 +99,27 @@ export function DeskTrackControls() {
   const editor = useDeskTrack();
   useKeyCommands('lighting', editor?.canEdit && editor.selected ? { 'edit.delete': editor.remove } : null,
     ({ target }) => !!target?.closest('.desk-cue-lane'));
-  if (!editor?.visible) return null;
+  if (!editor?.length) return null;
   const { selected, track, commit, shift, scenes, canEdit, cueSlot, setSlot, aim, target } = editor;
   return <div className="desk-track-tools">
     <label>打点轨道<Select width="auto" aria-label="打点轨道" value={target ? 'desk' : 'ma2'}
-      onChange={e => { editor.reset(); aim(e.target.value === 'desk'); }}>
+      onChange={e => { aim(e.target.value === 'desk'); editor.setSelecting(false); }}>
       <option value="ma2">MA2 灯光</option><option value="desk">软件控台</option>
     </Select></label>
-    <fieldset disabled={!canEdit}>
+    <ArrangementButton key={JSON.stringify([editor.item.id, editor.software, target])} editor={editor} />
+    {!target && !editor.range && <Button size="sm" variant="secondary" aria-pressed={editor.selecting}
+      onClick={() => editor.setSelecting(!editor.selecting)}>{editor.selecting ? '拖波形选区' : '框选编排'}</Button>}
+    {editor.range && <Button size="sm" variant="ghost" onClick={editor.reset}>取消选区</Button>}
+    {target && <fieldset disabled={!canEdit}>
       <Select width="auto" aria-label="灯光点场景" value={cueSlot ?? ''} onChange={e => {
         const slot = +e.target.value; setSlot(slot); aim(true);
         if (selected) commit(editDeskCue(track, selected.at, { ...selected, slot }));
       }}>{!scenes.length && <option value="">暂无场景</option>}{scenes.map(s => <option key={s.slot} value={s.slot}>{s.name}</option>)}</Select>
-      <Button variant="secondary" size="sm" disabled={cueSlot === undefined} onClick={() => editor.add()}>{target ? '加 Cue' : '加场景 Cue'}</Button>
+      <Button variant="secondary" size="sm" disabled={cueSlot === undefined} onClick={() => editor.add()}>加 Cue</Button>
       {[-10, 10].map(n => <Button key={n} size="sm" variant="secondary" disabled={!selected} onClick={() => selected && shift(selected.at, selected.at + n)}>{n > 0 ? '+10' : '−10'} ms</Button>)}
       <Button size="sm" variant="ghost" disabled={!selected} onClick={editor.remove}>删除点</Button>
       {selected && <label>渐变 ms<TextInput type="number" value={selected.fade} min={0} max={86400000} onChange={e => { if (e.target.validity.valid) commit(editDeskCue(track, selected.at, { ...selected, fade: +e.target.value })); }} /></label>}
       <label>延迟 ms<TextInput type="number" min={0} max={2000} value={track.delay} onChange={e => { if (e.target.validity.valid) commit({ ...track, delay: +e.target.value }); }} /></label>
-    </fieldset>
+    </fieldset>}
   </div>;
 }

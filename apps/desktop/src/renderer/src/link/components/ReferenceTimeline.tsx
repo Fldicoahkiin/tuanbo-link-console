@@ -26,7 +26,7 @@ import { cueEventEntries } from './cue-event-view';
 import { WaveformCuePoints } from './WaveformCuePoints';
 import { lightingMaterialDropHandlers, type ConsoleCueDrag } from './lighting-material-drag';
 import { useRulerDrag, playheadPlace } from './useRulerDrag';
-import { useFrameValue } from './useFrameValue';
+import { useKeySeek } from './useTimelineKeySeek';
 import { AudioTimelineSegments } from './AudioTimelineSegments';
 import { AudioTrackLane } from './AudioTrackLane';
 import { DEFAULT_TIMELINE_BEAT_LEVEL, type AudioEditor } from './useAudioEditor';
@@ -66,7 +66,7 @@ import { useLightingPreview } from '../runtime/use-lighting-preview';
 import { useEditorPreviewPicture } from '../runtime/use-editor-preview-picture';
 import { useKeyCommands } from '../keys/useKeyCommands';
 import { keyInTimeline } from '../keys/key-owner';
-import { editorEditKeys, editorTransportKeys, timelineEditKeys, timelineTransportKeys, type TimelineSeek } from './timeline-commands';
+import { editorEditKeys, editorTransportKeys, timelineEditKeys, timelineTransportKeys } from './timeline-commands';
 import { commandKeyLabel, markSplitHintShown, splitHintShown } from '../stores/shortcut-store';
 import { usePlayheadPaint, type EditorPlayhead } from './editor-playhead';
 import type { PendingMark } from '../view-models/picture-on-air';
@@ -80,18 +80,6 @@ function movePlayheadOverlay(element: HTMLElement, x: number, playing: boolean):
     element.style.translate = '';
     element.style.left = `${x}px`;
   }
-}
-
-/**
- * The playhead a key moves (the frame steps, Shift+←/→, ↑↓, Home, End): a held key's seeks merged into one per frame
- * drawn (04 设计 4.9, K7); `from` is where the last key put it, drawn or not. A new song drops what is not drawn yet.
- */
-function useKeySeek(playhead: EditorPlayhead, itemId: ResolvedTimelineState['itemId'], seek: (milliseconds: number) => void): TimelineSeek {
-  const target = useRef<number | null>(null);
-  const frame = useFrameValue((milliseconds: number) => { target.current = null; seek(milliseconds); });
-  const cancel = frame.cancel;
-  useEffect(() => { cancel(); target.current = null; }, [itemId, cancel]);
-  return { from: () => target.current ?? playhead.read(), to: milliseconds => { target.current = milliseconds; frame.push(milliseconds); } };
 }
 
 function seekTimelineAudio(audio: HTMLAudioElement, milliseconds: number): void {
@@ -316,7 +304,10 @@ export function ReferenceTimeline(source: Props): JSX.Element {
   const playPause = (): void => {
     if (props.preparing) return;
     const audioEndMs = props.referenceAudio?.durationMs;
-    if (!props.playing && (props.playheadMs >= props.durationMs || (audioEndMs !== undefined && props.playheadMs >= audioEndMs) || audioRef.current?.ended)) seekTo(0, true, false);
+    // Space may arrive before the paint that applies the last arrow key.
+    keySeek.flush();
+    const at = props.playhead.read();
+    if (!props.playing && (at >= props.durationMs || (audioEndMs !== undefined && at >= audioEndMs) || audioRef.current?.ended)) seekTo(0, true, false);
     props.onPlayingChange(!props.playing);
   };
   const keySeek = useKeySeek(props.playhead, props.timelineState.itemId, milliseconds => { seekTo(milliseconds, true, false); });

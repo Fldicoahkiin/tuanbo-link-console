@@ -247,15 +247,27 @@ export type DeskLamp = { fixture: DeskFixture; profile: DeskProfile; values: Des
 export type DeskFrame = { lamps: DeskLamp[]; universes: Map<number, Uint8Array>; slot: number | null };
 const dark = deskValues({ ...deskDefault, brightness: 0, color: '#ffffff' }, 0, 0, 0);
 const keys = Object.keys(dark) as (keyof DeskValues)[];
-function illuminate(layers: DeskLook[], beat: number, profiles: Map<string, DeskProfile>) {
-  const result = new Map<string, DeskValues>();
+// Keep the last layer per fixture, but use its original position in the effect group.
+function resolveDeskLayers<T>(layers: DeskLook[], value: (look: DeskLook, id: string, index: number) => T | undefined) {
+  const result = new Map<string, T>();
   for (const look of layers)
     look.fixtures.forEach((id, i) => {
-      const p = profiles.get(id);
-      if (p)
-        result.set(id, deskValues(deskSupports(p, look.effect) ? look : { ...look, effect: 0 }, beat, i, look.fixtures.length));
+      const entry = value(look, id, i);
+      if (entry !== undefined) result.set(id, entry);
     });
   return result;
+}
+/** Use the programmed level, so a brief dark phase of a running effect never counts as a blackout scene. */
+export function deskSceneBrightness(scene: DmxScene) {
+  const levels = resolveDeskLayers(scene.layers, look => look.brightness);
+  return Math.max(0, ...levels.values());
+}
+function illuminate(layers: DeskLook[], beat: number, profiles: Map<string, DeskProfile>) {
+  return resolveDeskLayers(layers, (look, id, i) => {
+    const p = profiles.get(id);
+    if (!p) return undefined;
+    return deskValues(deskSupports(p, look.effect) ? look : { ...look, effect: 0 }, beat, i, look.fixtures.length);
+  });
 }
 function writeLamp(bytes: Uint8Array, f: DeskFixture, p: DeskProfile, v: DeskValues) {
   const has = (a: DeskAttribute) => p.channels.some((c) => c.attribute === a);

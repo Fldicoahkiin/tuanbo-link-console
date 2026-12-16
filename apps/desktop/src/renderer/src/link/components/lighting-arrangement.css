@@ -1,0 +1,62 @@
+@layer pages {
+  .lighting-arrangement {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-2);
+    font-size: var(--type-control);
+  }
+  .lighting-arrangement > label, .arrange-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+  .lighting-arrangement p { margin: 0; }
+  .lighting-arrangement [role='alert'] { color: var(--color-danger); }
+  .lighting-arrangement .ui-select.arrange-sequence { flex: 1; max-inline-size: 32rem; }
+  .arrange-counts, .arrange-rows :is(small,span) { color: var(--color-text-secondary); }
+  .arrange-counts strong { color: var(--color-text-strong); }
+  .arrange-studio {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .arrange-stage {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-height: 250px;
+  }
+  .arrange-stage label { display: grid; gap: var(--space-1); }
+  .arrange-stage input { width: 100%; accent-color: var(--color-accent); }
+  .arrange-rows {
+    overflow: auto;
+    max-height: min(46vh, 420px);
+    border: 1px solid var(--color-separator);
+    border-radius: var(--radius-md);
+  }
+  .arrange-rows > * {
+    width: 100%;
+    padding: var(--space-1) var(--space-2);
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--space-half) var(--space-2);
+    text-align: start;
+    border: 0;
+    border-bottom: 1px solid var(--color-separator);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    overflow-wrap: anywhere;
+  }
+  .arrange-rows span { font-variant-numeric: tabular-nums; }
+  .arrange-rows small { grid-column: 2; }
+  .arrange-rows .arrange-cue { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+  .arrange-cue .ui-button { grid-column: 3; grid-row: 1 / 3; align-self: center; }
+  .arrange-cue .ui-select { grid-column: 2 / -1; }
+  .arrange-rows button:hover { background: var(--color-surface-hover); }
+  .arrange-rows button[aria-pressed=true] { background: var(--color-accent-soft); }
+  @media (max-width: 760px) {
+    .arrange-studio { grid-template-columns: minmax(0,1fr); }
+  }
+}

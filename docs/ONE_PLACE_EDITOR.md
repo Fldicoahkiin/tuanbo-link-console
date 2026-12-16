@@ -96,6 +96,8 @@ VJ 视频循环用同一条内容时间线命令放置。按帧算每次开始�
 
 ## 按键谁来处理
 
+2026-12-16，`useTimelineKeySeek.ts` 每帧合并连续的定位键。按下播放时先应用尚未画出的最后一次定位，切换节目时取消待处理的位置。方向键后立即按空格的回归见 `apps/desktop/test-e2e/lighting-desk.browser.spec.ts`。
+
 2026-12-12 更新。内容编辑器按 B 切到分割工具，按鼠标位置逐帧对齐，可连续点击视频或图片分割。按 A 返回选择，Ctrl+B 仍按播放头分割。见 editor-picture.browser.spec.ts。编辑器内容轨的多选、分割、复制、剪切和删除沿用 `timeline-commands.ts`、`keymap.ts`。工具栏调用相同处理。选中特效或转场时删除仅针对所选色块。编辑框中的 Ctrl+A 仍选择文字。
 
 `apps/desktop/src/renderer/src/link/keys/`（2026-11-11）：窗口上只有 `key-router.ts` 一个按键监听，一次按键归谁由 `key-route.ts` 的 `routeKey` 按“输入框、弹窗、拖动、页面、全局”的顺序定，键位在 `keymap.ts` 一张表。组件自己用的键用 `ownKeys` 声明；Esc 能关的面板、菜单和列表用 `useKeyOverlay` 登记，由路由关最上面那一个，自己不听 Esc；拖动用 `useDragSession`（Esc 能取消）或 `useCapturedDrag`（边拖边写、取消不了）登记，拖动中的 Esc 和会改工程的键由路由拦，拖动自己不听按键（都由 `key-routing-scan.test.ts` 守着）。键位和规则见 `docs/KEYBOARD_SHORTCUTS.md`：Esc 照旧停止，Shift+Esc 在哪儿都能停，按住 Enter 只算一次，编辑器和灯光工作台照剪映（`key-routing-rules.test.ts` 守着这几条）。不再往 window 或 document 上新加 keydown 监听：`eslint.config.mjs` 的 `KEY_LISTENER_RESTRICTIONS` 在 `link/keys/` 以外拦 `addEventListener('keydown'|'keyup')`、`onkeydown =` 和 `onKeyDownCapture`，`key-routing-scan.test.ts` 用同一份规则扫源码，并要求有 `onKeyDown`、`onKeyUp` 的文件用 `ownKeys` 声明自己的键；组件的按键处理里不用 `stopPropagation`，只有祖先元素也处理同一个键时才留（比如菜单经 portal 冒泡）。时间线的按键也在路由上（2026-11-11）：编辑器和灯光工作台的时间线键用 `useKeyCommands` 登记到各自的范围；编辑键作用在哪一样东西、剪辑点和修剪到播放头在 `components/timeline-commands.ts`；用户改的键见下一行
