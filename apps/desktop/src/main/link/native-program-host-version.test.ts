@@ -5,6 +5,13 @@ import { createDefaultIntegrationProfile } from '../../renderer/src/link/view-mo
 import { NativeProgramHost } from './native-program-host';
 import { PixelProgramOutput } from './pixel-program-output';
 
+// Release builds omit the pixel desk. Exercise that configuration and the pixel-test build separately.
+const build = vi.hoisted(() => ({ pixels: false }));
+vi.mock('@tb/core/link', async importOriginal => ({
+  ...await importOriginal<typeof import('@tb/core/link')>(),
+  get includesPixelDesk() { return build.pixels; }
+}));
+
 /** The projects action MIDI was prepared with (NativeMidiHost.prepare), in order. */
 const prepared = vi.hoisted(() => [] as LinkProject[]);
 vi.mock('./native-midi-host', () => ({
@@ -16,7 +23,8 @@ vi.mock('./native-midi-host', () => ({
   }
 }));
 
-it('节目接管等实灯清场，只送最新有效帧；找回试调只等灯箱，不会卡在旧节目的其他输出上', async () => {
+it.each([false, true])('灯箱开关 %s：节目接管等实灯清场，只送最新有效帧；找回试调只等灯箱，不会卡在旧节目的其他输出上', async pixels => {
+  build.pixels = pixels;
   const project = parseLinkProject({ ...createEmptyLinkProject('试调交接'), schemaVersion: 5, rundown: [{ id: 'song', title: '歌曲',
     pixelTrack: { width: 1, height: 1, cues: [{ id: 'lamp', name: '红色', effect: 'solid', startMs: 0, durationMs: 6000, periodMs: 900,
       color: '#ff0000', secondColor: '#000000' }] } }] });
@@ -33,7 +41,7 @@ it('节目接管等实灯清场，只送最新有效帧；找回试调只等灯�
       prepareNextNativeObs: vi.fn(), cancelNativeObsPreload: vi.fn() },
     lighting: { change: vi.fn(), stop: vi.fn(), widen: vi.fn() }
   });
-  vi.spyOn(host.controller, 'pixelProgram').mockImplementation((_session, generation) => generation === 5 ? project : null);
+  const lookup = vi.spyOn(host.controller, 'pixelProgram').mockImplementation((_session, generation) => generation === 5 ? project : null);
   const draw = vi.spyOn(PixelProgramOutput.prototype, 'draw').mockImplementation(() => undefined);
   const observe = (generation: number, positionMs: number): void => {
     const status: NativePlayerStatus = { version: 1, sessionId: host.controller.sessionId, generation, itemId: 'song', status: 'playing',
@@ -47,12 +55,17 @@ it('节目接管等实灯清场，只送最新有效帧；找回试调只等灯�
     observe(5, 34); observe(5, 68); observe(4, 500);
     expect(draw).not.toHaveBeenCalled();
     releaseWall(); await handoff;
-    expect(draw).toHaveBeenCalledTimes(1);
-    expect(draw.mock.calls[0]![0].ms).toBe(68);
+    if (pixels) {
+      expect(draw).toHaveBeenCalledTimes(1);
+      expect(draw.mock.calls[0]![0].ms).toBe(68);
+    } else {
+      expect(lookup).not.toHaveBeenCalled();
+      expect(draw).not.toHaveBeenCalled();
+    }
     const closing = host.close();
     await host.releasePixelsForAudition();
     finishSong(); await closing;
-  } finally { draw.mockRestore(); }
+  } finally { build.pixels = false; draw.mockRestore(); }
 });
 
 // 0.5.9 S7：节目不再随修改重建，动作 MIDI 准备时读的是播放器现在的那一版，不是建宿主时的那一版。

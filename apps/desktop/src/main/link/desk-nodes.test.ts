@@ -10,7 +10,7 @@ vi.mock('node:os', async importOriginal => ({
 }));
 const host = '192.168.99.8';
 const uids = ['123400000001', '123400000002'];
-const request = { kind: 'address', host, net: 257, changes: uids.map((uid, i) => ({ uid, address: 100 + 16 * i })) };
+const request = { kind: 'address', host, net: 257, changes: uids.map((uid, i) => ({ uid, from: 1 + 16 * i, footprint: 16, address: 100 + 16 * i })) };
 class Gateway extends EventEmitter {
   addresses = [1, 17];
   sets: string[] = [];
@@ -95,6 +95,26 @@ describe('软件控台节点交互', () => {
     expect((await changed).map(d => d.address)).toEqual([100, 116]);
     expect(gateway.sets).toEqual(uids);
   });
+  it('目标地址被本批下一台占用，先移开那台再写，避免中途断开造成重叠', async () => {
+    const changed = deskNodes({ ...request, changes: request.changes.map((c, i) => ({ ...c, address: 17 + i * 16 })) }, vi.fn());
+    await vi.advanceTimersByTimeAsync(1200);
+    expect((await changed).map(d => d.address)).toEqual([17, 33]);
+    expect(gateway.sets).toEqual([uids[1], uids[0]]);
+  });
+  it('两台灯互换地址需要先腾空，整批不写', async () => {
+    const changes = request.changes.map((c, i) => ({ ...c, address: i ? 1 : 17 }));
+    const result = expect(deskNodes({ ...request, changes }, vi.fn())).rejects.toThrow('腾空');
+    await vi.advanceTimersByTimeAsync(1200);
+    await result;
+    expect(gateway.sets).toEqual([]);
+  });
+  it('操作员确认之后现场灯具地址变化，整批不写', async () => {
+    gateway.addresses[1] = 33;
+    const result = expect(deskNodes(request, vi.fn())).rejects.toThrow('重新扫描');
+    await vi.advanceTimersByTimeAsync(1200);
+    await result;
+    expect(gateway.sets).toEqual([]);
+  });
   it('回读不一致，停在第一台且不重发', async () => {
     gateway.readback = false;
     const result = expect(deskNodes(request, vi.fn())).rejects.toThrow('读到的地址与设定不同');
@@ -103,7 +123,7 @@ describe('软件控台节点交互', () => {
     expect(gateway.sets).toEqual([uids[0]]);
   });
   it.each([2, 507])('地址 %i 与未改的灯重叠或越界，整批不写', async address => {
-    const failure = expect(deskNodes({ ...request, changes: [{ uid: uids[1], address }] }, vi.fn())).rejects.toThrow('重叠或超出');
+    const failure = expect(deskNodes({ ...request, changes: [{ ...request.changes[1], address }] }, vi.fn())).rejects.toThrow('重叠或超出');
     await vi.advanceTimersByTimeAsync(1200);
     await failure;
     expect(gateway.sets).toEqual([]);

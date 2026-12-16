@@ -342,7 +342,7 @@ async function showDeskMonitor(open: boolean) {
   try {
     if (renderer.kind === 'url') await view.loadURL(new URL('#desk-monitor', renderer.url).href);
     else await view.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'desk-monitor' });
-  } catch (error) { view.close(); throw error; }
+  } catch (error) { if (!view.isDestroyed()) view.close(); throw error; }
 }
 let pixelWall: PixelWallAudition | null = null;
 /** Every MIDI port the window uses is opened here, in main, and only while it is in use. */
@@ -1009,7 +1009,9 @@ function registerIpc(
   handle('link:desk-control', (_event, input: unknown) => lightingDesk!.control(input, () => authorizeProduct('link:desk-control', input)), 'listener');
   handle('link:desk-listen', (_event, input: unknown) => listenWithModel(input));
   handle('link:desk-plan', (_event, input: unknown) => arrangeWithModel(input));
-  handle('link:desk-nodes', (_event, input: unknown) => lightingDesk!.withNodes(check => deskNodes(input, check)));
+  handle('link:desk-nodes', (_event, input: unknown) => lightingDesk!.withNodes(
+    check => deskNodes(input, check), () => authorizeProduct('link:desk-nodes', input)
+  ), 'listener');
   if (includesPixelDesk) {
     let videoImport: AbortController | null = null;
     app.once('will-quit', () => videoImport?.abort());
@@ -1367,8 +1369,9 @@ function registerIpc(
     const request = deskStageRequestSchema.parse(raw);
     if (request.kind === 'files') return deskStageSnapshotSchema.parse(readDeskStageFiles(request.xml));
     await ma2NetworkReady;
+    check();
     return deskStageSnapshotSchema.parse(await stageService.readDeskStage(check));
-  }));
+  }, () => authorizeProduct('link:desk-stage', raw)), 'listener');
   handle('link:ma2-stage-live-rig', async () => { await ma2NetworkReady; return stageService.readLiveRig(); });
   if (includesAiLighting && ma2Network.songLighting) {
     const songs = ma2Network.songLighting;

@@ -145,6 +145,7 @@ export async function deskNodes(value: unknown, check: () => void): Promise<Desk
     s.on('error', (error) => {
       fault = error;
     });
+    check();
     if (req.kind === 'discover') {
       const nodes = new Map<string, DeskNodes[number]>();
       s.setBroadcast(true);
@@ -167,6 +168,11 @@ export async function deskNodes(value: unknown, check: () => void): Promise<Desk
     const edits = new Map(req.changes.map((c) => [c.uid, c.address]));
     if (edits.size !== req.changes.length || [...edits.keys()].some((id) => !devices.some((d) => d.uid === id)))
       throw new Error('灯具表变了，请重新扫描');
+    for (const change of req.changes) {
+      const lamp = devices.find(d => d.uid === change.uid);
+      if (lamp?.address !== change.from || lamp.footprint !== change.footprint)
+        throw new Error('灯具首地址或占用的地址数变了，请重新扫描');
+    }
     const used = new Set<number>();
     for (const d of devices) {
       const address = edits.get(d.uid!) ?? d.address!;
@@ -175,8 +181,20 @@ export async function deskNodes(value: unknown, check: () => void): Promise<Desk
         used.add(address + i);
       }
     }
+    // Plan the whole sequence first. A failure must never leave two fixtures sharing an address.
+    const pending = new Map(req.changes.map(c => [c.uid, c]));
+    const sequence: typeof req.changes = [];
+    while (pending.size) {
+      const available = [...pending.values()].find(c => !req.changes.some(other =>
+        other.uid !== c.uid && pending.has(other.uid) &&
+        c.address < other.from + other.footprint && other.from < c.address + c.footprint
+      ));
+      if (!available) throw new Error('地址互相占用，请先腾空一段地址，再重新扫描和编址');
+      pending.delete(available.uid);
+      sequence.push(available);
+    }
     let confirmed = 0;
-    for (const [uid, address] of edits) {
+    for (const { uid, address } of sequence) {
       try {
         check();
         await query(s, host, artRdm(net, uid, 0xf0, address));

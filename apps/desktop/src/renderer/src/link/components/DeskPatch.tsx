@@ -5,7 +5,7 @@ import { deskLabels, patchDesk, type DeskFrame } from '@tb/core/link';
 import { Button, Select, TextInput } from '../ui';
 import { importDeskLibrary } from '../view-models/desk-library';
 
-export type DeskEdit = { rig: LightingDesk; save: (rig: LightingDesk) => void; fail: (error: unknown) => void; locked: boolean };
+export type DeskEdit = { rig: LightingDesk; save: (rig: LightingDesk) => boolean; fail: (error: unknown) => void; locked: boolean };
 export type DeskSelection = { ids: string[]; select: (ids: string[]) => void };
 function Field({ name, initial, commit }: { name: string; initial: number | string; commit: (value: string) => void }) {
   return <label>{name}<TextInput type={typeof initial === 'string' ? 'text' : 'number'} step="any" key={initial} defaultValue={initial} onBlur={e => {
@@ -29,8 +29,7 @@ export function DeskPatch({ rig, save, fail, select, ids }: DeskEdit & DeskSelec
         <label key={name}>{name}<TextInput type="number" min={1} value={value} onChange={e => set(+e.target.value)} /></label>)}
       <Button variant="primary" onClick={() => { try { save(patchDesk(rig, profile.id, group, u, addr, count)); } catch (e) { fail(e); } }}>连续配接</Button>
       <Button variant="secondary" disabled={!ids.length} onClick={() => {
-        save({ ...rig, fixtures: rig.fixtures.filter(f => !ids.includes(f.id)), scenes: rig.scenes.map(s => ({ ...s, layers: s.layers.map(l => ({ ...l, fixtures: l.fixtures.filter(id => !ids.includes(id)) })).filter(l => l.fixtures.length) })).filter(s => s.layers.length) });
-        select([]);
+        if (save({ ...rig, fixtures: rig.fixtures.filter(f => !ids.includes(f.id)), scenes: rig.scenes.map(s => ({ ...s, layers: s.layers.map(l => ({ ...l, fixtures: l.fixtures.filter(id => !ids.includes(id)) })).filter(l => l.fixtures.length) })).filter(s => s.layers.length) })) select([]);
       }}>移除选灯</Button>
     </div><div className="dmx-table">{rig.fixtures.map(f =>
       <div className="dmx-row" key={f.id}>
@@ -54,11 +53,11 @@ export function DeskLibrary({ rig, save, fail, locked }: DeskEdit) {
       const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
       if (f.size > 16 * 1024 * 1024) { fail('灯库不能超过 16 MB'); return; }
       void f.arrayBuffer().then(data => {
-        const profiles = importDeskLibrary(f.name, new Uint8Array(data)); save({ ...rig, profiles: [...rig.profiles, ...profiles] }); setIndex(rig.profiles.length);
+        const profiles = importDeskLibrary(f.name, new Uint8Array(data)); if (save({ ...rig, profiles: [...rig.profiles, ...profiles] })) setIndex(rig.profiles.length);
       }).catch(fail);
     }} />
     <Button variant="secondary" onClick={() => file.current?.click()}>导入灯库</Button>
-    <Button variant="secondary" onClick={() => { save({ ...rig, profiles: [...rig.profiles, { ...profile, id: crypto.randomUUID(), name: profile.name + ' 副本', reviewed: false }] }); setIndex(rig.profiles.length); }}>复制灯型</Button>
+    <Button variant="secondary" onClick={() => { if (save({ ...rig, profiles: [...rig.profiles, { ...profile, id: crypto.randomUUID(), name: profile.name + ' 副本', reviewed: false }] })) setIndex(rig.profiles.length); }}>复制灯型</Button>
     <span>GDTF / MA XML / Titan D4 / QXF / R20</span>
   </div>
     <div className="dmx-row">

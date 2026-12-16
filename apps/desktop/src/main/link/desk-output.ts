@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { deskPatchIssue, renderDesk, type ShowGate } from '@tb/core/link';
 import {
   dmxRequestSchema,
@@ -15,6 +16,7 @@ type Source = NonNullable<ReturnType<NativeProgramService['deskSource']>>;
 type Run = {
   sessionId: string;
   rig: LightingDesk;
+  rundown: Source['project']['rundown'];
   projectId: string;
   live: DmxLive;
   last?: { live: DmxLive; ms: number; track: DeskTrack | undefined };
@@ -25,6 +27,20 @@ type Run = {
   start: number;
   sequence: number;
 };
+// Undo and redo can change a song even when desk editing controls are disabled.
+// Compare by song ID so changing titles or playlist order can never interrupt the show.
+function tracksChanged(before: Run['rundown'], after: Run['rundown']) {
+  if (before === after) return false;
+  const previous = new Map(before.filter(item => item.deskTrack).map(item => [item.id, item.deskTrack]));
+  for (const item of after) {
+    if (!item.deskTrack) continue;
+    const old = previous.get(item.id);
+    if (!old || !isDeepStrictEqual(old, item.deskTrack)) return true;
+    previous.delete(item.id);
+  }
+  return previous.size > 0;
+}
+
 export function validateDeskRoute(rig: LightingDesk, route: DeskRoute, pixel?: PixelDestination) {
   const issue = deskPatchIssue(rig, route.count);
   if (issue) throw new Error(issue);
@@ -40,8 +56,9 @@ export class DeskOutput {
   private run: Run | null = null;
   private generation = 0;
   private command = 0;
+  private monitorCommand = 0;
   private configuring = false;
-  async withNodes<T>(operate: (check: () => void) => Promise<T>) {
+  async withNodes<T>(operate: (check: () => void) => Promise<T>, authorize?: () => Promise<void>) {
     if (this.configuring) throw new Error('请等设备检查完成');
     if (this.run) throw new Error('请先停止软件控台输出');
     this.command++;
@@ -54,6 +71,10 @@ export class DeskOutput {
     check();
     this.configuring = true;
     try {
+      // Capture cancellation before authorization. Leaving the desk must also cancel a pending write.
+      if (authorize) await authorize();
+      await this.closing;
+      check();
       return await operate(check);
     } finally {
       this.configuring = false;
@@ -81,6 +102,7 @@ export class DeskOutput {
     // Keep a slow license check from switching output on after a stop or blackout.
     const ordered = request.kind !== 'status' && request.kind !== 'monitor';
     const ticket = ordered ? ++this.command : this.command;
+    const monitorTicket = request.kind === 'monitor' ? ++this.monitorCommand : undefined;
     if (authorize) await authorize();
     if (ordered && request.kind !== 'stop' && ticket !== this.command) {
       if (request.kind === 'check') throw new Error('本次自检已取消。');
@@ -90,7 +112,7 @@ export class DeskOutput {
       case 'status':
         break;
       case 'monitor':
-        await this.deps.monitor(request.open);
+        if (monitorTicket === this.monitorCommand) await this.deps.monitor(request.open);
         break;
       case 'mix':
         if (!this.run) throw new Error('软件控台已停止输出');
@@ -154,6 +176,7 @@ export class DeskOutput {
             sessionId: request.sessionId,
             live: request.live,
             rig: source.project.desk!,
+            rundown: source.project.rundown,
             route,
             transport,
             start: performance.now(),
@@ -194,13 +217,15 @@ export class DeskOutput {
         source.project.playbackSource !== 'internal' ||
         source.version.sessionId !== run.sessionId ||
         source.project.projectId !== run.projectId ||
-        (source.project.desk !== run.rig && JSON.stringify(source.project.desk) !== JSON.stringify(run.rig))
+        tracksChanged(run.rundown, source.project.rundown) ||
+        !isDeepStrictEqual(source.project.desk, run.rig)
       ) {
-        this.fault('工程或配灯已切换，请重新检查配灯');
+        this.fault('工程已切换或软件控台的配灯、编排有变化，请重新检查后开启');
         void this.stop();
         return;
       }
       run.rig = source.project.desk!;
+      run.rundown = source.project.rundown;
       const { state, project } = source;
       const playing = state.status === 'playing' || state.status === 'paused';
       const track = playing ? project.rundown.find((s) => s.id === state.itemId)?.deskTrack : undefined;

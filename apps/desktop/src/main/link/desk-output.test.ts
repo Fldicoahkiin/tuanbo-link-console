@@ -19,22 +19,32 @@ function setup() {
     log = vi.fn();
   const open = vi.fn(() => Promise.resolve({ send, close }));
   const read = vi.fn(() => source);
+  const monitor = vi.fn<(open: boolean) => Promise<void>>().mockResolvedValue(undefined);
   const service = new DeskOutput({
     open,
     read,
     log,
-    monitor: () => Promise.resolve(),
+    monitor,
     gate: () => ({ kind: 'allow' }),
     pixel: () => Promise.resolve(undefined)
   });
   const start = { kind: 'start', projectId: project.projectId, ...version, route, live: { ...deskIdle, follow: false, base: 0 } };
-  return { service, start, source, read, open, send, close, log };
+  return { service, start, source, read, open, send, close, log, monitor };
 }
 describe('软件控台实灯输出', () => {
   it('查询、黑场和停止无需重新激活，出灯与解除黑场要授权', () => {
     for (const kind of ['status', 'blackout', 'stop']) expect(needsProductLicense('link:desk-control', { kind })).toBe(false);
     expect(needsProductLicense('link:desk-control', setup().start)).toBe(true);
     expect(needsProductLicense('link:desk-control', { kind: 'mix', live: deskIdle })).toBe(true);
+  });
+  it('离开时关闭独立窗，迟到的授权不能再打开窗口', async () => {
+    const { service, monitor } = setup();
+    let resume!: () => void;
+    const opening = service.control({ kind: 'monitor', open: true }, () => new Promise(resolve => { resume = resolve; }));
+    await service.control({ kind: 'monitor', open: false });
+    resume();
+    await opening;
+    expect(monitor.mock.calls).toEqual([[false]]);
   });
   it('自检不发灯，停止时发黑场并保留光闸，只有一次释放', async () => {
     const { service, start, send, close, source } = setup();
@@ -68,6 +78,16 @@ describe('软件控台实灯输出', () => {
     for (const kind of ['check', 'start']) await expect(service.control({ ...start, kind })).rejects.toThrow('联动台播放');
     expect(open).not.toHaveBeenCalled();
   });
+  it('在设备操作等授权时退出，也不会继续访问设备', async () => {
+    const { service } = setup();
+    let resume!: () => void;
+    const write = vi.fn(() => Promise.resolve());
+    const pending = service.withNodes(write, () => new Promise(resolve => { resume = resolve; }));
+    await service.stop();
+    resume();
+    await expect(pending).rejects.toThrow('已取消');
+    expect(write).not.toHaveBeenCalled();
+  });
   it('退出软件控台就取消仍在等设备表的 RDM 改址，不写下一台', async () => {
     const { service } = setup();
     const write = vi.fn();
@@ -78,6 +98,27 @@ describe('软件控台实灯输出', () => {
     });
     await expect(scanning).rejects.toThrow('已取消');
     expect(write).not.toHaveBeenCalled();
+  });
+  it('改节目名或顺序不干扰输出，撤销改动改变了场景编排时先黑场退出', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, source, start, send, close } = setup();
+      const track = { bpm: 120, delay: 0, cues: [{ at: 0, slot: 0, fade: 0, auto: false }] };
+      const a = rundownItemSchema.parse({ id: 'a', title: 'A', deskTrack: track });
+      const b = rundownItemSchema.parse({ id: 'b', title: 'B' });
+      source.project.rundown = [a, b];
+      await service.control({ ...start, live: deskIdle });
+      source.state = { ...source.state, itemId: 'a', status: 'playing', positionMs: 500 };
+      source.project.rundown = [b, { ...a, title: '新名字', deskTrack: structuredClone(track) }];
+      await vi.advanceTimersByTimeAsync(25);
+      expect(send.mock.calls.at(-1)![0].get(1)![0]).toBeGreaterThan(0);
+      expect(close).not.toHaveBeenCalled();
+      source.project.rundown = [b, { ...a, deskTrack: { ...track, delay: 25 } }];
+      await vi.advanceTimersByTimeAsync(25);
+      expect(send.mock.calls.at(-1)![0].get(1)![0]).toBe(0);
+      expect((await service.control({ kind: 'status' })).error).toContain('编排');
+      expect(close).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
   it('节目从歌曲位置取灯光，暂停保持，回跳和换歌立即定位，切工程发黑场退出', async () => {
     vi.useFakeTimers();

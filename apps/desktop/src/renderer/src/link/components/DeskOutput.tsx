@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { deskRouteSchema, type DeskRoute, type DeskNodes, type DeskNodeRequest, type DeskStatus, type DmxRequest } from '@tb/schema';
+import { deskNodeRequestSchema, deskRouteSchema, type DeskRoute, type DeskNodes, type DeskNodeRequest, type DeskStatus, type DmxRequest } from '@tb/schema';
 import { invalidateDeskCheck } from '../stores/desk-status-store';
 import { useShowGate } from '../stores/show-state-store';
 import { useDocumentStore } from '../stores/document-store';
@@ -21,12 +21,15 @@ export function DeskOutputPanel({ control, status, live, fail, rig, locked }: De
   const internal = useDocumentStore(s => s.project?.playbackSource === 'internal');
   const configured = useDocumentStore(s => !!s.project?.desk);
   const change = (patch: Partial<DeskRoute>) => { invalidateDeskCheck(); set({ ...route, ...patch }); list([]); edit({}); };
-  const changes = nodes.flatMap(n => n.uid && addresses[n.uid] !== undefined && addresses[n.uid] !== n.address ? [{ uid: n.uid, address: addresses[n.uid]! }] : []);
+  const changes = nodes.flatMap(n => n.uid && n.address && n.footprint && addresses[n.uid] !== undefined && addresses[n.uid] !== n.address
+    ? [{ uid: n.uid, from: n.address, footprint: n.footprint, address: addresses[n.uid]! }] : []);
   const search = async (request: DeskNodeRequest) => {
     wait(true);
     try {
+      if (!deskNodeRequestSchema.safeParse(request).success) throw new Error('请检查接收器 IP、起始域和灯具首地址');
+      list([]); edit({});
       const devices = await desktop.discoverDesk(request);
-      list(devices); edit({});
+      list(devices);
       if (!devices.length) fail('没有找到设备，请检查网卡和节点的协议设置');
     } catch (e) { fail(e); } finally { wait(false); }
   };
@@ -34,7 +37,17 @@ export function DeskOutputPanel({ control, status, live, fail, rig, locked }: De
     try {
       const { project, revision, sessionId } = useDocumentStore.getState();
       if (!project?.desk) throw new Error('请先将配灯保存到工程');
-      const dest = deskRouteSchema.parse(route);
+      const targetRoute = deskRouteSchema.safeParse({
+        ...route,
+        host: route.protocol === 'USB' && !deskRouteSchema.shape.host.safeParse(route.host).success ? initial.host : route.host,
+        port: route.protocol !== 'USB' && !deskRouteSchema.shape.port.safeParse(route.port).success ? initial.port : route.port
+      });
+      if (!targetRoute.success) {
+        const field = targetRoute.error.issues[0]?.path[0];
+        throw new Error(field === 'host' ? '请填写有效的接收器 IPv4 地址' : field === 'port' ? '请填写串口号，例如 COM3'
+          : field === 'hz' ? '刷新频率请输入 1 到 44 的整数' : '请检查接收器的起始域与域数');
+      }
+      const dest = targetRoute.data;
       localStorage.setItem(key, JSON.stringify(dest));
       wait(true);
       const target = { route: dest, projectId: project.projectId, revision, sessionId };
@@ -75,8 +88,9 @@ export function DeskOutputPanel({ control, status, live, fail, rig, locked }: De
     <p>{rig.fixtures.length} 台灯 · {new Set(rig.fixtures.map(f => f.universe)).size} 个已配域。仅使用已确认的灯库。关闭输出时发黑场，光闸和开泡值保持锁定。</p>
     {confirm && <Dialog title={confirm === 'start' ? '开启实灯输出' : '写入灯具地址'} onClose={() => ask(null)} actions={<>
       <Button variant="secondary" onClick={() => ask(null)}>取消</Button>
-      <Button variant="primary" onClick={() => { ask(null); if (confirm === 'start') void run(true); else void search({ kind: 'address', host: route.host, net: route.start, changes }); }}>确认</Button></>}>
+      <Button variant="primary" disabled={locked || busy || gate.kind === 'wait'} onClick={() => { ask(null); if (confirm === 'start') void run(true); else void search({ kind: 'address', host: route.host, net: route.start, changes }); }}>确认</Button></>}>
       <p>{confirm === 'start' ? '将把当前灯光发送到 ' + (route.protocol === 'USB' ? route.port : route.host) + '。请确认灯具模式、锁定值和专用输出域。离开软件控台将发黑场并停止直出。' : '将修改 ' + changes.length + ' 台实灯的地址，写入后逐台读取确认。工程配灯需单独调整。'}</p>
+      {confirm === 'rdm' && <><p>{route.host} · 域 {route.start}</p>{changes.map(c => <p key={c.uid}>{c.uid} · {c.from} → {c.address} · 占 {c.footprint} 个地址</p>)}</>}
     </Dialog>}
   </div>;
 }

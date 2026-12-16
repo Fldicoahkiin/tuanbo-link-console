@@ -65,6 +65,18 @@ it('显示本机发送、黑场、停止，旧读数晚到也不会恢复输出�
   expect(status()?.value).toBe('离线');
 });
 
+it('黑场还在等回复时不并发轮询，旧读数不能盖过黑场', async () => {
+  let finish!: (value: DeskStatus) => void;
+  mocks.controlDesk.mockResolvedValueOnce(active).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue(active);
+  await observeDesk({ kind: 'status' });
+  const pending = observeDesk({ kind: 'blackout' });
+  await observeDesk({ kind: 'status' });
+  finish({ ...active, blackout: true });
+  await pending;
+  expect(mocks.controlDesk).toHaveBeenCalledTimes(2);
+  expect(status()?.value).toBe('黑场');
+});
+
 it('停止请求失败时不能把输出标为已关闭', async () => {
   mocks.controlDesk.mockResolvedValueOnce(active).mockRejectedValueOnce(new Error('连接中断'));
   await observeDesk({ kind: 'status' });

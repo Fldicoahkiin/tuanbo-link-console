@@ -33,6 +33,10 @@ export function useDeskObservation() {
   return deskObservation(useDeskStatusStore(s => s.last), { sessionId, revision }, pixel);
 }
 
+export function deskSending(last: DeskObservation | null) {
+  return !!last && (last.output.active || last.phase === 'opening' || last.phase === 'unknown' || last.phase === 'stopping');
+}
+
 export function invalidateDeskCheck() {
   const { last } = useDeskStatusStore.getState();
   if (last?.phase === 'checked') useDeskStatusStore.setState({ last: null });
@@ -40,17 +44,19 @@ export function invalidateDeskCheck() {
 
 // Polling and commands share one sequence. A late reply must never undo an emergency stop.
 let command = 0;
+let pending: number | null = null;
 export async function observeDesk(req: Exclude<DmxRequest, { kind: 'monitor' }>) {
   const { sessionId, revision } = useDocumentStore.getState();
   const pixel = deskPixelBasis(useIntegrationStore.getState().profile);
   const prior = useDeskStatusStore.getState().last;
-  if (req.kind === 'status' && prior?.phase === 'stopping') return;
-  const ticket = req.kind === 'status' ? command : ++command;
+  if (req.kind === 'status' && (pending !== null || prior?.phase === 'stopping')) return;
+  const ticket = ++command;
+  pending = ticket;
   const output = prior?.output ?? idle;
   const publish = (phase: DeskObservation['phase'], result: DeskStatus) => {
     if (ticket === command) useDeskStatusStore.setState({ last: { sessionId, revision, pixel, phase, output: result } });
   };
-  const stopping = req.kind === 'stop' && (output.active || prior?.phase === 'opening' || prior?.phase === 'unknown' || prior?.phase === 'stopping');
+  const stopping = req.kind === 'stop' && deskSending(prior);
   if (stopping) publish('stopping', output);
   if (req.kind === 'check' || req.kind === 'start') publish(req.kind === 'check' ? 'checking' : 'opening', idle);
   try {
@@ -71,5 +77,7 @@ export async function observeDesk(req: Exclude<DmxRequest, { kind: 'monitor' }>)
     const message = e instanceof Error ? e.message : String(e);
     publish(req.kind === 'check' ? 'idle' : 'unknown', { ...output, error: message });
     throw e;
+  } finally {
+    if (pending === ticket) pending = null;
   }
 }

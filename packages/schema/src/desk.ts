@@ -233,7 +233,7 @@ export const deskNodeRequestSchema = z.discriminatedUnion('kind', [
     kind: z.literal('address'),
     host: z.ipv4(),
     net: z.number().int().min(0).max(32767),
-    changes: z.array(z.object({ uid, address })).min(1).max(512)
+    changes: z.array(z.object({ uid, from: address, footprint: address, address })).min(1).max(512)
   })
 ]);
 export const deskNodesSchema = z.array(

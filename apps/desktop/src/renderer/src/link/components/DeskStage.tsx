@@ -10,7 +10,9 @@ export function DeskMonitor() {
   useEffect(() => {
     const channel = new BroadcastChannel(monitorName);
     channel.onmessage = (event: MessageEvent<StageData>) => set(event.data);
-    return () => channel.close();
+    const closed = () => channel.postMessage('closed');
+    window.addEventListener('pagehide', closed);
+    return () => { window.removeEventListener('pagehide', closed); channel.close(); };
   }, []);
   return <main className="dmx-monitor">{frame ? <DeskStage data={frame} /> : '等待舞台预演'}</main>;
 }

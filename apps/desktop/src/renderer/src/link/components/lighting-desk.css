@@ -340,7 +340,14 @@
   .dmx-table .dmx-row {
     align-items: flex-end;
   }
-  .dmx > .dmx-timeline {
+  .dmx-main[hidden] {
+    display: none;
+  }
+  .dmx > .dmx-timeline[data-expanded='true'] {
+    flex: 1;
+    min-height: 0;
+  }
+  .dmx > .dmx-timeline[data-expanded='false'] {
     flex: none;
     max-height: 32%;
   }
@@ -396,7 +403,7 @@
     border-color: var(--color-playhead);
     opacity: 1;
   }
-  .dmx-main .dmx-wave {
+  .dmx-timeline[data-expanded='true'] .dmx-wave {
     height: 160px;
   }
   @media (max-height: 800px) {

@@ -11,6 +11,7 @@ export function DeskScenes({ rig, save, locked, live, mix, ids, select, fail }: 
   const [bank, setBank] = useState(0), [target, setTarget] = useState<number | null>(null), [name, rename] = useState('');
   const [layer, setLayer] = useState<number | null>(null);
   const scene = rig.scenes.find(s => s.slot === target);
+  if (layer !== null && !scene?.layers[layer]) setLayer(null);
   const store = (append: boolean) => {
     if (scene && !append && !live.programmer) {
       save({ ...rig, scenes: rig.scenes.map(s => s === scene ? { ...s, name: name.trim() || s.name } : s) });
@@ -40,7 +41,7 @@ export function DeskScenes({ rig, save, locked, live, mix, ids, select, fail }: 
     <div className="dmx-row"><TextInput disabled={locked || target === null} aria-label="场景名称" value={name} placeholder="先选场景格" maxLength={100} onChange={e => rename(e.target.value)} />
       <Button size="sm" variant="secondary" disabled={locked || target === null || (!ids.length && (!scene || !!live.programmer))} onClick={() => store(false)}>{scene ? !live.programmer ? '改名' : layer !== null ? '更新第 ' + (layer + 1) + ' 层' : '覆盖' : '记录'}</Button>
       <Button size="sm" variant="secondary" disabled={locked || !scene || !ids.length} onClick={() => store(true)}>追加选灯</Button>
-      <Button size="sm" variant="ghost" disabled={locked || !scene} onClick={() => save({ ...rig, scenes: rig.scenes.filter(s => s !== scene) })}>移除</Button>
+      <Button size="sm" variant="ghost" disabled={locked || !scene} onClick={() => { if (save({ ...rig, scenes: rig.scenes.filter(s => s !== scene) })) { rename(''); setLayer(null); } }}>移除</Button>
     </div>
     {scene && <div className="dmx-row"><Select width="auto" aria-label="场景分层" value={layer ?? ''} onChange={e => {
       if (e.target.value === '') { setLayer(null); return; }
@@ -48,7 +49,7 @@ export function DeskScenes({ rig, save, locked, live, mix, ids, select, fail }: 
       setLayer(index); select(l.fixtures); mix({ ...live, programmer: l });
     }}><option value="">编辑分层</option>{scene.layers.map((l, i) => <option key={i} value={i}>第 {i + 1} 层 · {l.fixtures.length} 台</option>)}</Select>
       {layer !== null && scene.layers.length > 1 && <Button size="sm" variant="ghost" disabled={locked} onClick={() => {
-        save({ ...rig, scenes: rig.scenes.map(s => s === scene ? { ...s, layers: s.layers.filter((_, i) => i !== layer) } : s) }); setLayer(null);
+        if (save({ ...rig, scenes: rig.scenes.map(s => s === scene ? { ...s, layers: s.layers.filter((_, i) => i !== layer) } : s) })) setLayer(null);
       }}>移除这层</Button>}</div>}
   </div>;
 }
