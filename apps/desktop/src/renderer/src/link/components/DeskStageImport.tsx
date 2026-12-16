@@ -63,7 +63,7 @@ function StagePreview({ rig, sample, locked, snapshot, accept, reset }: Props & 
       if (next && accept(next, selected.map(row => row.id))) reset();
     }}>导入 {selected.length} 台</Button>
       <span>范围内 {visible.length} 台，跳过 {visible.length - selected.length} 台</span>
-      {error ? <span role="alert">{error}</span> : <span>请到灯库核对新灯型的通道，确认后才可直出。</span>}
+      {error ? <span role="alert">{error}</span> : <span>请先在灯库核对新灯型的 DMX 地址和各项功能，再开启实灯输出。</span>}
     </div>
     {visible.length > batch && <div className="dmx-row">
       <Button size="sm" variant="secondary" disabled={!page} onClick={() => at(page - 1)}>上一页</Button>
