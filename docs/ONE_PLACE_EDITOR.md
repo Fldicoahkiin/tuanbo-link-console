@@ -6,6 +6,8 @@
 
 ## 顶栏和各处显示的状态
 
+2026-12-16，带软件控台的工程在顶栏和开播前检查共用 `status-center.ts` 的 `deskOutputStatus`。窗口只用 `apps/desktop/src/renderer/src/link/stores/desk-status-store.ts` 的命令结果和运行读数，不另开接口或轮询。本机已发送不代表灯具已响应。回归见 `apps/desktop/src/renderer/src/link/stores/desk-status-store.test.ts`。
+
 2026-12-03：工程有视频时，原片定位组件或已有场景集合需要升级，顶栏「视频」和设备连接页显示原因及「检查并修复组件」入口。画面已经在播时优先显示实际跟随状态。
 
 2026-12-13 灯箱和 VJ 暂不开放。隐藏工作区、状态中心、设备设置和导入菜单中的相关入口，保留已有工程字段。
@@ -75,6 +77,8 @@ VJ 视频循环用同一条内容时间线命令放置。按帧算每次开始�
 `apps/desktop/src/renderer/src/link/components/drag-preview.ts`（2026-11-11）：按下时拍一份快照（时间线在屏幕上的位置、每条轨道的位置、吸附点），之后每帧用 `dragTarget`、`trimTarget` 算一次，直接写到页面上，松手才发一条命令；放置和修剪的规则仍只在 `content-timeline.ts`。音频片段、灯光点的拖动和框选用 `useFramedDrag` 每帧算一次。拖着的时候给人看的提示也在这里每帧算、直接写到页面上：吸附线和它的颜色（`snapGuideAt`）、修剪时的时长和碰到边界（`trimFrame`）、要不要提示「放到新轨道」（`showsNewTrackAbove`）、拖到左右边上自己滚（`EdgeScroll`，经 `useTimelineViewport` 的 `scrollLeftTo` 滚）。按住 Alt 不吸附从指针事件的 `altKey` 读，不听按键；播放中不吸播放头；吸附关着或按住 Alt 时仍落在整帧上。编辑器的吸附开关记在这台电脑（`stores/timeline-view-store.ts`），以后时间线的界面偏好也放这里。不再用 `elementFromPoint` 找轨道，不在每次鼠标移动时更新 React 状态（`drag-preview.test.ts` 和 `editor-rules.test.ts` 规则 10 守着）
 
 ## 时间线滚动到哪
+
+2026-12-16，内容编辑器和灯光工作台共用 `DeskCueLane.tsx`，只显示窗口内和跨过窗口左边缘的软件控台场景。按 `packages/core/src/desk.ts` 中的 `deskCueTime` 和 `deskPoint` 计算含延迟的位置，不额外推动节目时钟。见 `apps/desktop/src/renderer/src/link/components/desk-cue-lane.test.ts`。
 
 2026-12-13 内容编辑器内，轨道和轨道头的滚轮默认左右移动，Shift 上下滚动，Ctrl 缩放。灯光工作台原有的滚轮定位不变。自动排列的特效行和轨道头以行位保留界面节点，删除首块不重建整行。见 `editor-effects.browser.spec.ts`。
 

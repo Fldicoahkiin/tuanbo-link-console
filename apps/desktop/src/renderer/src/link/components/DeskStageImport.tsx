@@ -70,23 +70,25 @@ function StagePreview({ rig, sample, locked, snapshot, accept, reset }: Props & 
       {page + 1} / {Math.ceil(visible.length / batch)}
       <Button size="sm" variant="secondary" disabled={(page + 1) * batch >= visible.length} onClick={() => at(page + 1)}>下一页</Button>
     </div>}
-    <div className="dmx-table">{visible.slice(page * batch, page * batch + batch).map(({ id, type, patch, groups, reason, source: f }) =>
-      <div className="dmx-row" key={id}>
+    <div className="dmx-stage-rows">
+      <div aria-hidden="true"><span /><span>灯号和名称</span><span>灯型</span><span>原地址 → 域.地址</span><span>灯位和原旋转</span><span>灯组</span><span>导入状态</span></div>
+      {visible.slice(page * batch, page * batch + batch).map(({ id, type, patch, groups, reason, source: f }) =>
+      <div key={id}>
         <input type="checkbox" aria-label={'导入灯 ' + id} checked={!reason && !ignored.has(id)} disabled={!!reason} onChange={e => {
           const copy = new Set(ignored);
           if (e.target.checked) copy.delete(id); else copy.add(id);
           exclude(copy);
         }} />
-        <strong>{id} · {f.name}</strong><span>{type}</span>
+        <strong>{id}{f.name && ' · ' + f.name}</strong><span>{type}</span>
         <span>{f.patches.join('、') || '无地址'}{patch && ' → ' + patch.universe + '.' + String(patch.address).padStart(3, '0')}</span>
-        {f.position && <span>灯位 {f.position.x}, {f.position.y}, {f.position.z} m</span>}
-        {f.rotation && <span>原旋转 {f.rotation.x}, {f.rotation.y}, {f.rotation.z}°</span>}
-        <span>{groups.join('、') || '未分组'}</span>{reason && <span role="alert">{reason}</span>}
+        <span>{f.position ? [f.position.x, f.position.y, f.position.z].join(', ') + ' m' : '—'}
+          {f.rotation && <><br />{[f.rotation.x, f.rotation.y, f.rotation.z].join(', ')}°</>}</span>
+        <span>{groups.join('、') || '未分组'}</span>{reason ? <span role="alert">{reason}</span> : <span>{ignored.has(id) ? '跳过' : '已选'}</span>}
       </div>)}</div>
   </section>;
 }
 
-export function DeskStageImport(props: Props) {
+export function DeskStageImport(props: Props & { children: React.ReactNode }) {
   const input = useRef<HTMLInputElement>(null);
   const gate = useShowGate('desk.configure');
   const [snapshot, display] = useState<DeskStageSnapshot>();
@@ -103,7 +105,7 @@ export function DeskStageImport(props: Props) {
   return <>
     {gate.kind === 'wait' && <p>{gate.message}</p>}
     {snapshot ? <StagePreview {...props} locked={locked} snapshot={snapshot} reset={() => display(undefined)} /> :
-      <div className="dmx-row">
+      <><div className="dmx-row">
         <Button size="sm" variant="secondary" disabled={busy || locked} onClick={() => void read()}>读取本机 MA2 灯位</Button>
         <Button size="sm" variant="secondary" disabled={busy || locked} onClick={() => input.current?.click()}>导入 MA2 XML</Button>
         <input type="file" hidden ref={input} accept=".xml" multiple aria-label="灯具和灯组 XML" onChange={e => {
@@ -111,6 +113,6 @@ export function DeskStageImport(props: Props) {
           if (files.length) void read(files);
         }} />
         <span>{busy ? '正在读取灯位…' : '在 onPC 选本机盘，或同时选择 Fixture 和 Group 文件。灯组可选。'}</span>
-      </div>}
+      </div>{!busy && props.children}</>}
   </>;
 }

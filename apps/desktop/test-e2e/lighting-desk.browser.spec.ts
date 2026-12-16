@@ -20,6 +20,9 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
     import './src/renderer/src/link/link.css';
     import './src/renderer/src/link/appearance.css';
     import './src/renderer/src/link/interface.css';
+    import { DeskCueLane } from './src/renderer/src/link/components/DeskCueLane';
+    import { TitlebarStatus } from './src/renderer/src/link/components/TitlebarStatus';
+    import './src/renderer/src/link/components/titlebar.css';
     import LightingDesk from './src/renderer/src/link/components/LightingDesk';
     import { acceptMusicStructure } from '@tb/core/link';
     const view=new PlayerViewStore();
@@ -35,6 +38,16 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
       ]}), 'test.tblink');
     const notify=msg=>document.getElementById('notice').textContent=msg;
     const controller={play:async (id,at)=>notify(id+'@'+at),stop:async()=>notify('已停止')};
+    function Shared() {
+      const track=useDocumentStore(s=>s.project?.rundown[0].deskTrack);
+      return <>
+        <TitlebarStatus player={{view,state:view.readControl(),controller}} onSettings={()=>notify('打开了设置')}/>
+        <button onClick={()=>useDocumentStore.getState().undo()}>撤销导入</button>
+        <div style={{display:'grid',gridTemplateRows:'50px'}}>{track && <DeskCueLane track={track} scale={50} duration={20000}
+          view={{left:0,width:1000}} playing={false} seek={ms=>notify('定位'+ms)} />}</div>
+      </>;
+    }
+    createRoot(document.getElementById('shared')).render(<Shared/>);
     createRoot(document.getElementById('app')).render(<LightingDesk editingLocked={false} sidebar={document.getElementById('side')}
       player={{view,state:view.readControl(),controller}} notify={notify}/>);
     `
@@ -57,7 +70,7 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
     route.fulfill({
       contentType: 'text/html',
       body: `<meta charset="UTF-8">
-    <div style="height:655px;display:grid;grid-template-columns:220px 1fr"><aside id="side"></aside><main style="min-height:0" id="app"></main></div><p id="notice"></p>
+    <div style="height:655px;display:grid;grid-template-columns:220px 1fr"><aside id="side"></aside><main style="min-height:0" id="app"></main></div><p id="notice"></p><div id="shared"></div>
     <script>window.tbLink={getAutomaticMusicStatus:async()=>({jobs:[]}),onAutomaticMusicJob:()=>()=>{},
       resolveReferenceAudioUrl:async()=> 'song.wav',
       generateWaveform:async()=>({state:'verified',waveform:{sampleRate:1000,sampleCount:20000,spectrum:null,levels:[
@@ -67,7 +80,18 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
         })}]}}),
       listenDesk:async({analysis})=>analysis.map((_,index)=>({index,feeling:'紧张',rhythm:'强拍',texture:'低频重'})),
       planDesk:async({analysis})=>analysis.map((_,index)=>({index,slot:index%2})),
-      controlDesk:async()=>({active:false})}</script>`
+      readDeskStage:async request=> {
+        if(request.kind==='files' && request.xml[0]!=='test-fixture')throw Error('文件不一致');
+        return {show:'练习舞台',inventory:{fixtures:[
+          {id:101,type:'Wash',name:'一号',instances:1,patches:['513'],position:{x:1,y:2,z:3},rotation:null},
+          {id:102,type:'Wash',name:'二号',instances:1,patches:['517'],position:null,rotation:null}
+        ],candidates:[{source:'group',group:1,ids:[101],name:'侧光'},{source:'group',group:2,ids:[101],name:'逆光'}],
+        warnings:[],presets:[]}};
+      },
+      controlDesk:async({kind})=>{
+        if(kind==='start')throw Error('不允许开启');
+        return {active:false,blackout:false,sent:0,error:'',message:kind==='check'?'自检通过':'离线预演'};
+      }}</script>`
     })
   );
   await page.goto('http://127.0.0.1/desk');
@@ -79,6 +103,26 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
     .catch((e) => {
       throw new Error(String(e) + ' ' + errors.join());
     });
+  await expect(page.locator('.titlebar-overview')).not.toContainText('软件控台');
+  await btn('配接').click();
+  await btn('读取本机 MA2 灯位').click();
+  await expect(page.getByLabel('核对 MA2 灯位')).toContainText('缺少灯位');
+  await btn('取消导入').click();
+  await page.getByLabel('灯具和灯组 XML').setInputFiles({ name: '灯具.xml', mimeType: 'text/xml', buffer: Buffer.from('test-fixture') });
+  await expect(btn('导入 1 台')).toBeDisabled();
+  await page.getByLabel('Wash 对应灯型').selectOption({ index: 2 });
+  await page.getByLabel('Wash 安装方向').selectOption('hanging');
+  await expect(page.getByLabel('核对 MA2 灯位')).toContainText('2.001');
+  await page.screenshot({ path: info.outputPath('ma2-preview.png') });
+  await btn('导入 1 台').click();
+  await expect(page.getByLabel('灯型 101')).toHaveCount(1);
+  await expect(page.getByLabel('灯型 1', { exact: true })).toHaveCount(0);
+  await btn('控台').click();
+  await btn('G1 · 侧光').click();
+  await btn('G2 · 逆光').click();
+  await expect(page.locator('.titlebar-overview')).toContainText('软件控台');
+  await btn('撤销导入').click();
+  await expect(page.locator('.titlebar-overview')).not.toContainText('软件控台');
   await btn('采用示例舞台').click();
   await expect(btn('保存工程')).toBeVisible();
   await expect(page.locator('.dmx-grid button')).toHaveCount(24);
@@ -159,7 +203,21 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await expect(page.getByText(/乐句分析 ·/)).toBeVisible();
   await btn('AI 编排').click();
   await expect(page.locator('.dmx-wave b')).toHaveCount(count);
+  await page.getByLabel('延迟 ms').fill('200');
+  const shared = page.locator('.desk-cue-lane button').first();
+  const expected = Number(await page.locator('.dmx-wave b').first().getAttribute('data-at')) + 200;
+  await shared.click();
+  await expect(page.locator('#notice')).toHaveText('定位' + expected);
   await btn('输出').click();
+  await btn('输出自检').click();
+  const badge = page.getByRole('button', { name: /软件控台：已自检/ });
+  await badge.click();
+  await expect(page.getByLabel('软件控台开播前检查')).toContainText('未开启实灯');
+  await page.mouse.click(10, 10);
+  await btn('输出').click();
+  await page.getByLabel('接收器 IP').fill('127.0.0.2');
+  await expect(badge).toHaveCount(0);
+  await page.getByLabel('接收器 IP').fill('127.0.0.1');
   await expect(page.locator('.dmx-bytes span')).toHaveCount(512);
   await expect(btn('开启实灯输出')).toBeEnabled();
   await btn('开启实灯输出').click();

@@ -6,7 +6,9 @@
 
 ## 软件控台如何出灯
 
-2026-12-16，用户选择在联动台内新增独立软件控台，保留原工作流。预演、地址监视、实灯都用 `packages/core/src/desk.ts` 的 `renderDesk`。单场景、叠加层、临时调节按灯号依次覆盖，总控和黑场最后生效。开泡、光闸与固定值随灯库锁定。歌曲灯光点只读原生节目的位置，跳转直接定位，停止直出时保留最后一帧角度并发黑场。工程只经 `deskEditCommand` 修改，带软件控台数据才需要工程格式第 20 版。
+2026-12-16，用户选择在联动台内新增独立软件控台，保留原工作流。预演、地址监视、实灯都用 `packages/core/src/desk.ts` 的 `renderDesk`。单场景、叠加层、临时调节按灯号依次覆盖，总控和黑场最后生效。开泡、光闸与固定值随灯库锁定。歌曲灯光点只读原生节目的位置，跳转直接定位，停止直出时保留最后一帧角度并发黑场。工程只经 `deskEditCommand` 修改，带软件控台数据的工程按第 23 版保存。
+
+2026-12-16，`apps/desktop/src/main/link/ma2-stage-service.ts` 只在手动读取时导出本机当前 Show 的 Fixture 和 Group。离线 XML 使用相同的 `readStageInventory`。灯号、组、域地址和灯型副本由 `packages/core/src/desk-stage-import.ts` 转换，导入只执行一次工程命令。配接是否满足输出条件由 `deskPatchIssue` 检查。测试见 `apps/desktop/src/main/link/desk-stage.test.ts`、`packages/core/src/desk-stage-import.test.ts`。
 
 2026-12-16，GO 和空格复用首页的播放判断。未手动定位时采用节目设置的起播位置。自检和开启实灯都核对工程、会话和版本。离开工作区后，尚未写入的 RDM 改址任务取消。模拟设备验证见 `apps/desktop/src/main/link/desk-nodes.test.ts`。
 

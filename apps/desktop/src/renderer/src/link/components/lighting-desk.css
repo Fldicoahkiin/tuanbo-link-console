@@ -299,6 +299,29 @@
     flex-wrap: nowrap;
     width: max-content;
   }
+  .dmx-stage-rows {
+    overflow-x: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .dmx-stage-rows > div {
+    display: grid;
+    grid-template-columns: var(--space-3) 1fr 1fr 1fr 1fr 1.5fr 1fr;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 760px;
+    overflow-wrap: anywhere;
+    padding: var(--space-1);
+    border-bottom: 1px solid var(--color-separator);
+  }
+  .dmx-stage-rows > div:first-child {
+    font-size: var(--type-caption);
+    color: var(--color-text-secondary);
+    background: var(--color-input);
+  }
+  .dmx-stage-rows input {
+    accent-color: var(--color-accent);
+    margin: 0;
+  }
   .dmx-stage-map {
     max-height: 24vh;
     overflow: auto;

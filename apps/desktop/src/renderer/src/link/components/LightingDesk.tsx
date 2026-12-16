@@ -164,12 +164,12 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
       {(viewport || monitor) && <Preview {...props} page={page} player={player} track={item?.deskTrack} position={position} output={sending} monitor={monitor} />}
       {board && <DeskScenes {...props} />}
       {(board || page === '平面图') && <DeskProgrammer {...props} />}
-      {page === '配接' && <DeskPatch {...props}>{project && <DeskStageImport {...props} sample={!project.desk} accept={(next, lamps) => {
+      {page === '配接' && <fieldset className="dmx-list" disabled={locked}>{project ? <DeskStageImport {...props} sample={!project.desk} accept={(next, lamps) => {
         if (!save(next)) return false;
         select(lamps); mix(deskIdle);
         notify('已导入 ' + lamps.length + ' 台灯，请在灯库核对新灯型。');
         return true;
-      }} />}</DeskPatch>}
+      }}><DeskPatch {...props} /></DeskStageImport> : <DeskPatch {...props} />}</fieldset>}
       {page === '灯库' && <DeskLibrary {...props} />}
       {page === '输出' && <DeskOutputPanel {...props} control={control} status={status} />}
       {page === '节目单' && (project ? timeline : <p>请先新建或打开工程，再导入音乐和编排节目。</p>)}
