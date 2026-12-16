@@ -137,3 +137,4 @@ export * from './song-light-placement';
 export { includesAiLighting } from './ai-lighting-build';
 
 export { compilePixelMotion, compilePixelScript, formatPixelScript } from './pixel-script';
+export { includesPixelDesk } from './pixel-build';

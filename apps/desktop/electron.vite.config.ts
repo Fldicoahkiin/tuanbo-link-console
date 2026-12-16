@@ -9,7 +9,8 @@ export default defineConfig(({ mode }) => {
   // Only `--mode release` compiles out the development activation bypass; packaging refuses any other build
   // (scripts/require-release-build.mjs).
   const release = mode === 'release';
-  const features = { __TBLINK_AI_LIGHTING__: JSON.stringify(!release) };
+  const pixelTest = mode === 'pixel-test';
+  const features = { __TBLINK_PIXEL_DESK__: JSON.stringify(pixelTest), __TBLINK_AI_LIGHTING__: JSON.stringify(!release) };
   return {
     main: {
       define: {
@@ -22,7 +23,7 @@ export default defineConfig(({ mode }) => {
         rollupOptions: {
           input: {
             index: resolve(__dirname, 'src/main/link-main.ts'),
-            'pixel-output-worker': resolve(__dirname, 'src/main/link/pixel-output-worker.ts'),
+            ...(pixelTest ? { 'pixel-output-worker': resolve(__dirname, 'src/main/link/pixel-output-worker.ts') } : {}),
             'media-digest-worker': resolve(__dirname, 'src/main/link/media-digest-worker.ts'),
             'waveform-worker': resolve(__dirname, 'src/main/link/waveform-worker.ts'),
             'project-document-worker': resolve(__dirname, 'src/main/link/project-document-worker.ts')

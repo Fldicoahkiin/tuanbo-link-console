@@ -1,3 +1,4 @@
+import { includesPixelDesk } from '@tb/core/link';
 import { itemNeedsObs, toUserErrorMessage, type LinkLocalIntegrationDetection } from '@tb/core/link';
 import { loopMidiStatusSchema, ma2NetworkStatusSchema, obsWebSocketUrlSchema, localObsConnectionResultSchema, type IntegrationProfile, type LinkProject } from '@tb/schema';
 import type { MidiPortSnapshot } from '../../registry/link-midi-adapter';
@@ -30,7 +31,7 @@ export type DeviceConnectionOptions = {
 };
 // Execution order. Saving the profile needs the MIDI inventory; OBS precedes
 // lighting so a lighting fault does not hide whether video is usable.
-const tasks = ['pixel', 'discovery', 'loop', 'midi', 'profile', 'obs', 'obs-inventory', 'preview', 'audio', 'p1', 'ma2-app', 'ma2', 'bridge', 'ma2-read', 'ma3d'];
+const tasks = [...(includesPixelDesk ? ['pixel'] : []), 'discovery', 'loop', 'midi', 'profile', 'obs', 'obs-inventory', 'preview', 'audio', 'p1', 'ma2-app', 'ma2', 'bridge', 'ma2-read', 'ma3d'];
 const pictureTasks = new Set(['obs', 'obs-inventory', 'preview']);
 const stepDeadlineMs = 60_000;
 /** A dead saved address is followed by a search of up to 45 s and one more login. */
@@ -132,9 +133,11 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
   const internal = !options.project || options.project.playbackSource === 'internal';
 
   try {
-    await connectPixelDevice(profile, run, skip);
-    const pixel = pixelOutputStatus(profile.pixelDestination, undefined, options.project);
-    if (pixel.state === 'error') issues.push(pixel.detail);
+    if (includesPixelDesk) {
+      await connectPixelDevice(profile, run, skip);
+      const pixel = pixelOutputStatus(profile.pixelDestination, undefined, options.project);
+      if (pixel.state === 'error') issues.push(pixel.detail);
+    }
     const detection = await run('discovery', '程序识别', () => desktop.detectLocalIntegrations());
     if (detection) {
       options.onDetection(detection.value);

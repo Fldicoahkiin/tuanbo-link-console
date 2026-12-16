@@ -453,14 +453,15 @@ it('MA 3D 已从另一安装目录运行时复核并复用，保留启动配置�
   expect(useConnectionCheckStore.getState().checks.ma3d?.state).toBe('ready');
 });
 
-it('灯箱路由检查独立运行，路由失败也继续检查音频和控台', async () => {
+it('旧设备设置里的灯箱接收器不参与联动检查，音频和控台仍照常检查', async () => {
   const config = options();
   config.draft.pixelDestination = { address: '127.0.0.1', universe: 42, universes: 2, cid: crypto.randomUUID() };
   api.checkPixelOutput.mockRejectedValueOnce(new Error('找不到发送网卡'));
   await connectDevices(config);
   const checks = useConnectionCheckStore.getState().checks;
-  expect(checks.pixel?.state).toBe('error');
-  expect(checks.pixel?.detail).toContain('网卡');
+  expect(api.checkPixelOutput).not.toHaveBeenCalled();
+  expect(checks.pixel).toBeUndefined();
+  expect(config.draft.pixelDestination?.universe).toBe(42);
   expect(checks.audio?.state).toBe('ready');
   expect(api.detectLocalIntegrations).toHaveBeenCalled();
 });

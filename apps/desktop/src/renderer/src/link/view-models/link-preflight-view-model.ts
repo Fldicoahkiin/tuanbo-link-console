@@ -1,3 +1,4 @@
+import { includesPixelDesk } from '@tb/core/link';
 import { collectCueMidiOutputProfileIds, expectedMa2Shows, preflightLogEntries, runLinkPreflight, type PreflightCheck, type PreflightMode, type PreflightReport } from '@tb/core/link';
 import { ma2NetworkStatusSchema } from '@tb/schema';
 import type { LinkMidiAdapter } from '../../registry/link-midi-adapter';
@@ -109,7 +110,7 @@ export async function runDesktopPreflight(
     ...(ma2Show !== undefined ? { ma2Show } : {})
   });
   report.checks.push(...pictureProblems);
-  const last = deskObservation(useDeskStatusStore.getState().last, document, JSON.stringify(integration.profile.pixelDestination));
+  const last = deskObservation(useDeskStatusStore.getState().last, document, includesPixelDesk ? JSON.stringify(integration.profile.pixelDestination) : undefined);
   const desk = deskPreflight(deskOutputStatus(document.project, last));
   if (desk) report.checks.push(desk);
   // One summary with every result in its details; blocking checks every time, advisories once per run.

@@ -1,3 +1,4 @@
+import { includesPixelDesk } from '@tb/core/link';
 import { create } from 'zustand';
 import type { DeskStatus, DmxRequest } from '@tb/schema';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
@@ -24,7 +25,7 @@ export function deskObservation(last: DeskObservation | null, document: Version,
 export function useDeskObservation() {
   const sessionId = useDocumentStore(s => s.sessionId);
   const revision = useDocumentStore(s => s.revision);
-  const pixel = useIntegrationStore(s => JSON.stringify(s.profile?.pixelDestination));
+  const pixel = useIntegrationStore(s => includesPixelDesk ? JSON.stringify(s.profile?.pixelDestination) : undefined);
   return deskObservation(useDeskStatusStore(s => s.last), { sessionId, revision }, pixel);
 }
 
@@ -37,7 +38,7 @@ export function invalidateDeskCheck() {
 let command = 0;
 export async function observeDesk(req: Exclude<DmxRequest, { kind: 'monitor' }>) {
   const { sessionId, revision } = useDocumentStore.getState();
-  const pixel = JSON.stringify(useIntegrationStore.getState().profile?.pixelDestination);
+  const pixel = includesPixelDesk ? JSON.stringify(useIntegrationStore.getState().profile?.pixelDestination) : undefined;
   const prior = useDeskStatusStore.getState().last;
   if (req.kind === 'status' && prior?.phase === 'stopping') return;
   const ticket = req.kind === 'status' ? command : ++command;

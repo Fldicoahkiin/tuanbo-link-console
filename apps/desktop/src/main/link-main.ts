@@ -1,3 +1,4 @@
+import { includesPixelDesk } from '@tb/core/link';
 import { deskStageRequestSchema, deskStageSnapshotSchema } from '@tb/schema';
 import { readDeskStageFiles } from './link/ma2-stage-inventory';
 import { DeskOutput } from './link/desk-output';
@@ -977,31 +978,31 @@ function registerIpc(
   });
   const midiCheck = new NativeMidiCheckService(engineExecutable, () => showRunning() || nativePlaybackActive(), undefined,
     name => midiPortBroker.claimFormal(name, '接口检查'));
-  const pixelRelay = new PixelRelay(message => {
-    void logger.record({ level: 'error', category: 'device', device: '灯箱', message, result: 'failed' })
-      .catch((error: unknown) => console.error('灯箱转发日志写入失败', error));
-  });
-  app.once('will-quit', () => pixelRelay.stop());
-  handle('link:pixel-relay-start', async () => {
-    const config = (await requireProfile(profileStore)).pixelRelay;
-    if (!config) throw new Error('请先保存灯箱电脑的转发设置');
-    const gate = showGateNow('connections.check');
-    if (gate.kind === 'wait') throw new Error(gate.message);
-    const status = await pixelRelay.start(config);
-    await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `已开启灯箱转发 ${config.source} → ${config.receiver}，起始域 ${config.universe}，共 ${config.universes} 个域`, result: 'succeeded' });
-    return status;
-  });
-  handle('link:pixel-relay-status', () => pixelRelay.status());
-  handle('link:pixel-relay-stop', async () => {
-    const status = pixelRelay.stop();
-    await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `已停止灯箱转发，收到 ${status.received} 包，转发 ${status.forwarded} 包`, result: 'succeeded' });
-    return status;
-  });
-  let videoImport: AbortController | null = null;
-  app.once('will-quit', () => videoImport?.abort());
+  if (includesPixelDesk) {
+    const pixelRelay = new PixelRelay(message => {
+      void logger.record({ level: 'error', category: 'device', device: '灯箱', message, result: 'failed' })
+        .catch((error: unknown) => console.error('灯箱转发日志写入失败', error));
+    });
+    app.once('will-quit', () => pixelRelay.stop());
+    handle('link:pixel-relay-start', async () => {
+      const config = (await requireProfile(profileStore)).pixelRelay;
+      if (!config) throw new Error('请先保存灯箱电脑的转发设置');
+      const gate = showGateNow('connections.check');
+      if (gate.kind === 'wait') throw new Error(gate.message);
+      const status = await pixelRelay.start(config);
+      await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `已开启灯箱转发 ${config.source} → ${config.receiver}，起始域 ${config.universe}，共 ${config.universes} 个域`, result: 'succeeded' });
+      return status;
+    });
+    handle('link:pixel-relay-status', () => pixelRelay.status());
+    handle('link:pixel-relay-stop', async () => {
+      const status = pixelRelay.stop();
+      await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `已停止灯箱转发，收到 ${status.received} 包，转发 ${status.forwarded} 包`, result: 'succeeded' });
+      return status;
+    });
+  }
   lightingDesk = new DeskOutput({
     read: () => nativeProgram?.deskSource() ?? null, gate: () => showGateNow('desk.configure'),
-    pixel: async () => (await requireProfile(profileStore)).pixelDestination,
+    pixel: async () => includesPixelDesk ? (await requireProfile(profileStore)).pixelDestination : undefined,
     monitor: showDeskMonitor,
     log: (message, failed) => { void logger.record({ category: 'device', level: failed ? 'error' : 'info', device: '软件控台', message }).catch(console.error); }
   });
@@ -1009,90 +1010,94 @@ function registerIpc(
   handle('link:desk-listen', (_event, input: unknown) => listenWithModel(input));
   handle('link:desk-plan', (_event, input: unknown) => arrangeWithModel(input));
   handle('link:desk-nodes', (_event, input: unknown) => lightingDesk!.withNodes(check => deskNodes(input, check)));
-  handle('link:pixel-fonts', () => listPixelFonts());
-  handle('link:pixel-video-cancel', () => videoImport?.abort());
-  handle('link:pixel-video-import', async (_event, value: unknown) => {
-    const request = pixelVideoImportSchema.parse(value);
-    chosenFiles.require(request.path);
-    if (videoImport) throw new Error('请等待正在导入的视频完成，或先取消导入');
-    videoImport = new AbortController();
-    try { return await importPixelVideo(pixelVideoCache, request.path, request.width, request.height, videoImport.signal); }
-    finally { videoImport = null; }
-  });
-  const shownVideoDocument = (): string | null => {
-    const path = documentState.projectPath;
-    if (path) projectAccess.requireShown(path);
-    return path;
-  };
-  pixelWall = new PixelWallAudition({
-    assertStopped: () => holdForShow(showGateNow, 'editor.preview'),
-    prepare: async assertCurrent => {
-      await authorizeOutput();
+  if (includesPixelDesk) {
+    let videoImport: AbortController | null = null;
+    app.once('will-quit', () => videoImport?.abort());
+    handle('link:pixel-fonts', () => listPixelFonts());
+    handle('link:pixel-video-cancel', () => videoImport?.abort());
+    handle('link:pixel-video-import', async (_event, value: unknown) => {
+      const request = pixelVideoImportSchema.parse(value);
+      chosenFiles.require(request.path);
+      if (videoImport) throw new Error('请等待正在导入的视频完成，或先取消导入');
+      videoImport = new AbortController();
+      try { return await importPixelVideo(pixelVideoCache, request.path, request.width, request.height, videoImport.signal); }
+      finally { videoImport = null; }
+    });
+    const shownVideoDocument = (): string | null => {
+      const path = documentState.projectPath;
+      if (path) projectAccess.requireShown(path);
+      return path;
+    };
+    pixelWall = new PixelWallAudition({
+      assertStopped: () => holdForShow(showGateNow, 'editor.preview'),
+      prepare: async assertCurrent => {
+        await authorizeOutput();
+        const destination = (await requireProfile(profileStore)).pixelDestination;
+        if (!destination) throw new Error('请先在灯箱输出设置中保存接收器地址');
+        assertCurrent();
+        await nativeProgramHost?.releasePixelsForAudition();
+        return destination;
+      },
+      output: fail => new PixelProgramOutput(fail, pixelVideoCache, shownVideoDocument() ?? undefined),
+      ended: event => {
+        const page = mainWindow?.webContents;
+        if (page && !page.isDestroyed() && !page.isCrashed()) sendToRenderer('link:pixel-wall-ended', event);
+      },
+      report: (message, failed) => { void logger.record({ level: failed ? 'error' : 'info', category: 'device', device: '灯箱', message })
+        .catch((error: unknown) => console.error('实灯试调日志写入失败', error)); }
+    });
+    // Starting checks the license before acquiring the wall. Frames require that session; stopping is always available.
+    handle('link:pixel-current-output', async (_event, value: unknown) => {
+      const slice = pixelOutputSliceSchema.parse(value);
+      const audition = await pixelWall?.readOutput(slice);
+      if (audition) return { source: 'audition', frame: audition };
+      const host = nativeProgramHost;
+      const frame = await host?.readPixelOutput(slice);
+      return frame && host === nativeProgramHost ? { source: 'program', frame } : null;
+    }, 'listener');
+    handle('link:pixel-wall-control', (_event, value: unknown) => pixelWall!.control(pixelWallControlSchema.parse(value)), 'listener');
+    handle('link:pixel-video-keep', async (_event, value: unknown) => {
+      const video = pixelVideoSchema.parse(value);
+      const path = shownVideoDocument();
+      if (path) await collectVideo(pixelVideoCache, path, video);
+    });
+    handle('link:pixel-video-frame', async (_event, value: unknown) => {
+      const { video, frame } = pixelVideoReadSchema.parse(value);
+      return readPixelVideo(pixelVideoCache, video, frame, shownVideoDocument());
+    });
+    handle('link:pixel-video-collect', async (_event, value: unknown) => {
+      const path = linkFilePathSchema.parse(value);
+      chosenFiles.require(path);
+      if (extname(path).toLowerCase() !== '.tblamp') throw new Error('请选择灯箱素材文件');
+      if ((await stat(path)).size > maxPixelMaterialFileBytes) throw new Error('灯箱素材文件超过 64 MB');
+      const { material } = pixelMaterialFileSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+      for (const video of pixelMaterialVideos(material)) await collectVideo(pixelVideoCache, path, video);
+      return material;
+    });
+    handle('link:pixel-video-export', async (_event, value: unknown) => {
+      const material = pixelMaterialSchema.parse(value);
+      const encoded = JSON.stringify({ version: 1, material });
+      if (Buffer.byteLength(encoded) > maxPixelMaterialFileBytes) throw new Error('灯箱素材超过 64 MB。请减少图片或文字图层后再导出');
+      const result = await dialog.showSaveDialog(mainWindow!, { title: '导出视频灯效与配套素材', defaultPath: safeFileName(material.name) + '.tblamp',
+        filters: [{ name: '灯箱素材', extensions: ['tblamp'] }] });
+      if (result.canceled || !result.filePath) return false;
+      for (const video of pixelMaterialVideos(material)) await saveVideo(pixelVideoCache, result.filePath, video, shownVideoDocument() ?? undefined);
+      await writeFileAtomically(result.filePath, encoded);
+      return true;
+    });
+    handle('link:pixel-output-check', async () => {
       const destination = (await requireProfile(profileStore)).pixelDestination;
       if (!destination) throw new Error('请先在灯箱输出设置中保存接收器地址');
-      assertCurrent();
-      await nativeProgramHost?.releasePixelsForAudition();
-      return destination;
-    },
-    output: fail => new PixelProgramOutput(fail, pixelVideoCache, shownVideoDocument() ?? undefined),
-    ended: event => {
-      const page = mainWindow?.webContents;
-      if (page && !page.isDestroyed() && !page.isCrashed()) sendToRenderer('link:pixel-wall-ended', event);
-    },
-    report: (message, failed) => { void logger.record({ level: failed ? 'error' : 'info', category: 'device', device: '灯箱', message })
-      .catch((error: unknown) => console.error('实灯试调日志写入失败', error)); }
-  });
-  // Starting checks the license before acquiring the wall. Frames require that session; stopping is always available.
-  handle('link:pixel-current-output', async (_event, value: unknown) => {
-    const slice = pixelOutputSliceSchema.parse(value);
-    const audition = await pixelWall?.readOutput(slice);
-    if (audition) return { source: 'audition', frame: audition };
-    const host = nativeProgramHost;
-    const frame = await host?.readPixelOutput(slice);
-    return frame && host === nativeProgramHost ? { source: 'program', frame } : null;
-  }, 'listener');
-  handle('link:pixel-wall-control', (_event, value: unknown) => pixelWall!.control(pixelWallControlSchema.parse(value)), 'listener');
-  handle('link:pixel-video-keep', async (_event, value: unknown) => {
-    const video = pixelVideoSchema.parse(value);
-    const path = shownVideoDocument();
-    if (path) await collectVideo(pixelVideoCache, path, video);
-  });
-  handle('link:pixel-video-frame', async (_event, value: unknown) => {
-    const { video, frame } = pixelVideoReadSchema.parse(value);
-    return readPixelVideo(pixelVideoCache, video, frame, shownVideoDocument());
-  });
-  handle('link:pixel-video-collect', async (_event, value: unknown) => {
-    const path = linkFilePathSchema.parse(value);
-    chosenFiles.require(path);
-    if (extname(path).toLowerCase() !== '.tblamp') throw new Error('请选择灯箱素材文件');
-    if ((await stat(path)).size > maxPixelMaterialFileBytes) throw new Error('灯箱素材文件超过 64 MB');
-    const { material } = pixelMaterialFileSchema.parse(JSON.parse(await readFile(path, 'utf8')));
-    for (const video of pixelMaterialVideos(material)) await collectVideo(pixelVideoCache, path, video);
-    return material;
-  });
-  handle('link:pixel-video-export', async (_event, value: unknown) => {
-    const material = pixelMaterialSchema.parse(value);
-    const encoded = JSON.stringify({ version: 1, material });
-    if (Buffer.byteLength(encoded) > maxPixelMaterialFileBytes) throw new Error('灯箱素材超过 64 MB。请减少图片或文字图层后再导出');
-    const result = await dialog.showSaveDialog(mainWindow!, { title: '导出视频灯效与配套素材', defaultPath: safeFileName(material.name) + '.tblamp',
-      filters: [{ name: '灯箱素材', extensions: ['tblamp'] }] });
-    if (result.canceled || !result.filePath) return false;
-    for (const video of pixelMaterialVideos(material)) await saveVideo(pixelVideoCache, result.filePath, video, shownVideoDocument() ?? undefined);
-    await writeFileAtomically(result.filePath, encoded);
-    return true;
-  });
-  handle('link:pixel-output-check', async () => {
-    const destination = (await requireProfile(profileStore)).pixelDestination;
-    if (!destination) throw new Error('请先在灯箱输出设置中保存接收器地址');
-    try {
-      const route = await checkPixelRoute(destination);
-      await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `灯箱发送网卡 ${route.localAddress} → ${route.address}${route.relay ? `，灯箱电脑已回应，收到 ${route.relay.received} 包，转发 ${route.relay.forwarded} 包至 ${route.relay.receiver}` : ''}`, result: 'succeeded' });
-      return route;
-    } catch (error) {
-      await logger.record({ level: 'error', category: 'device', device: '灯箱', message: String(error), result: 'failed' });
-      throw error;
-    }
-  });
+      try {
+        const route = await checkPixelRoute(destination);
+        await logger.record({ level: 'info', category: 'device', device: '灯箱', message: `灯箱发送网卡 ${route.localAddress} → ${route.address}${route.relay ? `，灯箱电脑已回应，收到 ${route.relay.received} 包，转发 ${route.relay.forwarded} 包至 ${route.relay.receiver}` : ''}`, result: 'succeeded' });
+        return route;
+      } catch (error) {
+        await logger.record({ level: 'error', category: 'device', device: '灯箱', message: String(error), result: 'failed' });
+        throw error;
+      }
+    });
+  }
   handle('link:native-midi-check', async (_event, value: import('@tb/schema').NativeMidiCheck) => {
     try {
       await midiCheck.check(value);
@@ -2764,31 +2769,33 @@ function registerIpc(
   handle('link:obs-projector-open', (_event, value: unknown) => obs.openProjector(obsProjectorSelectionSchema.parse(value)));
   const editorHost = app.isPackaged ? join(process.resourcesPath, 'phosphor-host/tblink-phosphor-host.exe')
     : join(__dirname, '../../../../tools/phosphor-host/bin/tblink-phosphor-host.exe');
-  function lampWorkspace(id: 'qlc' | 'madrix', product: 'QLC+' | 'MADRIX 5', executable: string): NativeEditorWorkspace {
-    const workspace = new NativeEditorWorkspace(editorHost, join(app.getPath('userData'), id + '-runtime.json'),
-      message => sendToRenderer('link:' + id + '-closed', message), product);
-    handle('link:' + id + '-position', (_event, value: unknown) =>
-      workspace.position(mainWindow!.getNativeWindowHandle().readBigUInt64LE().toString(), vjEditorBoundsSchema.nullable().parse(value)));
-    handle('link:' + id + '-choose', async () => {
-      const choice = await dialog.showOpenDialog(mainWindow!, { title: '选择已安装的 ' + product + ' 主程序', properties: ['openFile'],
-        filters: [{ name: executable, extensions: ['exe'] }] });
-      if (choice.canceled || !choice.filePaths[0]) return false;
-      await workspace.select(choice.filePaths[0]);
-      return true;
+  if (includesPixelDesk) {
+    function lampWorkspace(id: 'qlc' | 'madrix', product: 'QLC+' | 'MADRIX 5', executable: string): NativeEditorWorkspace {
+      const workspace = new NativeEditorWorkspace(editorHost, join(app.getPath('userData'), id + '-runtime.json'),
+        message => sendToRenderer('link:' + id + '-closed', message), product);
+      handle('link:' + id + '-position', (_event, value: unknown) =>
+        workspace.position(mainWindow!.getNativeWindowHandle().readBigUInt64LE().toString(), vjEditorBoundsSchema.nullable().parse(value)));
+      handle('link:' + id + '-choose', async () => {
+        const choice = await dialog.showOpenDialog(mainWindow!, { title: '选择已安装的 ' + product + ' 主程序', properties: ['openFile'],
+          filters: [{ name: executable, extensions: ['exe'] }] });
+        if (choice.canceled || !choice.filePaths[0]) return false;
+        await workspace.select(choice.filePaths[0]);
+        return true;
+      });
+      return workspace;
+    }
+    qlcWorkspace = lampWorkspace('qlc', 'QLC+', 'qlcplus5.exe');
+    madrixWorkspace = lampWorkspace('madrix', 'MADRIX 5', 'MADRIX.exe');
+    let qlcInstallation: Promise<void> | null = null;
+    handle('link:qlc-install', () => {
+      if (!process.env.LOCALAPPDATA) throw new Error('无法确定本机的软件安装目录。');
+      qlcInstallation ??= installQlc(process.env.LOCALAPPDATA, fetch)
+        .then(executable => qlcWorkspace!.select(executable))
+        .finally(() => { qlcInstallation = null; });
+      return qlcInstallation;
     });
-    return workspace;
+    handle('link:madrix-download', () => shell.openExternal('https://www.madrix.com/download/MADRIX_Full_Install.exe'));
   }
-  qlcWorkspace = lampWorkspace('qlc', 'QLC+', 'qlcplus5.exe');
-  madrixWorkspace = lampWorkspace('madrix', 'MADRIX 5', 'MADRIX.exe');
-  let qlcInstallation: Promise<void> | null = null;
-  handle('link:qlc-install', () => {
-    if (!process.env.LOCALAPPDATA) throw new Error('无法确定本机的软件安装目录。');
-    qlcInstallation ??= installQlc(process.env.LOCALAPPDATA, fetch)
-      .then(executable => qlcWorkspace!.select(executable))
-      .finally(() => { qlcInstallation = null; });
-    return qlcInstallation;
-  });
-  handle('link:madrix-download', () => shell.openExternal('https://www.madrix.com/download/MADRIX_Full_Install.exe'));
   const drops = new PhosphorDropBridge(offer => {
     if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
     const pt = screen.screenToDipPoint(offer), bounds = mainWindow.getContentBounds(), zoom = mainWindow.webContents.getZoomFactor();

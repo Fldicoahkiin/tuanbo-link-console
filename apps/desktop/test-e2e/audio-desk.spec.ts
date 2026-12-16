@@ -33,6 +33,8 @@ test('独立播放使用独立资料目录，读取音频、裁剪、显示卡�
     await expect(desk).toBeVisible();
     await expect(page.getByRole('dialog',{name:'独立播放'})).toHaveCount(0);
     await expect(navigation).toBeVisible();
+    await expect(navigation.getByRole('button', { name: 'VJ', exact: true })).toBeInViewport();
+    await expect(navigation.getByRole('button', { name: '灯箱', exact: true })).toHaveCount(0);
     await expect(page.locator('.titlebar')).toBeVisible();
     await expect(navigation.getByRole('button',{name:'设置',exact:true})).toBeInViewport();
     expect(await navigation.evaluate(n=>n.scrollHeight<=n.clientHeight)).toBe(true);

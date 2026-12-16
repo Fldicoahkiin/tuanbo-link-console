@@ -1,3 +1,4 @@
+import { includesPixelDesk } from '@tb/core/link';
 import { lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { type PixelDeskView, PixelDeskSelector } from './components/PixelDeskSelector';
@@ -75,7 +76,7 @@ const NAVIGATION: NavigationItem[] = [
   { id: 'cues', label: '编辑器', caption: '编排画面与动作', icon: SlidersHorizontal },
   { id: 'lighting', label: '灯光工作台', caption: '音频分段与灯光编排', icon: Lightbulb },
   { id: 'stage', label: 'VJ', caption: '编排画面与大屏输出', icon: MonitorPlay },
-  { id: 'pixel', label: '灯箱', caption: '编排节目灯效', icon: Grid3X3 },
+  ...(includesPixelDesk ? [{ id: 'pixel' as const, label: '灯箱', caption: '编排节目灯效', icon: Grid3X3 }] : []),
   { id: 'desk', label: '软件控台', caption: '配灯、场景和舞台预演', icon: LampCeiling }
 ];
 
@@ -237,7 +238,7 @@ export function LinkApp(): JSX.Element {
     onRedo: () => useDocumentStore.getState().redo(), onSave: () => void saveProject()
   };
   const fileCommands = { replaceDisabled: locks.replaceLocked || !project, openDisabled: locks.replaceLocked, onSaveAs: () => void saveProjectAs(), onRevert: () => void revertProject() };
-  const pageContent = <>{page === 'pixel' && !connectionsOpen && toolbarHost && createPortal(<PixelDeskSelector value={pixelView} change={setPixelView} />, toolbarHost)}<div className="workspace-page" hidden={page !== 'project' || connectionsOpen}>
+  const pageContent = <>{includesPixelDesk && page === 'pixel' && !connectionsOpen && toolbarHost && createPortal(<PixelDeskSelector value={pixelView} change={setPixelView} />, toolbarHost)}<div className="workspace-page" hidden={page !== 'project' || connectionsOpen}>
     {renderAudio(editorSidebarHost, toolbarHost)}<div className="project-programs" hidden={audioActive}><ProjectWorkspace toolbarHost={page === 'project' && !connectionsOpen && !audioActive ? toolbarHost : null} playlistHost={playlistHost} onOpenLighting={openIndependent} onCreate={beginCreateProject} onOpen={() => void openProject()} onImportSongs={() => { setSettingsCategory('songs'); setSettingsLocation({ category: 'songs' }); openSettings(); }} player={internalPlayer} editingLocked={editingLocked} coordinator={coordinator} notify={notify} onOpenCueEditor={() => setPage('cues')} documentActions={documentActions} fileCommands={fileCommands} /></div></div>{page === 'desk' && !connectionsOpen ? <Suspense fallback="正在打开软件控台"><LightingDesk key={documentId} editingLocked={editingLocked} player={internalPlayer} sidebar={editorSidebarHost} create={beginCreateProject} open={() => void openProject()} write={() => void saveProject()} notify={notify} /></Suspense> : standaloneOpen ? <StandaloneLightingWorkspace sidebar={editorSidebarHost} toolbar={toolbarHost} notify={notify}
       /> : page !== 'project' && page !== 'desk' && !connectionsOpen ? <CueWorkspace pixelView={pixelView} resourceMenu={{ section: resourceSection, select: setResourceSection, openPixel: () => { setPixelView('edit'); setPage('pixel'); }, openOutput: () => { setSettingsCategory('pixel'); setSettingsLocation({ category: 'pixel' }); openSettings(); } }} onIndependent={openIndependent} onOpenProject={() => void openProject()} onShowProject={() => setPage('project')} syncHost={syncHost} key={page === 'pixel' ? 'cues' : page} workspace={page === 'cues' ? 'visual' : page} player={internalPlayer} playbackProject={internalPlayer.pictureProject} sidebarHost={editorSidebarHost} toolbarHost={toolbarHost} coordinator={coordinator} notify={notify} documentActions={documentActions} /> : null}
   </>;

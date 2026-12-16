@@ -1,3 +1,4 @@
+import { includesPixelDesk } from '@tb/core/link';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useDocumentStore } from '../stores/document-store';
 import { diagnosticContext } from '../view-models/diagnostic-context';
@@ -71,7 +72,7 @@ export function IntegrationSettingsDialog({ category, busy, runtimeActive, secur
       case 'audio': return <AudioMidiSettings {...common} internal={internal} onRefreshMidi={onRefreshMidi} onNavigate={onNavigate} />;
       case 'obs': return children;
       case 'ma2': return <Ma2Settings {...common} onNavigate={onNavigate} />;
-      case 'pixel': return <PixelOutputSettings disabled={disabled} onBusy={onBusy} />;
+      case 'pixel': return includesPixelDesk && <PixelOutputSettings disabled={disabled} onBusy={onBusy} />;
       case 'virtual': return <LoopMidiSettings {...common} onChoosePorts={() => onNavigate('audio')} onRefreshMidi={onRefreshMidi} />;
       case 'maintenance': return <MaintenanceSettings disabled={disabled} onRefresh={onRefresh}>{maintenance}</MaintenanceSettings>;
       case 'songs': return <SongImportSettings disabled={disabled} notify={notify}>{songTools}</SongImportSettings>;

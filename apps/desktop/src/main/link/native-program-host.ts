@@ -1,3 +1,4 @@
+import { includesPixelDesk } from '@tb/core/link';
 import { pixelMusicFrame, usesPixelMusic, resolvePixelStage, pixelCueAt, pixelTimelinePosition, PixelSoundInput } from '@tb/core/link';
 import { NativeProgramPlayer, type InternalPlayerDependencies, type InternalPlayerState, type LinkDesktopApi, type ProgramClock, type ProgramLightingOutput,
   type ProgramNextApi } from '@tb/core/link';
@@ -145,6 +146,7 @@ export class NativeProgramHost {
     this.midi.observe(clock);
     this.vj?.observe(clock);
     for (const listener of this.listeners) listener(status);
+    if (!includesPixelDesk) return;
     const destination = this.dependencies.configuration().lightingProfile?.pixelDestination;
     if (!destination || (clock.state !== 'running' && clock.state !== 'held')) {
       if (clock.sessionId === this.controller.sessionId && this.pixelItem && this.controller.pixelProgram(clock.sessionId, clock.generation, clock.itemId)) {
