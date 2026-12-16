@@ -3699,8 +3699,9 @@ test('顶部连接状态跨主菜单显示，详细面板在标题栏下方且�
       await main.getByRole('button', { name, exact: true }).click();
       await expect(main.getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'page');
       if (name === '设置') {
-        const context = page.getByLabel('节目与工程', { exact: true });
-        await expect(context.locator('strong')).toHaveText(['周末团播节目联排 · 灯光和画面切换位置核对 · 开场曲', '顶部固定位置 · 周末团播节目联排与正式演出工程']);
+        const context = page.getByRole('group', { name: '工程', exact: true });
+        await expect(context.locator('strong')).toHaveText(['顶部固定位置 · 周末团播节目联排与正式演出工程']);
+        await expect(context.getByRole('button', { name: '节目', exact: true })).toHaveCount(0);
         const workspace = (await page.locator('.app-workspace').boundingBox())!;
         const bounds = (await context.boundingBox())!;
         expect(bounds.x + bounds.width).toBeCloseTo(workspace.x);
@@ -3716,7 +3717,7 @@ test('顶部连接状态跨主菜单显示，详细面板在标题栏下方且�
       ).map(label => label.textContent)), name).toEqual([]);
       anchors ??= positions;
       if (name === '设置') {
-        // Long editable names wrap within the sidebar column; the device and window controls keep their columns.
+        // The project name wraps within the sidebar column. Device and window controls keep their columns.
         expect(positions.map(([x, , width]) => [x, width])).toEqual(anchors.map(([x, , width]) => [x, width]));
       } else expect(positions, name).toEqual(anchors);
       if (name === '节目单' || name === '编辑器' || name === '灯光工作台') {

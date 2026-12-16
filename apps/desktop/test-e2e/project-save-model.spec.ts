@@ -173,42 +173,39 @@ test('新建空白节目可以编灯、在编辑器添加第一段音频并保�
   } finally { await closeWithoutSaving(app, page); }
 });
 
-test('设置左上角可选节目、修改两个名称并保存到工程', async ({}, info) => {
+test('设置左上角只显示工程，可打开工程、改名并保存，节目名不变', async ({}, info) => {
   const { app, page } = await launch(info.outputPath('profile'));
   const file = info.outputPath('设置编辑.tblink');
   await showFile(file, '开场');
   const main = page.getByRole('navigation', { name: '主要工作区' });
-  const context = page.getByRole('group', { name: '节目与工程' });
+  const context = page.getByRole('group', { name: '工程', exact: true });
   try {
     await main.getByRole('button', { name: '设置', exact: true }).click();
-    await expect(context).toContainText('未选择节目');
     await expect(context).toContainText('未打开工程');
+    await expect(context).not.toContainText('节目');
     await app.evaluate(({ dialog }, path) => { Reflect.set(dialog, 'showOpenDialog', () => Promise.resolve({ canceled: false, filePaths: [path] })); }, file);
     await context.getByRole('button', { name: '工程', exact: true }).click();
     await page.getByRole('menuitem', { name: '打开工程', exact: true }).click();
     await main.getByRole('button', { name: '节目单', exact: true }).click();
-    await page.getByRole('button', { name: '新建节目', exact: true }).click();
+    await expect(page.locator('.home-card')).toContainText('开场');
     await main.getByRole('button', { name: '设置', exact: true }).click();
-    await context.getByRole('button', { name: '节目', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: '开场', exact: true }).click();
-    for (const [subject, before, after] of [['节目', '开场', '暖场曲'], ['工程', '保存模型', '周末场']] as const) {
-      const edit = context.getByRole('button', { name: '修改' + subject + '名称：' + before });
-      await edit.click();
-      const input = context.getByRole('textbox', { name: '当前' + subject + '名称' });
-      expect(await input.evaluate((field: HTMLInputElement) => field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0))).toBe(before);
-      await input.fill('取消这次修改');
-      await input.press('Escape');
-      await edit.click();
-      await input.fill(after);
-      await input.press('Enter');
-      await expect(context.getByRole('button', { name: '修改' + subject + '名称：' + after })).toBeVisible();
-    }
+    await expect(context.getByRole('button')).toHaveText(['工程', '保存模型']);
+    const edit = context.getByRole('button', { name: '修改工程名称：保存模型' });
+    await edit.click();
+    const input = context.getByRole('textbox', { name: '当前工程名称' });
+    expect(await input.evaluate((field: HTMLInputElement) => field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0))).toBe('保存模型');
+    await input.fill('取消这次修改');
+    await input.press('Escape');
+    await edit.click();
+    await input.fill('周末场');
+    await input.press('Enter');
+    await expect(context.getByRole('button', { name: '修改工程名称：周末场' })).toBeVisible();
     expect((await page.locator('.titlebar').boundingBox())!.height).toBe(54);
-    await page.locator('.titlebar').screenshot({ path: info.outputPath('设置节目与工程.png') });
+    await page.locator('.titlebar').screenshot({ path: info.outputPath('设置工程.png') });
     await main.getByRole('button', { name: '节目单', exact: true }).click();
     await page.getByRole('button', { name: '保存工程', exact: true }).click();
-    await expect.poll(async () => savedTitle(file)).toBe('暖场曲');
-    expect(parseLinkProject(JSON.parse(await readFile(file, 'utf8'))).name).toBe('周末场');
+    await expect.poll(async () => parseLinkProject(JSON.parse(await readFile(file, 'utf8'))).name).toBe('周末场');
+    expect(await savedTitle(file)).toBe('开场');
   } finally { await closeWithoutSaving(app, page); }
 });
 
