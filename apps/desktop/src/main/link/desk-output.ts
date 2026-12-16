@@ -88,7 +88,10 @@ export class DeskOutput {
     const ordered = request.kind !== 'status' && request.kind !== 'monitor';
     const ticket = ordered ? ++this.command : this.command;
     if (authorize) await authorize();
-    if (ordered && request.kind !== 'stop' && ticket !== this.command) return { ...this.status };
+    if (ordered && request.kind !== 'stop' && ticket !== this.command) {
+      if (request.kind === 'check') throw new Error('本次自检已取消。');
+      return { ...this.status };
+    }
     switch (request.kind) {
       case 'status':
         break;
