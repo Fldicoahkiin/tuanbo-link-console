@@ -1,4 +1,4 @@
-import { MANAGED_OBS_SCENE_NAME, VJ_OBS_PREFIX, type LinkObsInventory } from '@tb/core/link';
+import { MANAGED_OBS_SCENE_NAME, VJ_OBS_PREFIX, type LinkObsInventory, CAMERA_LOOK_PREFIX } from '@tb/core/link';
 
 export const MEDIA_DRAG_TYPE = 'application/x-tblink-media-asset';
 export const OBS_DRAG_TYPE = 'application/x-tblink-obs-resource';

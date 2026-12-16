@@ -100,6 +100,25 @@ it('系统 MIDI 检测失败不启动完整设备查询；配了时间码端口�
   } finally { await f.service.close(); }
 });
 
+it('预检超时后正式准备核对指定接口，已恢复就从开头发码，不必等播放中再重开', async () => {
+  const f = fixture();
+  const probe = vi.fn<(recheck: boolean) => Promise<MidiHealth>>().mockResolvedValueOnce('timeout').mockResolvedValue('ready');
+  const health = new WindowsMidiHealth(probe);
+  const service = new NativePlayerService({ ...f.options, checkDeviceHealth: async (...args) => {
+    const result = await health.check(...args);
+    if (result !== 'ready') throw new Error(midiHealthMessage(result));
+  } });
+  try {
+    await expect(service.devices()).rejects.toThrow('读取 MIDI 端口没有响应');
+    await expect(service.devices()).rejects.toThrow('读取 MIDI 端口没有响应');
+    expect(probe).toHaveBeenCalledTimes(1);
+    await expect(service.prepare(f.request)).resolves.toMatchObject({ status: 'ready', mtcPortName: 'test-mtc', mtcError: null });
+    expect(probe.mock.calls).toEqual([[false], [true]]);
+    expect(native.devices.mock.calls).toEqual([['all']]);
+    expect(native.commands).toHaveBeenCalledWith(expect.objectContaining({ kind: 'prepare', midiDevice: 1, midiPortName: 'test-mtc' }));
+  } finally { await service.close(); await f.service.close(); }
+});
+
 it('时间码端口按名字交给引擎核对；选了“只发四分之一帧”时准备和定位都带上这个方式', async () => {
   const f = fixture();
   try {
@@ -152,6 +171,21 @@ it.each(['查询失败', '查询超时'])('播放中定位遇到 MIDI %s，音�
     await vi.waitFor(() => expect(f.service.status?.mtcRecovered?.portName).toBe('test-mtc'), { timeout: 3000 });
     expect(native.commands.mock.calls.flatMap(([command]) => command.kind === 'reopen-mtc' ? [command.midiDevice] : [])).toEqual([3]);
   } finally { completeCheck?.(); await f.service.close(); }
+});
+
+it('准备时找不到原接口，起播时已接回就立即检查，不空等一秒或重复打开', async () => {
+  const f = fixture();
+  vi.useFakeTimers();
+  try {
+    f.devices.midiOutputs = [];
+    await f.service.prepare(f.request);
+    f.devices.midiOutputs = [{ id: 3, name: 'test-mtc' }];
+    await f.service.control({ version: 1, sessionId: f.request.sessionId, generation: 2, kind: 'play' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(f.service.status?.mtcRecovered?.portName).toBe('test-mtc');
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(native.commands.mock.calls.flatMap(([command]) => command.kind === 'reopen-mtc' ? [command.midiDevice] : [])).toEqual([3]);
+  } finally { vi.useRealTimers(); await f.service.close(); }
 });
 
 it('定位时 MIDI 端口消失只退出时间码通道，音频仍可定位和继续；同一端口回来后，继续播放时自动重新打开', async () => {

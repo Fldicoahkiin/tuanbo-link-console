@@ -17,7 +17,7 @@ export type WorkspaceLayoutStyle = CSSProperties & {
 };
 
 const STORAGE_KEY = 'tblink.cue-workspace-layout.v1';
-const DEFAULT_LAYOUT: WorkspaceLayout = { resourceWidth: 390, inspectorWidth: 330, timelineHeight: 360 };
+const DEFAULT_LAYOUT: WorkspaceLayout = { resourceWidth: 390, inspectorWidth: 388, timelineHeight: 380 };
 
 export function useWorkspaceLayout(notify: (message: string, tone?: 'info' | 'error') => void, workspace: 'pixel' | 'editor' = 'editor'): {
   style: WorkspaceLayoutStyle;

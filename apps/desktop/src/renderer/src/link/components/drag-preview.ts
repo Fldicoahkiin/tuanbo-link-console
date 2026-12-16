@@ -1,6 +1,6 @@
 import { playbackFramesPerSecond, type ContentRef } from '@tb/core/link';
 import type { MtcFrameRate } from '@tb/schema';
-import { timelineEditTimeFromClientX, timelineInteractionTime, timelineMoveSnapPoints } from './timeline-geometry';
+import { snapPointsNear, timelineEditTimeFromClientX, timelineInteractionTime, timelineMoveSnapPoints } from './timeline-geometry';
 import { timelineMotion, type MotionReport } from './timeline-motion';
 
 /*
@@ -31,13 +31,18 @@ export type TrackBand = { layerId: string; top: number; bottom: number; locked: 
  */
 export type TrackLayout = { bands: readonly TrackBand[]; newTrackTop: number; coveredTop: number };
 
-/** The rows of `layers` in the editor's grid (timeline-layout.ts `visualTracks`): the lighting row sits between them. */
-export function trackLayout(layers: readonly { id: string; locked: boolean }[], tracks: { start: number; lightingIndex: number; lightingHeight: number; coveredTop: number }): TrackLayout {
+export type VisualTrackLayout = { start: number; lightingIndex: number; lightingHeight: number; coveredTop: number;
+  tops?: readonly number[]; orders?: readonly number[]; bottom?: number };
+
+export function visualTrackTop(tracks: VisualTrackLayout, index: number): number {
+  return tracks.tops?.[index] ?? (tracks.start + index * TRACK_HEIGHT + (index >= tracks.lightingIndex ? tracks.lightingHeight : 0));
+}
+export function trackLayout(layers: readonly { id: string; locked: boolean }[], tracks: VisualTrackLayout): TrackLayout {
   const bands = layers.map((layer, index) => {
-    const top = tracks.start + index * TRACK_HEIGHT + (index >= tracks.lightingIndex ? tracks.lightingHeight : 0);
+    const top = visualTrackTop(tracks, index);
     return { layerId: layer.id, top, bottom: top + TRACK_HEIGHT, locked: layer.locked };
   });
-  return { bands, newTrackTop: tracks.start + layers.length * TRACK_HEIGHT + tracks.lightingHeight, coveredTop: tracks.coveredTop };
+  return { bands, newTrackTop: tracks.bottom ?? tracks.start + layers.length * TRACK_HEIGHT + tracks.lightingHeight, coveredTop: tracks.coveredTop };
 }
 
 /** What is under the pointer: a track, the drop area for a new track, or neither (the ruler, a sound or lighting row, outside the timeline). */
@@ -120,8 +125,16 @@ export function snapshotTimeAt(viewport: DragViewport, clientX: number): number 
 }
 
 /** The timeline's own snap points, the playhead between `before` and `after`; no playhead while the song plays. */
-function ownPoints(snap: DragSnap, playheadMs: number | null): number[] {
-  return [...snap.before, ...(playheadMs === null ? [] : [playheadMs]), ...snap.after];
+function nearby(snap: DragSnap, playheadMs: number | null, edges: number[], radius: number) {
+  return {
+    own: [...snap.before, ...(playheadMs === null ? [] : [playheadMs]), ...snapPointsNear(snap.after, edges, radius)],
+    beats: snapPointsNear(snap.beats, edges, radius)
+  };
+}
+
+function nearbyGuide(snap: DragSnap, playheadMs: number | null, edges: number[]): SnapGuide | undefined {
+  const { own, beats } = nearby(snap, playheadMs, edges, 1);
+  return snapGuideAt(own, beats, edges);
 }
 
 /** The snap point one of `edgesMs` sits on: the timeline's own points first, then the beats. */
@@ -141,15 +154,15 @@ export function dragTarget(snapshot: ItemDragSnapshot, pointer: DragPointer): It
   if (!moved) return { moved, startMs: snapshot.originMs, offsetY: 0, layerId: snapshot.originLayerId, taken: false, snapMs: undefined, guide: undefined };
   const { snap } = snapshot;
   const snapping = snap.enabled && pointer.free !== true;
-  const timeline = ownPoints(snap, pointer.playheadMs);
   const wantedMs = snapshotTimeAt(snapshot.viewport, pointer.clientX) - snapshot.grabOffsetMs;
   // Snapping off or Alt held: the time is only put on a frame.
+  const candidates = snapping ? nearby(snap, pointer.playheadMs, [wantedMs, wantedMs + snapshot.itemDurationMs], snap.thresholdMs + 1) : null;
   const startMs = timelineInteractionTime(wantedMs, Math.max(snapshot.durationMs, wantedMs), snapshot.frameRate, true,
-    snapping ? timelineMoveSnapPoints([...timeline, ...snap.beats], snapshot.itemDurationMs) : [], snapping ? snap.thresholdMs : 0);
+    candidates ? timelineMoveSnapPoints([...candidates.own, ...candidates.beats], snapshot.itemDurationMs) : [], snapping ? snap.thresholdMs : 0);
   const hit = snapshot.layerMovable ? trackAtY(snapshot, pointer.clientY, pointer.clientX) : null;
   const layerId = !snapshot.layerMovable || hit === null ? snapshot.originLayerId : hit.kind === 'new' ? null : hit.layerId;
   const band = typeof layerId === 'string' ? snapshot.layout.bands.find(entry => entry.layerId === layerId) : undefined;
-  const guide = snapping ? snapGuideAt(timeline, snap.beats, [startMs, startMs + snapshot.itemDurationMs]) : undefined;
+  const guide = snapping ? nearbyGuide(snap, pointer.playheadMs, [startMs, startMs + snapshot.itemDurationMs]) : undefined;
   return {
     moved,
     startMs,
@@ -206,15 +219,16 @@ export type TrimFrame = { startMs: number; durationMs: number; guide: SnapGuide 
 export function trimFrame(snapshot: TrimSnapshot, pointer: { clientX: number; free?: boolean }, playheadMs: number | null): TrimFrame | null {
   if (Math.abs(pointer.clientX - snapshot.startClientX) < 3) return null;
   const snapping = snapshot.snap.enabled && pointer.free !== true;
-  const own = ownPoints(snapshot.snap, playheadMs);
   const originEdgeMs = snapshot.edge === 'start' ? snapshot.originStartMs : snapshot.originStartMs + snapshot.originDurationMs;
   // Snapping off or Alt held: the edge is only put on a frame.
-  const edgeMs = timelineInteractionTime(originEdgeMs + snapshotTimeAt(snapshot.viewport, pointer.clientX) - snapshot.originPointerMs, TRIM_LIMIT_MS,
-    snapshot.frameRate, true, snapping ? [...own, ...snapshot.snap.beats] : [], snapping ? snapshot.snap.thresholdMs : 0);
+  const wantedMs = originEdgeMs + snapshotTimeAt(snapshot.viewport, pointer.clientX) - snapshot.originPointerMs;
+  const candidates = snapping ? nearby(snapshot.snap, playheadMs, [wantedMs], snapshot.snap.thresholdMs + 1) : null;
+  const edgeMs = timelineInteractionTime(wantedMs, TRIM_LIMIT_MS,
+    snapshot.frameRate, true, candidates ? [...candidates.own, ...candidates.beats] : [], snapping ? snapshot.snap.thresholdMs : 0);
   const span = trimPreview(snapshot, edgeMs, 1_000 / playbackFramesPerSecond(snapshot.frameRate));
   const stopped = snapshot.edge === 'start' ? edgeMs < snapshot.bounds.minStartMs : edgeMs > snapshot.bounds.maxEndMs;
   const placedMs = snapshot.edge === 'start' ? span.startMs : span.startMs + span.durationMs;
-  return { ...span, guide: snapping && !stopped ? snapGuideAt(own, snapshot.snap.beats, [placedMs]) : undefined, stopped };
+  return { ...span, guide: snapping && !stopped ? nearbyGuide(snapshot.snap, playheadMs, [placedMs]) : undefined, stopped };
 }
 
 /** The trimmed part with the pointer at `clientX`; within 3 px of the press it stays as `previous`, as before. */

@@ -33,12 +33,12 @@ function drawn(project: LinkProject, onAirtime: Airtime | null, pending: Readonl
   const item = project.rundown[0]!;
   const props: ContentTracksProps = {
     layers: item.visualLayers, clips: item.referenceMediaClips, cues: item.cues, assets: new Map(), frameRate: project.timebase.frameRate, durationMs: 20_000,
-    playhead: new EditorPlayhead(9_000), timelineState: new TimelineStateIndex(project, item).tracks, airtime: new SceneOutputTimeline(project, 'song').airtime(), onAirtime, pending, pendingMark: PENDING_THIS_PASS,
-    selectedClipId: null, selectedCueId: null, beatSnapPoints: [], markerSnapPoints: [], playing: false, rules: contentEditRules(project, 'song'),
+    playhead: new EditorPlayhead(9_000), timelineState: new TimelineStateIndex(project, item).at(9_000), airtime: new SceneOutputTimeline(project, 'song').airtime(), onAirtime, pending, pendingMark: PENDING_THIS_PASS,
+    group: { editPicture: () => undefined, selected: new Set(), select: vi.fn(), remove: vi.fn(), place: vi.fn(), cutAt: vi.fn() }, selectedClipId: null, selectedCueId: null, beatSnapPoints: [], markerSnapPoints: [], playing: false, rules: contentEditRules(project, 'song'),
     viewport: { viewportRef: { current: null }, pixelsPerSecond: 50, scroll: new TimelineScroll(), view: { left: 0, width: 2_000, top: 0, height: 600 }, timeAtClientX: () => 0, scrollLeftTo: vi.fn(), maxScrollLeft: () => 0 },
     tracks: { start: 0, lightingIndex: item.visualLayers.length, lightingHeight: 0, coveredTop: 0 }, snap: { enabled: false, thresholdMs: 0 }, lanePointer: {},
     focusTimeline: vi.fn(), onOpenMenu: vi.fn(), onSelectClip: vi.fn(), onSelectCue: vi.fn(), onMoveClip: vi.fn(), onMoveCue: vi.fn(), onTrim: vi.fn(),
-    onDropAsset: vi.fn(), onDropObsResource: vi.fn(), onSeek: vi.fn()
+    onDropFiles: vi.fn(), onDropAsset: vi.fn(), onDropObsResource: vi.fn(), onSeek: vi.fn()
   };
   const html = renderToStaticMarkup(React.createElement(ContentTracks, props));
   return new Map([...html.matchAll(/<button[^>]* class="(timeline-(?:cue|clip)[^"]*)"[^>]*>.*?<span>([^<]+)<\/span>/g)]

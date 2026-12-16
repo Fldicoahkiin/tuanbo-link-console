@@ -1,8 +1,8 @@
 /*
  * Whether something on the timeline is moving under the user's hand (0.5.9 E6): a part held and dragged or trimmed
  * (DragPreview, so useTimelineItemDrag, useContentTrim and useFramedDrag), the viewport scrolled or zoomed
- * (useTimelineViewport). The OBS live canvas reads it to draw fewer frames meanwhile, so the drag keeps the main
- * thread. A report is one number written, no React state and no listener; the reader asks when it needs to know.
+ * (useTimelineViewport). The OBS live canvas uses it to request fresh frames during an edit.
+ * A report is one number written, no React state and no listener; the reader asks when it needs to know.
  */
 
 /** How long after the last report the timeline still counts as moving. */

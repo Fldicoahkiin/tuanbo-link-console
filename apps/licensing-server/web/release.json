@@ -1,6 +1,8 @@
 {
-  "version": "0.5.25",
-  "date": "2026-12-02",
-  "url": "https://updates.tuanbo-link.jinhefilm.com/windows/x64/Tuanbo-Link-Console-0.5.25-x64.exe",
-  "source": "https://updates.tuanbo-link.jinhefilm.com/windows/x64/latest.yml"
+  "version": "0.5.30",
+  "date": "2026-12-15",
+  "url": "https://updates.tuanbo-link.jinhefilm.com/windows/x64/Tuanbo-Link-Console-0.5.30-x64.exe",
+  "source": "https://updates.tuanbo-link.jinhefilm.com/windows/x64/latest.yml",
+  "size": 711004423,
+  "sha512": "QGSpkerviMwztctOtGBp0ZpWPhfXnb6kcOJtMmnxmdQU5YC4B2VYtpLBOSXNDVH6qmuyI0aB6wvx3oIQbTO7OA=="
 }

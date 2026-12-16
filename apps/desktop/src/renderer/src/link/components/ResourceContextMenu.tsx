@@ -2,6 +2,9 @@ import { obsSourceKinds, type ObsSourceKind } from '@tb/schema';
 import type { LinkMediaFolder, LinkMediaKind } from '@tb/schema';
 import {
   Camera,
+  Replace, ListEnd,
+  VolumeX,
+  Plus,
   AppWindow,
   Globe,
   Mic,
@@ -30,9 +33,12 @@ type Props = {
   sort: MediaSort;
   activeFolderId: string | null;
   folders: LinkMediaFolder[];
-  onImport: (kind: LinkMediaKind | 'vj', folderId: string | null) => void;
+  onImport: (kind: LinkMediaKind, folderId: string | null) => void;
   onCreateFolder: (parentId: string | null) => void;
   onAddVj: (assetId: string) => void;
+  missing: boolean;
+  replaceCount: number;
+  onInsert: (assetId: string, mode: 'cursor' | 'append' | 'picture' | 'replace') => void;
   onPreviewAsset: (assetId: string) => void;
   onPublishAsset: (assetId: string) => void;
   onRename: (target: Exclude<MediaContextTarget, { kind: 'blank' }>) => void;
@@ -75,6 +81,11 @@ export function ResourceContextMenu(props: Props): JSX.Element {
     </> : null}
     {asset ? <>
       {asset.kind !== 'audio' ? <MenuItem icon={asset.kind === 'video' ? Film : FileImage} onSelect={() => props.onAddVj(asset.id)}>在播放头添加静音直播画面</MenuItem> : null}
+      <MenuItem icon={Plus} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'cursor')}>添加到播放头</MenuItem>
+      <MenuItem icon={ListEnd} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'append')}>追加到内容末尾</MenuItem>
+      {asset.kind !== 'audio' && props.replaceCount > 0 ? <MenuItem icon={Replace} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'replace')}>替换选中的 {props.replaceCount} 段画面（保留时长）</MenuItem> : null}
+      {asset.kind === 'video' ? <MenuItem icon={VolumeX} disabled={props.missing} onSelect={() => props.onInsert(asset.id, 'picture')}>只添加视频画面</MenuItem> : null}
+      <MenuSeparator />
       <MenuItem icon={Search} onSelect={() => props.onPreviewAsset(asset.id)}>参考预览</MenuItem>
       <MenuItem icon={Monitor} onSelect={() => props.onPublishAsset(asset.id)}>同步素材到 OBS</MenuItem>
       <MenuItem icon={Pencil} onSelect={() => props.onRename({ kind: 'asset', asset })}>重命名</MenuItem>

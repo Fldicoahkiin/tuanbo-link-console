@@ -188,7 +188,7 @@ export class ObsPictureLedger {
     this.program = forget(this.program, reason);
     this.takenOver = null;
     forgetAll(this.compositions, reason);
-    for (const [key, known] of this.decoders) if (known.state !== 'confirmed' || known.value.mode !== 'stopped') this.decoders.set(key, forget(known, reason));
+    for (const key of this.liveDecoders) this.decoders.set(key, forget(this.decoders.get(key)!, reason));
     for (const [key, known] of this.shows) this.shows.set(key, forgetShow(known, reason));
     this.failures.clear(); this.before.clear();
   }

@@ -5,6 +5,7 @@ import { linkDesktopViewModel } from './view-models/link-desktop-view-model';
 import { prepareLoopMidi } from './view-models/loop-midi';
 import { readNativeDevices } from './view-models/midi-device-inventory';
 import { legacyAudioDeviceNotice } from './view-models/internal-audio-engine';
+import { refreshConnectedObsProfile, refreshConnectedObsInventory } from './view-models/connected-obs';
 
 type ObsSnapshot = Awaited<ReturnType<typeof linkDesktopViewModel.getObsSnapshot>>;
 type ProcessSnapshots = Awaited<ReturnType<typeof linkDesktopViewModel.getExternalSnapshots>>;
@@ -49,15 +50,9 @@ export async function connectStartupObs(
       const result = localObsConnectionResultSchema.parse(await linkDesktopViewModel.connectLocalObs());
       if (isCancelled()) return;
       useIntegrationStore.getState().setObs(result.snapshot);
-      try {
-        const saved = await linkDesktopViewModel.loadIntegrationProfile();
-        if (saved && !isCancelled()) useIntegrationStore.getState().setProfile(saved);
-      } catch (error) {
-        const message = `OBS 已连接，但刷新连接设置失败：${toUserErrorMessage(error)}`;
-        if (!isCancelled()) useIntegrationStore.getState().setError(message);
-        void linkDesktopViewModel.recordLog({ level: 'warning', category: 'device', device: 'obs', message }).catch(console.error);
-      }
-      if (result.snapshot.status === 'connected' && !isCancelled()) await refreshConnectedObsInventory(isCancelled);
+      if (result.snapshot.status !== 'connected') return;
+      await refreshConnectedObsProfile(useIntegrationStore.getState().setError, isCancelled);
+      if (!isCancelled()) await refreshConnectedObsInventory(useIntegrationStore.getState().setError, isCancelled);
       return;
     }
     const security = await linkDesktopViewModel.getSecurityPreflight();
@@ -71,22 +66,11 @@ export async function connectStartupObs(
     if (isCancelled()) return;
     useIntegrationStore.getState().setObs(connected);
     if (connected.status !== 'connected') return;
-    await refreshConnectedObsInventory(isCancelled);
+    await refreshConnectedObsInventory(useIntegrationStore.getState().setError, isCancelled);
   } catch (error) {
     if (isCancelled()) return;
     const message = `启动时没能连上 OBS：${toUserErrorMessage(error)}`;
     useIntegrationStore.getState().setObs({ status: 'disconnected', obsVersion: null, webSocketVersion: null, error: message });
-    void linkDesktopViewModel.recordLog({ level: 'warning', category: 'device', device: 'obs', message }).catch(console.error);
-  }
-}
-
-async function refreshConnectedObsInventory(isCancelled: () => boolean): Promise<void> {
-  try {
-    const inventory = await linkDesktopViewModel.readObsInventory();
-    if (!isCancelled()) useIntegrationStore.getState().setInventory(inventory);
-  } catch (error) {
-    const message = `OBS 已连接，但读取场景列表失败：${toUserErrorMessage(error)}`;
-    if (!isCancelled()) useIntegrationStore.getState().setError(message);
     void linkDesktopViewModel.recordLog({ level: 'warning', category: 'device', device: 'obs', message }).catch(console.error);
   }
 }

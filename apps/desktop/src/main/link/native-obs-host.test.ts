@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest';
-import { clockFromNativeStatus, createObsProgramSnapshot, emptyInternalPlayerState, NativeProgramPlayer, ObsPictureLeftover, type InternalPlayerState, type LinkDesktopApi } from '@tb/core/link';
+import { CompiledPicturePlan, projectFromObsSnapshot, clockFromNativeStatus, createObsProgramSnapshot, emptyInternalPlayerState, NativeProgramPlayer, ObsPictureLeftover, type InternalPlayerState, type LinkDesktopApi } from '@tb/core/link';
 import { createEmptyLinkProject, parseLinkProject, type LinkAction, type NativePlayerControl, type NativePlayerStatus, type NativeObsPrepare, type NativeObsStatus, type NativeObsStop } from '@tb/schema';
 import { NativeObsHost, type PictureRecoveryLog } from './native-obs-host';
 import { NativeObsRequests } from './native-obs-requests';
+import { EditorPreviewPicture } from './editor-preview-picture';
 import { NativeObsPreloadPool } from './native-obs-preload';
 import { ObsPreparationCancelled, pictureLogWriter, type NativeObsOutputs } from './native-obs-outputs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -24,24 +25,51 @@ function setup(prepareNextFiles = vi.fn<(request: NativeObsPrepare, assertCurren
   let now = 0;
   const execute = vi.fn<(action: LinkAction) => Promise<void>>(() => Promise.resolve()), releaseOutputs = vi.fn(() => Promise.resolve()), holdOutputs = vi.fn(() => Promise.resolve()), failures: string[] = [], states: NativeObsStatus[] = [];
   const restoreScenes = vi.fn<(assertCurrent: () => void) => Promise<void>>(() => Promise.resolve());
+  const recordLog = vi.fn<LinkDesktopApi['recordLog']>(entry => Promise.resolve({ ...entry, id: 'log', sessionId: 'test', timestamp: '2026-10-06T00:00:00Z', monotonicMs: now }));
   const prepareOutputs = vi.fn<(assertCurrent: () => void) => Promise<void>>(() => Promise.resolve()), recoveries: PictureRecoveryLog[] = [];
   const request: NativeObsPrepare = { version: 1, sessionId: audio.sessionId, generation: 1, preciseSeeking: false, projectPath: 'C:/shows/test.tblink', snapshot: createObsProgramSnapshot(project, 'song', 4) };
-  const logs: Parameters<LinkDesktopApi['recordLog']>[0][] = [];
   const outputs = vi.fn<ConstructorParameters<typeof NativeObsHost>[0]['outputs']>(() => ({
       executor: { id: 'test', supports: () => true, execute },
       guardOutput: <T>(_canSend: () => boolean, operation: () => Promise<T>) => operation(),
       prepareOutputs, holdOutputs, releaseOutputs, restoreScenes,
       now: () => now, seekMedia: () => Promise.resolve(), executeManagedMediaEvent: () => Promise.resolve(),
-      recordLog: (entry: Parameters<LinkDesktopApi['recordLog']>[0]) => {
-        logs.push(entry);
-        return Promise.resolve({ ...entry, id: 'log', sessionId: 'test', timestamp: '2026-10-06T00:00:00Z', monotonicMs: now });
-      }, ...extra }));
+      recordLog, ...extra }));
   const host = new NativeObsHost({ audio: () => audio, changed: state => states.push(state), error: message => failures.push(message),
     prepareNextFiles, cancelNextFiles, recovered: entry => recoveries.push(entry), outputs });
   const observe = (patch: Partial<NativePlayerStatus>, time: number, ageMs = 0) => { now = time; audio = { ...audio, ...patch }; host.observe(clockFromNativeStatus(audio, ((process.hrtime.bigint() - BigInt(ageMs) * 1000000n) / 100n).toString())); };
-  return { host, request, execute, outputs, releaseOutputs, holdOutputs, restoreScenes, prepareOutputs, recoveries, failures, logs, states, observe, prepareNextFiles, cancelNextFiles, time: (value: number) => { now = value; }, audio: () => audio, change: (patch: Partial<NativePlayerStatus>) => { audio = { ...audio, ...patch }; },
+  return { host, request, execute, recordLog, outputs, releaseOutputs, holdOutputs, restoreScenes, prepareOutputs, recoveries, failures, get logs() { return recordLog.mock.calls.map(([entry]) => entry); }, states, observe, prepareNextFiles, cancelNextFiles, time: (value: number) => { now = value; }, audio: () => audio, change: (patch: Partial<NativePlayerStatus>) => { audio = { ...audio, ...patch }; },
     song: (itemId: string, generation: number): NativeObsPrepare => ({ ...request, generation, snapshot: createObsProgramSnapshot(project, itemId, 4) }) };
 }
+
+it('本地试听把机位从一秒移到三秒后，播放经过原边界和新边界只按新编排切换', async () => {
+  const t = setup(), picture = new EditorPreviewPicture(t.host, () => Promise.resolve(), () => undefined);
+  const { sessionId, snapshot, projectPath } = t.request;
+  const changed = { ...snapshot, revision: 5, item: { ...snapshot.item, cues: snapshot.item.cues.map((cue, i) =>
+    i === 1 ? { ...cue, timecode: { ...cue.timecode, seconds: 3 } } : cue) } };
+  const scene = (): string | undefined => {
+    const last = t.execute.mock.calls.at(-1)?.[0];
+    return last?.kind === 'obs.setProgramScene' ? last.sceneName : undefined;
+  };
+  const tick = async (from: number, to: number): Promise<void> => {
+    for (let positionMs = from; positionMs <= to; positionMs += 40) {
+      t.time(positionMs);
+      await picture.control({ kind: 'position', sessionId, positionMs });
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+  try {
+    await picture.control({ kind: 'start', version: 1, sessionId, positionMs: 0, snapshot, projectPath, preciseSeeking: false });
+    await vi.waitFor(() => expect(scene()).toBe('机位0'));
+    await tick(40, 160); t.time(200);
+    await picture.control({ kind: 'position', sessionId, positionMs: 200, snapshot: changed });
+    await vi.waitFor(() => expect(t.host.status?.appliedRevision).toBe(5));
+    await tick(240, 1400);
+    expect(scene()).toBe('机位0');
+    await tick(1440, 3120);
+    await vi.waitFor(() => expect(scene()).toBe('机位1'));
+    expect(t.prepareOutputs).toHaveBeenCalledOnce();
+  } finally { await picture.close(); }
+});
 
 it('画面日志排队满时只提示一次，机位不重切、不等 OBS 重连，下一条动作照常', async () => {
   const test = setup(), failure = vi.fn();
@@ -195,22 +223,6 @@ it('状态更新不能冒充设备采样；旧 QPC 晚到也照样切画面，�
   expect(test.audio().status).toBe('playing');
 });
 
-it('主线程恢复后一批积压的设备采样只按当前位置恢复一次，不回放过时的机位', async () => {
-  const test = setup(); await test.host.prepare(test.request);
-  for (let positionMs = 0; positionMs <= 800; positionMs += 50) {
-    test.observe({ status: 'playing', generation: 2, positionMs }, positionMs);
-  }
-  await vi.waitFor(() => expect(test.execute).toHaveBeenCalledOnce());
-  for (let positionMs = 810; positionMs <= 1300; positionMs += 10) {
-    test.observe({ positionMs }, 1300, 1300 - positionMs);
-  }
-  await vi.waitFor(() => expect(test.execute).toHaveBeenCalledTimes(2));
-  expect(test.host.status?.fault ?? null).toBeNull();
-  expect(test.logs.some(log => log.level === 'warning' && log.message.includes('正在按当前位置恢复画面'))).toBe(true);
-  expect(test.host.status?.positionMs).toBe(1300);
-  await test.host.stop();
-});
-
 it('密集设备时钟继续驱动输出但界面位置限频，停止立即显示', async () => {
   const test = setup(); await test.host.prepare(test.request);
   const before = test.states.length;
@@ -235,7 +247,7 @@ it('曲尾只处理一次最终位置，后续冻结的设备时间戳不造成�
   expect(test.execute).toHaveBeenCalledTimes(2);
 });
 
-it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道在主进程阻塞后保留采样年龄，按当前位置重建机位并记录，音频继续', async () => {
+it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道在主进程阻塞后保留采样年龄，补切机位并记录晚到，音频继续', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'tblink-clock-backlog-')), path = join(directory, 'silence.pcm');
   await writeFile(path, Buffer.alloc(48000 * 4 * 4));
   const test = setup(), audioFailures: string[] = [], ages: number[] = [];
@@ -252,19 +264,25 @@ it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('真实 WASAPI 管道�
     await client.command({ protocol: 4, requestId: 1, generation: 1, kind: 'prepare', pcmPath: path,
       sampleRate: 48000, frameRate: 30, midiDevice: null, startMs: 0, endMs: 4000, offsetMs: 480000, volume: 1 });
     await client.command({ protocol: 4, requestId: 2, generation: 2, kind: 'play' });
-    await expect.poll(() => client.clock?.positionMs).toBeGreaterThan(600);
+    // Block across the 1 s cut, with enough margin for its lateness to be logged.
+    await expect.poll(() => client.clock?.positionMs).toBeGreaterThan(750);
     expect(test.execute).toHaveBeenCalledTimes(1); expect(test.failures).toEqual([]);
+    test.recordLog.mockClear();
     const boundary = performance.now() + 500;
     while (performance.now() < boundary) { /* deliberate main-thread stall */ }
-    await expect.poll(() => test.logs.some(log => log.message.includes('正在按当前位置恢复画面'))).toBe(true);
-    expect(test.host.status?.fault ?? null).toBeNull();
     await expect.poll(() => client.clock?.positionMs).toBeGreaterThan(1500);
-    expect(test.execute).toHaveBeenCalledTimes(2);
-    expect(test.host.status?.state).toBe('running'); expect(Math.max(...ages)).toBeGreaterThan(100);
+    expect(test.execute.mock.calls.map(([action]) => action.id)).toEqual(['scene-0', 'scene-1']);
+    const late = test.recordLog.mock.calls.map(([entry]) => entry).filter(entry => entry.device === 'obs' && entry.category === 'action' && entry.level === 'warning');
+    expect(late).toHaveLength(1);
+    expect(late[0]?.details?.lateMs).toBeGreaterThan(100);
+    expect(test.host.status).toMatchObject({ state: 'running', currentCueId: 'cue-1' });
+    expect(Math.max(...ages)).toBeGreaterThan(100);
     expect(client.clock).toMatchObject({ state: 'playing', underruns: 0, audioError: 0 }); expect(audioFailures).toEqual([]);
   } finally {
-    await writeFile(join(directory, 'evidence.json'), JSON.stringify({ ages, audioFailures, obsFailures: test.failures, sent: test.execute.mock.calls.length }, null, 2));
-    console.info('主进程阻塞证据', directory);
+    const late = test.recordLog.mock.calls.map(([entry]) => entry).filter(entry => entry.details?.lateMs !== undefined);
+    const evidence = { ages, audioFailures, obsFailures: test.failures, scenes: test.execute.mock.calls.map(([action]) => action.id), late };
+    await writeFile(join(directory, 'evidence.json'), JSON.stringify(evidence, null, 2));
+    console.info('主进程阻塞证据', directory, { maxAgeMs: Math.round(Math.max(...ages)), lateMs: late.map(entry => entry.details?.lateMs) });
     await client.close(); await test.host.stop();
   }
 }, 10000);
@@ -480,6 +498,88 @@ it('准备已经迟到不能中途加入播放，旧请求仍明确失败', asyn
   const test = setup(); test.change({ status: 'playing', positionMs: 500 });
   await expect(test.host.prepare(test.request)).rejects.toThrow('不会中途加入');
   expect(test.execute).not.toHaveBeenCalled();
+});
+
+it('同一首歌播放中连续定位只接最新声卡读回，保留画面、拒绝旧的准备，未授权倒退仍出错', async () => {
+  const t = setup(), id = t.request.sessionId;
+  await t.host.prepare(t.request);
+  t.observe({ status: 'playing', positionMs: 0 }, 0);
+  expect(t.host.retainPlayingPicture(t.request, 'next', 2)).toBe(false);
+  expect(t.host.retainPlayingPicture({ ...t.request, generation: 2 }, 'song', 2)).toBe(false);
+  expect(t.host.retainPlayingPicture(t.request, 'song', 2)).toBe(true);
+  expect(t.host.interrupt({ version: 1, sessionId: id, generation: 2, kind: 'seek', positionMs: 500 })).toBe('retained');
+  t.observe({ status: 'stopped', generation: 2 }, 60);
+  t.observe({ status: 'ready', generation: 2, positionMs: 500 }, 90);
+  expect(t.host.status?.state).toBe('running');
+  t.observe({ status: 'paused', generation: 2, positionMs: 500 }, 100);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 3, kind: 'play' });
+  t.change({ generation: 3, status: 'playing' });
+  expect(t.host.retainPlayingPicture(t.request, 'song', 4)).toBe(true);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 4, kind: 'seek', positionMs: 1200 });
+  t.observe({ generation: 3, status: 'playing', positionMs: 510 }, 110);
+  expect(t.host.status?.positionMs).toBe(0);
+  t.observe({ generation: 4, status: 'paused', positionMs: 1200 }, 120);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 5, kind: 'play' });
+  t.change({ generation: 5, status: 'playing', positionMs: 1220 });
+  t.host.observe(clockFromNativeStatus(t.audio(), null));
+  expect(t.host.status?.positionMs).toBe(0);
+  t.observe({ positionMs: 1240 }, 150);
+  expect(t.host.status).toMatchObject({ state: 'running', positionMs: 1240, generation: 5 });
+  expect(t.prepareOutputs).toHaveBeenCalledOnce();
+  expect(t.releaseOutputs).not.toHaveBeenCalled();
+  await expect(t.host.prepare(t.request)).rejects.toThrow('不是当前这首歌');
+  t.observe({ positionMs: 0 }, 180);
+  expect(t.host.status?.reason).toContain('倒退');
+  await t.host.close();
+});
+
+it('播放定位后首个真实设备时钟已经结束，也确认这个位置；停止无需等待新一帧', async () => {
+  const t = setup(), id = t.request.sessionId;
+  await t.host.prepare(t.request); t.observe({ status: 'playing', positionMs: 0 }, 0);
+  expect(t.host.retainPlayingPicture(t.request, 'song', 2)).toBe(true);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 2, kind: 'seek', positionMs: 1000 });
+  t.change({ status: 'paused', generation: 2, positionMs: 1000 });
+  t.host.interrupt({ version: 1, sessionId: id, generation: 3, kind: 'play' });
+  t.observe({ generation: 3, status: 'ended', positionMs: 1001 }, 110);
+  expect(t.host.status).toMatchObject({ state: 'running', positionMs: 1001, generation: 3 });
+  expect(t.host.retainPlayingPicture(t.request, 'song', 4)).toBe(false);
+  await t.host.stopOwned({ version: 1, sessionId: id, generation: 1 });
+  await t.host.close();
+});
+
+it.each(['stop', 'error'] as const)('保留来源后，%s 在第一帧读回之前终止，陈旧时钟不能恢复画面', async end => {
+  const t = setup(), id = t.request.sessionId;
+  await t.host.prepare(t.request); t.observe({ status: 'playing', positionMs: 0 }, 0);
+  expect(t.host.retainPlayingPicture(t.request, 'song', 2)).toBe(true);
+  t.host.interrupt({ version: 1, sessionId: id, generation: 2, kind: 'seek', positionMs: 900 });
+  t.observe({ generation: 2, status: 'stopped' }, 40);
+  if (end === 'stop') t.host.interrupt({ version: 1, sessionId: id, generation: 3, kind: 'stop' });
+  else t.observe({ generation: 2, status: 'error', audioError: '声卡已断开' }, 50);
+  await vi.waitFor(() => expect(t.host.status?.state).toBe('stopped'));
+  t.observe({ generation: 2, status: 'playing', positionMs: 900, audioError: null }, 90);
+  expect(t.host.status?.state).toBe('stopped');
+  await t.host.close();
+});
+
+it('OBS 断线期间不能保留画面来源用于新定位', async () => {
+  const other = setup(); await other.host.prepare(other.request); other.observe({ status: 'playing', positionMs: 0 }, 0);
+  other.host.disconnect('OBS 连接已断开');
+  expect(other.host.retainPlayingPicture(other.request, 'song', 2)).toBe(false);
+  await other.host.close();
+});
+
+it('播放中定位后声卡已经续播时，画面只接已确认的这次定位，使用最新设备时钟', async () => {
+  const t = setup(), id = t.request.sessionId;
+  t.change({ status: 'playing', positionMs: 200 });
+  t.host.interrupt({ version: 1, sessionId: id, generation: 2, kind: 'seek', positionMs: 3200 });
+  t.change({ status: 'paused', generation: 2, positionMs: 3200 });
+  t.host.interrupt({ version: 1, sessionId: id, generation: 3, kind: 'play' });
+  t.observe({ status: 'playing', generation: 3, positionMs: 3400 }, 3400);
+  await expect(t.host.prepare(t.request)).rejects.toThrow('不是当前这首歌');
+  await t.host.prepare({ ...t.request, generation: 2 });
+  expect(t.host.status).toMatchObject({ state: 'running', positionMs: 3400, generation: 3 });
+  expect(t.prepareOutputs).toHaveBeenCalledOnce();
+  await t.host.close();
 });
 
 it('直播中 OBS 拒绝动作标红，按当时应有的画面补一次，通道继续后续画面，音频的状态和偏移不被改写（补一次：2026-11-10 第 2 题，R5）', async () => {
@@ -1377,4 +1477,25 @@ it('开播还在等画面准备时按停止：这一首不开播，画面也不�
   await vi.waitFor(() => expect(t.ids()).toEqual(['scene-b']));
   expect(t.failures).toEqual([]);
   await t.player.dispose();
+});
+
+it('开播直接使用预备好的同版时间线，错歌的预备画面在发出动作前释放', async () => {
+  let plan: CompiledPicturePlan;
+  const t = setup(undefined, undefined, { preparedPicture: () => plan });
+  plan = new CompiledPicturePlan(projectFromObsSnapshot(t.request.snapshot), 'song');
+  const read = vi.spyOn(plan.timeline, 'pictureAt');
+  await t.host.prepare(t.request);
+  t.observe({ status: 'playing', positionMs: 0 }, 0);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith(0));
+  expect(t.prepareOutputs).toHaveBeenCalledOnce();
+  const other = setup(undefined, undefined, { preparedPicture: () => plan });
+  plan = new CompiledPicturePlan(projectFromObsSnapshot(other.song('next', 2).snapshot), 'next');
+  await expect(other.host.prepare(other.request)).rejects.toThrow('不属于当前节目');
+  expect(other.execute).not.toHaveBeenCalled();
+  expect(other.releaseOutputs).toHaveBeenCalledOnce();
+
+  const stale = setup(undefined, undefined, { preparedPicture: () => { throw new Error('已作废'); } });
+  await expect(stale.host.prepare(stale.request)).rejects.toThrow('已作废');
+  expect(stale.execute).not.toHaveBeenCalled();
+  expect(stale.releaseOutputs).toHaveBeenCalledOnce();
 });

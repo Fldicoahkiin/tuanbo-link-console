@@ -24,7 +24,7 @@ describe('独立软件控台', () => {
     const initial = parseLinkProject({ ...createEmptyLinkProject('演出'), rundown: [{ id: 'one', title: '歌曲' }] });
     const command = deskEditCommand(rig, { id: 'one', track });
     const updated = command.execute(initial);
-    expect(updated.schemaVersion).toBe(20);
+    expect(updated.schemaVersion).toBe(23);
     expect(parseLinkProject(JSON.parse(serializeLinkProject(updated)))).toEqual(updated);
     expect(applyProjectItemsChange(initial, projectItemsChange(initial, updated)!)).toEqual(updated);
     expect(() => parseLinkProject({ ...updated, schemaVersion: 19 })).toThrow();

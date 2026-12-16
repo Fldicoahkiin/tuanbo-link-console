@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { installObsLiveBridge } from './obs-live-install';
+import { installObsPlugins } from './obs-live-install';
 import { obsPluginInstallScript } from './obs-plugin-elevation';
 
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -23,7 +23,7 @@ onWindows('Windows 授权脚本能实际替换已安装的旧组件', async () =
     await mkdir(targetDirectory, { recursive: true });
     await writeFile(target, 'old component');
     await writeFile(source, binary);
-    const script = obsPluginInstallScript(source, createHash('sha256').update(binary).digest('hex'))
+    const script = obsPluginInstallScript([{ source, name: 'tblink-realtime-preview.dll', sha256: createHash('sha256').update(binary).digest('hex') }])
       .replace("[Environment]::GetFolderPath('CommonApplicationData')", '$env:TBLINK_TEST_PLUGIN_ROOT');
     expect(script).toContain('$root=$env:TBLINK_TEST_PLUGIN_ROOT');
     await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
@@ -49,22 +49,22 @@ onWindows('全新隔离目录：首次部署、重复安装和损坏修复', asy
     await writeFile(source, fixture);
   }
   const target = join(directory, 'obs-studio/plugins/tblink-realtime-preview/bin/64bit/tblink-realtime-preview.dll');
-  await installObsLiveBridge(source);
+  await installObsPlugins([{ source, name: 'tblink-realtime-preview.dll' }]);
   expect(await readFile(target)).toEqual(await readFile(source));
-  await installObsLiveBridge(source);
+  await installObsPlugins([{ source, name: 'tblink-realtime-preview.dll' }]);
   await writeFile(target, 'damaged');
-  await installObsLiveBridge(source);
+  await installObsPlugins([{ source, name: 'tblink-realtime-preview.dll' }]);
   expect(await readFile(target)).toEqual(await readFile(source));
   expect(await readdir(join(directory, 'obs-studio/plugins/tblink-realtime-preview/bin/64bit'))).toEqual(['tblink-realtime-preview.dll']);
 });
 
 onWindows('Windows 授权脚本按 PowerShell 语法解析，路径含引号和特殊字符不会注入命令', async () => {
-  const script = obsPluginInstallScript("C:/应用's/$data/组件.dll", 'a'.repeat(64));
+  const script = obsPluginInstallScript([{ source: "C:/应用's/$data/组件.dll", name: 'tblink-media-source.dll', sha256: 'a'.repeat(64) }]);
   expect(script).toContain("应用''s\\$data");
   expect(script).toContain('ReparsePoint');
   expect(script).toContain('File]::Replace');
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   const parse = `$s=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}')); $tokens=$null; $errors=$null; [Management.Automation.Language.Parser]::ParseInput($s,[ref]$tokens,[ref]$errors)|Out-Null; if($errors.Count){$errors|Out-String|Write-Error;exit 1}`;
   await expect(promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(parse, 'utf16le').toString('base64')], { windowsHide: true })).resolves.toMatchObject({ stderr: '' });
-  expect(() => obsPluginInstallScript('C:/test.dll', 'bad')).toThrow('校验值无效');
+  expect(() => obsPluginInstallScript([{ source: 'C:/test.dll', name: 'tblink-realtime-preview.dll', sha256: 'bad' }])).toThrow('校验值无效');
 });

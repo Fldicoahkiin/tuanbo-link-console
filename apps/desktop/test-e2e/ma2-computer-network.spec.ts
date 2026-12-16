@@ -15,14 +15,19 @@ for (const cancelled of [false, true]) test(`自动连接配置电脑地址、${
       let applied = false; let connected = false;
       const state = () => ({ adapters: [adapter], additions: applied ? [{ id: plan.id, adapterId: adapter.id, adapterName: adapter.name, address: plan.address, prefix: plan.prefix }] : [] });
       const status = () => ({ settings, passwordSaved: true, state: connected ? 'connected' : 'disconnected', version: connected ? '3.9.60.74' : null, error: null });
-      const handlers: Record<string, () => unknown> = {
+      const handlers: Record<string, (request: { host: string }) => unknown> = {
         'link:ma2-network-status': status, 'link:ma2-network-save': status,
         'link:ma2-network-setup-state': state, 'link:ma2-network-setup-plan': () => plan,
         'link:ma2-network-setup-apply': () => { actions.push('apply'); if (cancel) throw new Error('管理员授权已取消'); applied = true; return state(); },
-        'link:ma2-network-connect': () => { if (!applied) throw new Error('尚未配置电脑地址'); actions.push('connect'); connected = true; return status(); },
+        // The main process now owns connectFromForm, including address repair and login.
+        'link:ma2-network-connect': request => {
+          if (request.host !== plan.host) throw new Error('控台 IP 没有转成标准格式');
+          handlers['link:ma2-network-setup-apply']!(request);
+          actions.push('connect'); connected = true; return status();
+        },
         'link:ma2-network-setup-restore': () => { actions.push('restore'); applied = false; connected = false; return state(); }
       };
-      for (const [channel, handler] of Object.entries(handlers)) { ipcMain.removeHandler(channel); ipcMain.handle(channel, handler); }
+      for (const [channel, handler] of Object.entries(handlers)) { ipcMain.removeHandler(channel); ipcMain.handle(channel, (_event, request: { host: string }) => handler(request)); }
     }, cancelled);
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();

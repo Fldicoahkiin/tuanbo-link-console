@@ -1,4 +1,4 @@
-import { LightingTempoMap, lightingEventTime, songBeatsAtDensity, timecodeToMilliseconds, type TimelineTracks, type SongBeats, type SongBeatsResult } from '@tb/core/link';
+import { LightingTempoMap, lightingEventTime, songBeatsAtDensity, timecodeToMilliseconds, type ResolvedTimelineState, type SongBeats, type SongBeatsResult } from '@tb/core/link';
 import type { AudioBeatLevel, LightingDocument, LinkCue, MtcFrameRate, ReferenceMediaClip } from '@tb/schema';
 
 /** How long a clip or cue lasts on the timeline; an instant cue lasts 0. */
@@ -7,7 +7,7 @@ export function timelineItemDuration(props: { clips: readonly ReferenceMediaClip
 }
 
 export function timelineSnapPoints(
-  state: Pick<TimelineTracks, 'clips' | 'visualObsCues'>,
+  state: Pick<ResolvedTimelineState, 'clips' | 'visualObsCues'>,
   cues: readonly LinkCue[],
   frameRate: MtcFrameRate,
   playheadMs?: number,
@@ -30,7 +30,7 @@ export function timelineSnapPoints(
  * timelineSnapPoints gives them (the earlier point wins a tie). A drag or trim reads the playhead in every frame and
  * puts it back between the two, so it snaps to the same points as when every move asked for the whole list.
  */
-export function heldSnapPoints(state: Pick<TimelineTracks, 'clips' | 'visualObsCues'>, cues: readonly LinkCue[], frameRate: MtcFrameRate, held: { kind: 'clip' | 'cue'; id: string }): { before: number[]; after: number[] } {
+export function heldSnapPoints(state: Pick<ResolvedTimelineState, 'clips' | 'visualObsCues'>, cues: readonly LinkCue[], frameRate: MtcFrameRate, held: { kind: 'clip' | 'cue'; id: string }): { before: number[]; after: number[] } {
   const [first = 0, ...after] = timelineSnapPoints(state, cues, frameRate, undefined, held);
   return { before: [first], after };
 }

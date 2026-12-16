@@ -24,7 +24,7 @@ static bool seek_supported_id(const char *id) {
 #ifdef TBLINK_SEEK_DIAGNOSTIC
     if (strcmp(id, "tblink_seek_diagnostic") == 0) return true;
 #endif
-    return strcmp(id, "ffmpeg_source") == 0;
+    return strcmp(id, "ffmpeg_source") == 0 || strcmp(id, "tblink_media_source") == 0;
 }
 static void (*seek_time)(void *, int64_t);
 static void (*seek_pause)(void *, bool);
@@ -49,8 +49,22 @@ static bool drain_playing_frames(void) {
     }
     return true;
 }
+/* STOPPED is set before FFmpeg's worker has rewound the file. A restart during
+ * that reset can receive its predecessor's ENDED notification. The WebSocket
+ * cursor is null while stopped, but libobs still exposes the decoder clock. */
+static bool finish_stop(void *source) {
+    ULONGLONG started = GetTickCount64();
+    while (seek_state(source) == 5 && seek_get_time(source) > 100 && GetTickCount64() - started < 200) {
+        if (WaitForSingleObject(stopped, 2) != WAIT_TIMEOUT) return false;
+    }
+    return drain_playing_frames();
+}
 static bool prime_decoder(void *source, bool restart_retained, bool has_video) {
     int state = seek_state(source);
+    if (state == 5 && strcmp(seek_id(source), "ffmpeg_source") == 0) {
+        if (!finish_stop(source)) return false;
+        state = seek_state(source);
+    }
     int64_t before = seek_get_time(source), duration = seek_get_duration(source);
     int64_t previous = before;
     unsigned advances = 0;
@@ -116,7 +130,12 @@ static DWORD WINAPI serve_seek(void *unused) {
                                 seek_pause(source, paused != 0);
                                 if ((state != 4 && !drain_playing_frames()) || stopping) result = 4;
                                 else { seek_time(source, ms); result = 0; }
-                                if (paused && buffered) seek_set_unbuffered(source, false);
+                                /* Managed FFmpeg video is clocked by media playback. Re-enabling the
+                                 * async frame queue here makes libobs replay the gap between the
+                                 * paused seek and PLAY, freezing the first texture after a resume.
+                                 * Only change the mode of our own video inputs. */
+                                bool live_video = strcmp(id, "ffmpeg_source") == 0 && paused < 4 && seek_width(source) > 0;
+                                if (paused && buffered && (!live_video || result != 0)) seek_set_unbuffered(source, false);
                             }
                             if (paused >= 2) seek_dec_showing(source);
                             release_seek(source);

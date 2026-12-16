@@ -49,20 +49,8 @@
   "apps/desktop/src/main/link/secure-profile-store.ts": {
     "凭证": 1
   },
-  "apps/desktop/src/renderer/src/link/components/LoopMidiSettings.tsx": {
-    "通道": 1
-  },
-  "apps/desktop/src/renderer/src/link/components/ObsLiveCanvas.tsx": {
-    "会话": 1
-  },
-  "apps/desktop/src/renderer/src/link/runtime/ma2-editing-session.ts": {
-    "回读": 1
-  },
   "apps/desktop/src/renderer/src/link/runtime/ma2-name-sync.ts": {
     "回读": 1
-  },
-  "apps/desktop/src/renderer/src/link/runtime/runtime-midi-session.ts": {
-    "档案": 2
   },
   "apps/desktop/src/renderer/src/link/runtime/use-ma2-executor-channel.ts": {
     "通道": 1

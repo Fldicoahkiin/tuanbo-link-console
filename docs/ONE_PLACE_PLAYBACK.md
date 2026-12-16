@@ -12,6 +12,10 @@
 
 ## 开一首歌做什么
 
+2026-12-14，首页按当前素材清单查找能恢复原声的视频。关闭原声的片段仍排除，恢复时仍按原片段顺序处理。节目筛选、多选与拖动共用当前列表的顺序。见 workspace-actions.test.ts。
+
+2026-12-14，开播检查只在本次检查内按素材编号和 OBS 名称查找，场景项和滤镜仍分别按所属场景或来源核对。接手预备画面时，每批最多核对四个文件的大小、修改时间、变更时间和文件编号。任一文件改变或节目被取消就不开始下一批。播放中已跳过的 Cue 只在清单变化时生成只读副本。见 link-preflight.test.ts、obs-media-preload.test.ts 和 cue-runtime.test.ts。
+
 2026-12-02：在编辑器停止状态点播放会取消尚未完成的画面定位，立即把所选位置交给播放器。已在播放或暂停的节目仍由播放器完成定位，随后按最后一次播放或暂停操作执行。
 
 2026-12-02，首次播放与选歌预读按本机速度完整解码和校验。以前沿用分段监听的八倍读取限速，45 秒的节目在本机首次准备约需 5 秒。分段监听仍按增长中的文件播放。回归见 `native-audio-cache.test.ts`。
@@ -34,6 +38,12 @@
 
 ## 时间码怎么发
 
+2026-12-14，核对控台是否跟上时，每次播放按已确认的灯光点建立一次索引。每次读回前后都按当前声卡位置查询，同一时刻的点保持原顺序，同一执行器刚触发时仍等它稳定。索引只用于核对，不发灯光、不改变时间码。见 console-follow.test.ts。
+
+2026-12-12，起播、定位或中断后，声卡位置还在当前帧的第一个四分之一内时，从这一帧开始发连续时间码。过了这段才等下一整帧，沿用原有 Full Frame 开关。没有预滚，不提前发灯光。见 `tools/playback-engine/signal-test.c`。
+
+音乐前进时，只有播放器发码计数增加才更新“已发送”的位置。连续两次看到音乐前进、距上次发码或起播已达 250 ms 且计数没变时，提示并记录一次，收到新发送后清除本条提示。这个判断只用于显示，无权重开发码或补发动作。正常播放时同一次声卡读数的时间码和节目位置一起通知，机位和动作 MIDI 仍直接用原生时钟。见 `native-timecode-output.ts` 和 `native-program-player.test.ts`。
+
 2026-11-23，操作员须修正两首时码首尾过近的安排。正常播放按钮从现有工程和最近一次控台核对结果判断，本曲已知间隔不足时停用本次灯光 MTC 并明确提示，音频与画面仍可播放。间隔按 `packages/core/src/ma2-mtc-selection.ts` 的规则计算，由 `packages/core/src/program-start.test.ts` 核对。
 
 2026-11-17 用户要求：歌曲及控台时间线的 MTC 起始码输入、显示只保留 `时:分:秒`，解析/格式化统一用 `mtc-timecode.ts` 的 `parseMtcStart` / `formatMtcStart`，允许中文冒号和六位数字。实际 MIDI MTC 和 Cue 定位继续保留工程帧率；29.97 DF 的整分钟使用该秒首个有效帧。既有精确起点不因显示或只改时间线名称而重写。输入草稿复用 `useFieldDraft`，外部起点更新不重建输入框、不丢焦点，换歌才重置；是否可改仍由 `showGate('song.audio.edit')` 决定并显示等待原因。回归：`mtc-timecode.test.ts`、`apps/desktop/test-e2e/mtc-start.browser.spec.ts`。
@@ -53,6 +63,12 @@
 暂停时由 `tools/playback-engine/audio.c` 先停声卡，再读取冻结的设备位置。播放和暂停共用从设备读数到歌曲位置的换算。已经停住或只做了定位时保留当前位置。44.1 和 48 kHz 的实测见[暂停位置核对](./LIGHTING_LIVE_AUDIT_20261119.md#11-月-22-日核对声卡实际暂停位置)。
 
 ## MIDI 端口的开关
+
+2026-12-13，先前检查 Windows MIDI 超时后，正式准备或定位时在原有等待时限内核对所选时间码接口。正在检查的共用一次结果。未指定接口、后台预读、系统拒绝、服务停止中或检测程序故障均不会借此重查。端口未确认时仍明确报错，音乐照常播放，恢复只认原接口。见 windows-midi-health.test.ts 和 native-player-device-change.test.ts。
+
+2026-12-13，动作 MIDI 的本机接口映射和打开过的接口在断线恢复期间保持不变。恢复使用最近接受的节目编排，断线前和断线期间做的修改都保留。新加的接口本遍不发并提示。旧接口关闭期间暂停、停止、换歌或停止跟随都会取消重开，同一遍已处理的动作继续保留。回归见 native-midi-host.test.ts、p1-midi-output.test.ts。
+
+2026-12-12，准备或定位时指定接口查不到、查询失败或超时，音乐仍可播放和定位。暂停时不打开，起播时立即检查原接口，不等下一秒。已经在查的不用再查。只有唯一匹配、重新打开且确认发码才报恢复。手动关闭时间码后，迟到的断线消息不能重启等待。见 `midi-port-recovery.test.ts` 和 `native-player-device-change.test.ts`。
 
 播放中定位与起播共用所选 MIDI 接口的查询时限。定位时接口查询失败或超时，单独提示时间码故障，音乐仍可定位。暂停期间等候原接口，回到播放状态才重新打开。已发送的时码读数只随原生引擎发送计数增加而更新。回归见 `native-player-device-change.test.ts`、`midi-port-recovery.test.ts` 和 `native-program-player.test.ts`。
 
@@ -74,8 +90,11 @@ Phosphor 整列动作与其他 VJ 动作共用同一份节目触发点。它只�
 
 ## 动作 MIDI 晚到怎么办
 
-2026-12-13，按键、按时长生成的松键、定位和恢复都用 `playbackTick` 按原生时钟报告的精度比较位置。例子是 30 帧的第 1 帧，声卡报告 33.333333 毫秒就已到点，前一个采样点不触发。定位到此处或接口在此处恢复时跳过这个按键。迟到规则和重发限制不变。回归见 midi-program.test.ts。
+2026-12-15 编排动作和判断播放中修改时，都在原时间线的启用与轨道检查后跳过纯画面 Cue。同帧顺序、按下松开和端口恢复规则不变，原生 MTC 路径不变。见 midi-program.test.ts。
 
+2026-12-13，定位、发出动作、按时长松开、重编和端口恢复按原生时钟报告的精度比较时间。正常播放在 30 帧的 33.333333 毫秒达到第 1 帧，直接定位至此或恢复接口时不补发这一帧的动作。中断期间跳过的动作记为本遍已经过，移到后面或暂停再继续也不补发。回归见 midi-program.test.ts。
+
+2026-12-13，按键、按时长生成的松键、定位和恢复都用 `playbackTick` 按原生时钟报告的精度比较位置。例子是 30 帧的第 1 帧，声卡报告 33.333333 毫秒就已到点，前一个采样点不触发。定位到此处或接口在此处恢复时跳过这个按键。迟到规则和重发限制不变。回归见 midi-program.test.ts。
 2026-12-13 接口恢复时只遍历中断起点到当前播放位置之间的动作。统计包含两端的动作，不计按时长自动生成的松键，不补发。中断期间跳过的动作也记入这一遍已经经过的动作，之后把它挪到播放头后面或暂停继续都不补发。定位、循环或重新播放仍按新的一遍处理。回归见 midi-program.test.ts。
 
 `packages/core/src/midi-late-rule.ts`（2026-11-10）：Program Change、Control Change 照发并标红，Note On、MSC Go 晚 100 ms 以上只跳过这一条，Note Off、MSC Stop 总是发；一条失败不停整路
@@ -86,15 +105,27 @@ Phosphor 整列动作与其他 VJ 动作共用同一份节目触发点。它只�
 
 ## 节目现在在哪一步、这时能做什么
 
+2026-12-12 停播时的编辑器定位、画面调整、机位预览和单独准备只在发起时的节目状态下有效。主进程在异步等待后和实际发出请求前核对状态，期间即使起播又停播也放弃旧请求。见 show-state-service.test.ts 和 obs-native-seek.test.ts。
+
 2026-11-28 用户确认，联动台播放时可以在首页直接拖动左侧分组和右侧节目。台上的歌继续从当前位置播放，顺序连播按最新节目顺序找下一首。左侧默认只列「全部节目」，另列工程已有的播放列表。没有分组的歌也在「全部节目」里。
 
 规则在 `packages/core/src/show-state.ts` 的 `showGate`，状态由主进程 `apps/desktop/src/main/link/show-state-service.ts` 算（2026-11-11），界面只照着显示（`stores/show-state-store.ts`）。新的“播放时不能做”都问它，不再各处自己判断“在不在播放”
 
 ## 后台节目会话和工程版本
 
+2026-12-12 导入、重连素材和播放准备共用后台线程校验文件，最多同时读两个文件。仍按完整 SHA-256 核对，读文件或工作线程出错时明确返回失败。见 media-digest-service.test.ts。
+
+2026-12-12 选中节目后，工程修订仍照常送到后台。只改编辑行序或控台读回且画面内容、工程路径、定位方式和开始位置相同时，preloadNow 和 NativeObsPreloadPool 共用 nextPictureIdentity，复用当前准备。改起点会重新准备，准备失败或 OBS 重连使原标识失效。见 native-program-player.test.ts。
+
 主进程 `apps/desktop/src/main/link/native-program-service.ts`（2026-11-11）：一个窗口页面一个长期的节目，页面第一次打开时检查授权，之后每一路输出照旧各自过授权。修改只经 `link:native-program-document` 送新的一版（界面 `runtime/program-document-feed.ts`）：一次只有一个在路上；开歌前先送最新一版，上一次没送进去的也在这时再送一次，别的时候不自己重送。一版只带改过的歌、删掉的歌、顺序和工程自己的字段（`packages/core/src/project-version-change.ts`，按是不是同一个对象来比），主进程只拼在它手里最新的那一版上，对不上就答复重送、界面整份送一次；增量和整份过同一套检查（每首歌和工程字段的 schema、整个工程的关系、和打开节目一样的文件检查）。整份在自己的 worker 里编码（`stores/project-codec.ts` 的 `programDocumentCodec`），不和保存排队。会开歌的控制等它前面的版本，停止和复位不等、并让还在等的开歌作废（主进程 `entry.turn`、界面 `turn`；哪些算开歌只在 `packages/schema/src/native-program.ts` 的 `nativeProgramStartsSong`）。拿着歌时新的一版当场用上，哪些马上生效见下一行。版本按 (sessionId, revision) 认，节目事件带着最新的版本和画面在播的版本（`pictureVersion`），窗口靠它知道在播哪一版（`program-attachment.ts`）；事件序号由服务统一往上数，同一页换了节目也接得上。播放器上的选择不随修改变；声卡按一轮播放固定（`packages/core/src/native-program-player.ts` 的 `runOutput`）。只有换工程或路径、上次打开失败、退出取消以后才重新打开节目，别处不再因为工程变了就关掉重开（`program-session-rules.test.ts` 守着）
 
 ## 拿着歌时改工程
+
+编辑器播放中拖动标尺只改变屏幕上的播放头，松手后按一次落点。使用本地音乐试听时，音频确认新位置后，已有画面会话从这里开始新一遍，略过跳过的点动作。向回定位后，后续机位和点动作照常按时间线执行。联动台主控从声卡确认的采样位置恢复音乐和时间码，OBS 可以同时准备这个位置的画面。暂停定位仍停在所选位置。回归见 `obs-program-session.test.ts`、`native-obs-host.test.ts` 和 `timeline-playhead.spec.ts`。
+
+联动台主控播放中定位时，当前节目的画面和 OBS 连接都正常，就保留这一首的画面会话。声卡为新位置调换音频缓冲区期间，OBS 保留当前画面；声卡确认新一遍播放的位置后，画面按该位置接上。操作员按暂停、停止或换歌时照常中止这次定位。断连后的画面仍由 OBS 重连流程恢复。
+
+2026-12-03：编辑器使用本地音乐试听时，移动机位和修剪视频随下一次播放位置通知送入已有试听会话。只有工程版本变化才按 `liveRevisionEffect` 判断，主进程重新检查授权和素材文件后由 `NativeObsHost.retarget` 应用。素材原声和音效继续由本地试听处理。
 
 2026-11-16 用户要求去掉截图中的黄色常驻提示：编辑器不再显示「这首歌的画面现在没有联动，播放中改的画面这一遍用不上」提示条。实际画面状态仍在状态面板展示，待生效片段的标记和 `pictureTakesEdits` 判断保持不变，`picture-on-air-rules.test.ts` 守着。
 
@@ -121,6 +152,8 @@ Phosphor 整列动作与其他 VJ 动作共用同一份节目触发点。它只�
 主进程 `apps/desktop/src/main/link/waveform-service.ts`（2026-11-11）：一次解码出多级峰值、45–180 Hz 节奏波形和频谱（`waveform-levels.ts`），按 sha256 存在工程的 `cache/waveforms/<sha>.levels.bin`；`<sha>.json` 照旧写成 0.5.8 能读的纯数组，不改它的格式。界面只用 `useSongWaveform` 拿、`WaveformCanvas`（`view-models/waveform-draw.ts`）画，不解码整首音频，不引入波形库（`editor-rules.test.ts` 规则 5 守着）
 
 ## 一首歌多长
+
+2026-12-12 音轨静音和独听只改变混音，长度仍按整首歌计算。所有音轨都静音时保留同样长度的静音音频，继续按真实的音频位置走。见 audio-edit-service.test.ts。
 
 2026-11-25，正式播放和定位在开声前等本次音源解码、校验完成。冷启动长音源可能需要更久，下一首仍可提前准备。声卡反复断流、暂时拿不到准确时钟、播放状态报告积压时继续向声卡送样。使用最后一帧音频在设备中排空来确认正常曲尾。真实设备失效或没有可播放的音频时报告实际故障。回归见 `apps/desktop/src/main/link/native-playback-client.test.ts`、`apps/desktop/src/main/link/native-playback-liveness.test.ts` 和 `apps/desktop/src/main/link/native-player-device-change.test.ts`。
 

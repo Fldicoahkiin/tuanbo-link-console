@@ -17,7 +17,8 @@ it('编辑灯光跟随实际连接，不依赖一键检查；断开后不沿用�
 
 it('顶部视频只使用实际 OBS 连接，清单检查不能覆盖连接状态', () => {
   const base = { obsVersion: null, webSocketVersion: null, error: null };
-  expect(obsConnectionStatus({ ...base, status: 'connected' })).toMatchObject({ state: 'ready', value: '已连接' });
+  expect(obsConnectionStatus({ ...base, status: 'connected', connectedAddress: 'ws://127.0.0.1:4455' })).toMatchObject({ state: 'ready', value: '已连接' });
+  expect(obsConnectionStatus({ ...base, status: 'connected' })).toMatchObject({ state: 'warning', value: '未确认' });
   expect(obsConnectionStatus({ ...base, status: 'disconnected' })).toMatchObject({ state: 'idle', value: '未连接' });
   expect(obsConnectionStatus({ ...base, status: 'reconnecting' })).toMatchObject({ state: 'checking' });
 });

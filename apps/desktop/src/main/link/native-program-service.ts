@@ -247,7 +247,7 @@ export class NativeProgramService {
       case 'toggle': return player.toggle();
       case 'toggleMtc': return player.toggleMtc();
       case 'seek': return player.seek(operation.positionMs);
-      case 'scrub': return player.scrub(operation.itemId, operation.positionMs);
+      case 'scrub': return player.scrub(operation.itemId, operation.positionMs, operation.continuePlaying);
       case 'skip': return player.skip(operation.direction);
       case 'volume': return player.previewVolume(operation.itemId, operation.volume);
       case 'endAction': return player.setEndAction(operation.endAction);

@@ -8,6 +8,7 @@ import { currentShowWait } from '../stores/show-state-store';
 import { readMa2Method } from '../stores/ma2-mode-store';
 import { useMa2NetworkStatusStore } from '../stores/ma2-network-status-store';
 import { linkDesktopViewModel as desktop } from './link-desktop-view-model';
+import { refreshConnectedObsProfile, rememberObsConnection } from './connected-obs';
 import { selectConnectionMidiPorts } from './local-integration-midi';
 import { midiConnectionTargets, usesNativeMidiOutput } from './connection-targets';
 import { obsPreviewSession } from './obs-preview-session';
@@ -100,7 +101,9 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
   let stoppedBy: string | null = null;
   let pictureStoppedBy: string | null = null;
   let unresolvedMidiLine: string | null = null;
-  const blockedBy = (id: string): string | null => stoppedBy ?? (pictureTasks.has(id) ? pictureStoppedBy : null);
+  // Automatic local OBS discovery reads the selected installation and its WebSocket settings itself.
+  // Manual connections depend on the saved address and credentials from the profile step.
+  const blockedBy = (id: string): string | null => pictureTasks.has(id) ? pictureStoppedBy : stoppedBy;
   const skip = (id: string, detail: string): void => {
     const blocker = blockedBy(id);
     checks.finish(id, blocker ? 'blocked' : 'skipped', blocker ? `没有执行，因为“${blocker}”没通过` : detail);
@@ -116,7 +119,10 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
       const message = `${label}：${toUserErrorMessage(technicalError)}`;
       checks.finish(id, 'error', message); issues.push(message); options.onIssues([...issues]);
       if (pictureTasks.has(id)) pictureStoppedBy = label;
-      else if (id !== 'pixel' && id !== unresolvedMidiLine) stoppedBy = label;
+      else if (id !== 'pixel' && id !== unresolvedMidiLine) {
+        stoppedBy = label;
+        if (id === 'profile' || options.draft.obs.connectionMethod === 'manual') pictureStoppedBy ??= label;
+      }
       await desktop.recordLog({ level: 'warning', category: 'device', message, result: 'failed', details: { step: id, technicalError } }).catch(console.error);
       return null;
     }
@@ -182,20 +188,17 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
       }
       await run('obs', 'OBS 控制', async () => {
         if (useIntegrationStore.getState().obs.status !== 'connected') {
-          let snapshot;
           if (profile.obs.connectionMethod !== 'manual') {
             const local = localObsConnectionResultSchema.parse(await desktop.connectLocalObs());
-            snapshot = local.snapshot;
-            const savedProfile = await desktop.loadIntegrationProfile();
-            if (savedProfile) { profile = savedProfile; useIntegrationStore.getState().setProfile(profile); options.onProfile(profile); }
+            rememberObsConnection(local.snapshot);
             options.onObsPassword?.(local.password);
+            const savedProfile = await refreshConnectedObsProfile(message => { issues.push(message); options.onIssues([...issues]); });
+            if (savedProfile) { profile = savedProfile; options.onProfile(profile); }
           } else {
             const hostname = new URL(profile.obs.webSocketUrl).hostname;
             if (['localhost', '127.0.0.1', '[::1]'].includes(hostname)) useIntegrationStore.getState().setProcess(await desktop.startExternalApplication('obs'));
-            snapshot = await desktop.connectObs();
+            rememberObsConnection(await desktop.connectObs());
           }
-          useIntegrationStore.getState().setObs(snapshot);
-          if (snapshot.status !== 'connected') throw new Error(snapshot.error ?? 'OBS 没有连上');
         }
       }, 'OBS 控制已连接', stepDeadlineMs + 3 * profile.obs.startupTimeoutMs);
       await run('obs-inventory', 'OBS 场景清单', async () => {

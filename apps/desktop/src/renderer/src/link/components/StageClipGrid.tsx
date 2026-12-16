@@ -4,7 +4,7 @@ import { DEFAULT_VJ_CONFIGURATION, type LinkMediaAsset, type VjConfiguration, ty
 import { vjLayerLabel, vjLayerOrder } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
 import { IconButton } from '../ui';
-import { AssetThumbnail } from './MediaResourceTable';
+import { AssetThumbnail } from './AssetThumbnail';
 import { dragStageClip } from './stage-file-drop';
 import { MEDIA_DRAG_TYPE, readMediaDrag } from './resource-library-model';
 import type { useVjMixer } from './VjMixer';

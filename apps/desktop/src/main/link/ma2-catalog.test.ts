@@ -176,3 +176,32 @@ it('一组时间线共用一次引用读取，期间被改的对象单独报错�
   expect(result.entries[2]?.error).toContain('9904');
   expect(desk.exportFiles()).toEqual([]);
 });
+
+it('连续扫描逐条重新导出，未变的时间线只回确认，改过的时间线和引用按本次读回', async () => {
+  const desk = new Ma2LuaConsole();
+  const other = tc.replace('<Timecode index="9901"', '<Timecode index="9902"');
+  desk.set('Timecode 9902', { xml: tc });
+  desk.set('Timecode 9903', { xml: other });
+  const sizes: number[] = [];
+  const prefetch = vi.fn(() => Promise.resolve());
+  const scan = () => readMa2CatalogPage(desk, [9902, 9903], () => undefined, prefetch, bytes => sizes.push(bytes));
+  const first = await scan();
+  const next = await scan();
+  expect(next).toEqual(first);
+  expect(next.get(9902)).not.toBe(first.get(9902));
+  expect(sizes[2]).toBe('9902,same/9903,same'.length);
+  expect(sizes[2]).toBeLessThan(sizes[0]! / 100);
+  desk.set('Timecode 9903', { xml: other.replace('<Timecode index="9902"', '<Timecode offset="3000" index="9902"') });
+  const changed = await scan();
+  expect(changed.get(9902)).toEqual(first.get(9902));
+  const current = changed.get(9903);
+  if (!current || current instanceof Error) throw new Error('改过的时间线未读回');
+  expect(current.xml).toContain('offset="3000"');
+  expect(current.verified).toContain('offset="3000"');
+  expect(prefetch).toHaveBeenCalledTimes(3);
+  expect(desk.commands().filter(cmd => cmd.startsWith('Export Timecode '))).toHaveLength(12);
+  desk.lua("FAKE.vars.SHOWFILE='another_show'");
+  await scan();
+  expect(sizes[6]).toBeGreaterThan(sizes[2]!);
+  expect(desk.exportFiles()).toEqual([]);
+});

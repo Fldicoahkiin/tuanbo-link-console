@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { basename, resolve } from 'node:path';
 import { z } from 'zod';
 import type { ProcessAccess } from './process-identity';
-import { windowsPowerShellExecutable } from './windows-powershell';
+import { runningProcessScript, windowsPowerShellExecutable } from './windows-powershell';
 
 export type ExternalApplicationId = 'obs' | 'p1' | 'ma2' | 'ma3d';
 type MaProgram = 'ma2' | 'ma3d';
@@ -60,6 +60,7 @@ export class ExternalProcessManager {
     child: ChildProcess | null;
   }>();
   private readonly listeners = new Set<ProcessListener>();
+  private readonly starts = new Map<ExternalApplicationId, { path: string; result: Promise<ManagedProcessSnapshot> }>();
   private readonly access = new Map<ExternalApplicationId, { pid: number; startTime: string; access: ProcessAccess }>();
 
   constructor(
@@ -94,8 +95,21 @@ export class ExternalProcessManager {
   }
 
   async start(id: ExternalApplicationId, configuration: ExternalProcessConfiguration): Promise<ManagedProcessSnapshot> {
-    const current = this.getEntry(id);
     const executablePath = resolve(configuration.executablePath);
+    const path = executablePath.toLowerCase();
+    const pending = this.starts.get(id);
+    if (pending) {
+      if (pending.path !== path) throw new Error(`正在启动另一个位置的 ${applicationLabels[id]}，请等本次启动完成后再检查程序位置。`);
+      return pending.result;
+    }
+    // Own the whole lookup and launch before either caller starts inspecting Windows.
+    const result = Promise.resolve().then(() => this.findOrStart(id, configuration, executablePath)).finally(() => this.starts.delete(id));
+    this.starts.set(id, { path, result });
+    return result;
+  }
+
+  private async findOrStart(id: ExternalApplicationId, configuration: ExternalProcessConfiguration, executablePath: string): Promise<ManagedProcessSnapshot> {
+    const current = this.getEntry(id);
     const existingProcess = await this.findCurrent(id, executablePath, '连接目标');
     if (existingProcess) {
       const process = existingProcess;
@@ -165,7 +179,9 @@ export class ExternalProcessManager {
     const current = this.getEntry(id);
     const ma = id === 'ma2' || id === 'ma3d';
     const configuredPath = configuration ? resolve(configuration.executablePath) : null;
-    const executablePath = ma ? configuredPath : current.snapshot.executablePath ?? configuredPath;
+    // An idle OBS snapshot can name a stale default path. A running owned child keeps its exact identity.
+    const useConfiguration = ma || id === 'obs' && configuredPath !== null && !hasLiveOwnedChild(current);
+    const executablePath = useConfiguration ? configuredPath : current.snapshot.executablePath ?? configuredPath;
     if (!ma && !executablePath) return this.getSnapshot(id);
     const match = await this.findCurrent(id, executablePath, '监测目标');
     if (!match) {
@@ -333,13 +349,14 @@ export class WindowsProcessTools implements ExternalProcessTools {
   async findByExecutable(executablePath: string | null, maProgram?: MaProgram): Promise<DetectedProcess[]> {
     const script = [
       processCandidatesScript(executablePath, this.identityHelper, maProgram),
+      runningProcessScript,
       "function Test-TbTarget([string]$path) { return $path -and ([IO.Path]::GetFullPath($path).Equals($target,[StringComparison]::OrdinalIgnoreCase) -or ($maNames -contains [IO.Path]::GetFileName($path))) }",
       "$unidentified='Windows 没有提供 MA 程序的位置，请检查程序的运行账户'",
       "if($maNames -and $hidden.Count -and -not $helper){ throw $unidentified }",
       "function Get-TbVersion([string]$path) { $info=(Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo; $version=if($info.FileVersion){$info.FileVersion}elseif($info.ProductVersion){$info.ProductVersion}else{''}; if(-not $version){$directory=[IO.Path]::GetDirectoryName($path).TrimEnd('\\'); $uninstallEntries=@(Get-ItemProperty -Path 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue); $match=$uninstallEntries | Where-Object { $_.InstallLocation -and [IO.Path]::GetFullPath($_.InstallLocation).TrimEnd('\\').Equals($directory,[StringComparison]::OrdinalIgnoreCase) -and $_.DisplayVersion } | Select-Object -First 1; if($match){$version=[string]$match.DisplayVersion}}; [string]$version }",
-      "$items=@($all | Where-Object { Test-TbTarget $_.ExecutablePath } | ForEach-Object { try { $p=Get-Process -Id $_.ProcessId -ErrorAction Stop } catch { if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){ return }; throw }; [PSCustomObject]@{ pid=[int]$_.ProcessId; processName=$_.Name; executablePath=$_.ExecutablePath; startTime=$p.StartTime.ToUniversalTime().ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $_.ExecutablePath); access='full' } })",
+      "$items=@($all | Where-Object { Test-TbTarget $_.ExecutablePath } | ForEach-Object { $p=Get-TbRunningProcess $_.ProcessId; if(-not $p){ return }; [PSCustomObject]@{ pid=[int]$_.ProcessId; processName=$_.Name; executablePath=$_.ExecutablePath; startTime=$p.StartTime.ToUniversalTime().ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $_.ExecutablePath); access='full' } })",
       // The reader gives a hidden process's real path and creation time; Windows still shares its main window title.
-      "if($helper -and $hidden.Count -gt 0){ foreach($identity in @(Read-TbIdentity)){ if($maNames -and -not $identity.path){ throw $unidentified }; if(-not (Test-TbTarget $identity.path)){ continue }; try { $p=Get-Process -Id ([int]$identity.pid) -ErrorAction Stop } catch { if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){ continue }; throw }; $items+=[PSCustomObject]@{ pid=[int]$identity.pid; processName=[IO.Path]::GetFileName($identity.path); executablePath=[string]$identity.path; startTime=[DateTime]::FromFileTimeUtc([long]$identity.creationTime).ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $identity.path); access='limited' } } }",
+      "if($helper -and $hidden.Count -gt 0){ foreach($identity in @(Read-TbIdentity)){ if($maNames -and -not $identity.path){ throw $unidentified }; if(-not (Test-TbTarget $identity.path)){ continue }; $p=Get-TbRunningProcess $identity.pid; if(-not $p){ continue }; $items+=[PSCustomObject]@{ pid=[int]$identity.pid; processName=[IO.Path]::GetFileName($identity.path); executablePath=[string]$identity.path; startTime=[DateTime]::FromFileTimeUtc([long]$identity.creationTime).ToString('o'); windowTitle=[string]$p.MainWindowTitle; fileVersion=(Get-TbVersion $identity.path); access='limited' } } }",
       '$items | ConvertTo-Json -Compress'
     ].join(';');
     const output = await runPowerShell(script, 10_000);

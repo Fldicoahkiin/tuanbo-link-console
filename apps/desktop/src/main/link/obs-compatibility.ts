@@ -14,11 +14,18 @@ export const obsFeatureRequests = {
   '画面检查': ['GetVideoSettings', 'GetMonitorList', 'GetSourceScreenshot', 'SaveSourceScreenshot', 'GetStreamStatus', 'GetRecordStatus']
 } satisfies Record<string, (keyof OBSRequestTypes)[]>;
 
-const upgradeObs = '请使用 Windows 64 位 OBS Studio（已验证 32.2.2 和 33.0.1），或更新与当前 OBS 配套的 WebSocket 5.x 插件。';
+const upgradeObs = '请确认已启用与当前 OBS 配套的 WebSocket 5.x 插件。';
+
+// The basic scene inventory is shared by all projects. Check the rest at the
+// operation that uses it, including input creation and audio routing.
+const inventoryRequests = new Set<keyof OBSRequestTypes>([
+  'GetSceneList', 'GetCurrentProgramScene', 'GetSceneTransitionList', 'GetSceneItemList',
+  'GetInputKindList', 'GetInputList', 'GetSourceFilterList', 'GetVideoSettings'
+]);
 
 export function checkObsRequests(version: string, available: readonly string[]): void {
   const provided = new Set(available);
-  const missing = Object.entries(obsFeatureRequests).filter(([, requests]) => requests.some(request => !provided.has(request)));
+  const missing = Object.entries(obsFeatureRequests).filter(([, requests]) => requests.some(request => inventoryRequests.has(request) && !provided.has(request)));
   if (missing.length) throw new Error(`OBS ${version} 的控制接口缺少「${missing.map(([feature]) => feature).join('、')}」所需功能。${upgradeObs}`);
 }
 
@@ -28,13 +35,6 @@ export function obsSourceKindId(kind: ObsSourceKind, available: readonly string[
   // OBS's GDI+ text source keeps the same font and text settings across revisions.
   if (kind === 'text') return available.find(id => /^text_gdiplus(?:_v\d+)?$/.test(id));
   return undefined;
-}
-
-export function checkObsSourceKinds(version: string, available: readonly string[]): void {
-  const kinds = Object.keys(obsSourceKinds) as ObsSourceKind[];
-  const missing: string[] = kinds.filter(kind => !obsSourceKindId(kind, available)).map(kind => obsSourceKinds[kind].label);
-  if (!available.includes('wasapi_process_output_capture')) missing.push('应用音频采集');
-  if (missing.length) throw new Error('OBS ' + version + ' 缺少「' + missing.join('、') + '」来源。请安装包含这些来源的完整版 Windows 64 位 OBS Studio。');
 }
 
 export function obsConnectFailure(error: unknown): string {

@@ -7,7 +7,7 @@ import { savedValue } from './save-questions';
 
 const snapshot = process.env.TBLINK_MA2_LIBRARY_SNAPSHOT ?? join(process.cwd(), '../../artifacts/ma2-hardware-diagnostics/effect-library.json');
 
-test('构造数据：素材读取关闭窗口后继续、保存并重启恢复，不再次扫描', async ({}, info) => {
+test('构造数据：素材读取切页后继续，手动刷新取回改名的 Cue，保存并重启不再扫描', async ({}, info) => {
   const project = createEmptyLinkProject('素材任务生命周期'); project.schemaVersion = 2;
   project.rundown.push({ id: 'song', title: '素材任务', enabled: true, notes: '', cues: [], visualLayers: [], referenceMediaClips: [], lighting: createLightingDocument() });
   const file = info.outputPath('lifecycle.tblink'); await writeFile(file, JSON.stringify(project));
@@ -20,6 +20,9 @@ test('构造数据：素材读取关闭窗口后继续、保存并重启恢复�
       process.env.TBLINK_MATERIAL_READS = '0';
       process.env.TBLINK_MATERIAL_SOURCE_READS = '0';
       ipcMain.removeHandler('link:ma2-network-status'); ipcMain.handle('link:ma2-network-status', () => ({ settings: { host: '192.0.2.1', port: 30000, monitorPort: 30001, username: 'test', autoConnect: false }, state: 'connected', version: '3.7.0.5', passwordSaved: false, error: null }));
+      ipcMain.removeHandler('link:ma2-start-reading'); ipcMain.handle('link:ma2-start-reading', (_event, target: {host:string}) => {
+        if (target.host !== '192.0.2.1') throw new Error('读取了其他控台');
+      });
       ipcMain.removeHandler('link:ma2-prepare-playback'); ipcMain.handle('link:ma2-prepare-playback', () => false);
       ipcMain.removeHandler('link:ma2-catalog'); ipcMain.handle('link:ma2-catalog', () => ({ directory: { show: '构造素材 Show', generation: 'test', version: '3.7.0.5', entries: [] }, readAt: new Date().toISOString(), entries: [] }));
       ipcMain.removeHandler('link:ma2-effect-library'); ipcMain.handle('link:ma2-effect-library', async (event, request: Ma2CatalogRequest) => {
@@ -30,7 +33,7 @@ test('构造数据：素材读取关闭窗口后继续、保存并重启恢复�
           return { directory, readAt, sequences: [], fixtureUsage: [], errors: [] };
         }
         process.env.TBLINK_MATERIAL_READS = String(Number(process.env.TBLINK_MATERIAL_READS) + 1);
-        const sequences = directory.entries.map(entry => ({ sequence: entry.target, name: entry.name, cues: [{ index: 1, number: '1.100', name: '原步骤名' }] }));
+        const sequences = directory.entries.map(entry => ({ sequence: entry.target, name: entry.name, cues: [{ index: 1, number: '1.100', name: process.env.TBLINK_MATERIAL_READS === '1' ? '原步骤名' : '控台修改后的步骤名' }] }));
         event.sender.send('link:ma2-read-progress', { id: request.progressId, phase: 'library', completed: 0, total: 3, detail: '读取目录', checkpoint: { directory, readAt } });
         event.sender.send('link:ma2-read-progress', { id: request.progressId, phase: 'library', completed: 1, total: 3, detail: '已读取第一条', sequences: [sequences[0]] });
         await new Promise(resolve => setTimeout(resolve, 3000));
@@ -54,8 +57,9 @@ test('构造数据：素材读取关闭窗口后继续、保存并重启恢复�
     expect(await app.evaluate(() => process.env.TBLINK_MATERIAL_READS)).toBe('1');
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('button', { name: '读取 Cue', exact: true }).click();
-    await expect.poll(() => app.evaluate(() => Number(process.env.TBLINK_MATERIAL_SOURCE_READS))).toBeGreaterThan(0);
-    expect(await app.evaluate(() => process.env.TBLINK_MATERIAL_READS)).toBe('1');
+    await expect.poll(() => app.evaluate(() => process.env.TBLINK_MATERIAL_READS)).toBe('2');
+    await expect.poll(() => savedValue(page, async () => parseLinkProject(JSON.parse(await readFile(file, 'utf8'))).ma2MaterialLibrary?.library?.sequences[1]?.cues[0]?.name)).toBe('控台修改后的步骤名');
+    expect(await app.evaluate(() => process.env.TBLINK_MATERIAL_READS)).toBe('2');
     await page.evaluate(() => window.tbLink.setDocumentState({ version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null })); await app.close();
     app = await launch(); page = await app.firstWindow();
     await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('link:ma2-effect-library'); ipcMain.handle('link:ma2-effect-library', () => { throw new Error('重开不能自动扫描'); }); });

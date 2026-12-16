@@ -1082,7 +1082,7 @@ local function first_track_cues(tc, id, body)
   return '{"sequence":' .. seq .. ',"executor":"' .. addr .. '","cues":["' .. table.concat(reply, '","') .. '"],"backupFile":' .. (backup and ('"' .. backup .. '.xml"') or 'null') .. '}'
 end
 local function guards_song_snapshot(op)
-  return op == 'APPLY' or op == 'CREATE' or op == 'SYNC' or op == 'SNAPSHOT' or op == 'SCOPE' or op == 'SEQUENCE' or op == 'SEQCUES' or op == 'EXECUTOR'
+  return op == 'DELETETC' or op == 'APPLY' or op == 'CREATE' or op == 'SYNC' or op == 'SNAPSHOT' or op == 'SCOPE' or op == 'SEQUENCE' or op == 'SEQCUES' or op == 'EXECUTOR'
 end
 local max_request_body = 33554432
 local function start(data, previous)
@@ -1127,7 +1127,8 @@ local function start(data, previous)
     assert(tc and tc >= 1 and tc <= 99999 and tc == math.floor(tc), 'Invalid Timecode')
     assert(#body <= max_request_body, 'Bridge file exceeds limit')
     assert(#body == tonumber(size), 'Request length mismatch')
-    if (op == 'APPLY' or op == 'CREATE') and body:sub(1,7) == 'source:' then
+    if op == 'DELETETC' then assert(body:sub(1,7) == 'source:', 'Show identity required') end
+    if (op == 'DELETETC' or op == 'APPLY' or op == 'CREATE') and body:sub(1,7) == 'source:' then
       local show_hex, generation_hex, first = body:match('^source:(%x+):(%x+)\n()')
       local function decode(value)
         assert(value and #value % 2 == 0, 'Invalid synchronization source')
@@ -2134,6 +2135,23 @@ local function start(data, previous)
       return step(function() answer(export_scratch(tc, 'tblink_created_' .. id)) end)
     end
     assert(gma.show.getobj.handle('Timecode ' .. tc), 'Timecode does not exist')
+    if op == 'DELETETC' then
+      local length, expected = body:match('^(%d+)\n(.*)$')
+      assert(expected and #expected == tonumber(length), 'Missing deletion snapshot')
+      local address = 'Timecode ' .. tc
+      local obj = gma.show.getobj
+      local h = assert(obj.handle(address))
+      local backup = export(tc, 'tblink_backup_' .. id)
+      assert(canonical(backup) == canonical(expected), 'Timecode changed before deletion')
+      local header = assert(backup:match('<Timecode%s[^>]*>'))
+      local mode = header:match('play_mode="([^"]*)"')
+      assert(tonumber(header:match('index="(%d+)"')) == tc-1 and (not mode or mode=='Stop'), 'Stop Timecode before deletion')
+      assert(obj.handle(address)==h and gma.show.property.get(h,'Info')~='TBLINK_MTC_SELECTOR_V1', 'Protected Timecode')
+      assert(gma.show.getvar('SHOWFILE')==source and _G.TBLINK_BRIDGE_GENERATION==generation, 'Show changed')
+      gma.cmd('Delete '..address..' /nc')
+      assert(not obj.handle(address), 'Deletion unconfirmed')
+      return answer('deleted:' .. tc)
+    end
     if op == 'READ' then return answer(export_scratch(tc, 'tblink_read_' .. id)) end
     if op == 'SNAPSHOT' then return snapshot(step, tc, id, nil, answer, previous) end
     if op == 'SCOPE' then
@@ -2274,6 +2292,7 @@ local lanes = { bg = nil, fg = nil }
 local queued_source
 local foreground = { PING = true, PAGES = true, PAGE = true, LIST = true, LISTSEQ = true, EXECUTOR = true }
 local snapshot_cache, last_read = nil, nil
+local last_directory = {}
 -- Expand the optional wire representation before the ordinary full SYNC
 -- preflight, backup, import and readback. The frozen native XML remains its baseline.
 local function expand_delta(base, delta, size)
@@ -2322,13 +2341,20 @@ local function catalog_reply(prefix, read_page, direct)
   for at=1,#value,700 do gma.echo(prefix .. at .. ':' .. value:sub(at,at+699)) end
   gma.echo(prefix .. 'END:' .. #value)
 end
-local catalog_xml_page
-_G.TBLINK_CATALOG_XML = function(prefix, numbers, previous, direct)
+-- Retain at most 16 x 128 KiB. A comparison is useful only after a fresh
+-- native export on the same Show. Cache eviction merely costs a full reply.
+local catalog_xml_pages = {}
+_G.TBLINK_CATALOG_XML = function(prefix, numbers, previous, direct, compare)
   return catalog_reply(prefix, function()
     assert(#numbers > 0 and #numbers <= 32, 'Invalid Timecode page')
     local rows, remaining = {}, 131072
     local show = gma.show.getvar('SHOWFILE')
-    local prior = previous and catalog_xml_page and catalog_xml_page.id == previous and catalog_xml_page.show == show and catalog_xml_page.xml
+    local prior
+    if previous or compare then
+      for _,page in ipairs(catalog_xml_pages) do
+        if page.id == (previous or compare) and page.show == show then prior = page.xml; break end
+      end
+    end
     local saved = {}
     local stem = 'tblink_catalog_' .. prefix:sub(13,-2)
     for _,number in ipairs(numbers) do
@@ -2349,8 +2375,10 @@ _G.TBLINK_CATALOG_XML = function(prefix, numbers, previous, direct)
       end
       rows[#rows+1]=number .. ',' .. row
     end
-    if not previous then catalog_xml_page={id=prefix,show=show,xml=saved}
-    elseif prior then catalog_xml_page=nil end
+    if not previous then
+      if #catalog_xml_pages >= 16 then table.remove(catalog_xml_pages, 1) end
+      catalog_xml_pages[#catalog_xml_pages+1]={id=prefix,show=show,xml=saved}
+    end
     return table.concat(rows,'/')
   end, direct)
 end
@@ -2404,6 +2432,19 @@ local function clear_transfer(net, received)
   end
 end
 local function idle(net) return not net or gma.gettime() > net.expires end
+-- Return exact bytes from a named client copy only after the new read is
+-- complete. A changing timestamp or readTiming still goes across verbatim.
+local function copy_receipt(id, previous_id, old, current, directory)
+  local old_end, new_end = 0, 0
+  if old ~= current then
+    local pattern = directory and ',"entries":%[' or '<Info%s[^<>]-/>'
+    old_end = select(2, old:sub(1, 2048):find(pattern))
+    new_end = select(2, current:sub(1, 2048):find(pattern))
+  end
+  if old_end and new_end and #old - old_end == #current - new_end and (old_end == 0 or old:sub(old_end + 1) == current:sub(new_end + 1)) then
+    return id .. '\nCOPY\n' .. previous_id .. '\n' .. old_end .. '\n' .. #current .. '\n' .. current:sub(1, new_end)
+  end
+end
 -- The request's answer is ready: keep it for 'read' and say how long it is.
 local function finished(network)
   local id = network.id
@@ -2425,18 +2466,18 @@ local function finished(network)
     network.previous = nil
     last_read = xml and #xml <= 524288 and {id = id, target = network.target, xml = xml} or nil
     if last_read and previous then
-      -- Each check still exports the live Timecode. Native exports often differ
-      -- only in their Info timestamp. Compare all remaining bytes and transmit
-      -- the actual new prefix so even the timestamp is returned exactly.
-      local old_end, new_end = 0, 0
-      if previous.xml ~= xml then
-        old_end = select(2, previous.xml:sub(1, 2048):find('<Info%s[^<>]-/>'))
-        new_end = select(2, xml:sub(1, 2048):find('<Info%s[^<>]-/>'))
-      end
-      if old_end and new_end and #previous.xml - old_end == #xml - new_end and (old_end == 0 or previous.xml:sub(old_end + 1) == xml:sub(new_end + 1)) then
-        network.response = id .. '\nCOPY\n' .. previous.id .. '\n' .. old_end .. '\n' .. #xml .. '\n' .. xml:sub(1, new_end)
-      end
+      network.response = copy_receipt(id, previous.id, previous.xml, xml) or network.response
     end
+  end
+  if network.inline_limit == 16384 and (network.op == 'LIST' or network.op == 'LISTSEQ' or network.op == 'TCRANGES') then
+    local previous = last_directory[network.op]
+    local value = #network.response <= 524350 and network.response:match('^[a-f0-9]+\nOK\n%d+\n(.*)$')
+    if value and #value <= 524288 then
+      last_directory[network.op] = {id=id, value=value}
+      if previous and previous.id == network.compare_id then
+        network.response = copy_receipt(id, previous.id, previous.value, value, true) or network.response
+      end
+    else last_directory[network.op] = nil end
   end
   if network.op == 'SNAPSHOT' or network.op == 'SCOPE' or returned_snapshot then
     local content = network.response:match('^[a-f0-9]+\nOK\n%d+\n(.*)$')
@@ -2449,6 +2490,9 @@ local function finished(network)
       local compact = content:gsub('<CueDatas%s*>.-</CueDatas>', '')
       if #compact <= 1048576 then snapshot_cache.wire = compact end
       local receipt = nil
+      if not returned_snapshot and previous and previous.wire and previous.id == network.compare_id then
+        receipt = copy_receipt(id, previous.id, previous.wire, compact)
+      end
       if returned_snapshot and network.copy_from and previous and previous.id == network.copy_from and previous.wire then
         -- The native reread includes all the sequences. Send just the Timecode
         -- when the entire suffix is byte-identical to the named prior snapshot.
@@ -2506,7 +2550,40 @@ local function proceed(network, token)
   end
   return 'STEP:' .. network.reported_steps .. (job.confirming and ':verify' or job.request_snapshot and ':before' or '')
 end
-_G.TBLINK_NET = function(token, action, id, a, b, c, lane, transport, read_now, delta_size, query, previous_read, index_shift, indexed_size, inline_limit)
+local function run_network(network, token, id, a, b, c, lane, transport, read_now)
+  assert(not network.show or network.show == gma.show.getvar('SHOWFILE'), 'Show or session changed before synchronization')
+  if network.input then
+    local data = assert(read(network.input), 'Local request unavailable')
+    assert(#data == network.size, 'Local request length mismatch')
+    assert(os.remove(network.input), 'Could not remove local request'); network.input = nil
+    network.chunks = {data}; network.bytes = #data
+  end
+  assert(not network.done and network.bytes == network.size, 'Incomplete or already executed request')
+  network.done = true
+  local body = table.concat(network.chunks); network.chunks = nil
+  if network.delta_base then body = expand_delta(network.delta_base, body, network.desired_size); network.delta_base = nil end
+  if network.base then
+    if read_now == 'copy' and lane == 'snapshot' and transport == 16384 then network.copy_from = snapshot_cache.id end
+    body = #network.base .. '\n' .. network.base .. body; network.base = nil
+  end
+  local previous = b == 'checked' and snapshot_cache and snapshot_cache.target == network.target and snapshot_cache.xml
+  network.job = start(id .. '\n' .. network.op .. '\n' .. network.target .. '\n' .. #body .. '\n' .. body, previous)
+  network.job.stream_sequence = network.op == 'SEQUENCE' and a == 'steps' and b == 'sequence'
+  network.job.local_file = network.local_file
+  network.job.report_import = network.op == 'SYNC' and c == 'confirm'
+  network.job.request_snapshot = network.job.report_import and lane == 'snapshot' and b == 'checked'
+  if network.job.request_snapshot and not network.local_file and transport == 16384 then network.inline_limit = transport end
+  -- With 'steps' the first step runs now and the program sends 'step' for each next one.
+  -- Without it (an older program, or the bridge upgrade check) every step runs now, as before.
+  if a == 'steps' then
+    network.inline = (b == 'inline' or b == 'checked') and (network.op == 'READ' or network.op == 'SEQCUES' or network.op == 'LIST' or network.op == 'LISTSEQ' or network.op == 'TCRANGES' or network.op == 'SETVALUES' or network.op == 'FIRSTCUES' or network.op == 'ASSIGNSEQ'
+      or network.op == 'SNAPSHOT' or network.op == 'SCOPE' or network.op == 'SYNC' or network.op == 'SEQGO')
+    return proceed(network, token)
+  end
+  repeat advance(network.job) until network.job.response
+  return finished(network)
+end
+_G.TBLINK_NET = function(token, action, id, a, b, c, lane, transport, read_now, delta_size, query, previous_read, index_shift, indexed_size, inline_limit, inline_delta, compare_id)
   if not token:match('^[a-f0-9]+$') or #token ~= 32 then return end
   local ok, result = pcall(function()
     assert(active_mode and _G.TBLINK_BRIDGE_GENERATION == generation, 'Bridge is stopped')
@@ -2527,13 +2604,15 @@ _G.TBLINK_NET = function(token, action, id, a, b, c, lane, transport, read_now, 
         base = snapshot_cache.xml
         a = 'SYNC'
       end
-      assert(a == 'PING' or a == 'PAGES' or a == 'PAGE' or a == 'LIST' or a == 'LISTSEQ' or a == 'SEQUENCE' or a == 'SEQGO' or a == 'SEQCUES' or a == 'READ' or a == 'SNAPSHOT' or a == 'SCOPE' or a == 'APPLY' or a == 'SYNC' or a == 'CREATE' or a == 'EXECUTOR' or a == 'SETVALUES' or a == 'FIRSTCUES' or a == 'ASSIGNSEQ' or a == 'LABEL' or a == 'DISCARD' or a == 'TCRANGES', 'Invalid operation')
+      assert(a == 'PING' or a == 'PAGES' or a == 'PAGE' or a == 'LIST' or a == 'LISTSEQ' or a == 'SEQUENCE' or a == 'SEQGO' or a == 'SEQCUES' or a == 'READ' or a == 'SNAPSHOT' or a == 'SCOPE' or a == 'DELETETC' or a == 'APPLY' or a == 'SYNC' or a == 'CREATE' or a == 'EXECUTOR' or a == 'SETVALUES' or a == 'FIRSTCUES' or a == 'ASSIGNSEQ' or a == 'LABEL' or a == 'DISCARD' or a == 'TCRANGES', 'Invalid operation')
       assert(type(b) == 'number' and b >= 1 and b <= 99999 and b == math.floor(b), 'Invalid target')
       assert(type(c) == 'number' and c >= 0 and c <= max_request_body and c == math.floor(c), 'Invalid payload size')
       assert(lane == nil or lane == 'bg' or lane == 'fg', 'Invalid lane')
       assert(transport == nil or transport == 'file', 'Invalid transport')
       assert(read_now == nil or (read_now == 'read' and action == 'begin' and a == 'READ' and c == 0 and lane == 'bg'), 'Invalid immediate read')
       assert(delta_size == nil or (action == 'beginsync' and transport == nil and c <= 524288 and type(delta_size) == 'number' and delta_size == math.floor(delta_size) and delta_size > 0 and delta_size < c), 'Invalid snapshot delta size')
+      assert(compare_id == nil or (type(compare_id) == 'string' and #compare_id == 32 and compare_id:match('^[a-f0-9]+$') and query and inline_limit == 16384), 'Invalid comparison reference')
+      assert(inline_delta == nil or (delta_size and lane == 'bg' and type(inline_delta) == 'string' and #inline_delta == (indexed_size or delta_size) * 2 and #inline_delta <= 512 and not inline_delta:find('[^a-f0-9]')), 'Invalid inline delta')
       assert(query == nil or (action == 'begin' and (a == 'LIST' or a == 'LISTSEQ' or a == 'TCRANGES' or lane == 'bg' and (a == 'SEQCUES' or a == 'SEQGO' or a == 'SNAPSHOT' or a == 'SCOPE' or a == 'SETVALUES' or a == 'FIRSTCUES' or a == 'ASSIGNSEQ' or a == 'DISCARD')) and type(query) == 'string' and c <= 320 and #query == c * 2 and not query:find('[^a-f0-9]')), 'Invalid inline query')
       assert(index_shift == nil and indexed_size == nil or delta_size and type(index_shift) == 'number' and index_shift == math.floor(index_shift) and math.abs(index_shift) <= 256 and type(indexed_size) == 'number' and indexed_size == math.floor(indexed_size) and indexed_size > 0 and indexed_size < delta_size, 'Invalid reindexed delta')
       assert(previous_read == nil or (read_now == 'read' and type(previous_read) == 'string' and #previous_read == 32 and previous_read:match('^[a-f0-9]+$')), 'Invalid read reference')
@@ -2557,6 +2636,7 @@ _G.TBLINK_NET = function(token, action, id, a, b, c, lane, transport, read_now, 
       if delta_size and snapshot_cache.wire then
         lanes[lane].chunktext = inline_limit == 'text'
         local encoding = lanes[lane].chunktext and ':text' or ''
+        local kind = 'delta'
         lanes[lane].delta_base = snapshot_cache.wire; lanes[lane].desired_size = c; lanes[lane].size = delta_size
         if index_shift and #snapshot_cache.wire <= 131072 and c <= 131072 then
           local tc_xml = snapshot_cache.wire:match('(<Timecode%s.-</Timecode>)')
@@ -2566,16 +2646,26 @@ _G.TBLINK_NET = function(token, action, id, a, b, c, lane, transport, read_now, 
               return '<Event index="' .. ((n and n >= 0) and tostring(n) or index) .. '"'
             end)
             lanes[lane].delta_base = snapshot_cache.wire .. shifted; lanes[lane].size = indexed_size
-            return 'ACK:lanes:indexed' .. encoding
+            kind = 'indexed'
           end
         end
-        return 'ACK:lanes:delta' .. encoding
+        local net = lanes[lane]
+        if inline_delta and #inline_delta == net.size * 2 then
+          -- Only run the read-only preflight. proceed always stops at before_import.
+          -- The desktop has to check the show gate again and send a separate step.
+          net.chunks[1] = inline_delta:gsub('..', raw_bytes)
+          net.bytes = net.size
+          local ok, receipt = pcall(run_network, net, token, id, 'steps', 'checked', 'confirm', 'snapshot', 16384, 'copy')
+          if not ok then clear_transfer(net); lanes[lane] = nil; error(receipt) end
+          return receipt
+        end
+        return 'ACK:lanes:' .. kind .. encoding
       end
       if read_now or query then
         local net = lanes[lane]
         local completed, receipt = pcall(function()
           net.done = true; net.chunks = nil; net.inline = true
-          if not net.local_file and inline_limit == 16384 then net.inline_limit = inline_limit end
+          if not net.local_file and inline_limit == 16384 then net.inline_limit = inline_limit; net.compare_id = compare_id end
           if previous_read and last_read and last_read.id == previous_read and last_read.target == b then net.previous = last_read end
           local input = query and query:gsub('..', raw_bytes) or ''
           local previous = (a == 'SNAPSHOT' or a == 'SCOPE') and snapshot_cache and snapshot_cache.target == b and snapshot_cache.xml
@@ -2611,39 +2701,7 @@ _G.TBLINK_NET = function(token, action, id, a, b, c, lane, transport, read_now, 
       network.chunks[#network.chunks + 1] = data; network.bytes = network.bytes + #data
       return 'ACK'
     end
-    if action == 'run' then
-      assert(not network.show or network.show == gma.show.getvar('SHOWFILE'), 'Show or session changed before synchronization')
-      if network.input then
-        local data = assert(read(network.input), 'Local request unavailable')
-        assert(#data == network.size, 'Local request length mismatch')
-        assert(os.remove(network.input), 'Could not remove local request'); network.input = nil
-        network.chunks = {data}; network.bytes = #data
-      end
-      assert(not network.done and network.bytes == network.size, 'Incomplete or already executed request')
-      network.done = true
-      local body = table.concat(network.chunks); network.chunks = nil
-      if network.delta_base then body = expand_delta(network.delta_base, body, network.desired_size); network.delta_base = nil end
-      if network.base then
-        if read_now == 'copy' and lane == 'snapshot' and transport == 16384 then network.copy_from = snapshot_cache.id end
-        body = #network.base .. '\n' .. network.base .. body; network.base = nil
-      end
-      local previous = b == 'checked' and snapshot_cache and snapshot_cache.target == network.target and snapshot_cache.xml
-      network.job = start(id .. '\n' .. network.op .. '\n' .. network.target .. '\n' .. #body .. '\n' .. body, previous)
-      network.job.stream_sequence = network.op == 'SEQUENCE' and a == 'steps' and b == 'sequence'
-      network.job.local_file = network.local_file
-      network.job.report_import = network.op == 'SYNC' and c == 'confirm'
-      network.job.request_snapshot = network.job.report_import and lane == 'snapshot' and b == 'checked'
-      if network.job.request_snapshot and not network.local_file and transport == 16384 then network.inline_limit = transport end
-      -- With 'steps' the first step runs now and the program sends 'step' for each next one.
-      -- Without it (an older program, or the bridge upgrade check) every step runs now, as before.
-      if a == 'steps' then
-        network.inline = (b == 'inline' or b == 'checked') and (network.op == 'READ' or network.op == 'SEQCUES' or network.op == 'LIST' or network.op == 'LISTSEQ' or network.op == 'TCRANGES' or network.op == 'SETVALUES' or network.op == 'FIRSTCUES' or network.op == 'ASSIGNSEQ'
-          or network.op == 'SNAPSHOT' or network.op == 'SCOPE' or network.op == 'SYNC' or network.op == 'SEQGO')
-        return proceed(network, token)
-      end
-      repeat advance(network.job) until network.job.response
-      return finished(network)
-    end
+    if action == 'run' then return run_network(network, token, id, a, b, c, lane, transport, read_now) end
     if action == 'step' then
       assert(network.done and network.job and not network.response, 'No step pending')
       return proceed(network, token)

@@ -1,7 +1,36 @@
 import { expect, it } from 'vitest';
 import { effectLineSchema } from '@tb/schema';
 import { lightColor, previewLevel } from './effect-preview-optics';
-import { selectedLightEffects } from '@tb/core/link';
+import { selectedEffectCatalog, selectedLightEffects, phraseOptions } from '@tb/core/link';
+
+it.each([4,6,8,10,12,16])('%i 束的八拍线条在重拍镜像开合，斜排平行换边，收尾平滑回到第一拍',count=>{
+  const patterns=selectedEffectCatalog['TP 轴']!.八拍线条!;
+  for(const recipe of patterns){
+    const [pan,dim]=recipe.lines;
+    const value=(index:number,beat:number)=>previewLevel(pan!,index,beat/8,count);
+    for(let i=0;i<count;i++){
+      expect(value(i,8)).toBeCloseTo(value(i,0));
+      expect(value(i,7.99999)).toBeCloseTo(value(i,0));
+      for(const b of [0,1,2,3,4,5,6,7]){
+        if(recipe.name==='斜排对答')expect(value(i,b)).toBeCloseTo(value(0,b));
+        else expect(value(i,b)).toBeCloseTo(-value(count-1-i,b));
+      }
+    }
+    if(recipe.name==='交叉开扇'){
+      expect(value(0,0)).toBeGreaterThan(0);
+      expect(value(0,4)).toBeLessThan(value(count/2-1,4));
+      expect(value(count/2-1,4)).toBeLessThan(0);
+    }else if(recipe.name==='双扇合拢'){
+      expect(value(0,0)).toBeLessThan(0);
+      expect(value(0,4)).toBeGreaterThan(0);
+    }else{
+      for(const b of [0,2,4,6])expect(value(0,b)).toBeCloseTo(b%4?8:-8,10);
+      expect([0,2,4,6].map(b=>previewLevel(dim!,0,b/8,count))).toEqual([100,24,100,24]);
+    }
+    const flash=phraseOptions(recipe.key)!.flash;
+    expect([3,3.5,7,7.5].map(b=>previewLevel(flash,0,b/8,count))).toEqual([36,100,36,100]);
+  }
+});
 
 it('红蓝穿场从两端出发，第三拍在中间叠紫，第五拍各到对侧',()=>{
   const recipe=selectedLightEffects.find(r=>r.key==='Col_Crossing')!;

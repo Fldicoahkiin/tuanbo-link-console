@@ -1,5 +1,10 @@
+import { cropEffects, editEffect, type ClipEffect, type EffectEdit, type TransitionSide } from './clip-effects';
+import { isClipTransition, isShutterEffect, type ClipTransition } from '@tb/schema';
+export type { ClipEffect, EffectEdit } from './clip-effects';
+import { outputLayers } from './editor-track-layout';
+import { IntervalIndex } from './interval-index';
 import { linkCueSchema, referenceMediaClipSchema, validateItemRelations, type LinkCue, type LinkProject, type MtcFrameRate, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
-import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, timecodeToFrameNumber } from './mtc-timecode';
+import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, timecodeToFrameNumber, timecodeToMilliseconds } from './mtc-timecode';
 import { commitItemContent, createItemContentCommand, draftItemContent, type LinkCommand } from './link-command';
 
 import { hasSharedVjTracks, isVjTrackCue, separateVjTracks, vjTrackIds } from './vj-track-layout';
@@ -38,12 +43,23 @@ export function isCameraCue(cue: LinkCue): boolean {
   return cue.actions.some(action => action.kind === 'obs.setProgramScene');
 }
 
+// A camera owns its effects on the Cue. Only its timing and effect slices participate in clip layout.
+export type PictureClipOwner = ReferenceMediaClip | (Pick<ReferenceMediaClip, 'id' | 'label' | 'layerId' | 'startTimecode' | 'durationMs' | 'effects'> & { camera: LinkCue });
+
+export function cameraPictures(item: RundownItem) {
+  return item.cues.flatMap(camera => {
+    if (!camera.durationMs || !isCameraCue(camera)) return [];
+    return [{ camera, id: camera.id, label: camera.name, layerId: camera.layerId, startTimecode: camera.timecode,
+      durationMs: camera.durationMs, effects: camera.effects }];
+  });
+}
+
 type Span = { ref: ContentRef; layerId: string | undefined; start: number; end: number; key: string };
 
 const durationFrames = (durationMs: number, frameRate: MtcFrameRate): number => Math.max(1, millisecondsToFrameNumber(durationMs, frameRate));
 const framesToMs = (frames: number, frameRate: MtcFrameRate): number => Math.max(1, Math.round(frames / playbackFramesPerSecond(frameRate) * 1_000));
 
-function clipSpan(clip: ReferenceMediaClip, frameRate: MtcFrameRate): Span {
+function clipSpan(clip: PictureClipOwner, frameRate: MtcFrameRate): Span {
   const start = timecodeToFrameNumber(clip.startTimecode, frameRate);
   return { ref: { kind: 'clip', id: clip.id }, layerId: clip.layerId, start, end: start + durationFrames(clip.durationMs, frameRate), key: `media:${clip.id}` };
 }
@@ -66,7 +82,7 @@ export function impliedSceneEnds(project: Pick<LinkProject, 'mediaAssets' | 'tim
   const frameRate = project.timebase.frameRate;
   const open = item.cues.filter(cue => cue.durationMs === undefined && cueTakesTime(cue));
   if (!open.length) return new Map();
-  const shown = new Set(item.visualLayers.filter(layer => layer.visible).map(layer => layer.id));
+  const shown = new Set(outputLayers(item.visualLayers).filter(layer => layer.visible).map(layer => layer.id));
   const onShownTrack = (layerId: string | undefined): boolean => !layerId || !item.visualLayers.length || shown.has(layerId);
   const kinds = new Map(project.mediaAssets.map(asset => [asset.id, asset.kind]));
   const pictures = item.referenceMediaClips.filter(clip => kinds.get(clip.assetId) !== 'audio' && onShownTrack(clip.layerId))
@@ -123,6 +139,14 @@ function assertEditable(item: RundownItem, layerId: string | undefined): void {
   if (layer.locked) throw new Error(`轨道“${layer.name}”已锁定，先解锁再改`);
 }
 
+/** Check the drop before starting any media work, then again when committing. */
+export function placementTrack(item: RundownItem, target: ContentTrackTarget): VisualLayer | undefined {
+  if (target !== 'top' && 'newTrack' in target) return undefined;
+  const layer = target === 'top' ? item.visualLayers[0] : requireTrack(item, target.track);
+  if (layer?.locked) throw new Error(`轨道“${layer.name}”已锁定，先解锁再放`);
+  return layer;
+}
+
 /** The track `span` goes on, creating it when needed (see ContentTrackTarget). */
 function claimTrack(item: RundownItem, frameRate: MtcFrameRate, span: Omit<Span, 'layerId' | 'key'>, target: ContentTrackTarget, instant: boolean, stage = false): string {
   if (target !== 'top' && 'newTrack' in target) return insertTrack(item, span.ref, target.newTrack === 'top' ? 0 : item.visualLayers.length, undefined, stage);
@@ -134,9 +158,9 @@ function claimTrack(item: RundownItem, frameRate: MtcFrameRate, span: Omit<Span,
 }
 
 /** Whether another part on `layerId` overlaps `span`. */
-function takenOn(item: RundownItem, frameRate: MtcFrameRate, layerId: string, span: Pick<Span, 'ref' | 'start' | 'end'>): boolean {
+function takenOn(item: RundownItem, frameRate: MtcFrameRate, layerId: string, span: Pick<Span, 'ref' | 'start' | 'end'>, candidates?: Span[]): boolean {
   const key = `${span.ref.kind === 'clip' ? 'media' : 'cue'}:${span.ref.id}`;
-  return spansOf(item, frameRate).some(other => other.layerId === layerId && other.key !== key && overlaps(other, span));
+  return (candidates ?? spansOf(item, frameRate)).some(other => other.layerId === layerId && other.key !== key && overlaps(other, span));
 }
 
 function pruneEmptyTracks(item: RundownItem): void {
@@ -157,15 +181,28 @@ function requireCue(item: RundownItem, id: string): LinkCue {
 }
 
 /** Add a new clip or cue at its own time, on `target` (see ContentTrackTarget). */
-export function placeContentCommand(itemId: string, entry: { clip: ReferenceMediaClip } | { cue: LinkCue }, target: ContentTrackTarget, label = '添加到时间线', now?: () => string): LinkCommand {
-  const clip = 'clip' in entry ? referenceMediaClipSchema.parse(entry.clip) : null;
+export function placeContentCommand(itemId: string, entry: { clip: ReferenceMediaClip } | { clips: ReferenceMediaClip[] } | { cue: LinkCue }, target: ContentTrackTarget, label = '添加到时间线', now?: () => string): LinkCommand {
+  const clips = ('clips' in entry ? entry.clips : 'clip' in entry ? [entry.clip] : []).map(clip => referenceMediaClipSchema.parse(clip));
+  if (!clips.length && !('cue' in entry)) throw new Error('请先选择素材');
   const cue = 'cue' in entry ? linkCueSchema.parse(entry.cue) : null;
   return createItemContentCommand(label, itemId, (item, project) => {
     const frameRate = project.timebase.frameRate;
-    if (clip) {
-      if (!project.mediaAssets.some(asset => asset.id === clip.assetId)) throw new Error('素材已经不在资源库里了');
-      if (item.referenceMediaClips.some(candidate => candidate.id === clip.id)) throw new Error('这个素材片段已经在时间线上了');
-      item.referenceMediaClips.push({ ...structuredClone(clip), layerId: claimTrack(item, frameRate, clipSpan(clip, frameRate), target, false) });
+    if (clips.length) {
+      // Consecutive files occupy one continuous range. Allocate a single
+      // track for the whole drop, keeping lower layers and existing cuts intact.
+      const assets = new Set(project.mediaAssets.map(asset => asset.id));
+      const ids = new Set(item.referenceMediaClips.map(clip => clip.id));
+      const span = clipSpan(clips[0]!, frameRate);
+      for (const [index, clip] of clips.entries()) {
+        if (!assets.has(clip.assetId)) throw new Error('素材已经不在资源库里了');
+        if (ids.has(clip.id)) throw new Error('这个素材片段已经在时间线上了');
+        ids.add(clip.id);
+        const next = clipSpan(clip, frameRate);
+        if (index && next.start !== span.end) throw new Error('素材之间的时间不连续，请重新拖入');
+        span.end = next.end;
+      }
+      const layerId = claimTrack(item, frameRate, span, target, false);
+      for (const clip of clips) item.referenceMediaClips.push({ ...structuredClone(clip), layerId });
     }
     if (cue) {
       if (item.cues.some(candidate => candidate.id === cue.id)) throw new Error('这个 Cue 已经在时间线上了');
@@ -230,9 +267,28 @@ export function contentPlaceTaken(project: LinkProject, itemId: string, ref: Con
   const item = project.rundown.find(candidate => candidate.id === itemId);
   if (!item) throw new Error('节目已经不在了');
   const frameRate = project.timebase.frameRate;
-  const timecode = frameNumberToTimecode(millisecondsToFrameNumber(Math.max(0, startMs), frameRate), frameRate);
-  const span = ref.kind === 'clip' ? clipSpan({ ...requireClip(item, ref.id), startTimecode: timecode }, frameRate) : cueSpan({ ...requireCue(item, ref.id), timecode }, frameRate);
-  return span !== null && takenOn(item, frameRate, layerId, span);
+  return placementProbe(item, frameRate)(ref, startMs, layerId);
+}
+
+/** Kept by the editor only for the current immutable song. Mutating commands
+ * still check their own draft in takenOn, with the same overlap rule. */
+export function placementProbe(item: RundownItem, frameRate: MtcFrameRate) {
+  const clips = new Map(item.referenceMediaClips.map(clip => [clip.id, clip]));
+  const cues = new Map(item.cues.map(cue => [cue.id, cue]));
+  const groups = new Map<string, Span[]>();
+  for (const span of spansOf(item, frameRate)) {
+    if (span.layerId === undefined) continue;
+    const group = groups.get(span.layerId);
+    if (group) group.push(span);
+    else groups.set(span.layerId, [span]);
+  }
+  const layers = new Map([...groups].map(([id, group]) => [id, new IntervalIndex(group.map(value => ({ start: value.start, end: value.end, value })))]));
+  return (ref: ContentRef, startMs: number, layerId: string): boolean => {
+    const timecode = frameNumberToTimecode(millisecondsToFrameNumber(Math.max(0, startMs), frameRate), frameRate);
+    const span = ref.kind === 'clip' ? clipSpan({ ...(clips.get(ref.id) ?? requireClip(item, ref.id)), startTimecode: timecode }, frameRate)
+      : cueSpan({ ...(cues.get(ref.id) ?? requireCue(item, ref.id)), timecode }, frameRate);
+    return span !== null && takenOn(item, frameRate, layerId, span, layers.get(layerId)?.between(span.start, span.end) ?? []);
+  };
 }
 
 /** The range a clip or camera cue can be trimmed to: up to its neighbours on
@@ -282,10 +338,14 @@ export function trimContentCommand(itemId: string, ref: ContentRef, startMs: num
       const before = timecodeToFrameNumber(clip.startTimecode, frameRate);
       const offset = Math.max(0, Math.round((clip.sourceOffsetMs ?? 0) + (start - before) / playbackFramesPerSecond(frameRate) * 1_000));
       const sourceMs = project.mediaAssets.find(asset => asset.id === clip.assetId)?.durationMs;
-      Object.assign(clip, { startTimecode: timecode, sourceOffsetMs: offset, durationMs: sourceMs === undefined ? durationMs : Math.min(durationMs, sourceMs - offset) });
+      const length = sourceMs === undefined ? durationMs : Math.min(durationMs, sourceMs - offset);
+      cropEffects(clip, Math.round((start - before) * 1000 / playbackFramesPerSecond(frameRate)), length);
+      Object.assign(clip, { startTimecode: timecode, sourceOffsetMs: offset, durationMs: length });
     } else {
       const cue = requireCue(item, ref.id);
       assertEditable(item, cue.layerId);
+      const before = timecodeToFrameNumber(cue.timecode, frameRate);
+      cropEffects(cue, Math.round((start - before) * 1000 / playbackFramesPerSecond(frameRate)), durationMs);
       Object.assign(cue, { timecode, durationMs });
     }
   }, now);
@@ -305,31 +365,415 @@ export function splitContentCommand(itemId: string, ref: ContentRef, atMs: numbe
     const timecode = frameNumberToTimecode(at, frameRate);
     if (ref.kind === 'clip') {
       const clip = requireClip(item, ref.id);
-      // The two parts use exactly the source the clip used.
-      const rightMs = clip.durationMs - leftMs;
-      const right: ReferenceMediaClip = { ...structuredClone(clip), id: rightId, startTimecode: timecode, durationMs: rightMs, sourceOffsetMs: (clip.sourceOffsetMs ?? 0) + leftMs };
-      clip.durationMs = leftMs;
+      const right = divideClip(clip, leftMs, timecode, rightId);
       item.referenceMediaClips.splice(item.referenceMediaClips.indexOf(clip) + 1, 0, right);
     } else {
       const cue = requireCue(item, ref.id);
       const right: LinkCue = { ...structuredClone(cue), id: rightId, timecode, durationMs: (cue.durationMs ?? 0) - leftMs,
         actions: cue.actions.map((action, index) => ({ ...structuredClone(action), id: actionIds[index] ??= createId() })) };
+      cropEffects(right, leftMs, right.durationMs!, true);
+      cropEffects(cue, 0, leftMs);
       cue.durationMs = leftMs;
       item.cues.splice(item.cues.indexOf(cue) + 1, 0, right);
     }
   }, now);
 }
 
+/** Callers pass visual media only. A junction belongs to the clip on its right. */
+export function clipJunctions(clips: readonly PictureClipOwner[], rate: MtcFrameRate) {
+  const ends = new Map<string, Map<number, PictureClipOwner>>();
+  const junctions = new Map<string, { left: PictureClipOwner; right: PictureClipOwner; atMs: number; limit: number }>();
+  for (const clip of clips) {
+    if (!clip.layerId) continue;
+    let track = ends.get(clip.layerId);
+    if (!track) {
+      track = new Map<number, PictureClipOwner>();
+      ends.set(clip.layerId, track);
+    }
+    track.set(timecodeToFrameNumber(clip.startTimecode, rate) + durationFrames(clip.durationMs, rate), clip);
+  }
+  for (const right of clips) {
+    if (!right.layerId) continue;
+    const start = timecodeToFrameNumber(right.startTimecode, rate);
+    const left = ends.get(right.layerId)?.get(start);
+    if (left) junctions.set(right.id, { left, right, atMs: timecodeToMilliseconds(right.startTimecode, rate),
+      limit: Math.min(20000, left.durationMs, right.durationMs) });
+  }
+  return junctions;
+}
+
+export function clipTransitionPlan(clips: readonly ReferenceMediaClip[], rate: MtcFrameRate) {
+  const sides = new Map<string, TransitionSide[]>();
+  if (!clips.some(clip => clip.effects?.some(effect => isClipTransition(effect.kind)))) return sides;
+  const add = (id: string, side: TransitionSide) => {
+    const list = sides.get(id) ?? [];
+    list.push(side);
+    sides.set(id, list);
+  };
+  for (const { left: previous, right: clip, limit } of clipJunctions(clips, rate).values()) {
+    const cut = clip.effects?.find(effect => isClipTransition(effect.kind));
+    if (!cut || !isClipTransition(cut.kind)) continue;
+    const duration = Math.min(cut.durationMs, limit);
+    const before = Math.floor(duration / 2);
+    const shared = { kind: cut.kind, ...(cut.tuning && { tuning: cut.tuning }), disabled: Boolean(cut.disabled || cut.trackHidden) };
+    if (before) add(previous.id, { ...shared, outgoing: true, offsetMs: previous.durationMs - before, durationMs: before });
+    add(clip.id, { ...shared, outgoing: false, offsetMs: 0, durationMs: duration - before });
+  }
+  return sides;
+}
+
+/** Effect offsets are integer milliseconds relative to the edited clip, never to its file in-point. */
+export function clipEffectOffset(clip: PictureClipOwner, rate: MtcFrameRate, atMs: number) {
+  const origin = Math.round(timecodeToMilliseconds(clip.startTimecode, rate));
+  const span = clipSpan(clip, rate);
+  const start = Math.round(atMs);
+  if (!Number.isFinite(start) || start < origin || start >= framesToMs(span.end, rate)) return undefined;
+  // A drop within the last frame must still be visible before the next clip starts.
+  const last = Math.round((span.end - span.start - 1) * 1000 / playbackFramesPerSecond(rate));
+  return Math.min(start - origin, last, clip.durationMs - 1);
+}
+
+type EffectPart = NonNullable<PictureClipOwner['effects']>[number];
+type EffectRun = { clips: PictureClipOwner[]; duration: number; first: EffectPart };
+
+/** A split effect has one id and one animation clock. Never join independent copies or unrelated layers. */
+export function effectLayout(clips: readonly PictureClipOwner[], junctions: ReturnType<typeof clipJunctions>) {
+  const next = new Map<string, PictureClipOwner>();
+  for (const { left, right } of junctions.values()) next.set(left.id, right);
+  const runs = new Map<EffectPart, EffectRun>();
+  const room = new Map<string, number>();
+  // Walk each contiguous track once, even when the file stores clips out of order.
+  for (const head of clips) {
+    if (junctions.has(head.id)) continue;
+    const chain: PictureClipOwner[] = [];
+    let tails = new Map<string, EffectRun>();
+    for (let clip: PictureClipOwner | undefined = head; clip; clip = next.get(clip.id)) {
+      chain.push(clip);
+      const pending = new Map<string, EffectRun>();
+      for (const part of clip.effects ?? []) {
+        if (isClipTransition(part.kind)) continue;
+        const previous = tails.get(part.id);
+        const first = previous?.first;
+        const join = previous && first?.motionSource && part.motionSource && part.offsetMs === 0 &&
+          first.kind === part.kind && JSON.stringify(first.tuning) === JSON.stringify(part.tuning) && !!first.disabled === !!part.disabled && !!first.trackHidden === !!part.trackHidden &&
+          first.motionSource.durationMs === part.motionSource.durationMs &&
+          first.motionSource.offsetMs + previous.duration === part.motionSource.offsetMs;
+        const run = join ? previous : { clips: [], duration: 0, first: part };
+        run.duration += part.durationMs;
+        run.clips.push(clip);
+        runs.set(part, run);
+        if (part.motionSource && part.offsetMs + part.durationMs === clip.durationMs) pending.set(part.id, run);
+      }
+      tails = pending;
+    }
+    let remaining = 0;
+    for (const clip of chain.reverse()) {
+      remaining += clip.durationMs;
+      room.set(clip.id, remaining);
+    }
+  }
+  return { next, runs, room, owners: new Map(clips.map(clip => [clip.id, clip])) };
+}
+
+type AddEffect = { effect: Exclude<ClipEffect, ClipTransition>; atMs?: number; durationMs?: number;
+  moveFrom?: { clipId: string; effectId: string } };
+
+function placeEffect(item: RundownItem, target: PictureClipOwner, edit: AddEffect, id: string, rate: MtcFrameRate,
+  layout: ReturnType<typeof effectLayout> | undefined) {
+  const origin = timecodeToMilliseconds(target.startTimecode, rate);
+  const at = clipEffectOffset(target, rate, edit.atMs ?? origin);
+  if (layout && at === undefined) throw new Error('这里没有选中的画面，请把特效放在机位、图片或视频片段上');
+  const offset = at ?? 0;
+  const from = edit.moveFrom && layout?.owners.get(edit.moveFrom.clipId);
+  if (edit.moveFrom && !from) throw new Error('特效已更改，请重新拖动');
+  const previous = from?.effects?.find(entry => entry.id === edit.moveFrom?.effectId);
+  const run = previous && layout?.runs.get(previous);
+  if (from) {
+    assertEditable(item, from.layerId);
+    if (!run || previous !== run.first || previous.kind !== edit.effect) throw new Error('特效已更改，请重新拖动');
+  }
+  const available = (layout?.room.get(target.id) ?? target.durationMs) - offset;
+  const duration = edit.durationMs ?? run?.duration ?? Math.min(3000, available);
+  if (!Number.isInteger(duration) || duration <= 0 || duration > available) {
+    throw new Error('这里的连续画面不够长，请往前移动特效或先缩短时长');
+  }
+  const slots = new Map<string, number>();
+  const oldKeys = new Set<string>(), newKeys: string[] = [];
+  if (run) for (const clip of run.clips) {
+    oldKeys.add(JSON.stringify([clip.id, run.first.id]));
+    slots.set(clip.id, clip.effects!.findIndex(effect => effect.id === run.first.id));
+    editEffect(clip, { id: run.first.id, change: 'remove' });
+  }
+  // Each clip owns only its slice. Reuse the same progress representation as a split clip.
+  const clock = run && run.duration === duration ? run.first.motionSource : undefined;
+  let clip = target, elapsed = 0;
+  while (elapsed < duration) {
+    const offsetMs = elapsed ? 0 : offset;
+    const durationMs = Math.min(duration - elapsed, clip.durationMs - offsetMs);
+    const part = { ...previous, id, kind: edit.effect, offsetMs, durationMs };
+    if (clock || durationMs !== duration) part.motionSource = {
+      offsetMs: (clock?.offsetMs ?? 0) + elapsed, durationMs: clock?.durationMs ?? duration
+    };
+    else delete part.motionSource;
+    const effects = clip.effects ??= [];
+    effects.splice(slots.get(clip.id) ?? effects.length, 0, part);
+    newKeys.push(JSON.stringify([clip.id, id]));
+    elapsed += durationMs;
+    if (elapsed < duration) clip = layout!.next.get(clip.id)!;
+  }
+  if (run) for (const group of item.editorTracks?.groups ?? []) {
+    const owns = group.blocks.includes(JSON.stringify([from!.id, run.first.id]));
+    group.blocks = group.blocks.filter(key => !oldKeys.has(key));
+    if (owns) group.blocks.push(...newKeys);
+  }
+}
+
+export type ClipPictureEdit = { clearCrop: true } | { adjustment: NonNullable<ReferenceMediaClip['canvasTransform']['adjustment']> } | { transform: ReferenceMediaClip['canvasTransform'] } | { assetId: string }
+  | AddEffect | { effectEdit: EffectEdit } | { removeEffects: readonly { clipId: string; effectId: string }[] }
+  | { transition: ClipTransition | null; durationMs: number; moveFrom?: { clipId: string; effectId: string } };
+
+/** Picture edits never change the clip's identity, timing, independent sound, or cues. */
+export function editClipPicturesCommand(itemId: string, ids: readonly string[],
+  edit: ClipPictureEdit): LinkCommand & { effectId: string } {
+  const selected = new Set(ids);
+  const effectId = 'effect' in edit || 'transition' in edit ? crypto.randomUUID() : '';
+  const title = 'clearCrop' in edit ? '清除片段裁剪' : 'removeEffects' in edit ? '删除画面特效' : 'transition' in edit ? '修改素材转场' : 'adjustment' in edit ? '应用调色' : 'assetId' in edit ? '替换片段画面' : 'effect' in edit ? '添加画面特效' : 'effectEdit' in edit ? '编辑特效片段' : '粘贴画面属性';
+  const command = createItemContentCommand('effect' in edit && edit.moveFrom ? '移动画面特效' : title, itemId, (item, project) => {
+    const media = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
+    const source = 'assetId' in edit ? media.get(edit.assetId) : undefined;
+    const locked = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
+    // Identify each slice by its owner as well as its effect ID. Split clips share an ID.
+    const removals = new Map<string, Set<string>>();
+    if ('removeEffects' in edit) {
+      for (const { clipId, effectId } of edit.removeEffects) {
+        if (!selected.has(clipId)) throw new Error('选中的特效已变化，请重新选择');
+        const ids = removals.get(clipId) ?? new Set<string>();
+        ids.add(effectId);
+        removals.set(clipId, ids);
+      }
+    }
+    const effectsOnly = 'effect' in edit || 'effectEdit' in edit || 'removeEffects' in edit;
+    const cameras = effectsOnly ? cameraPictures(item) : [];
+    const owners: PictureClipOwner[] = cameras.length ? [...item.referenceMediaClips, ...cameras] : item.referenceMediaClips;
+    const movingOnly = 'effect' in edit && isShutterEffect(edit.effect);
+    const continuous = 'effect' in edit && selected.size === 1;
+    const visual = (('transition' in edit && edit.transition) || continuous)
+      ? owners.filter(clip => {
+        if ('camera' in clip) return true;
+        const kind = media.get(clip.assetId)?.kind;
+        return kind === 'video' || (!movingOnly && kind === 'image');
+      }) : [];
+    const junctions = clipJunctions(visual, project.timebase.frameRate);
+    const layout = continuous ? effectLayout(visual, junctions) : undefined;
+    let movedTransition: EffectPart | undefined;
+    if ('transition' in edit && edit.moveFrom) {
+      const from = requireClip(item, edit.moveFrom.clipId);
+      assertEditable(item, from.layerId);
+      const cut = from.effects?.find(effect => effect.id === edit.moveFrom?.effectId);
+      if (!edit.transition || selected.size !== 1 || selected.has(from.id) || cut?.kind !== edit.transition || cut.trackHidden || cut.disabled) {
+        throw new Error('转场已更改，请重新拖动');
+      }
+      movedTransition = cut;
+      editEffect(from, { id: cut.id, change: 'remove' });
+    }
+    let count = 0;
+    for (const clip of owners) {
+      if (!selected.has(clip.id)) continue;
+      count++;
+      if (clip.layerId && locked.has(clip.layerId)) assertEditable(item, clip.layerId);
+      const kind = 'camera' in clip ? 'camera' : media.get(clip.assetId)?.kind;
+      if (!kind || kind === 'audio') throw new Error('请只选择机位、图片或视频片段');
+      if ('removeEffects' in edit) {
+        const ids = removals.get(clip.id);
+        if (!ids || !clip.effects) throw new Error('选中的特效已变化，请重新选择');
+        const keep = clip.effects.filter(effect => !ids.has(effect.id) || isClipTransition(effect.kind));
+        if (clip.effects.length - keep.length !== ids.size) throw new Error('选中的特效已变化，请重新选择');
+        if (keep.length) clip.effects = keep;
+        else delete clip.effects;
+        continue;
+      }
+      if (movingOnly && kind === 'image') throw new Error('慢门需要连续画面，请把特效放到机位或视频片段上');
+      if ('effectEdit' in edit) {
+        const { change } = edit.effectEdit;
+        if (typeof change === 'object' && 'kind' in change && isShutterEffect(change.kind) && kind === 'image') {
+          throw new Error('慢门需要连续画面，请把特效放到机位或视频片段上');
+        }
+        editEffect(clip, edit.effectEdit);
+        continue;
+      }
+      if ('effect' in edit) {
+        placeEffect(item, clip, edit, effectId, project.timebase.frameRate, layout);
+        continue;
+      }
+      if ('camera' in clip) throw new Error('请先选择图片或视频片段');
+      if ('clearCrop' in edit) {
+        clip.canvasTransform = { ...clip.canvasTransform };
+        delete clip.canvasTransform.crop;
+        clip.obsTransform = 'project';
+        continue;
+      }
+      if ('transition' in edit) {
+        const existing = clip.effects?.find(effect => isClipTransition(effect.kind));
+        if (!edit.transition) {
+          if (existing) editEffect(clip, { id: existing.id, change: 'remove' });
+          continue;
+        }
+        if (!Number.isInteger(edit.durationMs) || edit.durationMs < 1 || edit.durationMs > 20000) throw new Error('请检查素材转场时长');
+        const junction = junctions?.get(clip.id);
+        if (!junction) throw new Error('请将转场拖到同一轨道上两段相接的素材之间');
+        const durationMs = Math.min(edit.durationMs, junction.limit);
+        if (existing) {
+          if (movedTransition) {
+            if (movedTransition.tuning) existing.tuning = movedTransition.tuning;
+            else delete existing.tuning;
+          }
+          Object.assign(existing, { kind: edit.transition, durationMs });
+        } else (clip.effects ??= []).push({ kind: edit.transition, id: effectId, durationMs, offsetMs: 0,
+          ...(movedTransition?.tuning && { tuning: movedTransition.tuning }) });
+        continue;
+      }
+      if ('adjustment' in edit) {
+        clip.canvasTransform = { ...clip.canvasTransform, adjustment: { ...edit.adjustment } };
+        clip.obsTransform = 'project';
+        continue;
+      }
+      if ('transform' in edit) {
+        clip.canvasTransform = edit.transform;
+        clip.obsTransform = 'project';
+        continue;
+      }
+      if (!source || source.kind === 'audio') throw new Error('请选择图片或视频来替换画面');
+      if (source.kind === 'video' && (source.durationMs === undefined || source.durationMs < clip.durationMs)) {
+        throw new Error('新视频不够长，请先缩短“' + clip.label + '”或换一段更长的视频');
+      }
+      clip.assetId = source.id;
+      clip.label = source.name;
+      clip.sourceOffsetMs = 0;
+      // Never switch on the replacement video's sound or replace an independent soundtrack.
+      clip.embeddedAudioEnabled = false;
+    }
+    for (const owner of cameras) {
+      if (owner.effects) owner.camera.effects = owner.effects;
+      else delete owner.camera.effects;
+    }
+    if (!count || count !== selected.size) throw new Error('选中的片段已经变了，请重新选择');
+  });
+  return Object.assign(command, { effectId });
+}
+
+/** One pass through a song and one history entry, even when many tracks cross the playhead.
+ * A trim to the playhead simply keeps the corresponding half of the same frame-accurate cut. */
+export type ClipCut = 'split' | 'start' | 'end';
+
+function divideClip(clip: ReferenceMediaClip, leftMs: number, timecode: ReferenceMediaClip['startTimecode'], id: string): ReferenceMediaClip {
+  const right = { ...clip, id, startTimecode: timecode, durationMs: clip.durationMs - leftMs, sourceOffsetMs: (clip.sourceOffsetMs ?? 0) + leftMs };
+  cropEffects(right, leftMs, right.durationMs, true);
+  cropEffects(clip, 0, leftMs);
+  clip.durationMs = leftMs;
+  return right;
+}
+
+export function cutClipsAtCommand(itemId: string, ids: readonly string[], atMs: number, mode: ClipCut): LinkCommand {
+  const selected = new Set(ids);
+  // Even Select All only needs an id for each clip actually split. Reuse it on redo.
+  const rightIds = new Map<string, string>();
+  return createItemContentCommand(mode === 'split' ? '批量分割素材片段' : '批量修剪素材片段', itemId, (item, project) => {
+    const rate = project.timebase.frameRate;
+    const at = millisecondsToFrameNumber(atMs, rate);
+    const locked = new Set(item.visualLayers.filter(layer => layer.locked).map(layer => layer.id));
+    const timecode = frameNumberToTimecode(at, rate);
+    const clips: ReferenceMediaClip[] = [];
+    let changes = 0;
+    for (const clip of item.referenceMediaClips) {
+      if (!selected.has(clip.id) || (clip.layerId && locked.has(clip.layerId))) { clips.push(clip); continue; }
+      const span = clipSpan(clip, rate);
+      if (at <= span.start || at >= span.end) { clips.push(clip); continue; }
+      changes++;
+      if (mode === 'split' && !rightIds.has(clip.id)) rightIds.set(clip.id, crypto.randomUUID());
+      const right = divideClip(clip, framesToMs(at - span.start, rate), timecode, rightIds.get(clip.id) ?? clip.id);
+      if (mode !== 'start') clips.push(clip);
+      if (mode !== 'end') clips.push(right);
+    }
+    item.referenceMediaClips = clips;
+    if (!changes) throw new Error('请把播放头放到未锁定的素材片段中间');
+  });
+}
+
+/** The layers are captured top first. A cut can remove entire layers, so keep their neighbours too. */
+export type ClipBundle = { clips: readonly ReferenceMediaClip[]; layers: readonly string[] };
+
+/** Shift every start by the same frame count. If a destination is busy, lift that whole row
+ * together. Gaps in a selection stay gaps and never overwrite the content beneath them. */
+export function placeClipBundleCommand(itemId: string, bundle: ClipBundle, at: number | 'after', operation: 'copy' | 'move' = 'copy') {
+  const ids = bundle.clips.map(clip => operation === 'move' ? clip.id : crypto.randomUUID());
+  const command = createItemContentCommand(operation === 'move' ? '移动选中片段' : '复制选中片段', itemId, (item, project) => {
+    const frameRate = project.timebase.frameRate;
+    // Moving always reads the current song. An old selection cannot overwrite an edit or bypass a lock.
+    const existing = operation === 'move' ? new Map(item.referenceMediaClips.map(clip => [clip.id, clip])) : null;
+    const clips = existing ? ids.map(id => existing.get(id) ?? requireClip(item, id)) : bundle.clips;
+    if (!clips.length || new Set(clips.map(clip => clip.id)).size !== clips.length) throw new Error('请重新选择素材片段');
+    const assets = new Set(project.mediaAssets.map(asset => asset.id));
+    const spans = clips.map(clip => clipSpan(clip, frameRate));
+    const first = spans.reduce((min, span) => Math.min(min, span.start), Infinity);
+    const shift = (at === 'after' ? spans.reduce((max, span) => Math.max(max, span.end), 0) : millisecondsToFrameNumber(at, frameRate)) - first;
+    if (operation === 'move') {
+      const moving = new Set(ids);
+      const before = item.referenceMediaClips.length;
+      item.referenceMediaClips = item.referenceMediaClips.filter(clip => !moving.has(clip.id));
+      if (before - item.referenceMediaClips.length !== ids.length) throw new Error('片段已更改，请重新选择');
+    }
+    const rows = new Map<string, ReferenceMediaClip[]>();
+    for (const [index, clip] of clips.entries()) {
+      if (!assets.has(clip.assetId)) throw new Error('素材已经不在资源库里了');
+      if (!clip.layerId) throw new Error('片段没有轨道，请重新选择');
+      const row = rows.get(clip.layerId) ?? [];
+      row.push({ ...clip, id: ids[index]!, startTimecode: frameNumberToTimecode(spans[index]!.start + shift, frameRate) });
+      rows.set(clip.layerId, row);
+    }
+    const occupied = new Map<string, Span[]>();
+    for (const span of spansOf(item, frameRate)) {
+      if (!span.layerId || !rows.has(span.layerId)) continue;
+      const group = occupied.get(span.layerId) ?? [];
+      group.push(span);
+      occupied.set(span.layerId, group);
+    }
+    // Rebuild missing rows from bottom to top, directly above the closest surviving lower layer.
+    const layers = new Map(item.visualLayers.map(layer => [layer.id, layer]));
+    let below: string | undefined;
+    for (const id of [...bundle.layers].reverse()) {
+      const row = rows.get(id);
+      const layer = layers.get(id);
+      if (!row) { if (layer) below = id; continue; }
+      if (layer?.locked) throw new Error(`轨道“${layer.name}”已锁定，先解锁再改`);
+      const index = new IntervalIndex((occupied.get(id) ?? []).map(value => ({ start: value.start, end: value.end, value })));
+      const ranges = row.map(clip => clipSpan(clip, frameRate)).sort((a, b) => a.start - b.start);
+      if (ranges.some((span, i) => i > 0 && overlaps(ranges[i - 1]!, span))) throw new Error('选中的片段有重叠，请重新选择');
+      const taken = ranges.some(span => index.between(span.start, span.end).some(other => overlaps(other, span)));
+      const anchor = layer?.id ?? below;
+      const target = layer && !taken ? id : insertTrack(item, ranges[0]!.ref,
+        anchor ? item.visualLayers.findIndex(entry => entry.id === anchor) : item.visualLayers.length, layer);
+      for (const copy of row) item.referenceMediaClips.push({ ...copy, layerId: target });
+      rows.delete(id);
+      below = target;
+    }
+    if (rows.size) throw new Error('轨道已更改，请重新选择片段');
+    pruneEmptyTracks(item);
+  });
+  return { command, ids };
+}
+
 export function removeContentCommand(itemId: string, refs: readonly ContentRef[], now?: () => string): LinkCommand {
   return createItemContentCommand(refs.length > 1 ? `删除 ${refs.length} 个片段` : refs[0]?.kind === 'cue' ? '删除 Cue' : '删除素材片段', itemId, (item) => {
-    for (const ref of refs) {
-      const entry = ref.kind === 'clip' ? requireClip(item, ref.id) : requireCue(item, ref.id);
-      assertEditable(item, entry.layerId);
-    }
     const clips = new Set(refs.filter(ref => ref.kind === 'clip').map(ref => ref.id));
     const cues = new Set(refs.filter(ref => ref.kind === 'cue').map(ref => ref.id));
+    const tracks = new Set<string>();
+    for (const clip of item.referenceMediaClips) if (clips.has(clip.id) && clip.layerId) tracks.add(clip.layerId);
+    for (const cue of item.cues) if (cues.has(cue.id) && cue.layerId) tracks.add(cue.layerId);
+    for (const layer of item.visualLayers) if (tracks.has(layer.id) && layer.locked) assertEditable(item, layer.id);
+    const before = item.referenceMediaClips.length + item.cues.length;
     item.referenceMediaClips = item.referenceMediaClips.filter(clip => !clips.has(clip.id));
     item.cues = item.cues.filter(cue => !cues.has(cue.id));
+    if (before - item.referenceMediaClips.length - item.cues.length !== clips.size + cues.size) throw new Error('片段已经不在时间线上了，请重新选择');
     pruneEmptyTracks(item);
   }, now);
 }

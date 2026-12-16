@@ -1,9 +1,11 @@
 import { ObsPictureLeftover, ObsProgramSession, OUTPUT_RECOVERY_RULES, OutputRecovery, pictureCleanupReason, pictureErrorDetail, projectFromObsSnapshot,
-  unusablePictureVersionText, type ObsProgramSessionDependencies, type ProgramClock } from '@tb/core/link';
+  unusablePictureVersionText, type CompiledPicturePlan, type ObsProgramSessionDependencies, type ProgramClock } from '@tb/core/link';
 import { nativeObsNextSchema, nativeObsPrepareSchema, nativeObsRetargetSchema, type NativeObsRetarget, type LinkProject, nativeObsStopSchema, type NativeObsNext, nativeObsStatusSchema, type NativeObsPrepare, type NativeObsStop, type NativeObsStatus, type NativePlayerStatus, type NativePlayerControl, type ObsPictureItem } from '@tb/schema';
 import { ObsPreparationCancelled } from './native-obs-outputs';
 
 type Outputs = Omit<ObsProgramSessionDependencies, 'state' | 'cueReport' | 'mediaReport' | 'fault' | 'clearFault' | 'pictureItems' | 'pictureFollow'> & {
+  /** Provided only by the exact snapshot/position handoff in NativeObsPreloadPool. */
+  preparedPicture?: () => CompiledPicturePlan;
   /** Prepares this song's owned scenes again after OBS reconnects; starts no decoder. */
   restoreScenes?: (assertCurrent: () => void) => Promise<void>;
   /** After the song stopped: the decoders holding its last frame, by clip (R14). */
@@ -23,8 +25,8 @@ type Outputs = Omit<ObsProgramSessionDependencies, 'state' | 'cueReport' | 'medi
  * and `nextTask` is the one preparation of them in flight. `repreparing`: the song is being prepared again (`prepareAgain`),
  * whose outputs and session are of one snapshot; `wanted`: the newest version that arrived meanwhile, handed to the new
  * session once it is up (0.5.9 R9). */
-type PictureClock = Omit<ProgramClock, 'source'> & { source: ProgramClock['source'] | 'preview' };
-type Entry = { pendingClock?: PictureClock; request: NativeObsPrepare; project: LinkProject; session: ObsProgramSession; state: NativeObsStatus; awaitingPause: boolean; ended: boolean; filesStarted: boolean;
+type Entry = { request: NativeObsPrepare; project: LinkProject; session: ObsProgramSession; state: NativeObsStatus; awaitingPause: boolean; ended: boolean; filesStarted: boolean;
+  movingSeek?: { seekGeneration: number; playGeneration: number | null };
   now: () => number; restoreScenes: Outputs['restoreScenes']; cleanup: Promise<void> | null; leftover: ObsPictureLeftover | null;
   connection: ObsPictureItem | null; parts: ObsPictureItem[]; counts: NonNullable<NativeObsStatus['recoveries']>; restores: OutputRecovery;
   lost: boolean; rejoin: Rejoin | null; outputs: Outputs; started: boolean; released: Promise<void> | null;
@@ -90,6 +92,7 @@ export class NativeObsHost {
   private preparing: Pick<Entry, 'request' | 'source' | 'awaitingPause'> | null = null;
   private audioStart: { sessionId: string; itemId: string; prepared: number; transport: number; positionMs: number } | null = null;
   private lastAudioClock: ProgramClock | null = null;
+  private audioSeek: { sessionId: string; itemId: string; generation: number } | null = null;
   /** Counts OBS going away: a preparation that saw it was lost to it, not failed. */
   private outages = 0;
   private disconnected: string | null = null;
@@ -277,9 +280,9 @@ export class NativeObsHost {
    * while it runs is kept, newest only, and handed to the new session once it is up. A version the session cannot take
    * fails the picture, with why, and the music plays on (2026-10-30). Every version is answered: taken (its status says
    * when it is applied), or thrown with why it is not used. */
-  retarget(input: NativeObsRetarget): void {
+  retarget(input: NativeObsRetarget, source: PictureClockSource | null = null): void {
     const request = nativeObsRetargetSchema.parse(input), entry = this.entry;
-    if (!entry || entry.request.sessionId !== request.sessionId || entry.request.snapshot.item.id !== request.snapshot.item.id
+    if (!entry || entry.source !== source || entry.request.sessionId !== request.sessionId || entry.request.snapshot.item.id !== request.snapshot.item.id
       || request.snapshot.projectId !== entry.request.snapshot.projectId) throw new Error('这一版画面不是正在放的这首歌的，没有用上');
     if (entry.state.state === 'stopped' || entry.state.state === 'failed') throw new Error('这首歌的画面已经停了，这一版没有用上');
     if (entry.state.state === 'preparing') throw new Error('这首歌的画面还在准备，这一版没有送到');
@@ -298,23 +301,50 @@ export class NativeObsHost {
     entry.request.snapshot = request.snapshot; entry.project = project;
   }
 
+  /** The in-process program controller asks before sending a seek to its sound card.
+   * Keep only a running picture of this exact preparation and transport. */
+  retainPlayingPicture(picture: NativeObsStop, itemId: string, seekGeneration: number): boolean {
+    const entry = this.entry, audio = this.dependencies.audio();
+    if (!entry || entry.source || entry.state.state !== 'running' || entry.ended || entry.cleanup || entry.awaitingPause) return false;
+    if (entry.lost || entry.connection || entry.rejoin || entry.repreparing) return false;
+    if (this.requested !== entry.request || entry.request.sessionId !== picture.sessionId ||
+      entry.request.generation !== picture.generation || entry.state.itemId !== itemId) return false;
+    if (!audio || audio.sessionId !== picture.sessionId || audio.itemId !== itemId || audio.audioError || audio.generation + 1 !== seekGeneration) return false;
+    const placing = audio.status === 'paused' && entry.movingSeek?.seekGeneration === audio.generation;
+    if (audio.status !== 'playing' && !placing) return false;
+    entry.movingSeek = { seekGeneration, playGeneration: null };
+    return true;
+  }
+
   /** Called after audio request validation, before it waits behind in-flight
    * native work. Queue cancellation cannot wait for the eventual acknowledgement. */
-  interrupt(request: NativePlayerControl): void {
+  interrupt(request: NativePlayerControl): 'retained' | void {
     if (request.kind === 'play' || request.kind === 'pause') {
       const audio = this.dependencies.audio();
       if (audio?.sessionId === request.sessionId && this.audioStart?.sessionId === audio.sessionId
         && this.audioStart.itemId === audio.itemId && this.audioStart.transport === audio.generation) {
         this.audioStart.transport = request.generation;
-      } else if (request.kind === 'play' && audio?.sessionId === request.sessionId && audio.status === 'ready') {
+      } else if (request.kind === 'play' && audio?.sessionId === request.sessionId && (audio.status === 'ready'
+        || audio.status === 'paused' && this.audioSeek?.sessionId === audio.sessionId && this.audioSeek.itemId === audio.itemId && this.audioSeek.generation === audio.generation)) {
         this.audioStart = { sessionId: audio.sessionId, itemId: audio.itemId, prepared: audio.generation, transport: request.generation, positionMs: audio.positionMs };
       } else this.audioStart = null;
-    } else if (request.kind === 'stop' || request.kind === 'seek') this.audioStart = null;
+      this.audioSeek = null;
+    } else if (request.kind === 'stop' || request.kind === 'seek') {
+      const audio = this.dependencies.audio();
+      this.audioStart = null;
+      this.audioSeek = request.kind === 'seek' && audio?.sessionId === request.sessionId
+        ? { sessionId: audio.sessionId, itemId: audio.itemId, generation: request.generation } : null;
+    }
     const entry = this.entry, owner = this.preparing ?? entry;
     // A stop/seek also owns the interval between releasing the last song and taking the next outputs.
     if (!owner || owner.source || request.sessionId !== owner.request.sessionId || request.generation < owner.request.generation) return;
     const installed = entry?.request === owner.request ? entry : null;
     if (installed && (request.generation < installed.state.generation || ['failed', 'stopped'].includes(installed.state.state))) return;
+    const moving = installed?.movingSeek;
+    if (moving && request.kind === 'seek' && moving.seekGeneration === request.generation) return 'retained';
+    if (moving && request.kind === 'play' && this.audioStart?.prepared === moving.seekGeneration
+      && this.audioStart.transport === request.generation) moving.playGeneration = request.generation;
+    else if (installed && (request.kind === 'stop' || request.kind === 'seek' || request.kind === 'pause' || request.kind === 'play')) delete installed.movingSeek;
     if (request.kind === 'stop' || request.kind === 'seek') {
       void this.stop().catch(error => this.dependencies.error(String(error))); return;
     }
@@ -374,11 +404,21 @@ export class NativeObsHost {
     // after it, from its picture (2026-11-09). The previous song's own status is no longer shown.
     if (previous) await this.cleanUp(previous);
     if (epoch !== this.epoch) throw new Error('画面准备已被新的操作取消');
-    const audio = this.assertAdmission(request, source), project = projectFromObsSnapshot(request.snapshot);
+    const audio = this.assertAdmission(request, source);
     const outputs = await this.dependencies.outputs(request, audio.positionMs, () => { if (epoch !== this.epoch) throw new Error('画面资源交接已取消'); }, source);
     if (epoch !== this.epoch) {
       await this.discardOutputs(outputs);
       throw new Error('画面资源交接已取消');
+    }
+    let prepared: CompiledPicturePlan | undefined, project: LinkProject;
+    try {
+      prepared = outputs.preparedPicture?.();
+      if (prepared && (prepared.itemId !== request.snapshot.item.id || prepared.project.projectId !== request.snapshot.projectId))
+        throw new Error('准备好的画面不属于当前节目，请重新准备');
+      project = prepared?.project ?? projectFromObsSnapshot(request.snapshot);
+    } catch (error) {
+      await this.discardOutputs(outputs);
+      throw error;
     }
     const faults = this.unshown.splice(0);
     // Shown in red on this song, whose picture goes on, unless the program's own stop of that picture heard it already.
@@ -387,7 +427,7 @@ export class NativeObsHost {
     const state: NativeObsStatus = { version: 1, sessionId: request.sessionId, generation: request.generation,
       itemId: request.snapshot.item.id, revision: request.snapshot.revision, state: 'preparing', reason: null,
       nextCueId: null, currentCueId: null, pendingCount: 0, positionMs: audio.positionMs, items: [], recoveries: [], ...(faults.length ? { fault: faults.join('；') } : {}) };
-    const session = this.createSession(request, project, outputs);
+    const session = this.createSession(request, project, outputs, prepared);
     const entry: Entry = { request, project, session, state, awaitingPause: this.preparing?.awaitingPause ?? false, ended: false, filesStarted: false, now: outputs.now, restoreScenes: outputs.restoreScenes,
       cleanup: null, leftover: null, connection: null, parts: [], counts: [], restores: new OutputRecovery(), lost: false, rejoin: null, outputs, started: false, released: null,
       next: request.nextFiles ?? null, nextTurn: 0, nextTask: null, repreparing: false, wanted: null, source };
@@ -400,10 +440,15 @@ export class NativeObsHost {
     try {
       const atPreparedStart = (now: SongNow): boolean => !source && this.audioStart?.sessionId === request.sessionId
         && this.audioStart.itemId === request.snapshot.item.id && this.audioStart.prepared === request.generation && now.positionMs === audio.positionMs;
+      let joiningSeek = false;
       await session.prepare(() => {
         const now = this.playingSong(request, source);
-        // A late join rebuilds at the next clock. Do not first put the old seek position on air.
-        if (now.status === 'playing' && !atPreparedStart(now)) return 0;
+        // A nonzero seek already running at placement can use its confirmed clock.
+        // If playback begins during a stationary seek, wait for the next observation.
+        if (now.status === 'playing' && !atPreparedStart(now)) {
+          joiningSeek = !source && audio.positionMs > 0;
+          return 0;
+        }
         return now.positionMs;
       });
       if (epoch !== this.epoch || this.entry !== entry) throw new Error('画面准备已取消');
@@ -416,7 +461,7 @@ export class NativeObsHost {
       this.patch({ state: 'ready', nextCueId: session.nextCueId, notice: outputs.outputNotice?.() ?? null });
       // Prepared at a position, its frame is on now (a seek while paused): the last frame before it goes (R14).
       if (session.showsPicture()) void this.releaseHolds(entry);
-      if (atStart) this.applyAudioClock(entry, now);
+      if (atStart || joiningSeek) this.applyAudioClock(entry, now);
       return entry.state;
     } catch (error) {
       // OBS went away while this was prepared (row 10): the song plays without its picture, prepared again once OBS is back.
@@ -435,7 +480,7 @@ export class NativeObsHost {
 
   /** The picture session of one preparation of `request`. Only the session the song holds now reaches the song's status:
    * one cut short by OBS going away, and still settling, does not. */
-  private createSession(request: NativeObsPrepare, project: LinkProject, outputs: Outputs): ObsProgramSession {
+  private createSession(request: NativeObsPrepare, project: LinkProject, outputs: Outputs, prepared?: CompiledPicturePlan): ObsProgramSession {
     let session: ObsProgramSession | null = null;
     const outages = this.outages;
     const owner = (): Entry | null => this.entry?.request === request && session !== null && this.entry.session === session ? this.entry : null;
@@ -475,6 +520,12 @@ export class NativeObsHost {
         if (report.status === 'failed' && !entry.connection && !(verdict?.kind === 'ok' && !verdict.aligned)) this.patch({ fault: `素材播放失败：${report.event.assetName} · ${report.error ?? '未知错误'}` });
       },
       fault: message => { if (owner()) this.fault(message); },
+      // A zero-position preparation leaves the previous frame up. An edit can be the
+      // first thing to show its replacement, with no running clock to retire the hold.
+      picturePlaced: () => {
+        const entry = owner();
+        if (entry && !entry.cleanup && !entry.connection && !entry.lost && this.holds.length) void this.releaseHolds(entry);
+      },
       // The pass of a newer plan went out (0.5.9 R9): the program's picture follows that version from here.
       pictureApplied: revision => { if (owner()) this.patch({ appliedRevision: revision, notice: outputs.outputNotice?.() ?? null }); },
       // While OBS is away nothing is repaired (R5): once it is back the picture is restored as a whole.
@@ -492,7 +543,7 @@ export class NativeObsHost {
         const entry = owner();
         if (entry && !['stopped', 'failed'].includes(entry.state.state)) this.patch({ follow: { state: follow.state, detail: follow.detail }, takeover });
       }
-    });
+    }, prepared);
     return session;
   }
 
@@ -505,14 +556,10 @@ export class NativeObsHost {
   }
 
   /** The admitted audio, P1 or editor clock advances only its own picture. */
-  observe(clock: PictureClock): void {
+  observe(clock: Omit<ProgramClock, 'source'> & { source: ProgramClock['source'] | 'preview' }, previewSeek = false): void {
     if (clock.source === 'internal' && (clock.state !== 'running' || clock.observedAtMs !== null)) {
       this.lastAudioClock = clock.state === 'running' ? { ...clock, source: 'internal' } : null;
     }
-    this.observePicture(clock, false);
-  }
-
-  private observePicture(clock: PictureClock, flush: boolean): void {
     const entry = this.entry, pending = this.preparing;
     if (pending && entry?.request !== pending.request) {
       if (clock.source === (pending.source ? pending.source.kind ?? 'p1' : 'internal')
@@ -540,11 +587,17 @@ export class NativeObsHost {
       if (current?.sessionId === entry.request.sessionId && current.itemId === entry.request.snapshot.item.id) return;
       void this.stop().catch(error => this.dependencies.error(String(error))); return;
     }
-    if (clock.generation < entry.state.generation) return;
-    if (entry.pendingClock && (clock.state !== 'running' || clock.generation !== entry.state.generation)) delete entry.pendingClock;
+    const moving = entry.movingSeek;
+    if (clock.generation < entry.state.generation || moving && clock.generation < moving.seekGeneration) return;
     if (clock.state === 'stopped') {
+      // NativePlayerService stops the old PCM buffer before opening the one at
+      // the requested position. An operator stop has already revoked this seek in interrupt().
+      if (moving?.seekGeneration === clock.generation && moving.playGeneration === null && !clock.reason
+        && this.dependencies.audio()?.status === 'stopped') return;
       void this.stop().catch(error => this.dependencies.error(String(error))); return;
     }
+    if (moving && clock.source === 'internal' &&
+      (clock.generation !== moving.playGeneration || clock.state !== 'running' && clock.state !== 'ended' || clock.observedAtMs === null)) return;
     if (entry.awaitingPause) {
       if (clock.state !== 'held') return;
       entry.awaitingPause = false;
@@ -569,26 +622,12 @@ export class NativeObsHost {
       // Preserve its age through pipe batching instead of restarting the deadline
       // at receive time. No wall clock or renderer clock participates here.
       const ageMs = Number(process.hrtime.bigint()) / 1e6 - clock.observedAtMs;
-      // After the main thread stalls, a pipe read may contain a whole sequence of
-      // stale positions. Keep the latest device observation, without waiting on
-      // normal clocks, startup, resume or other clock sources.
-      if (!flush && clock.source === 'internal' && clock.state === 'running' && entry.state.state === 'running'
-        && entry.started && !entry.rejoin && clock.generation === entry.state.generation && ageMs > ObsProgramSession.observationGapMs) {
-        if (!entry.pendingClock) setImmediate(() => {
-          const pending = entry.pendingClock;
-          delete entry.pendingClock;
-          if (pending && this.entry === entry && entry.state.state === 'running' && !entry.lost && !entry.rejoin
-            && !entry.awaitingPause && !entry.ended) this.observePicture(pending, true);
-        });
-        entry.pendingClock = clock;
-        return;
-      }
-      if (entry.pendingClock) delete entry.pendingClock;
       // Prepared where the music no longer was: it starts where the music is now, and the picture is rebuilt there.
       const rejoin = clock.state === 'running' ? entry.rejoin : null;
       if (rejoin) { entry.rejoin = null; entry.session.joinNextClock(); }
       const first = !entry.started; entry.started = true;
-      entry.session.clock(clock.positionMs, entry.now() - ageMs);
+      if (moving) delete entry.movingSeek;
+      entry.session.clock(clock.positionMs, entry.now() - ageMs, !rejoin && (Boolean(moving) || previewSeek && clock.source === 'preview'));
       entry.ended = clock.state === 'ended';
       if (entry.session.error) { this.fail(entry.session.error.message); return; }
       this.patch({ state: 'running', generation: clock.generation, positionMs: clock.positionMs, pendingCount: entry.session.pendingCount, nextCueId: entry.session.nextCueId });

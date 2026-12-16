@@ -55,19 +55,110 @@ function fixture() {
   return { player, project, deps, api, lighting, emit, state: () => state };
 }
 
-it('发码计数停住时已发送的读数留在最后一次发送的位置，恢复发码后跟进，换歌清空', async () => {
+it('每次声卡读数只更新一次节目，发码和播放位置一起到达', async () => {
+  const f = fixture();
+  try {
+    await f.player.play('song-0');
+    const changed = vi.spyOn(f.deps, 'changed');
+    for (let tick = 1; tick <= 100; tick++) f.emit({ positionMs: 500 + 10 * tick, mtcSent: tick });
+    expect(changed).toHaveBeenCalledTimes(100);
+    expect(changed.mock.calls.every(([state]) => state.mtcSentPositionMs === state.positionMs + 480000)).toBe(true);
+  } finally { await f.player.dispose(); }
+});
+
+it('起播后始终没有发码会提示，恢复时保留之后的机位故障', async () => {
+  const f = fixture();
+  try {
+    await f.player.play('song-0');
+    f.emit({ positionMs: 750 });
+    expect(f.state().fault).toBeNull();
+    f.emit({ positionMs: 760 });
+    expect(f.state().fault).toContain('没有新的发码记录');
+    f.player.reportFault('机位 2 没有切换');
+    f.emit({ positionMs: 800, mtcSent: 1 });
+    expect(f.state()).toMatchObject({ mtcSentPositionMs: 480800, mtcConnectionFailed: false, fault: '机位 2 没有切换' });
+  } finally { await f.player.dispose(); }
+});
+
+it('发码短暂停顿保留最后读数，持续停顿只报一次，恢复后跟进，换歌清空', async () => {
   const f = fixture();
   try {
     await f.player.play('song-0');
     f.emit({ positionMs: 2000, mtcSent: 40 });
     expect(f.state().mtcSentPositionMs).toBe(482000);
-    f.emit({ positionMs: 3500, mtcSent: 40 });
+    f.emit({ positionMs: 2100, mtcSent: 40 });
     expect(f.state().mtcSentPositionMs).toBe(482000);
+    f.emit({ positionMs: 2250, mtcSent: 40 });
+    f.emit({ positionMs: 3500, mtcSent: 40 });
+    expect(f.state()).toMatchObject({ mtcConnectionFailed: true, mtcSentPositionMs: null, status: 'playing' });
+    expect(f.state().fault).toContain('没有新的发码记录');
+    expect(f.deps.notice.mock.calls.filter(([message]) => String(message).includes('没有新的发码记录'))).toHaveLength(1);
     f.emit({ positionMs: 3600, mtcSent: 48 });
-    expect(f.state().mtcSentPositionMs).toBe(483600);
+    expect(f.state()).toMatchObject({ mtcSentPositionMs: 483600, mtcConnectionFailed: false, fault: null });
     await f.player.play('song-1');
     expect(f.state().mtcSentPositionMs).toBeNull();
   } finally { await f.player.dispose(); }
+});
+
+it('正在播放的同一节目复用画面后，连续松开标尺不重复准备来源；明确暂停后再拖仍走定帧', async () => {
+  const f = fixture(), retain = vi.fn(() => true);
+  Object.assign(f.api, { retainPlayingPicture: retain });
+  await f.player.play('song-0');
+  f.api.stopNativeObs.mockClear(); f.api.prepareNativeObs.mockClear(); f.api.controlNativePlayback.mockClear();
+  await f.player.scrub('song-0', 6200, true);
+  await f.player.scrub('song-0', 1200, true);
+  expect(retain).toHaveBeenCalledTimes(2);
+  expect(f.api.controlNativePlayback.mock.calls.map(([c]) => c.kind)).toEqual(['seek', 'play', 'seek', 'play']);
+  expect(f.api.stopNativeObs).not.toHaveBeenCalled();
+  expect(f.api.prepareNativeObs).not.toHaveBeenCalled();
+  await f.player.pause(); await f.player.scrub('song-0', 980);
+  expect(retain).toHaveBeenCalledTimes(2);
+  expect(f.api.stopNativeObs).toHaveBeenCalledOnce();
+  expect(f.api.prepareNativeObs).toHaveBeenCalledOnce();
+  expect(f.state()).toMatchObject({ status: 'paused', positionMs: 980 });
+  await f.player.dispose();
+});
+
+it('播放中松开标尺，声卡确认新位置后就继续音乐和时间码，画面在后台接上', async () => {
+  const f = fixture();
+  await f.player.play('song-0');
+  const ready = f.api.prepareNativeObs.getMockImplementation()!;
+  let finish: () => void = () => { throw new Error('尚未请求画面'); };
+  f.api.prepareNativeObs.mockImplementationOnce(request => new Promise(resolve => {
+    finish = () => { resolve(ready(request)); };
+  }));
+  f.api.controlNativePlayback.mockClear();
+  await f.player.scrub('song-0', 6112, true);
+  expect(f.api.controlNativePlayback.mock.calls.map(([request]) => request.kind)).toEqual(['seek', 'play']);
+  expect(f.state()).toMatchObject({ status: 'playing', positionMs: 6112 });
+  expect(f.deps.scrub).toHaveBeenLastCalledWith(6112);
+  const seek = f.api.controlNativePlayback.mock.calls[0]![0];
+  expect(f.api.prepareNativeObs.mock.lastCall?.[0].generation).toBe(seek.generation);
+  await f.player.pause();
+  finish();
+  await f.player.scrub('song-0', 9000, true);
+  expect(f.state()).toMatchObject({ status: 'paused', positionMs: 6112 });
+  await f.player.stop();
+  await f.player.scrub('song-0', 9000, true);
+  expect(f.state().status).toBe('stopped');
+  await f.player.dispose();
+});
+
+it.each(['pause', 'stop'] as const)('播放中松开标尺，重建 MIDI 动作时收到 %s，完成后不再播放', async operation => {
+  const f = fixture();
+  await f.player.play('song-0');
+  let finish: () => void = () => { throw new Error('尚未接到 MIDI 定位'); };
+  f.deps.prepare.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  f.api.controlNativePlayback.mockClear();
+  const moving = f.player.scrub('song-0', 4800, true);
+  await vi.waitFor(() => expect(f.deps.prepare).toHaveBeenCalledTimes(2));
+  const command = f.player[operation]();
+  finish();
+  await Promise.all([moving, command]);
+  if (operation === 'pause') expect(f.state()).toMatchObject({ status: 'paused', positionMs: 4800 });
+  else expect(f.state().status).toBe('stopped');
+  expect(f.api.controlNativePlayback.mock.calls.map(([request]) => request.kind)).toEqual(operation === 'pause' ? ['seek'] : ['seek', 'stop']);
+  await f.player.dispose();
 });
 
 it('停止后立即播下一首，上一首的关灯回执不挡住音频和时间码', async () => {
@@ -696,10 +787,10 @@ describe('原生正式播放器的操作与会话', () => {
     await vi.waitFor(() => expect(f.state().status).toBe('paused'));
     expect(f.deps.pause).toHaveBeenCalledOnce(); expect(f.state().playedItemIds).toEqual(['song-1']); await f.player.stop();
   });
-  it('准备过程中关闭再打开时间码，迟到的准备不得在本首重新启用 MIDI', async () => {
+  it.each([true, false])('准备过程中关闭再打开时间码，迟到的准备不得在本首重新启用 MIDI（接口在线 %s）', async online => {
     const f = fixture(), original = f.api.prepareNativePlayback.getMockImplementation()!;
     let release: (() => void) | undefined; const gate = new Promise<void>(resolve => { release = resolve; });
-    f.api.prepareNativePlayback.mockImplementation(async request => { await gate; return original(request); });
+    f.api.prepareNativePlayback.mockImplementation(async request => { await gate; return original(online ? request : { ...request, midiPortName: null }); });
     const playing = f.player.play('song-0');
     await vi.waitFor(() => expect(f.api.prepareNativePlayback).toHaveBeenCalledOnce());
     f.player.toggleMtc(); f.player.toggleMtc(); release!(); await playing;
@@ -1404,6 +1495,24 @@ describe('节目换上新的一版工程', () => {
     await f.player.dispose();
   });
 
+  it('只调整轨道行序不重启已准备的画面，换了起点仍重新准备', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture(); f.project.obsOutputMode = 'scenes';
+      f.player.preloadSelected('song-0');
+      const next = structuredClone(f.project);
+      next.rundown[0]!.editorTracks = { order: ['lighting'], groups: [], locked: [] };
+      f.player.updateProject(next, 8, 'C:/test/project.tblink');
+      f.player.preloadSelected('song-0');
+      await vi.advanceTimersByTimeAsync(350);
+      expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(1);
+      f.player.updateProject(edited(next, 800), 9, 'C:/test/project.tblink');
+      f.player.preloadSelected('song-0');
+      await vi.advanceTimersByTimeAsync(350);
+      expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('选中的歌在换了新的一版以后重新准备画面，等修改停 300 ms 才做一次；歌被删了就不准备', async () => {
     vi.useFakeTimers();
     try {
@@ -1411,7 +1520,7 @@ describe('节目换上新的一版工程', () => {
       f.player.preloadSelected('song-0');
       expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(1);
       for (const revision of [8, 9, 10]) {
-        const next = edited(f.project, 500); next.obsOutputMode = 'scenes';
+        const next = edited(f.project, 800); next.obsOutputMode = 'scenes';
         f.player.updateProject(next, revision, 'C:/test/project.tblink'); f.player.preloadSelected('song-0');
         await vi.advanceTimersByTimeAsync(100);
       }
@@ -1419,6 +1528,7 @@ describe('节目换上新的一版工程', () => {
       await vi.advanceTimersByTimeAsync(200);
       expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(2);
       expect(f.api.preloadNativeObs.mock.calls[1]?.[0].snapshot.revision).toBe(10);
+      expect(f.api.preloadNativeObs.mock.calls[1]?.[0].positionMs).toBe(800);
       // The same version again does nothing.
       f.player.preloadSelected('song-0'); await vi.advanceTimersByTimeAsync(300);
       expect(f.api.preloadNativeObs).toHaveBeenCalledTimes(2);

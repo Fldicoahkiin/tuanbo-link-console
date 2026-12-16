@@ -2,7 +2,8 @@
 // started as administrator: image path, creation time and command line. It asks only
 // for PROCESS_QUERY_LIMITED_INFORMATION and changes nothing in the target process.
 // Usage: tblink-process-identity.exe <pid> [<pid> ...] | --tcp <local port> [<local port>]
-// Output: one UTF-8 JSON array; per pid either
+// --obs-ui <pid> <creation FILETIME> <timeout ms> checks a single confirmed local OBS window.
+// Output for process queries: one UTF-8 JSON array; per pid either
 //   {"pid":1,"path":"C:\\...","creationTime":"<FILETIME>","commandLine":"..."|null,"handleCount":<n>|null}
 //   {"pid":1,"error":<Win32 error>}
 #define WIN32_LEAN_AND_MEAN
@@ -160,7 +161,66 @@ static void describe(output *out, DWORD pid, query_process_fn query, wchar_t *pa
     CloseHandle(process);
 }
 
+/* OBS may accept WebSocket operations before its main thread finishes
+ * connecting signal handlers. An early CreateScene can then wait for that
+ * thread while holding the signal lock. Ask the main window to process one
+ * no-op before any such work. The window may be minimized or in the tray. */
+typedef struct { DWORD pid; HWND window; } obs_window;
+static BOOL CALLBACK find_obs_window(HWND window, LPARAM context) {
+    obs_window *target = (obs_window *)context;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (pid != target->pid || GetWindow(window, GW_OWNER) != NULL) return TRUE;
+    wchar_t title[64];
+    if (GetWindowTextW(window, title, 64) < 5 || wcsncmp(title, L"OBS ", 4) != 0) return TRUE;
+    const wchar_t *version = title + 4;
+    if (wcsncmp(version, L"Studio ", 7) == 0) version += 7;
+    if (*version < L'0' || *version > L'9') return TRUE;
+    target->window = window;
+    return FALSE;
+}
+
+static const char *obs_ui(DWORD pid, const char *expected, DWORD timeout) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return "unavailable";
+    wchar_t path[PATH_CHARS];
+    DWORD length = PATH_CHARS;
+    FILETIME created, exited, kernel, user;
+    bool identified = QueryFullProcessImageNameW(process, 0, path, &length) &&
+        GetProcessTimes(process, &created, &exited, &kernel, &user);
+    const char *status = "unavailable";
+    if (identified) {
+        wchar_t *base = wcsrchr(path, L'\\');
+        char stamp[32];
+        snprintf(stamp, sizeof(stamp), "%llu", ((unsigned long long)created.dwHighDateTime << 32) | created.dwLowDateTime);
+        if (strcmp(expected, stamp) || !base || (_wcsicmp(base+1, L"obs64.exe") && _wcsicmp(base+1, L"obs32.exe"))) {
+            status = "changed";
+        } else {
+            obs_window target = {pid, NULL};
+            EnumWindows(find_obs_window, (LPARAM)&target);
+            status = "missing";
+            if (target.window) {
+                DWORD_PTR ignored;
+                SetLastError(0);
+                LRESULT answered = SendMessageTimeoutW(target.window, WM_NULL, 0, 0,
+                    SMTO_BLOCK | SMTO_ERRORONEXIT, timeout, &ignored);
+                DWORD error = GetLastError(), owner = 0;
+                GetWindowThreadProcessId(target.window, &owner);
+                status = owner != pid ? "changed" : answered ? "ready" : error == ERROR_ACCESS_DENIED ? "denied" : "timeout";
+            }
+        }
+    }
+    CloseHandle(process);
+    return status;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "--obs-ui") == 0) {
+        DWORD pid, timeout;
+        if (argc != 5 || !parse_pid(argv[2], &pid) || !parse_pid(argv[4], &timeout) || timeout > 2000) return 2;
+        printf("{\"status\":\"%s\"}\n", obs_ui(pid, argv[3], timeout));
+        return 0;
+    }
     if (argc >= 2 && strcmp(argv[1], "--tcp") == 0) {
         DWORD first, second = 0;
         if ((argc != 3 && argc != 4) || !parse_pid(argv[2], &first) || first > 65535 ||

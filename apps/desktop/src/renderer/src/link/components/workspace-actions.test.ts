@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, type AudioTrack } from '@tb/schema';
 import { compileRundownTimelineCues, materialSceneNames } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
+import { hasRecoverableVideo } from './recover-program-audio';
 import { createWorkspaceActions } from './workspace-actions';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { setReferenceAudioCommand } from '@tb/core/link';
@@ -17,6 +18,16 @@ vi.mock('../view-models/link-desktop-view-model', () => ({ linkDesktopViewModel:
   })
 }, linkFileViewModel: { getPathForFile: (file: File) => file.name } }));
 
+it('首页按当前素材清单识别能恢复的视频原声，静音片段和其他类型不参与', () => {
+  fixture(false, false, true);
+  const project = useDocumentStore.getState().project!;
+  const item = project.rundown[0]!;
+  expect(hasRecoverableVideo(project, item)).toBe(true);
+  expect(hasRecoverableVideo(project, { ...item, referenceMediaClips: item.referenceMediaClips.map(clip => ({ ...clip, embeddedAudioEnabled: false })) })).toBe(false);
+  expect(hasRecoverableVideo({ ...project, mediaAssets: [] }, item)).toBe(false);
+  expect(hasRecoverableVideo(project, item)).toBe(true);
+});
+
 function fixture(locked = false, withCue = false, withClip = false, visible = true) {
   const project = parseLinkProject({ ...createEmptyLinkProject('素材场景'), obsOutputMode: 'scenes',
     mediaAssets: [{ id: 'video', name: '片段.mp4', kind: 'video', relativePath: 'assets/video.mp4', sha256: 'a'.repeat(64), byteLength: 10, durationMs: 12000, width: 1080, height: 1920 }],
@@ -31,6 +42,64 @@ function fixture(locked = false, withCue = false, withClip = false, visible = tr
     setSelectedCueId: vi.fn(), setSelectedClipId, setSelectedAssetId: vi.fn(), setSelectedObsResource: vi.fn() });
   return { actions, notify, setSelectedClipId, sceneName: materialSceneNames(project.projectId, project.mediaAssets[0]!).sceneName };
 }
+
+describe('从文件直接编排素材', () => {
+  const image = { id: 'still', name: '图层.psd', kind: 'image' as const, folderId: null, relativePath: 'assets/reference-media/example.png',
+    sha256: 'c'.repeat(64), byteLength: 10, width: 1920, height: 1080 };
+  const video = { ...image, kind: 'video' as const, id: 'timed', name: '过场.mxf', relativePath: 'assets/reference-media/example.mxf',
+    sha256: 'd'.repeat(64), durationMs: 2000 };
+  const drop = { start: 0, layer: 'layer', pictureOnly: false };
+  const files = [new File([], image.name), new File([], video.name)];
+  it('多文件连续放置，碰到机位时整组在上方同一轨，原声只混一次，撤销重做连同素材库', async () => {
+    const { actions, notify } = fixture(false, true);
+    const before = useDocumentStore.getState().project;
+    vi.spyOn(linkDesktopViewModel, 'importMediaAsset').mockResolvedValueOnce(image).mockResolvedValueOnce(video).mockResolvedValueOnce(video);
+    const sound = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio').mockClear().mockResolvedValue(source);
+    const mix = vi.spyOn(linkDesktopViewModel, 'renderAudioSegments').mockClear();
+    await actions.importMedia([...files, files[1]!], null, drop);
+    expect(notify.mock.calls.filter(([, tone]) => tone === 'error')).toEqual([]);
+    const project = useDocumentStore.getState().project!;
+    const item = project.rundown[0]!;
+    expect(project.mediaAssets).toHaveLength(3);
+    expect(item.visualLayers).toHaveLength(2);
+    expect(item.referenceMediaClips.map(clip => [clip.layerId, clip.startTimecode.seconds, clip.durationMs]))
+      .toEqual([0, 5, 7].map(seconds => [item.visualLayers[0]!.id, seconds, seconds === 0 ? 5000 : 2000]));
+    expect(item.referenceAudio?.timeline?.tracks?.map(track => track.segments[0]!.startMs)).toEqual([5000, 7000]);
+    expect(item.referenceMediaClips[1]?.embeddedAudioEnabled).toBe(false);
+    expect(mix).toHaveBeenCalledTimes(1);
+    expect(sound).toHaveBeenCalledTimes(1);
+    useDocumentStore.getState().undo();
+    expect(useDocumentStore.getState().project).toEqual(before);
+    useDocumentStore.getState().redo();
+    const redone = useDocumentStore.getState().project!;
+    expect({ ...redone, updatedAt: project.updatedAt }).toEqual(project);
+  });
+
+  it('Shift 只放画面，复用相同文件，保留原有机位和音轨', async () => {
+    const { actions } = fixture(false, true);
+    vi.spyOn(linkDesktopViewModel, 'importMediaAsset').mockResolvedValueOnce({ ...video, sha256: 'a'.repeat(64) });
+    const sound = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio').mockClear();
+    await actions.importMedia([files[1]!], null, { ...drop, pictureOnly: true });
+    const project = useDocumentStore.getState().project!;
+    expect(project.mediaAssets).toHaveLength(1);
+    expect(project.rundown[0]!.referenceMediaClips[0]).toMatchObject({ assetId: 'video', embeddedAudioEnabled: false });
+    expect(project.rundown[0]!.referenceAudio).toBeUndefined();
+    expect(sound).not.toHaveBeenCalled();
+  });
+
+  it('轨道锁定时不读文件，序列中途损坏时不擅自跳过或改变切点', async () => {
+    const locked = fixture(true, true);
+    const read = vi.spyOn(linkDesktopViewModel, 'importMediaAsset').mockClear();
+    await locked.actions.importMedia(files, null, drop);
+    expect(read).not.toHaveBeenCalled();
+    const { actions, notify } = fixture(false, true);
+    const before = useDocumentStore.getState().project;
+    read.mockResolvedValueOnce(image).mockRejectedValueOnce(new Error('视频损坏'));
+    await actions.importMedia(files, null, drop);
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining('视频损坏'), 'error');
+    expect(useDocumentStore.getState().project).toBe(before);
+  });
+});
 
 describe('拖入 OBS 场景', () => {
   it('批量导入 VJ 视频和图片只入库，不在播放头叠加片段，也不提取原声', async () => {
@@ -198,9 +267,8 @@ describe('拖入 OBS 场景', () => {
     const { actions, setSelectedClipId } = fixture(false, false, true);
     const before = useDocumentStore.getState().project;
     const clips = () => useDocumentStore.getState().project!.rundown[0]!.referenceMediaClips;
-    actions.splitClip('clip', 2000, 'split-all:一次按键');
-    actions.splitClip('clip', 1500, 'split-all:一次按键');
-    expect(clips()).toHaveLength(3);
+    actions.clipGroup.cutAt(['clip'], 2000, 'split');
+    expect(clips()).toHaveLength(2);
     expect(setSelectedClipId).not.toHaveBeenCalled();
     useDocumentStore.getState().undo();
     expect(useDocumentStore.getState().project).toEqual(before);
@@ -292,6 +360,35 @@ describe('时间线右键复制机位', () => {
 });
 
 describe('镜像、转 90°、裁剪和不透明度（0.5.9 E17）', () => {
+  it('按大画布摆放视频后离线打开保持同一大小，撤销同时恢复画布和片段', () => {
+    const { actions } = fixture(false, false, true);
+    const before = useDocumentStore.getState().project!;
+    const clip = before.rundown[0]!.referenceMediaClips[0]!;
+    const canvas = { width: 2160, height: 3840 };
+    actions.transformClip('clip', { ...clip.canvasTransform, scale: 2 }, undefined, canvas);
+    const saved = useDocumentStore.getState().project!;
+    expect(saved.outputCanvas).toEqual(canvas);
+    expect(before.outputCanvas).toEqual({ width: 1080, height: 1920 });
+    expect(useDocumentStore.getState().past).toHaveLength(1);
+    useDocumentStore.getState().undo();
+    expect(useDocumentStore.getState().project).toEqual(before);
+    useDocumentStore.getState().setProject(parseLinkProject(JSON.parse(JSON.stringify(saved))), 'C:/test/reopened.tblink');
+    expect(useDocumentStore.getState().project!.outputCanvas).toEqual(canvas);
+    expect(useDocumentStore.getState().project!.rundown[0]!.referenceMediaClips[0]!.canvasTransform.scale).toBe(2);
+  });
+
+  it('只改透明度不改工程尺寸，旧片段再次适应画布即使缩放相同也记录尺寸', () => {
+    const { actions } = fixture(false, false, true);
+    const before = useDocumentStore.getState().project!;
+    const clip = before.rundown[0]!.referenceMediaClips[0]!;
+    const canvas = { width: 2160, height: 3840 };
+    actions.transformClip('clip', { ...clip.canvasTransform, opacity: 0.6 }, undefined, canvas);
+    expect(useDocumentStore.getState().project!.outputCanvas).toEqual(before.outputCanvas);
+    useDocumentStore.getState().undo();
+    actions.transformClip('clip', clip.canvasTransform, undefined, canvas, 'fit');
+    expect(useDocumentStore.getState().project!.outputCanvas).toEqual(canvas);
+  });
+
   it('拖一次不透明度滑块是一步撤销，改了就送到 OBS；锁着的轨道不让改', () => {
     const { actions } = fixture(false, false, true);
     const before = useDocumentStore.getState().project!.rundown[0]!.referenceMediaClips[0]!;

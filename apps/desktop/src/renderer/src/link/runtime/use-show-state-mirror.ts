@@ -19,9 +19,9 @@ export function showActivity(previewPlaying: boolean): LinkShowActivity {
 export function useShowStateMirror(notify: (message: string, tone: 'info' | 'error') => void): void {
   useEffect(() => {
     let pushed = false, alive = true;
-    const stop = desktop.onShowState(show => { pushed = true; useShowStateStore.setState({ show }); });
+    const stop = desktop.onShowState(show => { pushed = true; useShowStateStore.setState({ show, received: true }); });
     // A change pushed before the first read answered is newer than that answer.
-    void desktop.getShowState().then(show => { if (alive && !pushed) useShowStateStore.setState({ show }); },
+    void desktop.getShowState().then(show => { if (alive && !pushed) useShowStateStore.setState({ show, received: true }); },
       (error: unknown) => { if (alive) notify(`没读到节目现在的状态，按钮可能慢一步变灰；这时不能做的操作照样会被挡住。再出现请重启联动台。原因：${toUserErrorMessage(error)}`, 'error'); });
     return () => { alive = false; stop(); };
   }, [notify]);

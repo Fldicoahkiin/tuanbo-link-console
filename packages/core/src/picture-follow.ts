@@ -88,6 +88,9 @@ export function pictureFollowVerdict(target: PictureFollowTarget, reading: Pictu
       misses.push(`${name}和音乐差了 ${Math.round(Math.abs(read.driftMs))} ms`);
   }
   if (misses.length) return { kind: 'judged', following: false, detail: misses.join('；') };
+  if (target.decoders.some(wanted => wanted.mode === 'playing'
+    && reading.decoders.some(read => read.sourceName === wanted.sourceName && read.state === 'playing' && read.driftMs === null)))
+    return { kind: 'wait', reason: '正在核对素材的播放位置' };
   if (reading.music.kind === 'unknown') return { kind: 'unknown', reason: `无法确认「${reading.programScene}」里有没有联动台的音乐：${reading.music.reason}` };
   if (target.programScene === null && !target.decoders.length) return { kind: 'wait', reason: target.programWait ?? '这时没有要核对的画面' };
   const parts = [target.programScene !== null ? `OBS 在播「${target.programScene}」，和时间线一致` : null,

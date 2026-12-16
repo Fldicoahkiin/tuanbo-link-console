@@ -1,3 +1,4 @@
+import { mediaAccept } from '@tb/core/link';
 import { useRef, useState, type ReactNode } from 'react';
 import { FileAudio2, Flower2, FolderOpen, ListMusic } from 'lucide-react';
 import { setPlaybackSourceCommand } from '@tb/core/link';
@@ -49,7 +50,7 @@ export function SongImportSettings({ disabled, notify, children }: Props): JSX.E
     <div hidden={source === 'p1'} className="settings-stack">
       <Card title={source === 'xiaohonghua' ? '导入自己保留的原始歌曲或音效' : '导入音频到节目单'} description="可以一次选多首音频，导入后由联动台播放。普通音频不带控台时间码，灯光要另外编排或配对。">
         <div className="settings-actions-row"><Button variant="primary" icon={FolderOpen} loading={busy} disabled={disabled || busy} onClick={() => input.current?.click()}>{busy ? '正在导入…' : '选择音频文件'}</Button></div>
-        <input hidden ref={input} type="file" multiple accept="audio/*,.wav,.mp3,.flac,.m4a,.aac,.ogg,.wma" aria-label="导入本地音频文件" onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; void importAudio(files); }} />
+        <input hidden ref={input} type="file" multiple accept={mediaAccept('audio')} aria-label="导入本地音频文件" onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; void importAudio(files); }} />
         {result ? <p role="status">{result}</p> : null}
       </Card>
       {source === 'xiaohonghua' ? <Card title="小红花接入范围">

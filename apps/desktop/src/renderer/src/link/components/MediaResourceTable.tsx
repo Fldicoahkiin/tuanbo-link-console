@@ -1,7 +1,7 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { VirtualResourceList } from './VirtualResourceList';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
-import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
+import { AssetThumbnail } from './AssetThumbnail';
 import type { LinkMediaAsset, LinkMediaFolder } from '@tb/schema';
 import {
   ChevronDown,
@@ -18,8 +18,8 @@ import {
 import { OBS_DRAG_TYPE, setMediaDrag, type ObsResource } from './resource-library-model';
 import { ownKeys } from '../keys/key-owner';
 
-export type MediaFilter = 'all' | 'folder' | LinkMediaAsset['kind'];
-export type MediaSort = 'name' | 'type' | 'status';
+import { indexResources, type MediaAvailability, type MediaFilter, type MediaRow, type MediaSort } from './media-resource-index';
+export type { MediaFilter, MediaSort } from './media-resource-index';
 export type MediaRenameTarget = { kind: 'asset' | 'folder'; id: string } | null;
 export type MediaContextTarget =
   | { kind: 'blank' }
@@ -46,8 +46,8 @@ type Props = {
   selectedObsResourceId: string | null;
   onToggleFolder: (folderId: string) => void;
   onSelectFolder: (folderId: string | null) => void;
-  onSelectAsset: (assetId: string) => void;
-  onAddAssetToTimeline: (assetId: string, pictureOnly?: boolean) => void;
+  onSelectAsset: (assetId: string, keepClips?: boolean) => void;
+  onAddAssetToTimeline: (assetId: string) => void;
   onRenameAsset: (assetId: string, name: string) => void;
   onRenameFolder: (folderId: string, name: string) => void;
   onCancelRename: () => void;
@@ -56,29 +56,18 @@ type Props = {
   onAddObsResource: (resource: ObsResource) => void;
 };
 
-type MediaRow =
-  | { kind: 'folder'; folder: LinkMediaFolder; depth: number }
-  | { kind: 'asset'; asset: LinkMediaAsset; depth: number };
-
-const nameCollator = new Intl.Collator('zh-CN');
-const searchNames = new WeakMap<LinkMediaAsset | LinkMediaFolder, string>();
-function searchableName(item: LinkMediaAsset | LinkMediaFolder): string {
-  const cached = searchNames.get(item);
-  if (cached !== undefined) return cached;
-  const normalized = item.name.toLocaleLowerCase('zh-CN');
-  searchNames.set(item, normalized);
-  return normalized;
-}
-
 export function MediaResourceTable(props: Props): JSX.Element {
-  const { assets, folders, pictureOnly = false, filter, query, sort, availability, expandedFolderIds } = props;
+  const { assets, folders, filter, query, sort, availability, expandedFolderIds } = props;
   const searchQuery = useDeferredValue(query);
   const statusAvailability = sort === 'status' ? availability : null;
-  const rows = useMemo(() => buildRows({ assets, folders, pictureOnly, filter, query: searchQuery, sort, availability: statusAvailability, expandedFolderIds }),
-    [assets, folders, pictureOnly, filter, searchQuery, sort, statusAvailability, expandedFolderIds]);
-  if (props.view === 'list' && rows.length + props.obsVisuals.length > 0) return <VirtualResourceList
+  const library = useMemo(() => indexResources(assets, folders, sort, statusAvailability), [assets, folders, sort, statusAvailability]);
+  const rows = useMemo(() => library(searchQuery, filter, expandedFolderIds), [library, searchQuery, filter, expandedFolderIds]);
+  const keys = useMemo(() => [...rows.map(row => row.kind === 'folder' ? `folder:${row.folder.id}` : `asset:${row.asset.id}`),
+    ...props.obsVisuals.map(resource => `obs:${resource.id}`)], [rows, props.obsVisuals]);
+  if (keys.length > 0) return <VirtualResourceList
+    grid={props.view === 'grid'}
     rowHeight={props.rowHeight}
-    keys={[...rows.map(row => row.kind === 'folder' ? `folder:${row.folder.id}` : `asset:${row.asset.id}`), ...props.obsVisuals.map(resource => `obs:${resource.id}`)]}
+    keys={keys}
     onContextMenu={(x, y) => props.onContextMenu({ kind: 'blank' }, x, y)}
     renderRow={index => {
       const row = rows[index];
@@ -94,11 +83,7 @@ export function MediaResourceTable(props: Props): JSX.Element {
     }}
   >
     <div className="media-table-body">
-      {rows.map((row) => row.kind === 'folder'
-        ? <FolderRow key={row.folder.id} row={row} props={props} />
-        : <AssetRow key={row.asset.id} row={row} props={props} />)}
-      {props.obsVisuals.map((resource) => <ObsVisualRow key={resource.id} resource={resource} selected={resource.id === props.selectedObsResourceId} onSelect={props.onSelectObsResource} onAdd={props.onAddObsResource} />)}
-      {rows.length === 0 && props.obsVisuals.length === 0 ? <div className="resource-empty"><FolderOpen /><strong>{props.emptyMessage}</strong></div> : null}
+      <div className="resource-empty"><FolderOpen /><strong>{props.emptyMessage}</strong></div>
     </div>
   </div>;
 }
@@ -143,7 +128,7 @@ function FolderRow({ row, props }: { row: Extract<MediaRow, { kind: 'folder' }>;
     }}
   >
     <span className="media-thumbnail icon folder-thumbnail"><Folder /></span>
-    <span className="media-row-copy" style={{ paddingLeft: `${row.depth * 12}px` }}>
+    <span className="media-row-copy" style={{ paddingLeft: props.view === 'grid' ? 0 : `${row.depth * 12}px` }}>
       <span className="media-name-cell">
       <button className="tree-toggle" aria-label={`${expanded ? '收起' : '展开'}文件夹 ${row.folder.name}`} aria-expanded={expanded} onClick={(event) => { event.stopPropagation(); props.onToggleFolder(row.folder.id); }}>
         {expanded ? <ChevronDown /> : <ChevronRight />}
@@ -153,7 +138,7 @@ function FolderRow({ row, props }: { row: Extract<MediaRow, { kind: 'folder' }>;
         initialValue={row.folder.name}
         onCommit={(name) => props.onRenameFolder(row.folder.id, name)}
         onCancel={props.onCancelRename}
-      /> : <strong>{row.folder.name}</strong>}
+      /> : <strong title={row.folder.name}>{row.folder.name}</strong>}
       </span>
       <small>文件夹</small>
     </span>
@@ -166,25 +151,22 @@ function AssetRow({ row, props }: { row: Extract<MediaRow, { kind: 'asset' }>; p
   const lowPower = useDisplayPreferences((state) => state.lowPower);
   const available = props.availability?.[row.asset.id]?.fileAvailable;
   const editing = props.renameTarget?.kind === 'asset' && props.renameTarget.id === row.asset.id;
-  const canPlace = !editing && !(props.pictureOnly && available === false);
-  const add = (): void => {
-    if (canPlace) props.onAddAssetToTimeline(row.asset.id, props.pictureOnly);
-  };
   const Icon = row.asset.kind === 'video' ? Film : row.asset.kind === 'audio' ? FileAudio : FileImage;
   return <div
     className={`media-table-row asset-row ${props.selectedAssetId === row.asset.id ? 'is-selected' : ''}`}
-    draggable={canPlace}
+    title={row.asset.kind === 'audio' ? undefined : '按住 Alt 拖到已有片段上，只替换画面，保留时长和位置'}
+    draggable={!editing && available !== false}
     tabIndex={0}
     {...ownKeys('Enter')}
-    onClick={() => { props.onSelectAsset(row.asset.id); if (!props.pictureOnly) props.onSelectFolder(row.asset.folderId); }}
-    onDoubleClick={add}
+    onClick={() => { props.onSelectAsset(row.asset.id); props.onSelectFolder(row.asset.folderId); }}
+    onDoubleClick={() => { if (!editing && available !== false) props.onAddAssetToTimeline(row.asset.id); }}
     onKeyDown={(event) => {
-      if (event.target === event.currentTarget && event.key === 'Enter') add();
+      if (!editing && available !== false && !event.repeat && event.target === event.currentTarget && event.key === 'Enter') props.onAddAssetToTimeline(row.asset.id);
     }}
     onContextMenu={(event) => {
       event.preventDefault();
       event.stopPropagation();
-      props.onSelectAsset(row.asset.id);
+      props.onSelectAsset(row.asset.id, true);
       props.onContextMenu({ kind: 'asset', asset: row.asset }, event.clientX, event.clientY);
     }}
     onDragStart={(event) => {
@@ -195,7 +177,7 @@ function AssetRow({ row, props }: { row: Extract<MediaRow, { kind: 'asset' }>; p
     {lowPower || row.asset.kind === 'audio' || !props.projectPath
       ? <span className="media-thumbnail icon"><Icon /></span>
       : <AssetThumbnail asset={row.asset} projectPath={props.projectPath} />}
-    <span className="media-row-copy" style={{ paddingLeft: `${row.depth * 12}px` }}>
+    <span className="media-row-copy" style={{ paddingLeft: props.view === 'grid' ? 0 : `${row.depth * 12}px` }}>
       <span className="media-name-cell">
         <Icon className={`media-kind-icon ${row.asset.kind}`} />
         {editing ? <InlineNameEditor
@@ -207,30 +189,12 @@ function AssetRow({ row, props }: { row: Extract<MediaRow, { kind: 'asset' }>; p
       <small className={available === false ? 'media-file-missing' : undefined}>{available === false ? '文件缺失' : props.view === 'grid' ? row.asset.kind === 'audio' ? '音频' : assetInfo(row.asset) : `${mediaKindLabel(row.asset.kind)} · ${assetInfo(row.asset)}`}</small>
     </span>
     {row.asset.durationMs !== undefined ? <span className="media-duration">{formatDuration(row.asset.durationMs)}</span> : null}
-    <button className="media-manage" aria-label={`管理素材 ${row.asset.name}`} onClick={(event) => { event.stopPropagation(); props.onSelectAsset(row.asset.id); const rect = event.currentTarget.getBoundingClientRect(); props.onContextMenu({ kind: 'asset', asset: row.asset }, rect.left, rect.bottom); }} onDoubleClick={(event) => event.stopPropagation()}><MoreHorizontal /></button>
-    <button className="media-quick-add" aria-label={`添加素材 ${row.asset.name} 到时间线`} disabled={available === false} onClick={(event) => { event.stopPropagation(); add(); }} onDoubleClick={(event) => event.stopPropagation()}><Plus /></button>
+    <button className="media-manage" aria-label={`管理素材 ${row.asset.name}`} onClick={(event) => { event.stopPropagation(); props.onSelectAsset(row.asset.id, true); const rect = event.currentTarget.getBoundingClientRect(); props.onContextMenu({ kind: 'asset', asset: row.asset }, rect.left, rect.bottom); }} onDoubleClick={(event) => event.stopPropagation()}><MoreHorizontal /></button>
+    <button className="media-quick-add" aria-label={`添加素材 ${row.asset.name} 到时间线`} disabled={available === false} onClick={(event) => { event.stopPropagation(); props.onAddAssetToTimeline(row.asset.id); }} onDoubleClick={(event) => event.stopPropagation()}><Plus /></button>
     <span className={`media-status ${available === true ? 'ready' : available === false ? 'missing' : 'checking'}`}>
       {available === true ? '文件存在' : available === false ? '缺失' : '检查中'}
     </span>
   </div>;
-}
-
-export function AssetThumbnail({ asset, projectPath }: { asset: LinkMediaAsset; projectPath: string }): JSX.Element {
-  const [url, setUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    setUrl(null); setError(null);
-    void linkDesktopViewModel.ensureMediaThumbnailUrl({ projectPath, relativePath: asset.relativePath, sha256: asset.sha256, kind: asset.kind })
-      .then((value) => { if (!cancelled) setUrl(value); })
-      .catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason)); });
-    return () => { cancelled = true; };
-  }, [asset.kind, asset.relativePath, asset.sha256, projectPath]);
-  if (error) return <span className="media-thumbnail failed" aria-label={`缩略图生成失败：${error}`} title={error}><FileImage /><small>失败</small></span>;
-  if (!url) return <span className="media-thumbnail icon" title="正在生成缩略图"><Film /></span>;
-  return <span className="media-thumbnail">
-    <img draggable={false} src={url} alt={asset.name} onError={() => setError(`无法显示素材缩略图：${asset.name}`)} />
-  </span>;
 }
 
 function InlineNameEditor(props: { initialValue: string; onCommit: (name: string) => void; onCancel: () => void }): JSX.Element {
@@ -253,66 +217,6 @@ function InlineNameEditor(props: { initialValue: string; onCommit: (name: string
       }
     }}
   />;
-}
-
-function buildRows(props: Pick<Props, 'assets' | 'folders' | 'pictureOnly' | 'filter' | 'query' | 'sort' | 'availability' | 'expandedFolderIds'>): MediaRow[] {
-  const query = props.query.trim().toLocaleLowerCase('zh-CN');
-  const folderByParent = new Map<string | null, LinkMediaFolder[]>();
-  for (const folder of props.pictureOnly ? [] : props.folders) {
-    const children = folderByParent.get(folder.parentId) ?? [];
-    children.push(folder);
-    folderByParent.set(folder.parentId, children);
-  }
-  const assetByFolder = new Map<string | null, LinkMediaAsset[]>();
-  for (const asset of props.assets) {
-    if (props.pictureOnly ? asset.kind === 'audio' : props.filter !== 'all' && props.filter !== asset.kind) continue;
-    if (query !== '' && !searchableName(asset).includes(query)) continue;
-    const folderId = props.pictureOnly ? null : asset.folderId;
-    const children = assetByFolder.get(folderId) ?? [];
-    children.push(asset);
-    assetByFolder.set(folderId, children);
-  }
-  const rows: MediaRow[] = [];
-  const append = (parentId: string | null, depth: number): void => {
-    const folders = [...(folderByParent.get(parentId) ?? [])].sort((a, b) => nameCollator.compare(a.name, b.name));
-    for (const folder of folders) {
-      if (!folderMatches(folder.id, query, folderByParent, assetByFolder, folder)) continue;
-      rows.push({ kind: 'folder', folder, depth });
-      if (query !== '' || props.expandedFolderIds.has(folder.id)) append(folder.id, depth + 1);
-    }
-    if (!props.pictureOnly && props.filter === 'folder') return;
-    const assets = [...(assetByFolder.get(parentId) ?? [])].sort((a, b) => compareAssets(a, b, props.sort, props.availability));
-    for (const asset of assets) rows.push({ kind: 'asset', asset, depth });
-  };
-  append(null, 0);
-  return rows;
-}
-
-function folderMatches(
-  folderId: string,
-  query: string,
-  folders: Map<string | null, LinkMediaFolder[]>,
-  assets: Map<string | null, LinkMediaAsset[]>,
-  folder: LinkMediaFolder
-): boolean {
-  if (query === '' || searchableName(folder).includes(query)) return true;
-  if ((assets.get(folderId) ?? []).length > 0) return true;
-  return (folders.get(folderId) ?? []).some((child) => folderMatches(child.id, query, folders, assets, child));
-}
-
-function compareAssets(
-  left: LinkMediaAsset,
-  right: LinkMediaAsset,
-  sort: MediaSort,
-  availability: Props['availability']
-): number {
-  if (sort === 'type') return nameCollator.compare(`${left.kind}:${left.name}`, `${right.kind}:${right.name}`);
-  if (sort === 'status') {
-    const leftStatus = availability?.[left.id]?.fileAvailable === false ? 1 : 0;
-    const rightStatus = availability?.[right.id]?.fileAvailable === false ? 1 : 0;
-    if (leftStatus !== rightStatus) return leftStatus - rightStatus;
-  }
-  return nameCollator.compare(left.name, right.name);
 }
 
 function mediaKindLabel(kind: LinkMediaAsset['kind']): string {

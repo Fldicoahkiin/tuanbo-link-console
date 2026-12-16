@@ -33,10 +33,13 @@ export async function measureFramePosition({ socket, address, directory, inputKi
   const frameBytes = 128 * 72 * 3;
   assert.equal(reference.length, frameBytes * frameCount);
   const bundle = join(directory, 'frame-position.cjs');
-  await build({ stdin: { contents: "export { ObsNativeSeek } from './apps/desktop/src/main/link/obs-native-seek'; export { MediaPreviewService } from './apps/desktop/src/main/link/media-preview-service'; export { LinkProjectService } from './apps/desktop/src/main/link/link-project-service';", resolveDir: process.cwd() },
+  await build({ stdin: { contents: "export { findLocalObsPid } from './apps/desktop/src/main/link/obs-editor-preview'; export { ObsNativeSeek } from './apps/desktop/src/main/link/obs-native-seek'; export { MediaPreviewService } from './apps/desktop/src/main/link/media-preview-service'; export { LinkProjectService } from './apps/desktop/src/main/link/link-project-service';", resolveDir: process.cwd() },
     bundle: true, platform: 'node', format: 'cjs', loader: { '.lua': 'text' }, alias: { '@tb/schema': resolve('packages/schema/src/index.ts'), '@tb/core/link': resolve('packages/core/src/link-public.ts') }, outfile: bundle });
-  const { ObsNativeSeek, MediaPreviewService, LinkProjectService } = require(bundle);
-  const native = new ObsNativeSeek(); await native.prepare(address);
+  const { findLocalObsPid, ObsNativeSeek, MediaPreviewService, LinkProjectService } = require(bundle);
+  // This bundle lives in the disposable OBS directory, outside the desktop build.
+  const identity = resolve('tools/process-identity/bin/tblink-process-identity.exe');
+  const native = new ObsNativeSeek(url => findLocalObsPid(url, identity));
+  await native.prepare(address);
   const media = new MediaPreviewService(new LinkProjectService(), undefined, () => ffmpeg);
   const cache = await media.ensureObsSeekVideo(join(directory, 'measurement.tblink'), 'frame-position-gop90.mp4', createHash('sha256').update(await readFile(source)).digest('hex'));
   // Independent codec diagnostic: OBS deliberately disables automatic frame
@@ -53,7 +56,7 @@ export async function measureFramePosition({ socket, address, directory, inputKi
   assert.equal(cachePixels.length, reference.length, '定位诊断缓存的实际帧数与原文不同');
   assert.equal(createHash('sha256').update(cachePixels).digest('hex'), createHash('sha256').update(reference).digest('hex'), '定位诊断缓存像素与原文不同');
   }
-  const originalScene = (await socket.call('GetCurrentProgramScene')).sceneName;
+  const originalScene = (await socket.call('GetCurrentProgramScene')).currentProgramSceneName;
   const rows = [], failures = [];
   const hevcDiagnostic = process.env.TBLINK_FRAME_POSITION_HEVC_DIAGNOSTIC === '1';
   const hevcCache = join(directory, 'frame-position-hevc-lossless.mkv');

@@ -4,13 +4,13 @@ import type { ReferenceTimelineProps } from './ReferenceTimeline';
 
 export function useWorkspaceTimeline(source: ReferenceTimelineProps): ReferenceTimelineProps {
   const mode = source.lightingWorkspace ? undefined : source.workspaceMode;
-  const { layers, cues, clips, timelineState } = source;
-  const scoped = useMemo(() => scopeWorkspaceTracks(mode, { layers, cues, clips, timelineState }),
-    [mode, layers, cues, clips, timelineState]);
+  const { layers, cues, clips, geometry } = source;
+  const scoped = useMemo(() => scopeWorkspaceTracks(mode, { layers, cues, clips, geometry }),
+    [mode, layers, cues, clips, geometry]);
   return useMemo(() => scopeWorkspaceTimeline(source, scoped), [source, scoped]);
 }
 
-type Tracks = Pick<ReferenceTimelineProps, 'cues' | 'layers' | 'clips' | 'timelineState'>;
+type Tracks = Pick<ReferenceTimelineProps, 'cues' | 'layers' | 'clips' | 'geometry'>;
 function scopeWorkspaceTracks(mode: ReferenceTimelineProps['workspaceMode'], input: Tracks): Tracks {
   if (!mode) return input;
   const stage = mode === 'stage', pixel = mode === 'pixel';
@@ -19,7 +19,7 @@ function scopeWorkspaceTracks(mode: ReferenceTimelineProps['workspaceMode'], inp
     layers: pixel ? [] : input.layers.filter(layer => stageLayers.has(layer.id) === stage),
     cues: pixel ? [] : input.cues.filter(cue => isVjTrackCue(cue) === stage),
     clips: stage || pixel ? [] : input.clips,
-    timelineState: stage || pixel ? { itemId: input.timelineState.itemId, visualObsCues: [], clips: [], shownAt: () => [] } : input.timelineState
+    geometry: stage || pixel ? { visualObsCues: [], clips: [] } : input.geometry
   };
 }
 
@@ -37,6 +37,7 @@ function scopeWorkspaceTimeline(input: ReferenceTimelineProps, tracks: Tracks): 
   }
   if (stage || pixel) {
     delete view.lighting;
+    delete view.pictureRows;
     delete view.onAddAudio;
     delete view.onSelectAudio;
     delete view.transportStatus;

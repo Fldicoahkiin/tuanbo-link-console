@@ -350,3 +350,29 @@ function withoutBinding(project: LinkProject, itemId: string, target: number): L
   lighting.ma2Bindings = lighting.ma2Bindings?.filter(value => value.id !== binding.id);
   return next;
 }
+
+export function ma2TimelineUsers(project: LinkProject, target: number) {
+  return project.rundown.filter(({ lighting }) => lighting?.consoleSong?.timecode?.number === target
+    || lighting?.timelineDestination?.timecode === target || lighting?.ma2Bindings?.some(binding => binding.timecode === target));
+}
+
+/** Only run after the console has confirmed the deletion. Undo restores local data only. */
+export function forgetMa2TimelineCommand(target: number): LinkCommand {
+  return { id: crypto.randomUUID(), label: '移除已删除的控台时间线', undo: before => before, execute(project) {
+    let next = structuredClone(project);
+    for (const item of ma2TimelineUsers(project, target)) next = detachMa2BindingCommand(item.id, target).execute(next);
+    const state = next.ma2ReadState;
+    if (state) {
+      const keep = (row: { target: number }) => row.target !== target;
+      state.catalog.entries = state.catalog.entries.filter(keep);
+      state.catalog.directory.entries = state.catalog.directory.entries.filter(keep);
+      if (state.catalog.songOffsets) state.catalog.songOffsets = state.catalog.songOffsets.filter(keep);
+      state.failures = state.failures.filter(keep);
+      delete state.pairs[target];
+      if (state.pairings) delete state.pairings[target];
+      if (state.selectedTarget === target) state.selectedTarget = null;
+      state.message = `已删除 Timecode ${target}`;
+    }
+    return parseLinkProject(next);
+  } };
+}

@@ -51,6 +51,7 @@ export const ma2SongConsoleEditsSchema = z.object({
   conflicts: z.object({ count: z.number().int().positive(), winner: z.enum(['local', 'remote']), operatorChoice: z.boolean().optional() }).strict().optional()
 }).strict();
 export const ma2SongSyncResultSchema = z.object({ binding: ma2SongBindingSchema, library: ma2EffectLibrarySchema, layout: ma2LayoutSnapshotSchema.nullable(),
+  playbackClockNote: z.string().optional(),
   libraryDirectoryScope: z.literal('song').optional(),
   backupFile: z.string(), changed: z.boolean(),
   remoteRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),

@@ -5,7 +5,8 @@
  */
 @layer pages {
   .app-sidebar .sidebar-context:has(.lighting-workbench-nav) { overflow-y: auto; }
-  .app-sidebar .sidebar-editor:has(.lighting-workbench-nav) { min-height: calc(4 * (var(--space-4) + var(--space-half))); }
+  .app-sidebar .sidebar-editor:has(.lighting-workbench-nav) { min-height: calc(5 * (var(--space-4) + var(--space-half))); }
+  .lighting-workbench .timeline-workbench[data-editor-picture=true] { height: calc(100% - 2 * var(--panel-gap)); }
   .lighting-workbench .timeline-workbench[data-editor-picture=true] > .workspace-splitter { grid-row: 2; grid-column: 1; }
   .lighting-workbench .lighting-picture-preview { display: grid; flex: 1; min-width: 0; min-height: 0; }
   .lighting-effect-dock[data-editor=true] .lighting-picture-preview { grid-template-columns: minmax(0, 1fr); }

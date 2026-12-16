@@ -2,6 +2,9 @@ import { useSettingsAutosave } from '../useSettingsExit';
 import { Monitor } from 'lucide-react';
 import { Button, Card, Field, Notice, PasswordInput, Switch, TextInput } from '../ui';
 import { ObsPreviewSetup } from './ObsPreviewSetup';
+import { obsConnectionStatus } from '../view-models/connection-status';
+import { originalVideoNotice } from '../view-models/status-center';
+import { refreshConnectedObsInventory, refreshConnectedObsProfile, rememberObsConnection } from '../view-models/connected-obs';
 import { useEffect, useRef, useState } from 'react';
 import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -16,10 +19,7 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
   const obs = useIntegrationStore((state) => state.obs);
   const sourceSizeErrors = useIntegrationStore((state) => state.inventory?.sourceSizeErrors);
   const profile = useIntegrationStore((state) => state.profile);
-  const savedAddress = useRef(profile?.obs.webSocketUrl);
-  savedAddress.current = profile?.obs.webSocketUrl;
-  const [connectedAddress, setConnectedAddress] = useState<string | undefined>(profile?.obs.webSocketUrl);
-  useEffect(() => { if (obs.status === 'connected') setConnectedAddress(savedAddress.current); }, [obs]);
+  const connection = obsConnectionStatus(obs);
   const [operation, setOperation] = useState<'local' | 'connecting' | 'saving' | 'disconnecting' | 'preference' | null>(null);
   const busy = operation !== null;
   const [preferenceFeedback, setPreferenceFeedback] = useState('');
@@ -30,6 +30,7 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
   const addressInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (addressError && !busy && !disabled) addressInput.current?.focus(); }, [addressError, busy, disabled]);
   const dirty = url !== (profile?.obs.webSocketUrl ?? createDefaultIntegrationProfile().obs.webSocketUrl) || passwordEdited;
+  const reportReadError = (message: string): void => setError(previous => previous ? `${previous} ${message}` : message);
   const save = async (connect: boolean, silent = false): Promise<boolean> => {
     setFeedbackTarget('manual');
     if (disabled || busy) { setError('现在无法保存 OBS 设置，请稍后再试。'); return false; }
@@ -49,9 +50,8 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
       useIntegrationStore.getState().setProfile(next); onPassword(''); setSaved(!silent);
       if (connect) {
         const result = await linkDesktopViewModel.connectObs();
-        useIntegrationStore.getState().setObs(result);
-        if (result.status === 'connected') useIntegrationStore.getState().setInventory(await linkDesktopViewModel.readObsInventory());
-        else setError('没有连上 OBS，请检查地址、密码，以及 OBS 的 WebSocket 服务是否已打开。');
+        rememberObsConnection(result);
+        await refreshConnectedObsInventory(reportReadError);
       }
       return true;
     } catch (failure) {
@@ -80,12 +80,14 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
     try {
       if (!useIntegrationStore.getState().profile) await linkDesktopViewModel.saveIntegrationProfile({ profile: createDefaultIntegrationProfile() });
       const result = localObsConnectionResultSchema.parse(await linkDesktopViewModel.connectLocalObs());
-      const updated = await linkDesktopViewModel.loadIntegrationProfile();
-      if (updated) useIntegrationStore.getState().setProfile(updated);
+      rememberObsConnection(result.snapshot);
       onUrl(result.address); onPassword('');
-      useIntegrationStore.getState().setObs(result.snapshot);
-      useIntegrationStore.getState().setInventory(await linkDesktopViewModel.readObsInventory());
       setSaved(true);
+      await refreshConnectedObsProfile(reportReadError);
+      const current = useIntegrationStore.getState().obs;
+      if (current.status === 'connected' && current.connection === result.snapshot.connection) {
+        await refreshConnectedObsInventory(reportReadError);
+      }
     } catch (failure) { setError(toUserErrorMessage(failure)); }
     finally { setOperation(null); onBusy(false); }
   };
@@ -104,25 +106,28 @@ export function ObsDeviceSettings({ url, password, passwordEdited, onUrl, onPass
   };
   const sourceErrors = Object.entries(sourceSizeErrors ?? {});
   const connected = obs.status === 'connected';
+  const videoNotice = originalVideoNotice(obs);
   const feedback = <>
     {saved && <Notice tone="success">连接配置已保存到本机。</Notice>}
     {error && <Notice tone="error">{error}</Notice>}
   </>;
   return <section className="settings-columns settings-device-layout" aria-label="OBS 连接设置" aria-busy={busy}>
     <div className="settings-stack">
-      <Card className="settings-device-lead" title={connected ? 'OBS 已连接' : operation === 'connecting' || operation === 'local' ? '正在连接 OBS' : 'OBS 还没连接'}
-        description={connected ? connectedAddress ?? '还没读到连接地址' : '自动查找这台电脑上正在运行的 OBS。'}
+      <Card className="settings-device-lead" title={connected ? connection.state === 'ready' ? 'OBS 已连接' : 'OBS 连接未确认' : operation === 'connecting' || operation === 'local' ? '正在连接 OBS' : 'OBS 还没连接'}
+        description={connected ? connection.detail : '自动查找这台电脑上正在运行的 OBS。'}
         actions={connected ? <Button variant="secondary" loading={operation === 'disconnecting'} disabled={disabled || busy} onClick={() => void disconnect()}>断开 OBS</Button>
           : <Button variant={dirty ? 'secondary' : 'primary'} icon={Monitor} loading={operation === 'local'} disabled={disabled || busy} onClick={() => void automatic()}>连接本机 OBS</Button>}>
         <Switch label="启动时自动连接 OBS" checked={profile?.obs.autoConnectOnLaunch !== false} disabled={disabled || busy} onChange={event => void saveAutoConnect(event.currentTarget.checked)} />
         {feedbackTarget === 'local' && feedback}
         {preferenceFeedback && <span className="settings-saved" role="status">{preferenceFeedback}</span>}
       </Card>
-      <Card title="预览画面检查">
+      <Card title="OBS 版本和组件">
+        {videoNotice && <Notice tone="warning">{videoNotice}</Notice>}
         {sourceErrors.length ? <Notice tone="warning" title={`${sourceErrors.length} 个来源要检查，其他场景可以正常用`}><ul className="settings-list">{sourceErrors.map(([name, reason]) => <li key={name}><strong>{name}</strong>：{reason}</li>)}</ul></Notice> : null}
-        <ObsPreviewSetup disabled={disabled || busy} notify={notify} beforeRepair={() => dirty
+        {(!connected || connection.state === 'ready') && <ObsPreviewSetup disabled={disabled || busy} notify={notify} beforeRepair={() => dirty
           ? Promise.reject(new Error('请先保存或撤销手动连接的修改，再修复预览组件'))
-          : Promise.resolve()} />
+          : Promise.resolve()} />}
+        {connected && connection.state !== 'ready' && <p>确认 OBS 连接后再检查预览画面。</p>}
       </Card>
     </div>
     <aside className="settings-device-aside settings-stack" aria-label="按地址连接 OBS">

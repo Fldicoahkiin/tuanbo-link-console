@@ -2,7 +2,7 @@ import { deskStatusSchema, deskNodesSchema, deskPlanSchema, deskNotesSchema } fr
 import { effectLibrarySchema, effectCoverageSchema, effectRequirementsSchema, obsProjectorDisplaysSchema, obsProjectorSelectionSchema } from '@tb/schema';
 import { vjDeckSchema, vjDeckStateSchema, vjFrameTargetSchema, vjGeometryDragResultSchema, vjGeometryDragSchema, vjGroupLaunchSchema, vjLaunchSchema, vjMapOutputSchema, vjMixSchema, vjTestPatternSchema } from '@tb/schema';
 import { lightingModelStatusSchema, stageMaterialPlaybackSchema } from '@tb/schema';
-import { ma2TimelineEditRequestSchema, ma2TimelineEditResultSchema } from '@tb/schema';
+import { ma2TimelineDeleteRequestSchema, ma2TimelineDeleteResultSchema, ma2TimelineEditRequestSchema, ma2TimelineEditResultSchema } from '@tb/schema';
 import { ma2LayoutDirectoryRequestSchema, ma2LayoutDirectorySchema, ma2LayoutUpdateRequestSchema } from '@tb/schema';
 import { ma2ExecutorPageDirectorySchema, ma2ExecutorPageSchema, ma2ExecutorPageDirectoryRequestSchema, ma2ExecutorPageRequestSchema, ma2ExecutorUpdateRequestSchema, ma2ExecutorUpdateResultSchema, ma2ExecutorInputSchema, ma2ExecutorChannelSchema, ma2ExecutorChannelChoiceRequestSchema } from '@tb/schema';
 import { ma2ButtonLiveRequestSchema, ma2ButtonLiveSchema, ma2CurrentCueRequestSchema, ma2CurrentCueSchema, ma2WebRemoteStateSchema } from '@tb/schema';
@@ -76,6 +76,56 @@ const workbenchAiApi = (): WorkbenchAiApi => ({
   identifyStageRow: async payload => stageIdentifyReceiptSchema.parse(await invoke('link:ma2-stage-identify', stageIdentifySchema.parse(payload))),
   setMusicCueTempo: async input => { await invoke('link:ma2-stage-rig-tempo', musicTempoSchema.parse(input)); },
 });
+
+// This sandboxed preload runs in Chromium; main-process type checking deliberately excludes the DOM library.
+type PreviewPort = {
+  onmessage: ((event: { data: unknown }) => void | Promise<void>) | null;
+  addEventListener(event: 'close', listener: () => void): void;
+  postMessage(message: unknown, transfer?: ArrayBuffer[]): void;
+  close(): void;
+};
+declare const MessageChannel: { new(): { port1: PreviewPort; port2: PreviewPort } };
+declare const window: {
+  location: { protocol: string; origin: string };
+  postMessage(message: unknown, target: string, ports: PreviewPort[]): void;
+  addEventListener(event: 'pagehide', listener: () => void): void;
+};
+
+/** The port can only pull preview pixels. Every pull still uses the authorized main IPC. */
+function obsFramePortSource(read: LinkDesktopApi['getObsLiveFrame']) {
+  let active: PreviewPort | null = null;
+  const close = (): void => { active?.close(); active = null; };
+  const open = (requestId: string): void => {
+    close();
+    const { port1, port2 } = new MessageChannel();
+    active = port1;
+    let reading = false;
+    port1.onmessage = async event => {
+      if (reading || active !== port1) return;
+      reading = true;
+      try {
+        const edge: unknown = event.data;
+        if (edge !== undefined && typeof edge !== 'number') throw new Error('OBS 预览画面尺寸无效');
+        const frame = await read(edge);
+        if (active !== port1) return;
+        const buffer = frame.rgba.buffer;
+        if (!(buffer instanceof ArrayBuffer)) throw new Error('OBS 预览画面数据不完整');
+        port1.postMessage(frame, [buffer]);
+      } catch (error) {
+        if (active === port1) port1.postMessage({ error: error instanceof Error ? error.message : String(error) });
+      } finally { reading = false; }
+    };
+    port1.addEventListener('close', () => { if (active === port1) close(); });
+    // Packaged file pages require '*' for postMessage to the same window.
+    const target = window.location.protocol === 'file:' ? '*' : window.location.origin;
+    window.postMessage({ kind: 'obs-preview-port', requestId }, target, [port2]);
+  };
+  return { open, close };
+}
+
+const getObsLiveFrame: LinkDesktopApi['getObsLiveFrame'] = maxEdge => invoke('link:obs-live-frame', maxEdge);
+const previewFrames = obsFramePortSource(getObsLiveFrame);
+window.addEventListener('pagehide', previewFrames.close);
 
 const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   openNativeProgram: request => invoke('link:native-program-open', nativeProgramOpenSchema.parse(request)),
@@ -240,6 +290,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   ma2TimecodeRanges: async source => ma2TimecodeRangesSchema.parse(await invoke('link:ma2-timecode-ranges', ma2RangeSourceSchema.parse(source))),
   createMa2Cue: async payload => ma2NewCueResultSchema.parse(await invoke('link:ma2-new-cue', ma2NewCueRequestSchema.parse(payload))),
   cancelMa2Read: (id) => invoke('link:ma2-read-cancel', id),
+  deleteMa2Timeline: async payload => ma2TimelineDeleteResultSchema.parse(await invoke('link:ma2-timeline-delete', ma2TimelineDeleteRequestSchema.parse(payload))),
   editMa2Timeline: async payload => ma2TimelineEditResultSchema.parse(await invoke('link:ma2-timeline-edit', ma2TimelineEditRequestSchema.parse(payload))),
   createMa2: (payload) => invoke('link:ma2-create', payload),
   readMa2Executor: (payload) => invoke('link:ma2-executor', payload),
@@ -423,7 +474,8 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   readObsLiveScene: () => invoke('link:obs-live-scene'),
   editObsLiveScene: (edit) => invoke('link:obs-live-edit', edit),
   onObsLiveChanged: (listener) => { const notify = (): void => listener(); ipcRenderer.on('link:obs-live-changed', notify); return () => { ipcRenderer.removeListener('link:obs-live-changed', notify); }; },
-  getObsLiveFrame: () => invoke('link:obs-live-frame'),
+  getObsLiveFrame,
+  openObsLiveFramePort: previewFrames.open,
   audioDesk: async request => deskResultSchema.parse(await invoke('link:audio-desk', deskRequestSchema.parse(request))),
   onAudioDesk: listener => {
     const notify = (_: Electron.IpcRendererEvent, data: unknown): void => listener(deskResultSchema.parse(data));
@@ -439,11 +491,14 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
     ipcRenderer.on('link:window-visible', notify);
     return () => { ipcRenderer.removeListener('link:window-visible', notify); };
   },
-  closeObsLivePreview: () => invoke('link:obs-live-close'),
-  repairObsBridge: () => invoke('link:obs-bridge-repair'),
+  closeObsLivePreview: () => { previewFrames.close(); return invoke('link:obs-live-close'); },
+  repairObsBridge: mode => invoke('link:obs-bridge-repair', mode),
+  checkObsRelease: () => invoke('link:obs-release-check'),
+  launchObsInstaller: version => invoke('link:obs-release-install', version),
   getObsSourceScreenshot: (payload) => invoke('link:obs-source-screenshot', payload),
-  executeObsAction: (action) => invoke('link:obs-execute', action),
+  executeObsAction: (action, origin) => invoke('link:obs-execute', action, origin),
   executeManagedMediaEvent: (payload) => invoke('link:obs-execute-managed-media', payload),
+  previewManagedLook: (payload) => invoke('link:obs-preview-managed-look', payload),
   seekManagedMedia: (payload) => invoke('link:obs-seek-managed-media', payload),
   startExternalApplication: (id) => invoke('link:process-start', id),
   refreshExternalApplication: (id) => invoke('link:process-refresh', id),

@@ -1,10 +1,10 @@
-import { MANAGED_OBS_SCENE_NAME, compileManagedMediaTimeline, type ManagedMediaEvent } from './managed-media-timeline';
-import { playbackFramesPerSecond } from './mtc-timecode';
+import { MANAGED_OBS_SCENE_NAME, type ManagedMediaEvent } from './managed-media-timeline';
 import { materialPositionMs } from './picture-follow';
+import { playbackFramesPerSecond } from './mtc-timecode';
 import type { LinkDesktopApi, LinkLogEntryDto } from './link-desktop-contract';
 import type { LinkRunMode } from './cue-runtime';
 import type { LinkAction, LinkCue, LinkProject } from '@tb/schema';
-import { SceneOutputTimeline } from './scene-output-timeline';
+import { CompiledPicturePlan, type SceneOutputTimeline } from './scene-output-timeline';
 
 /** What a media step came to, as the main process's OBS output tells it. `withdrawn`: none of
  * its requests went out; `unanswered`: one went out and OBS never answered, so it may or may
@@ -63,11 +63,11 @@ export class ManagedOutputRuntime {
     private readonly dependencies: ManagedOutputRuntimeDependencies
   ) {}
 
-  selectItem(itemId: string): readonly ManagedMediaEvent[] {
-    const { events } = compileManagedMediaTimeline(this.project, itemId);
-    this.preparedScenes = new SceneOutputTimeline(this.project, itemId, events);
+  selectItem(itemId: string, plan = new CompiledPicturePlan(this.project, itemId)): readonly ManagedMediaEvent[] {
+    if (plan.project !== this.project || plan.itemId !== itemId) throw new Error('准备好的画面与当前节目不一致');
+    this.preparedScenes = plan.timeline;
     this.resetExecution();
-    return events;
+    return plan.events;
   }
 
   /** A newer version of the song's plan while it plays (0.5.9 R9): what is derived from the project is replaced, the

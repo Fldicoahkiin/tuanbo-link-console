@@ -127,10 +127,10 @@ export class StageIdentification {
   selectedCoverage(requirements: string[][], version: string, run: StageRun) {
     return this.sequence(() => selectedLightCoverage(requirements, version, selectedPlayback(), run));
   }
-  startSelected(input: SelectedLightRequest, show: string, run: StageRun, release: StageRun, version: string) {
+  startSelected(input: SelectedLightRequest, show: string, run: StageRun, release: StageRun, version: string, applied?: () => void) {
     return this.sequence(async () => {
       let coverage = { count: 0, skipped: 0 };
-      const receipt = await this.install([],0,{input, report: result => { coverage=result; }},run,release,version,60);
+      const receipt = await this.install([], 0, { input, report: result => { coverage = result; applied?.(); } }, run, release, version, 60);
       return { ...receipt, ...coverage, show };
     });
   }

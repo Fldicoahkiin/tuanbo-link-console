@@ -6,7 +6,8 @@ import { createEmptyLinkProject, createLightingDocument, createLightingUserLibra
 import { loadMa2Sequence, storeMa2Sequence } from './ma2-sequence-snapshot';
 import { demoDesk, deskEditCommand, editReferenceAudioCommand } from '@tb/core/link';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LinkProjectService } from './link-project-service';
+import { LinkProjectService, readProjectText } from './link-project-service';
+import { writeFileAtomically } from './atomic-file';
 import { WaveformService } from './waveform-service';
 import { decodedWaveform, loudest } from './fixtures/decoded-waveform';
 
@@ -22,7 +23,7 @@ afterEach(async () => {
 });
 
 describe('LinkProjectService', () => {
-  it('首次保存软件控台原样备份 v19，重开 v20 保留舞台、场景和灯光点', async () => {
+  it('首次保存软件控台原样备份 v19，重开 v23 保留舞台、场景和灯光点', async () => {
     const directory = await createTestDirectory();
     const path = join(directory, '舞台.tblink'), backup = join(directory, '舞台（旧版本可打开的备份）.tblink');
     cleanupFiles.push(path, backup);
@@ -36,11 +37,103 @@ describe('LinkProjectService', () => {
     } }).execute(old);
     expect(await service.save(path, next)).toBe(backup);
     const reopened = await new LinkProjectService().open(path);
-    expect(reopened.schemaVersion).toBe(20);
+    expect(reopened.schemaVersion).toBe(23);
     expect(reopened.desk).toEqual(next.desk);
     expect(reopened.rundown[0]?.deskTrack).toEqual(next.rundown[0]?.deskTrack);
     expect(await service.save(path, reopened)).toBeNull();
     expect(await readFile(backup, 'utf8')).toBe(content);
+  });
+
+  it('按解码后的长度检查大工程，跨块的中文不会误判，拒绝超限后仍能读取原文', async () => {
+    const path = join(await createTestDirectory(), '长文本.tblink');
+    const text = 'a'.repeat(65535) + '节目';
+    await writeFile(path, text);
+    cleanupFiles.push(path);
+    await expect(readProjectText(path, text.length - 1)).rejects.toThrow('工程太大');
+    expect(await readProjectText(path, text.length)).toBe(text);
+    expect(await readProjectText(path)).toBe(text);
+  });
+
+  it('已有更新版工程的内容在打开、保存、另存或写恢复副本时都受到保护', async () => {
+    const directory = await createTestDirectory();
+    const path = join(directory, '现场.tblink');
+    cleanupFiles.push(path);
+    const project = createEmptyLinkProject('排练');
+    const fields = Object.fromEntries(Object.entries(project).filter(([key]) => key !== 'schemaVersion'));
+    const original = JSON.stringify({ ...fields, rundown: [{ id: 'song', title: '节目', notes: '大段内容'.repeat(60_000),
+      pixelTrack: { width: 16, height: 16, cues: [] } }], schemaVersion: 24 });
+    await writeFile(path, original);
+    const service = new LinkProjectService();
+    const reason = '请用创建它的版本打开';
+    await expect(service.open(path)).rejects.toThrow(reason);
+    for (const schemaVersion of [1, 2, 3, 4] as const) {
+      await expect(service.olderFormatFile(path, schemaVersion)).rejects.toThrow(reason);
+      await expect(service.save(path, { ...project, schemaVersion }, { replaceOlderFormat: true, backupOriginal: true })).rejects.toThrow(reason);
+    }
+    await expect(service.writeCopy(path, project)).rejects.toThrow(reason);
+    expect(await readFile(path, 'utf8')).toBe(original);
+    expect(await readdir(directory)).toEqual(['现场.tblink']);
+  });
+
+  it.each([[4, 20, 'wide'], [20, 21, 'tripleRows'], [4, 21, 'mono'], [21, 22, 'mirror']] as const)(
+    '含特效的工程从 %i 升到 %i 前先确认并逐字备份，重新打开仍有 %s', async (previous, version, kind) => {
+    const directory = await createTestDirectory(), path = join(directory, '特效.tblink');
+    const service = new LinkProjectService(), old = { ...createEmptyLinkProject('舞台'), schemaVersion: previous };
+    const original = serializeLinkProject(old);
+    const backup = join(directory, '特效（旧版本可打开的备份）.tblink');
+    cleanupFiles.push(path);
+    await writeFile(path, original);
+    const effects = [{ id: 'e', kind, offsetMs: 100, durationMs: 800 }];
+    const project = parseLinkProject({ ...old, schemaVersion: version,
+      mediaAssets: [{id: 'image', name: '舞台', kind: 'image', folderId: null, relativePath: 'assets/stage.png',
+        width: 1080, height: 1920, sha256: 'b'.repeat(64), byteLength: 1}],
+      rundown: [{ id: 'song', title: '节目', visualLayers: [{ id: 'v', name: '视频' }],
+        cues: version === 22 ? [{ id: 'c', name: '机位', layerId: 'v', durationMs: 2000, effects,
+          timecode: { hours: 0, minutes: 0, seconds: 3, frames: 0 },
+          actions: [{ kind: 'obs.setProgramScene', id: 's', label: '切换', sceneName: '侧面' }] }] : [],
+        referenceMediaClips: [{ id: 'p', assetId: 'image', layerId: 'v', label: '舞台',
+          startTimecode: {hours: 0, minutes: 0, seconds: 0, frames: 0}, durationMs: 3000, effects }] }] });
+    await expect(service.olderFormatFile(path, version)).resolves.toMatchObject({ pictureEffects: version === 22 ? 'camera' : version === 21 ? 'expanded' : true });
+    await expect(service.save(path, project)).rejects.toThrow('需要确认');
+    expect(await readFile(path, 'utf8')).toBe(original);
+    await service.save(path, project, { replaceOlderFormat: true });
+    cleanupFiles.push(backup);
+    expect(await readFile(backup, 'utf8')).toBe(original);
+    const song = (await service.open(path)).rundown[0]!;
+    expect(song.referenceMediaClips[0]!.effects).toEqual(effects);
+    if (version === 22) expect(song.cues[0]?.effects).toEqual(effects);
+    await expect(service.olderFormatFile(path, version)).resolves.toBeNull();
+  });
+
+  it('目标在版本检查后被其他程序换成新版工程，最终原子提交不能覆盖它', async () => {
+    const directory = await createTestDirectory(), path = join(directory, '旧版.tblink');
+    cleanupFiles.push(path);
+    const old = createEmptyLinkProject('先打开的版本');
+    const future = JSON.stringify({ ...old, schemaVersion: 24 });
+    await writeFile(path, serializeLinkProject(old));
+    const service = new LinkProjectService(undefined, async (destination, content, beforeReplace) => {
+      await writeFileAtomically(destination, content, async () => {
+        await writeFile(path, future);
+        await beforeReplace?.();
+      });
+    });
+    await expect(service.save(path, old)).rejects.toThrow('请用创建它的版本打开');
+    expect(await readFile(path, 'utf8')).toBe(future);
+    expect(await readdir(directory)).toEqual(['旧版.tblink']);
+  });
+
+  it('损坏的旧文件仍需确认并逐字保留备份', async () => {
+    const directory = await createTestDirectory(), path = join(directory, '旧工程.tblink');
+    const backup = join(directory, '旧工程（旧版本可打开的备份）.tblink');
+    cleanupFiles.push(path, backup);
+    const original = '{"schemaVersion":3,"name":"断电时的原文"';
+    await writeFile(path, original);
+    const project = { ...createEmptyLinkProject('恢复'), schemaVersion: 3 as const };
+    const service = new LinkProjectService();
+    expect(await service.olderFormatFile(path, 3)).toEqual({ backupName: '旧工程（旧版本可打开的备份）.tblink' });
+    await expect(service.save(path, project)).rejects.toThrow('要先确认');
+    await expect(service.save(path, project, { replaceOlderFormat: true })).resolves.toBe(backup);
+    expect(await readFile(backup, 'utf8')).toBe(original);
   });
   it('大序列单文件搬走可还原原文，首次覆盖 v3 留备份，损坏时保留最后一次完整保存', async () => {
     const directory = await createTestDirectory();
@@ -172,15 +265,14 @@ describe('LinkProjectService', () => {
     const project = createEmptyLinkProject('旧内容');
     const first = service.save(join(tmpdir(), 'queued.tblink'), project);
     const second = service.save(join(tmpdir(), 'queued.tblink'), { ...project, name: '最新内容' });
-    await Promise.resolve();
-    expect(writer).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(writer).toHaveBeenCalledTimes(1));
     releaseFirst();
     await Promise.all([first, second]);
     expect(contents.map((content) => (JSON.parse(content) as { name: string }).name)).toEqual(['旧内容', '最新内容']);
   });
 
   it('保存失败向调用方报错，之后的保存仍能执行', async () => {
-    const writer = vi.fn<typeof writeFile>().mockRejectedValueOnce(new Error('磁盘写入失败')).mockResolvedValue(undefined);
+    const writer = vi.fn<typeof writeFileAtomically>().mockRejectedValueOnce(new Error('磁盘写入失败')).mockResolvedValue(undefined);
     const service = new LinkProjectService(undefined, writer);
     const project = createEmptyLinkProject('重试工程');
     const first = service.save(join(tmpdir(), 'retry.tblink'), project);
@@ -626,7 +718,7 @@ describe('存成 0.5.8 打不开的格式之前（0.5.9 E9）', () => {
 
   it('备份写不出来就报错并写明原因，原文件不覆盖', async () => {
     const { directory, path, original } = await olderFile('演出');
-    const writer = vi.fn<typeof writeFile>();
+    const writer = vi.fn<typeof writeFileAtomically>();
     const copy = vi.fn(() => Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })));
     const service = new LinkProjectService(undefined, writer, copy);
     await expect(service.save(path, newer(), { replaceOlderFormat: true })).rejects.toThrow(/这次没有保存，原来的工程文件没有动.*原因：EACCES: permission denied/);

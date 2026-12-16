@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { stat, statfs } from 'node:fs/promises';
-import { obsOutputSceneName, firstTimeWarning, frameAtMilliseconds, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies } from '@tb/core/link';
+import { MANAGED_OBS_SCENE_NAME, obsOutputSceneName, firstTimeWarning, pictureProgramScene, preciseSeekAssetIds, preflightLogEntries, projectFromObsSnapshot, runLinkPreflight, type CompiledPicturePlan, type LinkActionExecutor, type ManagedMediaEvent, type ManagedMediaOutcome, type ObsProgramSessionDependencies, type RunningPictureSeek } from '@tb/core/link';
 import type { LinkProject, NativeObsPrepare } from '@tb/schema';
 import type { ObsWebSocketAdapter } from './obs-websocket-adapter';
 import { MediaOnAirError, MediaOutOfStepError, type ObsMediaScenes } from './obs-media-scenes';
@@ -12,7 +12,7 @@ import type { ObsNativeSeek } from './obs-native-seek';
 import type { NativePlayerService } from './native-player-service';
 import type { LinkLogInput, LinkRunLogger } from './run-logger';
 import { redactValue } from './run-logger';
-import { ObsMediaPreload, ObsPreparationNotNeeded, ObsPreparationOutdated, type HeldPictures } from './obs-media-preload';
+import { ObsMediaPreload, ObsPreparationNotNeeded, ObsPreparationOutdated, type HeldPictures, type ObsPreparationPhase } from './obs-media-preload';
 import { obsMediaDecodeTargets } from './obs-media-decode';
 import { obsMediaCachePaths } from './obs-media-paths';
 import { PreparationSteps, SLOW_PREPARATION_STEP_MS } from './preparation-log';
@@ -21,7 +21,8 @@ import { PreparationSteps, SLOW_PREPARATION_STEP_MS } from './preparation-log';
 export class ObsPreparationCancelled extends Error {}
 
 export type NativeObsOutputs = Omit<ObsProgramSessionDependencies, 'state' | 'cueReport' | 'mediaReport' | 'fault'> & {
-  preloadResources: (assertCurrent: () => void, phase?: 'idle' | 'playback' | 'background' | 'reconnect') => Promise<void>;
+  preparedPicture?: () => CompiledPicturePlan;
+  preloadResources: (assertCurrent: () => void, phase?: ObsPreparationPhase) => Promise<void>;
   /** OBS forgot this song's owned scenes after a reconnect: prepare them again, without warming any decoder. */
   restoreScenes: (assertCurrent: () => void) => Promise<void>;
   holdOutputs: NonNullable<ObsProgramSessionDependencies['holdOutputs']>;
@@ -123,9 +124,9 @@ export function pictureReadBack(obs: Pick<ObsWebSocketAdapter, 'readPicture'>, d
  * (0.5.9 E16) leaves the clip shown and located as OBS has it: it counts as located, nothing is sent again, and the
  * run log gets one line with the clip's red text; the text goes back to the picture session, which lists it as the
  * clip's own part (0.5.9 R9). */
-export function pictureSeekStep(decoders: Pick<ObsMediaPreload, 'seek'>, log: PictureLog): (event: ManagedMediaEvent, path: string) => Promise<string | null> {
-  return async (event, path) => {
-    const problem = await decoders.seek(event, path);
+export function pictureSeekStep(decoders: Pick<ObsMediaPreload, 'seek'>, log: PictureLog): (event: ManagedMediaEvent, path: string, running?: RunningPictureSeek) => Promise<string | null> {
+  return async (event, path, running) => {
+    const problem = await decoders.seek(event, path, running);
     if (problem === null) return null;
     void log.record({ level: 'error', category: 'device', device: '后台画面', projectId: log.projectId, itemId: log.itemId,
       message: problem, result: 'failed', details: { clipId: event.clipId } })
@@ -337,9 +338,11 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
   const holdMaterials = materialTargets.map(target => ({ sourceName: target.sourceName, image: target.asset.kind === 'image' }));
   const hold = pictureHold(preload, obs.mediaScenes, holdMaterials, services.held, [() => logger.flush(), releaseCapture]);
   /** The scenes the song's plan switches to and its materials' scenes: where our music item goes. */
+  const effectCameras = () => preload.preparedPicture.timeline.cameraLookScenes;
   const songScenes = (): string[] => {
     const item = project.rundown.find(entry => entry.id === itemId);
     return [...new Set([...(item?.cues ?? []).filter(cue => cue.enabled).flatMap(cue => cue.actions.flatMap(action => action.kind === 'obs.setProgramScene' ? [action.sceneName] : [])),
+      ...effectCameras().length ? [MANAGED_OBS_SCENE_NAME] : [],
       ...materialTargets.map(target => obsOutputSceneName(target.sceneName))])];
   };
   const connectMusic = async (target: NativePlayerService['audioCaptureIdentity'], assertCurrent: () => void): Promise<void> => {
@@ -395,9 +398,9 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
   };
   const music = pictureMusicScenes(obs, pictureLog, musicScenes,
     notice => { captureNotice = notice; });
-  const retarget = async (next: LinkProject, frame: number, settled: () => void): Promise<void> => {
+  const retarget = async (next: LinkProject, frame: number, settled: () => void, plan: CompiledPicturePlan): Promise<void> => {
     project = next;
-    preload.retarget(next, itemId);
+    preload.retarget(next, itemId, plan);
     const known = new Set(materialTargets.map(target => target.sourceName));
     let hardware = materialTargets.filter(target => target.hardwareDecode).length;
     // Within the decode budget of the preparation (`obsMediaDecodeTargets`).
@@ -407,7 +410,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     if (added.length) void prepareAdded(added, settled);
     // Only where the music capture was set up for this song.
     if (!capture) return;
-    const scene = pictureProgramScene(preload.timeline.pictureAt(frame).target);
+    const scene = pictureProgramScene(preload.pictureAt(frame).target);
     await music(songScenes(), scene === null ? null : obsOutputSceneName(scene));
   };
   const outputs: NativeObsOutputs = {
@@ -438,11 +441,9 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       }
       const profile = await profiles.loadProfile(); assertCurrent();
       if (!profile) throw new Error('本机连接设置还没保存');
-      address = profile.obs.webSocketUrl;
-      const openingFrame = frameAtMilliseconds(positionMs, request.snapshot.frameRate);
-      const opening = preload.timeline.at(openingFrame);
-      const openingDecoders = new Map(preload.initialEntries(openingFrame)
-        .map(event => [event.sourceName, event]));
+      const connectedAddress = obs.getSnapshot().connectedAddress ?? profile.obs.webSocketUrl;
+      address = connectedAddress;
+      const opening = preload.initialEntries(positionMs, preparationPhase);
       // Selection can warm quietly in sequence. At an explicit cold playback
       // admission, two independent decoders overlap so four layers do not
       // consume the entire one-second window before the structure is ready.
@@ -478,19 +479,17 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
               obsMediaCachePaths(path, asset.sha256), target, hardwareDecode);
             preload.register(project.projectId, asset, absolute, target.sourceName);
             assertCurrent();
-            // After a reconnect the picture is rebuilt at the current position, not the opening one.
-            const openingEvent = preparationPhase === 'reconnect' ? undefined : openingDecoders.get(target.sourceName);
+            const openingEvent = opening.decoders.get(target.sourceName);
             if (openingEvent) {
               phase = '解码预热'; timings.push({ phase, atMs: performance.now() - assetStarted });
               const primeSlot = nextPrimeSlot++ % primeTails.length;
               const priming = primeTails[primeSlot]!.then(async () => {
                 assertCurrent();
-                await seek.prepare(profile.obs.webSocketUrl); assertCurrent();
+                await seek.prepare(connectedAddress); assertCurrent();
                 await preload.prime(openingEvent, assertCurrent);
-                // The idle selected-program preparation has no one-second
-                // participation deadline. A cold auto-next song prepares only
-                // its opening here; its successor uses the regular lookahead.
-                if (preparationPhase === 'idle') await preload.primeFollowing(openingEvent, assertCurrent);
+                // All starts can reserve a continuous split. Only an idle
+                // selection has time to physically warm another decoder.
+                await preload.primeFollowing(openingEvent, assertCurrent, preparationPhase);
               });
               // This slot is only a barrier; the owning asset retains the error.
               primeTails[primeSlot] = priming.then(() => undefined, () => undefined);
@@ -546,6 +545,11 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       // The plan as it is now: after a reconnect, a newer one the song took (R9).
       const upcoming = songScenes();
       const prepareStructure = async (): Promise<void> => {
+        const cameras = effectCameras();
+        if (cameras.length) {
+          await obs.mediaScenes.prepareCameraLooks(cameras);
+          assertCurrent();
+        }
         for (const entry of opening.cues) for (const action of entry.cue.actions) {
           if (action.kind !== 'obs.setProgramScene' || !action.sceneLayers) continue;
           await obs.mediaScenes.prepareComposition(action.sceneName, action.sceneLayers, upcoming.filter(name => name !== action.sceneName));
@@ -553,7 +557,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
         }
       };
       await prepareStructure(); assertCurrent();
-      if (materialTargets.length) { await obs.mediaScenes.prepareOutputLayout(); assertCurrent(); }
+      if (materialTargets.length || effectCameras().length) { await obs.mediaScenes.prepareOutputLayout(); assertCurrent(); }
       measure('机位结构');
       await logger.record({ level: 'info', category: 'preflight', device: '后台画面', projectId: project.projectId, itemId: request.snapshot.item.id,
         message: '画面准备完成', result: 'succeeded',
@@ -569,16 +573,17 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       await verifyPreparedMedia(identities, assertCurrent);
       if (services.audioIdentity) await connectMusic(services.audioIdentity(), assertCurrent);
     },
+    repositionPreload: frame => preload.reposition(frame),
     prepareUpcoming: (frame, assertCurrent, spaced) => obs.preparePlaybackMedia(() => upcoming(frame, assertCurrent, spaced)),
     releaseOutputs: () => { released = true; return hold.release(); },
     holdOutputs: clips => { released = true; return hold.hold(clips); },
-    retargetOutputs: (next, frame, settled) => retarget(next, frame, settled),
+    retargetOutputs: retarget,
+    preparedPicture: () => preload.preparedPicture,
     clipReady: event => preload.clipState(event),
-    moveMedia: event => {
+    moveMedia: (event, sourcePosition) => {
       const decoder = preload.decoderOf(event.sourceName);
       if (decoder === null) return Promise.resolve();
-      const received = performance.now();
-      return obs.mediaScenes.moveClip({ ...event, sourceName: decoder }, () => event.sourceOffsetMs + performance.now() - received);
+      return obs.mediaScenes.moveClip({ ...event, sourceName: decoder }, sourcePosition);
     },
     relookMedia: event => {
       const decoder = preload.decoderOf(event.sourceName);
@@ -597,11 +602,11 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     // The picture session decides, by the counts in output-recovery.ts, whether a failed preparation goes again.
     prepareAgain: clipId => preload.prepareAgain(clipId),
     connected: () => obs.getSnapshot().status === 'connected',
-    seekMedia: async event => {
+    seekMedia: async (event, running) => {
       if (!address) throw new Error('画面连接还没准备好');
       const target = address;
       await seek.prepare(target);
-      return seekStep(event, projects.resolveMediaAsset(path, event.relativePath));
+      return seekStep(event, projects.resolveMediaAsset(path, event.relativePath), running);
     }
   };
   return outputs;

@@ -1,4 +1,4 @@
-import { deriveShowState, showGate, type ShowGate, type ShowInputs, type ShowOperation, type ShowState } from '@tb/core/link';
+import { deriveShowState, holdForShow, showGate, type ShowGate, type ShowInputs, type ShowOperation, type ShowState } from '@tb/core/link';
 import { linkShowActivitySchema, type LinkShowActivity, type LinkShowState } from '@tb/schema';
 import type { NativeProgramSnapshot } from './native-program-service';
 
@@ -31,6 +31,7 @@ export class ShowStateService {
   private p1: ShowP1Source | null = null;
   private show: ShowState;
   private published: string;
+  private epoch = 0;
 
   constructor(private readonly program: ShowProgramSource, private readonly publish: (show: LinkShowState) => void,
     private readonly lighting: ShowLightingSource | null = null) {
@@ -44,6 +45,14 @@ export class ShowStateService {
   /** Whether `op` may run now: the main process's own question, asked again after the window's. */
   gate(op: ShowOperation, itemId?: string): ShowGate { return showGate(op, this.show, itemId); }
 
+  /** A stopped preview must never outlive its idle interval, even if a quick start/stop
+   * takes the show back to idle before its file or OBS request finishes. */
+  beginPictureEdit(op: 'editor.preview' | 'obs.standalonePrepare'): () => boolean {
+    holdForShow(operation => this.gate(operation), op);
+    const epoch = this.epoch;
+    return () => this.epoch === epoch && this.gate(op).kind === 'allow';
+  }
+
   /** The window reports what only it knows (link:show-activity). */
   report(value: unknown): void {
     this.activity = linkShowActivitySchema.parse(value);
@@ -56,6 +65,7 @@ export class ShowStateService {
 
   /** The window's page is gone (its renderer exited, or a new page replaced it): what it reported is gone with it. */
   pageGone(): void {
+    this.epoch++;
     this.activity = noActivity;
     this.update();
   }
@@ -72,6 +82,7 @@ export class ShowStateService {
   /** Sent only when the show changed: the player's position moves on every state, the show does not. */
   private update(): void {
     const next = this.derive(), text = JSON.stringify(next);
+    if (next.phase !== this.show.phase) this.epoch++;
     this.show = next;
     if (text === this.published) return;
     this.published = text;

@@ -2,7 +2,9 @@ import { constants as bufferLimits } from 'node:buffer';
 import { parseChunked, stringifyChunked } from '@discoveryjs/json-ext';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
+import { constants } from 'node:fs';
+import { hashFile } from './media-digest';
+export { hashFile } from './media-digest';
 import { access, copyFile, mkdir, open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
@@ -18,7 +20,8 @@ import {
   type LinkProjectAssetRelinkResult
 } from '@tb/schema';
 import { isProjectAssetPath, MEDIA_EXTENSIONS, REFERENCE_AUDIO_EXTENSIONS, type LinkProjectAssetInspection } from '@tb/core/link';
-import { writeChunksAtomically, writeFileAtomically } from './atomic-file';
+import { writeFileAtomically } from './atomic-file';
+import { inspectProjectDestination, verifyProjectDestination } from './project-file-version';
 import { recoverMa2Read } from './ma2-read-recovery';
 import { recoverMa2Material } from './ma2-material-recovery';
 import { VerifiedMediaFiles } from './verified-media-files';
@@ -30,7 +33,7 @@ import {
   type ReferenceAudioExtractor
 } from './reference-audio-extractor';
 
-export const REFERENCE_AUDIO_CONTAINER_EXTENSIONS: ReadonlySet<string> = new Set(['.avi', '.m4v', '.mkv', '.mov', '.mp4', '.webm']);
+export const REFERENCE_AUDIO_CONTAINER_EXTENSIONS: ReadonlySet<string> = MEDIA_EXTENSIONS.video;
 /** The waveform worker's output limit, and room for that many peaks as JSON. */
 const MAX_WAVEFORM_PEAKS = 500_000;
 const MAX_WAVEFORM_CACHE_BYTES = 16 * 1024 * 1024;
@@ -52,7 +55,7 @@ export type WaveformCacheEntry = { peaks: number[]; sourceVerified: boolean };
 
 /** Saving over a file that 0.5.8 and earlier still open, with content they cannot: the operator is asked first
  * (main process link:save-project), and the file is kept beside it under this name. */
-export type OlderFormatFile = { backupName: string };
+export type OlderFormatFile = { backupName: string; pictureEffects?: boolean | 'expanded' | 'camera' };
 const OLDER_FORMAT_BACKUP = '旧版本可打开的备份';
 const MAX_OLDER_FORMAT_BACKUPS = 99;
 
@@ -66,14 +69,18 @@ export type ImportedReferenceAudio = {
 export class LinkProjectService {
   private readonly fileAccess = new Map<string, Promise<void>>();
   private readonly pendingSaves = new ProjectWriteQueue((path, project, options) => this.withProjectFile(path, () => this.writeSavedProject(path, project, options)));
-  private readonly verifiedMedia = new VerifiedMediaFiles(hashFile);
-  private readonly referenceAudioCache = new ReferenceAudioCache(hashFile);
+  readonly verifiedMedia: VerifiedMediaFiles;
+  private readonly referenceAudioCache: ReferenceAudioCache;
 
   constructor(
     private readonly extractAudioTrack: ReferenceAudioExtractor = extractReferenceAudioTrack,
-    private readonly writeProject: (path: string, content: Iterable<string>) => Promise<void> = writeChunksAtomically,
-    private readonly copyBackup: (source: string, destination: string, mode: number) => Promise<void> = copyFile
-  ) {}
+    private readonly writeProject: (path:string,content:Iterable<string>,beforeReplace?:()=>Promise<void>)=>Promise<void> = writeFileAtomically,
+    private readonly copyBackup: (source: string, destination: string, mode: number) => Promise<void> = copyFile,
+    private readonly digest: typeof hashFile = hashFile
+  ) {
+    this.verifiedMedia = new VerifiedMediaFiles(digest);
+    this.referenceAudioCache = new ReferenceAudioCache(digest);
+  }
 
   async open(projectPath: string): Promise<LinkProject> {
     return (await this.openDocument(projectPath)).project;
@@ -137,25 +144,36 @@ export class LinkProjectService {
   async olderFormatFile(projectPath: string, schemaVersion: number): Promise<OlderFormatFile | null> {
     assertProjectExtension(projectPath);
     // Large lighting projects keep the old file automatically at the first v4 save.
-    if (schemaVersion !== 3) return null;
-    return this.withProjectFile(projectPath, async () => await diskIsOlderFormat(projectPath, legacyReadableSchemaVersion) ? { backupName: basename(await freeBackupPath(projectPath)) } : null);
+    return this.withProjectFile(projectPath, async () => {
+      const existing = await inspectProjectDestination(projectPath);
+      if (schemaVersion >= 20 && schemaVersion <= 22 && existing && existing.version < schemaVersion) {
+        return { backupName: basename(await freeBackupPath(projectPath)), pictureEffects: schemaVersion === 22 ? 'camera' : schemaVersion === 21 ? 'expanded' : true };
+      }
+      return schemaVersion === 3 && existing && existing.version <= legacyReadableSchemaVersion
+        ? { backupName: basename(await freeBackupPath(projectPath)) } : null;
+    });
   }
 
   /** A copy outside any project file, e.g. a recovery copy: atomic, without upgrade backups. */
   async writeCopy(copyPath: string, project: LinkProject): Promise<void> {
     assertProjectExtension(copyPath);
     return this.withProjectFile(copyPath, async () => {
+      const existing = await inspectProjectDestination(copyPath);
       if (project.schemaVersion >= 4) await verifyProjectSequences(project);
-      await this.writeProject(copyPath, savedProjectChunks(parseLinkProject(project)));
+      const content = savedProjectChunks(parseLinkProject(project));
+      await this.writeProject(copyPath, content, () => verifyProjectDestination(copyPath, existing));
     });
   }
 
   private async writeSavedProject(absolutePath: string, project: LinkProject, options: ProjectSaveOptions): Promise<string | null> {
     const content = savedProjectChunks(parseLinkProject(project));
+    const existing = await inspectProjectDestination(absolutePath);
     // Checked here, in the write queue, against the file as it is now: a save never makes a 0.5.8 file unopenable unasked.
     const largeFormat = project.schemaVersion >= 4;
     if (largeFormat) await verifyProjectSequences(project);
-    const olderFormat = project.schemaVersion > legacyReadableSchemaVersion && await diskIsOlderFormat(absolutePath, largeFormat ? project.schemaVersion - 1 : legacyReadableSchemaVersion);
+    const upgradeEffects = project.schemaVersion >= 20 && project.schemaVersion <= 22 && existing && existing.version < project.schemaVersion;
+    if (upgradeEffects && !options.replaceOlderFormat) throw new Error('首次保存轨道设置、调色或特效前需要确认，请重新保存工程');
+    const olderFormat = upgradeEffects || (existing && project.schemaVersion >= 5 && existing.version < project.schemaVersion) || existing && project.schemaVersion > legacyReadableSchemaVersion && existing.version <= (largeFormat ? 3 : legacyReadableSchemaVersion);
     if (olderFormat && !largeFormat && !options.replaceOlderFormat) throw new Error('这次没有保存：保存后 0.5.8 和更早的版本打不开这个工程，要先确认。请再保存一次，在提示里点“保存”');
     let kept = olderFormat ? await this.keepOlderFormat(absolutePath) : null;
     // The older-format backup is the file as it was; a second copy of it as .bak would add nothing.
@@ -184,7 +202,7 @@ export class LinkProjectService {
         await keepMigrationCopy(absolutePath, '.before-ma2-workflow.bak');
       }
     }
-    await this.writeProject(absolutePath, content);
+    await this.writeProject(absolutePath, content, () => verifyProjectDestination(absolutePath, existing));
     return kept;
   }
 
@@ -311,7 +329,7 @@ export class LinkProjectService {
       return this.importContainerAudio(assetsDirectory, projectDirectory, sourcePath, durationMs, startMs, preserveP1Duration);
     }
 
-    const digest = await hashFile(sourcePath);
+    const digest = await this.digest(sourcePath);
     const destination = join(assetsDirectory, `${digest}${extension}`);
 
     if (!(await pathExists(destination))) {
@@ -347,7 +365,7 @@ export class LinkProjectService {
       const extractedStat = await stat(temporaryPath);
       if (!extractedStat.isFile() || extractedStat.size <= 0) throw new Error('提取结果为空');
       const decodedDurationMs = await readExtractedAudioDuration(temporaryPath);
-      const digest = await hashFile(temporaryPath);
+      const digest = await this.digest(temporaryPath);
       const destination = join(assetsDirectory, `${digest}.wav`);
       if (await pathExists(destination)) await unlink(temporaryPath);
       else await rename(temporaryPath, destination);
@@ -362,7 +380,7 @@ export class LinkProjectService {
         await unlink(temporaryPath);
       } catch (cleanupError) {
         if (!isErrorWithCode(cleanupError, 'ENOENT')) {
-          throw new Error(`MP4 音轨导入失败且临时文件清理失败：${toMessage(error)}；清理失败：${toMessage(cleanupError)}`, {
+          throw new Error(`素材音轨导入失败且临时文件清理失败：${toMessage(error)}；清理失败：${toMessage(cleanupError)}`, {
             cause: new AggregateError([error, cleanupError])
           });
         }
@@ -379,19 +397,20 @@ export class LinkProjectService {
   ): Promise<LinkMediaAsset> {
     assertProjectExtension(projectPath);
     const extension = extname(sourcePath).toLowerCase();
-    if (!MEDIA_EXTENSIONS[metadata.kind].has(extension)) {
+    if (!MEDIA_EXTENSIONS[metadata.kind].has(extension) &&
+      !(metadata.kind === 'audio' && MEDIA_EXTENSIONS.video.has(extension))) {
       throw new Error(`不支持的${mediaKindLabel(metadata.kind)}格式：${extension || '无扩展名'}`);
     }
     await access(sourcePath, constants.R_OK);
     const sourceStat = await stat(sourcePath);
     if (!sourceStat.isFile() || sourceStat.size <= 0) throw new Error('媒体素材必须是非空文件');
 
-    const digest = await hashFile(sourcePath);
+    const digest = await this.digest(sourcePath);
     const projectDirectory = dirname(resolve(projectPath));
     const assetsDirectory = join(projectDirectory, 'assets', 'reference-media');
     const destination = join(assetsDirectory, `${digest}${extension}`);
     await mkdir(assetsDirectory, { recursive: true });
-    await copyIntoProject(sourcePath, destination, assetsDirectory, '导入媒体素材', digest);
+    await copyIntoProject(sourcePath, destination, assetsDirectory, '导入媒体素材', digest, this.digest);
 
     return linkMediaAssetSchema.parse({
       id: crypto.randomUUID(),
@@ -443,7 +462,7 @@ export class LinkProjectService {
       if (await pathExists(destination)) { result.push({ relativePath, status: 'present' }); continue; }
       if (!await pathExists(source)) { result.push({ relativePath, status: 'not-found' }); continue; }
       await assertRealPathInside(sourceFolder, source, `找回素材已拒绝：所选文件夹中的 ${relativePath} 经符号链接或目录联接指向该文件夹之外`);
-      if (await hashFile(source) !== sha256) { result.push({ relativePath, status: 'mismatch' }); continue; }
+      if (await this.digest(source) !== sha256) { result.push({ relativePath, status: 'mismatch' }); continue; }
       // Checked before mkdir, so a linked assets folder does not get folders created through it either.
       await assertRealPathInside(projectDirectory, dirname(destination), `找回素材已拒绝：工程文件夹中 ${relativePath} 所在的文件夹经符号链接或目录联接指向工程文件夹之外`);
       // P1 follow preflight blocks on a missing waveform, so it moves with its audio.
@@ -464,7 +483,7 @@ export class LinkProjectService {
         cache = { bytes, source: sourceBytes };
       }
       await mkdir(dirname(destination), { recursive: true });
-      await copyIntoProject(source, destination, dirname(destination), '找回素材', sha256);
+      await copyIntoProject(source, destination, dirname(destination), '找回素材', sha256, this.digest);
       // Copied byte for byte, the cache before its record, as saveWaveformCache writes them.
       if (cache) {
         await writeFileAtomically(waveformDestination, cache.bytes);
@@ -489,16 +508,17 @@ async function copyIntoProject(
   destination: string,
   assetsDirectory: string,
   operation: string,
-  expectedSha256: string
+  expectedSha256: string,
+  digest: typeof hashFile
 ): Promise<void> {
   if (await pathExists(destination)) {
-    if (await hashFile(destination) !== expectedSha256) throw new Error(`${operation}失败：工程里已有的素材和原文件不一致，请恢复原文件`);
+    if (await digest(destination) !== expectedSha256) throw new Error(`${operation}失败：工程里已有的素材和原文件不一致，请恢复原文件`);
     return;
   }
   const temporaryPath = join(assetsDirectory, `.${crypto.randomUUID()}.tmp`);
   await copyFile(sourcePath, temporaryPath, constants.COPYFILE_EXCL);
   try {
-    if (await hashFile(temporaryPath) !== expectedSha256) throw new Error('复制出来的文件和原文件不一致，原文件可能正在被修改');
+    if (await digest(temporaryPath) !== expectedSha256) throw new Error('复制出来的文件和原文件不一致，原文件可能正在被修改');
     await rename(temporaryPath, destination);
   } catch (error) {
     throw new Error(`${operation}失败；临时文件：${temporaryPath}`, { cause: error });
@@ -554,6 +574,26 @@ function isInsideFolder(folder: string, path: string): boolean {
   return inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 }
 
+/** File size counts UTF-8 bytes. Only check the decoded length when a
+ * project could exceed the runtime's single-string limit. */
+export async function readProjectText(path: string, limit: number = bufferLimits.MAX_STRING_LENGTH): Promise<string> {
+  const file = await open(path, 'r');
+  try {
+    if ((await file.stat()).size <= limit) return await file.readFile('utf8');
+    let length = 0;
+    const parts: string[] = [];
+    for await (const chunk of file.createReadStream({ encoding: 'utf8', autoClose: false })) {
+      const text = String(chunk);
+      length += text.length;
+      if (length > limit) throw new Error('工程太大，当前版本无法完整打开。原工程文件已保留。');
+      parts.push(text);
+    }
+    return parts.join('');
+  } finally {
+    await file.close();
+  }
+}
+
 async function realpathOfNearestExisting(path: string): Promise<string> {
   try {
     return await realpath(path);
@@ -598,38 +638,12 @@ async function readProjectValue(path: string, metadataOnly = false): Promise<unk
   }
 }
 
-export async function hashFile(filePath: string): Promise<string> {
-  const hash = createHash('sha256');
-  // Keep integrity checks streaming, with fewer filesystem round trips for 4K
-  // media and rendered PCM. One-MiB blocks keep memory bounded.
-  for await (const chunk of createReadStream(filePath, { highWaterMark: 1024 * 1024 })) {
-    const bytes: unknown = chunk;
-    if (!Buffer.isBuffer(bytes)) throw new Error('素材读取未返回二进制数据');
-    hash.update(bytes);
-  }
-  return hash.digest('hex');
-}
-
 async function pathExists(filePath: string): Promise<boolean> {
   try {
     await access(filePath, constants.F_OK);
     return true;
   } catch (error) {
     if (isErrorWithCode(error, 'ENOENT')) return false;
-    throw error;
-  }
-}
-
-/** The file at `path` is one 0.5.8 and earlier open, or one that cannot be read as a project at all (kept rather than
- * overwritten unasked). False when nothing is there or the file is already newer. */
-async function diskIsOlderFormat(path: string, lastReadable: number): Promise<boolean> {
-  try {
-    const value = await readProjectValue(path, true);
-    return !(typeof value === 'object' && value !== null && 'schemaVersion' in value
-      && typeof value.schemaVersion === 'number' && value.schemaVersion > lastReadable);
-  } catch (error) {
-    if (isErrorWithCode(error, 'ENOENT')) return false;
-    if (error instanceof SyntaxError) return true;
     throw error;
   }
 }

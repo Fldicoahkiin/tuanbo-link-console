@@ -1,5 +1,7 @@
-import type { LinkAction } from '@tb/schema';
-import type { LinkCommand, VjTimelineAction } from '@tb/core/link';
+import type { LinkAction, ReferenceAudio } from '@tb/schema';
+import { addMediaAssetsCommand, type VjTimelineAction, type LinkCommand } from '@tb/core/link';
+import { currentShowWait } from '../stores/show-state-store';
+import { videoSound, type PreparedMedia } from './video-audio-import';
 import { assertDocumentSession } from '../stores/document-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { useRuntimeStore } from '../stores/runtime-store';
@@ -11,63 +13,110 @@ import type { ObsResource } from './ResourceLibrary';
 
 export type WorkspaceMediaImportMode = 'library' | 'vj-library' | 'vj-at-playhead';
 
-export async function importWorkspaceMedia(input: {
+type ImportRequest = {
   projectPath: string;
-  mode: WorkspaceMediaImportMode;
+  mode?: WorkspaceMediaImportMode;
   files: File[];
   folderId: string | null;
   documentId: number;
   execute: (command: LinkCommand) => void;
-  addAsset: (asset: Awaited<ReturnType<typeof linkDesktopViewModel.importMediaAsset>> & { folderId: string | null }) => LinkCommand;
-  onImported: (assetId: string, assetName: string, existing?: boolean) => void;
+  onImported: (assetId: string, assetName: string) => void;
   notify: (message: string, tone?: 'info' | 'error') => void;
-}): Promise<void> {
-  const pictureOnly = input.mode !== 'library';
-  for (const file of input.files) {
+  pictureOnly?: boolean;
+  place?: (entries: PreparedMedia[], library?: LinkCommand) => Promise<void>;
+  isCurrent?: () => boolean;
+};
+
+const pending = new Set<number>();
+
+function checkImport(input: ImportRequest) {
+  const state = assertDocumentSession(input.documentId);
+  if (state.path !== input.projectPath || !state.project || input.isCurrent?.() === false) throw new Error('工程位置或节目变了，已取消导入');
+  const wait = currentShowWait('media.import');
+  if (wait) throw new Error(wait);
+  return state;
+}
+
+async function prepareFiles(input: ImportRequest) {
+  const initial = checkImport(input);
+  const known = new Map(initial.project!.mediaAssets.map(asset => [asset.sha256, asset]));
+  const added = [];
+  const sounds = new Map<string, ReferenceAudio | null>();
+  const entries: PreparedMedia[] = [];
+  const errors: string[] = [];
+  for (const [index, file] of input.files.entries()) {
+    checkImport(input);
+    input.notify(`正在导入 ${index + 1}/${input.files.length}　${file.name}`);
     try {
-      assertDocumentSession(input.documentId);
-      input.notify(`正在导入并读取素材信息：${file.name}`);
-      const metadata = { kind: detectMediaKind(file) };
-      if (pictureOnly && metadata.kind === 'audio') throw new Error('请选择视频或图片作为 VJ 素材');
-      const asset = await linkDesktopViewModel.importMediaAsset({
-        projectPath: input.projectPath,
-        sourcePath: linkFileViewModel.getPathForFile(file),
-        name: file.name,
-        kind: metadata.kind,
+      const kind = detectMediaKind(file);
+      if (input.mode?.startsWith('vj-') && kind === 'audio') throw new Error('请选择视频或图片作为 VJ 素材');
+      const imported = await linkDesktopViewModel.importMediaAsset({
+        projectPath: input.projectPath, sourcePath: linkFileViewModel.getPathForFile(file), name: file.name, kind
       });
-      assertDocumentSession(input.documentId);
-      if (asset.kind === 'video' && !pictureOnly) {
-        if (!asset.durationMs) throw new Error('读不到视频时长，无法提取原声');
-        const directory = input.projectPath.slice(0, Math.max(input.projectPath.lastIndexOf('/'), input.projectPath.lastIndexOf('\\')) + 1);
-        try {
-          await linkDesktopViewModel.importReferenceAudio({ projectPath: input.projectPath, sourcePath: directory + asset.relativePath, durationMs: asset.durationMs });
-        } catch (error) {
-          if (!(error instanceof Error) || !error.message.includes('素材不包含音频轨道')) throw error;
-        }
+      checkImport(input);
+      const existing = known.get(imported.sha256);
+      const asset = existing ?? { ...imported, folderId: input.folderId };
+      const entry: PreparedMedia = { asset };
+      if (asset.kind === 'video' && !input.pictureOnly && !input.mode?.startsWith('vj-') && (!existing || input.place)) {
+        const cached = sounds.get(asset.id);
+        entry.sound = cached === undefined ? await videoSound(input.projectPath, asset) : cached;
+        sounds.set(asset.id, entry.sound);
       }
-      const document = assertDocumentSession(input.documentId);
-      const existing = input.mode === 'vj-library' && document.project?.mediaAssets.find(entry => entry.sha256 === asset.sha256);
-      if (existing) {
-        input.onImported(existing.id, existing.name, true);
-        continue;
+      if (!existing) {
+        known.set(asset.sha256, asset);
+        added.push(asset);
       }
-      // A newly imported video becomes draggable only after its sound is ready.
-      // Preparation does not hold a document command or expose a half-ready clip.
-      input.execute(input.addAsset({ ...asset, folderId: input.folderId }));
-      if (pictureOnly) input.onImported(asset.id, asset.name);
-      if (input.mode === 'vj-library') continue;
-      if (document.project && useIntegrationStore.getState().obs.status === 'connected' && useRuntimeStore.getState().state === 'idle') {
-        await linkDesktopViewModel.prepareObsMediaScenes(input.projectPath, { ...document.project, rundown: [], mediaAssets: [asset] }, useDisplayPreferences.getState().preciseSeeking);
+      entries.push(entry);
+    } catch (error) {
+      const message = file.name + (input.mode?.startsWith('vj-') ? '：' : '　') + toMessage(error);
+      // Skipping a file in a sequence would move every later cut.
+      if (input.place) throw new Error(message + '。这批素材没有放到时间线');
+      errors.push(message);
+    }
+  }
+  const state = checkImport(input);
+  if (state.revision !== initial.revision) throw new Error('导入期间工程被修改了，请重新选择素材');
+  return { entries, added, errors };
+}
+
+/** Sequential probing, then a single document commit and a single OBS inventory read. */
+export async function importWorkspaceMedia(input: ImportRequest): Promise<void> {
+  if (!input.files.length) return;
+  if (pending.has(input.documentId)) { input.notify('上一次导入还没完成，请稍后再添加素材'); return; }
+  pending.add(input.documentId);
+  try {
+    const { entries, added, errors } = await prepareFiles(input);
+    const command = added.length ? addMediaAssetsCommand(added) : undefined;
+    if (input.place) await input.place(entries, command);
+    else {
+      if (command) input.execute(command);
+      const selected = input.mode === 'vj-library' ? entries : entries.slice(-1);
+      for (const { asset } of selected) input.onImported(asset.id, asset.name);
+      if (input.mode === 'vj-library') {
+        if (errors.length) input.notify(errors.join('。'), 'error');
+        else if (entries.length === 1 && !added.length) input.notify('素材库已有「' + entries[0]!.asset.name + '」，已选中。');
+        else input.notify('已导入 ' + added.length + ' 个 VJ 素材');
+        return;
+      }
+    }
+    const state = assertDocumentSession(input.documentId);
+    const summary = input.place ? `已按顺序添加 ${entries.length} 个片段` :
+      `已导入 ${added.length} 个素材` + (entries.length > added.length ? `，复用 ${entries.length - added.length} 个已有素材` : '');
+    let status = '';
+    if (added.length && state.project && !currentShowWait('media.import') && useIntegrationStore.getState().obs.status === 'connected' && useRuntimeStore.getState().state === 'idle') {
+      try {
+        await linkDesktopViewModel.prepareObsMediaScenes(input.projectPath, { ...state.project, rundown: [], mediaAssets: added }, useDisplayPreferences.getState().preciseSeeking);
         assertDocumentSession(input.documentId);
         const inventory = await linkDesktopViewModel.readObsInventory();
         assertDocumentSession(input.documentId);
         useIntegrationStore.getState().setInventory(inventory);
-      } else input.notify(`${asset.name} 已导入。停止播放并连接 OBS 后，点“同步素材到 OBS”完成准备。`);
-      if (!pictureOnly) input.onImported(asset.id, asset.name);
-    } catch (error) {
-      input.notify(`${file.name}：${toMessage(error)}`, 'error');
-    }
-  }
+      } catch (error) { if (input.mode === 'vj-at-playhead') { input.notify(input.files[0]!.name + '：' + toMessage(error), 'error'); return; }
+        errors.push('素材已保存，OBS 准备失败，请停止播放后同步素材。' + toMessage(error)); }
+    } else if (added.length) status = '。请停止播放并连接 OBS 后同步素材';
+    if (errors.length) input.notify(summary + '。' + errors.join('。'), 'error');
+    else input.notify(summary + status);
+  } catch (error) { input.notify(toMessage(error), 'error'); }
+  finally { pending.delete(input.documentId); }
 }
 
 /** A multi-file drop starts on the chosen frame and keeps the remaining clips on the first clip's track. */

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float scale_x;
+uniform float scale_y;
+uniform float kind;
+uniform float amount;
+uniform float slope;
+uniform float dx;
+uniform float dy;
+uniform float phase;
+sampler_state tap { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
+struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+V VS(V v) { v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj); return v; }
+
+// Four independent depths. One sample per cell instead of a loop over sprites.
+// Cell contents remain inside their borders, including sway and defocus.
+float4 layer(float2 p, float cells, float speed, float size, float blur, float opacity)
+{
+    float2 q = p * cells - float2(dx, dy) * speed + cells * 13.7;
+    float2 id = frac(floor(q) / 128.0) * 128.0;
+    float3 seed = frac(float3(id.x, id.y, id.x) * float3(0.1031, 0.11369, 0.13787));
+    seed += dot(seed, seed.yzx + 31.32);
+    float3 rand = frac((seed.xxy + seed.yzz) * seed.zyx);
+    float2 d = frac(q) - 0.5 - (rand.xy - 0.5) * 0.56;
+    float t = phase * (0.75 + floor(rand.x * 5.0) * 0.25) + rand.y * 31.4;
+    if (kind != 5.0) d.x -= 0.07 * sin(t);
+    float radius = size * (0.55 + rand.z * 0.72);
+    float2 a = abs(d);
+    if (max(a.x, a.y) > radius * 2.4) return float4(0.0, 0.0, 0.0, 0.0);
+    float angle = kind == 5.0 ? slope : (kind == 1.0 ? slope + 0.24 * sin(t) : t);
+    float2 axis = float2(cos(angle), sin(angle));
+    float2 r = float2(dot(d, float2(axis.x, -axis.y)), dot(d, axis.yx)) / radius;
+    float3 color = float3(0.94, 0.975, 1.0);
+    float alpha = opacity * (0.68 + 0.32 * rand.z);
+    float dist = length(r);
+    float edge = blur;
+    if (kind < 1.5) {
+        // Uneven, rotating ice flakes. Out-of-focus foreground, tiny points in back.
+        r.x *= 1.08 + 0.34 * sin(t * 2.0);
+        if (kind > 0.5) {
+            r.y *= 0.62;
+            r.x *= 1.4;
+            color = lerp(float3(1.0, 0.82, 0.46), float3(1.0, 1.0, 0.99), rand.y);
+        }
+        dist = length(r) + 0.12 * sin(4.0 * r.x + 2.0 * r.y) * cos(5.0 * r.y);
+    } else if (kind == 2.0 || kind == 4.0) {
+        float glint = abs(cos(t * 1.5));
+        dist = max(abs(r.x) / (0.18 + 0.56 * glint), abs(r.y) * 0.82);
+        color = lerp(float3(1.0, 0.48, 0.05), float3(1.0, 0.98, 0.76), glint * glint);
+        if (kind == 4.0) color = 0.6 + 0.4 * cos(rand.z * 31.4 + float3(0.0, 2.1, 4.2));
+    } else if (kind == 3.0 || kind == 10.0) {
+        r *= float2(1.12 + 0.48 * sin(t), 0.68);
+        r.y += 0.27 * abs(r.x);
+        dist = length(r) + (kind == 3.0 ? 0.2 * max(-r.y, 0.0) * saturate(1.0 - abs(r.x) * 4.0) : abs(r.y) * 0.22);
+        color = kind == 3.0 ? lerp(float3(1.0, 0.44, 0.64), float3(1.0, 0.93, 0.94), saturate(0.5 - r.y * 0.42))
+                            : lerp(float3(0.9, 0.18, 0.025), float3(1.0, 0.81, 0.1), rand.y);
+    } else if (kind == 5.0) {
+        dist = length(r * float2(5.5, 0.45));
+        alpha *= 0.6;
+        color = float3(0.78, 0.89, 1.0);
+    } else if (kind < 7.5) {
+        if (kind == 6.0) r.x *= 1.8;
+        dist = length(r);
+        alpha *= (0.6 + 0.4 * sin(t * 2.0)) * (0.28 + 0.72 * saturate(1.8 - 3.0 * dist));
+        color = kind == 6.0 ? float3(1.0, 0.65 - 0.34 * dist, 0.12) : float3(0.87, 1.0, 0.44);
+        edge = 0.85;
+    } else if (kind == 8.0) {
+        dist = min(dist, min(abs(r.x), abs(r.y)) * 3.5 + dist * 0.5);
+        alpha *= 0.58 + 0.42 * sin(t * 2.0);
+        color = lerp(float3(0.59, 0.75, 1.0), float3(1.0, 1.0, 1.0), rand.x);
+    } else {
+        float shine = saturate(1.0 - length(d / radius + float2(0.73, 0.85)) * 3.0);
+        alpha *= saturate(0.085 + 0.78 * smoothstep(1.05, 1.46, dist) + 1.5 * shine);
+        color = lerp(float3(0.62, 0.91, 1.0), float3(1.0, 0.74, 0.94), saturate(0.5 + r.y * 0.45));
+        color = lerp(color, float3(1.0, 1.0, 1.0), shine);
+        dist /= 1.5;
+        edge = 0.08;
+    }
+    alpha *= 1.0 - smoothstep(1.0 - edge, 1.0 + edge, dist);
+    return float4(color * alpha, alpha);
+}
+
+float4 PS(V v) : TARGET {
+    float4 src = image.Sample(tap, v.uv);
+    float2 p = v.uv * float2(scale_x, scale_y);
+    float4 snow = layer(p, 9.0, 4.0, 0.021, 0.48, 0.68);
+    float4 mid = layer(p, 6.0, 5.0, 0.032, 0.24, 0.88);
+    float4 nearFlakes = layer(p, 4.0, 6.0, 0.046, 0.28, 0.96);
+    float4 front = layer(p, 2.0, 5.0, 0.052, 0.68, 0.83);
+    snow = mid + snow * (1.0 - mid.a);
+    snow = nearFlakes + snow * (1.0 - nearFlakes.a);
+    snow = front + snow * (1.0 - front.a);
+    return float4(src.rgb * (1.0 - snow.a * amount) + snow.rgb * amount * src.a, src.a);
+}
+technique Draw { pass { vertex_shader = VS(v); pixel_shader = PS(v); } }

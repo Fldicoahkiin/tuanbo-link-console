@@ -1,21 +1,21 @@
 {
   "name": "@tb/desktop",
   "private": true,
-  "version": "0.5.25",
+  "version": "0.5.31",
   "productName": "团播联动台",
   "type": "module",
   "main": "out/main/index.cjs",
   "scripts": {
-    "dev": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/phosphor-host/build.mjs && node ../../tools/playback-engine/build.mjs && node ./scripts/run-dev.mjs",
-    "build": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/phosphor-host/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build",
+    "dev": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/obs/media-source/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/phosphor-host/build.mjs && node ../../tools/playback-engine/build.mjs && node ./scripts/run-dev.mjs",
+    "build": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/obs/media-source/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/phosphor-host/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.e2e.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test:e2e": "playwright test",
     "probe:midi": "node ./scripts/probe-windows-midi.mjs",
     "probe:mtc": "node ./scripts/probe-windows-mtc.mjs",
     "probe:mtc:send": "node ./scripts/send-windows-mtc.mjs",
     "probe:mtc:runtime": "node ./scripts/probe-link-mtc-runtime.mjs",
-    "dist:dir": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/phosphor-host/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build --mode release && electron-builder --dir",
-    "dist": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/phosphor-host/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build --mode release && electron-builder --publish never"
+    "dist:dir": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/obs/media-source/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/phosphor-host/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build --mode release && electron-builder --dir",
+    "dist": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/obs/media-source/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/phosphor-host/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build --mode release && electron-builder --publish never"
   },
   "build": {
     "productName": "团播联动台",
@@ -36,7 +36,8 @@
       "package.json"
     ],
     "asarUnpack": [
-      "node_modules/ffmpeg-static/**"
+      "node_modules/ffmpeg-static/**",
+      "out/renderer/effect-textures/**"
     ],
     "directories": {
       "buildResources": "build"
@@ -62,7 +63,9 @@
       "artifactName": "Tuanbo-Link-Console-${version}-${arch}.${ext}"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
+      "allowElevation": false,
+      "include": "build/installer.nsh",
       "perMachine": false,
       "packElevateHelper": false,
       "createDesktopShortcut": true,
@@ -91,6 +94,11 @@
       {
         "from": "../../tools/obs/native-preview/tblink-realtime-preview.dll",
         "to": "obs/tblink-realtime-preview.dll"
+      },
+      {
+        "from": "../../tools/obs/media-source",
+        "to": "obs",
+        "filter": ["tblink-media-source.dll", "tblink-media-ffmpeg62.tbdll", "tblink-media-source-sources.zip"]
       },
       {
         "from": "../../tools/ibt/bin",
@@ -154,6 +162,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "saxes": "6.0.0",
+    "stream-json": "1.9.1",
     "zustand": "^5.0.13"
   },
   "devDependencies": {
@@ -161,6 +170,7 @@
     "@types/qrcode": "1.5.5",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
+    "@types/stream-json": "1.7.8",
     "@vitejs/plugin-react": "^4.3.4",
     "electron-builder": "26.15.3",
     "electron-vite": "^4.0.0",

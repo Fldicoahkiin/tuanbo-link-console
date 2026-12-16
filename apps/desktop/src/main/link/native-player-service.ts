@@ -26,8 +26,7 @@ const settledStates: Record<Exclude<NativePlayerControl['kind'], 'volume'>, read
 };
 type Options = {
   executable: string; cache: Pick<NativeAudioCache, 'prepare'>;
-  /** Rejects while Windows MIDI is unhealthy; a failed check is repeated only with `recheck`. */
-  checkDeviceHealth: (recheck: boolean) => Promise<void>;
+  checkDeviceHealth: (recheck: boolean, purpose?: 'selected-output') => Promise<void>;
   resolveAudio: (projectPath: string, relativePath: string) => string;
   changed: (status: NativePlayerStatus, qpc100ns: string | null) => void;
   error: (message: string) => void;
@@ -146,11 +145,11 @@ export class NativePlayerService {
     }
     return { executable: basename(this.options.executable), title: identity.title, windowClass: identity.windowClass, audioDeviceId: this.source.audioDeviceId };
   }
-  async devices(scope: NativeDeviceQueryRequest['scope'] = 'all', recheck = false, signal?: AbortSignal) {
+  async devices(scope: NativeDeviceQueryRequest['scope'] = 'all', recheck = false, signal?: AbortSignal, purpose?: 'selected-output') {
     if (this.closing) throw new Error('音频服务正在关闭');
     // The native inventory enumerates WinMM as well as WASAPI. Do not start a
     // helper that cannot consume its shutdown request when WinMM is unhealthy.
-    if (scope === 'all') await this.options.checkDeviceHealth(recheck);
+    if (scope === 'all') await this.options.checkDeviceHealth(recheck, purpose);
     signal?.throwIfAborted();
     if (this.closing) throw new Error('音频服务正在关闭');
     const query = scope === 'audio' ? this.audioDeviceQuery : this.deviceQuery;
@@ -164,7 +163,7 @@ export class NativePlayerService {
       await (scope === 'audio' ? this.audioDeviceQuery : this.deviceQuery).reopenForPreparation();
       this.requireEpoch(epoch);
       inventory.signal.throwIfAborted();
-      return this.devices(scope, false, inventory.signal);
+      return this.devices(scope, false, inventory.signal, namedOutput ? 'selected-output' : undefined);
     };
     if (!namedOutput) return read();
     try { return await optionalOutputReady(read(), () => inventory.abort(), 'MIDI 设备'); }
@@ -643,6 +642,7 @@ export class NativePlayerService {
   private requireEpoch(epoch: number): void { if (epoch !== this.epoch || this.closing) throw new Error('播放操作已被取消'); }
   private receive(clock: Clock): void {
     if (!this.state || clock.generation !== this.nativeGeneration || this.state.status === 'preparing' || this.state.status === 'error') return;
+    const started = clock.state === 'playing' && this.state.status !== 'playing';
     const audioError = clock.audioError ? audioErrorMessage(clock.audioError) : this.state.audioError;
     // While the lost port is waited for and reopened, its errors belong to that outage: the watch logs them.
     const midiError = this.mtcRecovery.watching ? 0 : clock.midiError;
@@ -673,6 +673,7 @@ export class NativePlayerService {
     this.patch({ status: clock.state === 'empty' ? 'stopped' : clock.state, positionMs: clock.positionMs,
       mtcSent: clock.midiSent, underruns, mtcInterruptions, outputFault: timecode.fault ?? dropouts.fault ?? this.state.outputFault ?? null,
       audioError, mtcError, ...(timecode.limit ? { mtcPortName: null } : {}), gain: clock.gain, analysis: clock.analysis }, clock.qpc100ns);
+    if (started && !audioError) this.mtcRecovery.playing();
   }
   /** Counts `added` new faults of `row` for this song, `total` being the song's count with them: the red text of the
    * last one carried on from, and the limit text once the limit is reached. Each is logged. */

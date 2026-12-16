@@ -188,7 +188,7 @@ export type Ma2MtcPreparationTask = { muteSelectorTrack?: Ma2SelectorTrackConfli
 type Bridge = Pick<Ma2OnpcBridge, 'request' | 'exchange'>;
 type Connection = Pick<Ma2Telnet, 'command'>;
 export type Ma2ConfirmedTimecode = { number: number; xml: string; previousXml?: string; show: string; generation: string; goSequences?: readonly number[] };
-const timecodeRange = (target: number, xml: string): Ma2TimecodeRanges['entries'][number] => {
+export const timecodeRange = (target: number, xml: string): Ma2TimecodeRanges['entries'][number] => {
   const tc = inspectMa2TimecodeXml(xml).timecodes[0]!;
   const events = tc.tracks.flatMap(track => track.subtracks.flatMap(subtrack => subtrack.events));
   const last = events.length ? events.reduce((max, event) => Math.max(max, Number(event.attributes.time ?? 0)), 0) : null;
@@ -198,7 +198,7 @@ const timecodeRange = (target: number, xml: string): Ma2TimecodeRanges['entries'
 function samePlaybackRange(a: Ma2TimecodeRanges['entries'][number], b: Ma2TimecodeRanges['entries'][number]): boolean {
   return a.target === b.target && Number(a.offset) === Number(b.offset) && Number(a.length || 0) === Number(b.length || 0) && a.slot === b.slot && a.last === b.last;
 }
-const selectionPoints = (entries: Ma2TimecodeRanges['entries'], afterRollSeconds?: number) => ma2MtcSelections(entries.filter(entry => !entry.internal && entry.slot === MA2_SONG_TIMECODE_SLOT && entry.last !== '').map(ma2MtcRange), afterRollSeconds);
+export const selectionPoints = (entries: Ma2TimecodeRanges['entries'], afterRollSeconds?: number) => ma2MtcSelections(entries.filter(entry => !entry.internal && entry.slot === MA2_SONG_TIMECODE_SLOT && entry.last !== '').map(ma2MtcRange), afterRollSeconds);
 /** Compare both ends of the current song with the actual Goto events and the commands in their native Cues. */
 export function matchesMa2MtcSongSelection(ranges: Ma2TimecodeRanges, targets: readonly number[], timecodeXml: string, sequenceXml: string, playback?: Ma2CatalogRequest['songPlayback']): boolean {
   const selector = ranges.selectorReady;

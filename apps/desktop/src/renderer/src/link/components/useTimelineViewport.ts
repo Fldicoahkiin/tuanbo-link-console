@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, type WheelEvent as ReactWheelEvent } from 'react';
 import { initialTimelineSize, useTimelineViewportSize } from './useTimelineViewportSize';
+import type { EdgeScroller } from './drag-edge-scroll';
 import { timelineMotion } from './timeline-motion';
 import { nextScrollBlocks, scrollBlock, scrollWindow, TimelineScroll } from './timeline-scroll';
 import {
@@ -17,6 +18,7 @@ import {
 export type TimelineViewport = {
   viewportRef: RefObject<HTMLDivElement>;
   headingViewportRef: RefObject<HTMLDivElement>;
+  trackScroller?: () => EdgeScroller | null;
   onHeadingsWheel: (event: ReactWheelEvent) => void;
   pixelsPerSecond: number;
   /** Where the viewport is scrolled to, exactly, outside React (timeline-scroll.ts): for what follows the scroll in the DOM. */
@@ -33,8 +35,10 @@ export type TimelineViewport = {
   timeAtClientX: (clientX: number) => number;
   editTimeAtClientX: (clientX: number) => number;
   zoomIn: () => void;
+  zoomAt: (scale: number) => void;
   zoomOut: () => void;
   fit: () => void;
+  revealRow: (row: number) => void;
   revealTime: (milliseconds: number) => void;
   /** Scrolls to `left`, held to the timeline's two ends; the only way besides the user's own scroll (0.5.9 E12, the edge scroll of a drag). */
   scrollLeftTo: (left: number) => void;
@@ -144,14 +148,14 @@ export function useTimelineViewport(durationMs: number, initialPixelsPerSecond =
     const margin = Math.min(96, viewportWidth * 0.2);
     const visibleLeft = measuredScrollLeft.current + margin;
     const visibleRight = measuredScrollLeft.current + viewportWidth - margin;
-    const next = timeX < visibleLeft ? timeX - margin
-      : timeX > visibleRight ? timeX - viewportWidth + margin : null;
+    const next = timeX < visibleLeft ? Math.max(0, timeX - margin)
+      : timeX > visibleRight ? Math.min(contentWidth - viewportWidth, timeX - viewportWidth + margin) : measuredScrollLeft.current;
     if (revealFrame.current !== null) cancelAnimationFrame(revealFrame.current);
-    revealFrame.current = next === null ? null : requestAnimationFrame(() => {
+    revealFrame.current = Math.abs(next - measuredScrollLeft.current) < 0.5 ? null : requestAnimationFrame(() => {
       revealFrame.current = null;
       setViewportScrollLeft(next);
     });
-  }, [durationMs, pixelsPerSecond, viewportWidth, setViewportScrollLeft, observedViewport]);
+  }, [contentWidth, durationMs, pixelsPerSecond, viewportWidth, setViewportScrollLeft, observedViewport]);
 
   useEffect(() => () => { if (revealFrame.current !== null) cancelAnimationFrame(revealFrame.current); }, []);
 
@@ -161,33 +165,32 @@ export function useTimelineViewport(durationMs: number, initialPixelsPerSecond =
     const wheel = (event: WheelEvent): void => {
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientWidth : 1;
-      // Scrolled or zoomed by hand: the OBS live canvas draws fewer frames meanwhile. Wheel seeking moves the playhead, not the timeline.
+      // Scrolled or zoomed by hand: wheel seeking moves the playhead, not the timeline.
       if (event.ctrlKey || !onWheelSeek || event.shiftKey || event.deltaY === 0) timelineMotion.moved();
       if (event.ctrlKey) {
         if (event.deltaY !== 0) zoomAt(pixelsPerSecond * (event.deltaY < 0 ? 1.18 : 1 / 1.18), event.clientX);
       } else if (onWheelSeek && !event.shiftKey && event.deltaY !== 0) {
         revealTime(onWheelSeek(event.deltaY * unit / pixelsPerSecond * 1_000));
-      } else if (!event.shiftKey && event.deltaY !== 0 && viewport.scrollHeight > viewport.clientHeight) {
-        viewport.scrollTop += event.deltaY * unit;
-        if (event.deltaX !== 0) setViewportScrollLeft(viewport.scrollLeft + event.deltaX * unit);
+      } else if (!onWheelSeek && event.shiftKey) {
+        viewport.scrollTop += (event.deltaY || event.deltaX) * unit;
       } else {
         setViewportScrollLeft(viewport.scrollLeft + (event.deltaX || event.deltaY) * unit);
       }
     };
     viewport.addEventListener('wheel', wheel, { passive: false });
-    return () => viewport.removeEventListener('wheel', wheel);
-  }, [pixelsPerSecond, setViewportScrollLeft, zoomAt, onWheelSeek, revealTime]);
+    const headings = !onWheelSeek ? headingViewportRef.current : null;
+    headings?.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      viewport.removeEventListener('wheel', wheel);
+      headings?.removeEventListener('wheel', wheel);
+    };
+  }, [pixelsPerSecond, setViewportScrollLeft, zoomAt, onWheelSeek, revealTime, headingViewportRef]);
 
   return {
     viewportRef,
     headingViewportRef,
-    onHeadingsWheel: event => {
-      const area = viewportRef.current;
-      if (!area || event.ctrlKey || event.shiftKey) return;
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? area.clientHeight : 1;
-      timelineMotion.moved();
-      area.scrollTop += event.deltaY * unit;
-    },
+    trackScroller: () => headingScroller(viewportRef.current, headingViewportRef.current),
+    onHeadingsWheel: event => { if (onWheelSeek) scrollHeadings(viewportRef.current, event); },
     pixelsPerSecond,
     scroll,
     view,
@@ -221,10 +224,34 @@ export function useTimelineViewport(durationMs: number, initialPixelsPerSecond =
       const viewport = viewportRef.current;
       return viewport ? timelineEditTimeFromClientX({ clientX, viewportLeft: viewport.getBoundingClientRect().left, scrollLeft: viewport.scrollLeft, pixelsPerSecond }) : 0;
     },
-    zoomIn: () => zoomAt(pixelsPerSecond * 1.25),
+    zoomAt, zoomIn: () => zoomAt(pixelsPerSecond * 1.25),
     zoomOut: () => zoomAt(pixelsPerSecond / 1.25),
+    revealRow: row => revealPictureRow(viewportRef.current, row),
     fit, revealTime, scrollLeftTo: setViewportScrollLeft, maxScrollLeft: () => Math.max(0, viewportMetrics.current.contentWidth - viewportMetrics.current.viewportWidth)
   };
+}
+
+function scrollHeadings(area: HTMLDivElement | null, event: ReactWheelEvent): void {
+  if (!area || event.ctrlKey || event.shiftKey) return;
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? area.clientHeight : 1;
+  timelineMotion.moved();
+  area.scrollTop += event.deltaY * unit;
+}
+
+function headingScroller(area: HTMLElement | null, headings: HTMLElement | null): EdgeScroller | null {
+  if (!area || !headings) return null;
+  return {
+    getBoundingClientRect: () => headings.getBoundingClientRect(),
+    get scrollTop() { return area.scrollTop; },
+    set scrollTop(top) { timelineMotion.moved(); area.scrollTop = top; }
+  };
+}
+
+function revealPictureRow(area: HTMLDivElement | null, row: number): void {
+  const lane = area?.querySelectorAll<HTMLElement>('.picture-lane')[row];
+  if (!area || !lane) return;
+  const bottom = lane.getBoundingClientRect().bottom - area.getBoundingClientRect().bottom;
+  if (bottom > 0) area.scrollTop += bottom + 16;
 }
 
 function useTimelineHeadings(viewportRef: RefObject<HTMLDivElement>): RefObject<HTMLDivElement> {

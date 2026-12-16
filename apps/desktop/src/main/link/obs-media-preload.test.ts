@@ -1,7 +1,8 @@
+import { fileURLToPath } from 'node:url';
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { expect, it, vi } from 'vitest';
-import { createEmptyLinkProject, parseLinkProject, type LinkAction, type LinkProject, type ReferenceCanvasTransform } from '@tb/schema';
-import { MediaPreparationFailed, ObsProgramSession, SceneOutputTimeline, materialSceneNames, obsMaterialPresentation, type CueExecutionReport, type LinkDesktopApi, type ManagedMediaEvent } from '@tb/core/link';
+import { createEmptyLinkProject, particleEffectKinds, textureEffectKinds, parseLinkProject, type LinkAction, type LinkProject, type ReferenceCanvasTransform } from '@tb/schema';
+import { editClipPicturesCommand, MediaPreparationFailed, ObsProgramSession, SceneOutputTimeline, materialSceneNames, obsMaterialPresentation, type CueExecutionReport, type LinkDesktopApi, type ManagedMediaEvent } from '@tb/core/link';
 import { ObsMediaPreload, ObsPreparationNotNeeded } from './obs-media-preload';
 import { MediaOutOfStepError, ObsMediaScenes, lookFailure, opacityFailure } from './obs-media-scenes';
 import { pictureDriftCheck, pictureExecutor, pictureSeekStep, pictureUpcoming, verifyPreparedMedia } from './native-obs-outputs';
@@ -30,10 +31,16 @@ it('接手预备画面前最多四个文件一起核对，尾批不遗漏，替�
 });
 
 function mockScenes() {
+  const used = new Set<string>();
   return { prepareStandby: vi.fn<ObsMediaScenes['prepareStandby']>(name => Promise.resolve(`${name}·预备`)),
     copyPresentation: vi.fn<ObsMediaScenes['copyPresentation']>(() => Promise.resolve()),
-    prime: vi.fn<ObsMediaScenes['prime']>(async (_event, _path, run) => { await run(); }),
+    prime: vi.fn<ObsMediaScenes['prime']>(async (event, _path, run) => {
+      const restart = used.has(event.sourceName);
+      used.add(event.sourceName);
+      await run(restart);
+    }),
     execute: vi.fn<ObsMediaScenes['execute']>(() => Promise.resolve()), seek: vi.fn<ObsMediaScenes['seek']>(() => Promise.resolve(null)),
+    isEditorPreview: vi.fn<ObsMediaScenes['isEditorPreview']>(() => false),
     isActive: vi.fn<ObsMediaScenes['isActive']>(() => false), continueClip: vi.fn<ObsMediaScenes['continueClip']>(() => false) };
 }
 function mockNative() {
@@ -61,6 +68,67 @@ it('OBS 重连后素材重新注册成功，旧失败不会挡住已预热的片
   expect(t.preload.clipState(first)).toBe('preparing');
   await t.preload.prime(first, current);
   expect(t.preload.clipState(first)).toBe('ready');
+});
+it('播放中从后段跳回空隙，原定后段的预热不能挡住前段，下一段仍按顺序交接', async () => {
+  const t = mocked(song([[3, 1000], [24, 1000]]));
+  expect(await t.preload.upcoming(600, current)).toMatchObject({ clipId: 'clip-1' });
+  t.preload.reposition(30);
+  expect(await t.preload.upcoming(30, current)).toMatchObject({ clipId: 'clip-0' });
+  await t.preload.execute(t.events[0]!, path);
+  expect(await t.preload.upcoming(580, current)).toMatchObject({ clipId: 'clip-1' });
+  expect(t.scenes.execute.mock.calls.map(([event]) => event.clipId)).toEqual(['clip-0']);
+});
+
+it('回拖后仍然是同一段先出画面就保留预热，真实预热失败也不自行重试', async () => {
+  const t = mocked(song([[5, 1000], [15, 1000]]));
+  await t.preload.upcoming(90, current);
+  t.preload.reposition(30);
+  expect(await t.preload.upcoming(30, current)).toBeNull();
+  expect(t.preload.clipState(t.events[0]!)).toBe('ready');
+  await t.preload.execute(t.events[0]!, path);
+  t.native.prime.mockRejectedValueOnce(new Error('没有首帧'));
+  await expect(t.preload.upcoming(200, current)).rejects.toThrow('没有首帧');
+  t.preload.reposition(190);
+  expect(await t.preload.upcoming(190, current)).toBeNull();
+  expect(t.native.prime).toHaveBeenCalledTimes(2);
+});
+
+it('跳回时旧预热还在等解码器，旧结果到达后仍能准备现在需要的片段', async () => {
+  const t = mocked(song([[3, 1000], [24, 1000]]));
+  let finish = (): void => { throw new Error('还没有开始预热'); };
+  t.native.prime.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const old = t.preload.upcoming(600, current);
+  t.preload.reposition(30);
+  finish();
+  expect(await old).toBeNull();
+  expect(await t.preload.upcoming(30, current)).toMatchObject({ clipId: 'clip-0' });
+});
+
+it('回拖定位同一来源要等旧预热退出，其他来源可以立刻定位', async () => {
+  const project = song([[3, 1000], [24, 1000]]);
+  const item = project.rundown[0]!;
+  project.mediaAssets.push({ ...project.mediaAssets[0]!, id: 'other' });
+  item.referenceMediaClips.push({ ...item.referenceMediaClips[0]!, id: 'other-clip', assetId: 'other',
+    startTimecode: { hours: 0, minutes: 0, seconds: 1, frames: 0 } });
+  const t = mocked(project);
+  t.preload.register(project.projectId, project.mediaAssets[1]!, path);
+  let finish = (): void => { throw new Error('还没有开始预热'); };
+  t.native.prime.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const old = t.preload.upcoming(600, current);
+  t.preload.reposition(30);
+  const waiting = t.preload.seek(t.events[1]!, path);
+  await t.preload.seek(t.events[0]!, path);
+  expect(t.scenes.seek.mock.calls.map(([entry]) => entry.clipId)).toEqual(['other-clip']);
+  finish();
+  expect(await old).toBeNull();
+  await waiting;
+  expect(t.scenes.seek.mock.calls.map(([entry]) => entry.clipId)).toEqual(['other-clip', 'clip-0']);
+});
+
+it('开场预热不提前选中下个机位', () => {
+  const t = setup(true);
+  expect(t.preload.initialEntries(3999, 'playback').cues).toHaveLength(0);
+  expect(t.preload.initialEntries(4000, 'playback').cues).toHaveLength(1);
 });
 const current = (): void => undefined;
 const path = 'C:/shows/assets/video.mp4';
@@ -97,14 +165,76 @@ it('播放中移除最后一个片段，关歌仍释放它已预热的主解码�
 
 it('从片段中间起播，预热位置包含素材入点和已经走过的帧', async () => {
   const t = mocked(song([[1, 12000, 300]]));
-  const opening = t.preload.initialEntries(90)[0]!;
+  const opening = [...t.preload.initialEntries(3000, 'idle').decoders.values()][0]!;
   await t.preload.prime(opening, current);
   expect(t.native.seek).toHaveBeenCalledWith(opening.sourceName, 2300);
 });
 
+it.each([false, true])('同一视频在第173帧分割，连续的下一段不重启解码器，含转场 %s', async transition => {
+  const project = song([[0, 5767], [6, 47233, 5767]]);
+  project.rundown[0]!.referenceMediaClips[1]!.startTimecode = { hours: 0, minutes: 0, seconds: 5, frames: 23 };
+  const revised = transition ? editClipPicturesCommand('song', ['clip-1'], { transition: 'cutWhite', durationMs: 600 }).execute(project) : project;
+  const t = mocked(revised), [first, second] = t.events;
+  if (transition) expect(second!.transform).toBeDefined();
+  await t.preload.prime(first!, current);
+  await t.preload.primeFollowing(first!, current);
+  expect(t.native.prime).toHaveBeenCalledOnce();
+  await t.preload.execute(first!, path);
+  t.scenes.isActive.mockReturnValue(true);
+  t.scenes.continueClip.mockReturnValue(true);
+  expect(await t.preload.upcoming(3, current)).toBeNull();
+  expect(t.preload.clipState(second!)).toBe('ready');
+  await t.preload.execute(second!, path);
+  expect(t.preload.decoderOf(first!.sourceName)).toBe(first!.sourceName);
+  expect(t.native.prime).toHaveBeenCalledOnce();
+  expect(t.native.seek).not.toHaveBeenCalled();
+  expect(t.scenes.continueClip).toHaveBeenCalledOnce();
+});
+
+it.each(['idle', 'playback', 'seek'] as const)('720p 竖屏按 300% 适应画布再分割和转场，%s 起播不为后半段重新定位', async phase => {
+  const project = song([[0, 5767], [6, 47243, 5767]]);
+  Object.assign(project.mediaAssets[0]!, { width: 720, height: 1280 });
+  project.rundown[0]!.referenceMediaClips[1]!.startTimecode = { hours: 0, minutes: 0, seconds: 5, frames: 23 };
+  const fit = { x: 0.5, y: 0.5, scale: 3, scaleX: 1, scaleY: 1, rotation: 0 };
+  const fitted = withLooks(project, { 'clip-0': fit, 'clip-1': fit });
+  const t = mocked(editClipPicturesCommand('song', ['clip-1'], { transition: 'cutWhite', durationMs: 600 }).execute(fitted));
+  const [first, second] = t.events;
+  expect(first!.transform?.scale).toBe(3);
+  if (phase === 'seek') await t.preload.seek({ ...first!, sourceOffsetMs: 867 }, path);
+  else {
+    await t.preload.prime(first!, current);
+    await t.preload.primeFollowing(first!, current, phase);
+    await t.preload.execute(first!, path);
+  }
+  t.scenes.isActive.mockImplementation(name => name === first!.sourceName);
+  t.scenes.continueClip.mockReturnValue(true);
+  for (const frame of [27, 60, 120, 172]) expect(await t.preload.upcoming(frame, current)).toBeNull();
+  expect(t.preload.clipState(second!)).toBe('ready');
+  await t.preload.execute(second!, path);
+  expect(t.scenes.continueClip).toHaveBeenCalledOnce();
+  expect(t.scenes.execute).toHaveBeenLastCalledWith(second, path, undefined, 'stop', undefined);
+  expect(t.native.prime).toHaveBeenCalledTimes(phase === 'seek' ? 0 : 1);
+  expect(t.native.seek).not.toHaveBeenCalled();
+  expect(t.scenes.prepareStandby).not.toHaveBeenCalled();
+  expect(t.scenes.copyPresentation).not.toHaveBeenCalled();
+});
+
+it('播放中机位延长，原先露出视频时准备的帧不能拿来接新位置', async () => {
+  const project = song([[0, 12000]], [0, 1]);
+  const t = mocked(project);
+  const first = t.events[0]!;
+  await t.preload.prime(first, current);
+  const next = structuredClone(project);
+  next.rundown[0]!.cues[0]!.durationMs = 3000;
+  t.preload.retarget(next, 'song');
+  expect(t.preload.clipState(first)).toBe('preparing');
+  expect(await t.preload.upcoming(32, current)).toMatchObject({ frameNumber: 90, sourceOffsetMs: 3000 });
+  expect(t.native.seek).toHaveBeenLastCalledWith(first.sourceName, 3000);
+});
+
 it('开头机位很快露出视频：开播前预热实际出现的位置，首个边界直接播放，不临时补播', async () => {
   const t = mocked(song([[0, 12000]], [0, 0.1]));
-  const initial = t.preload.initialEntries(0);
+  const initial = [...t.preload.initialEntries(0, 'playback').decoders.values()];
   expect(initial).toHaveLength(1);
   expect(initial[0]).toMatchObject({ clipId: 'clip-0', frameNumber: 3, sourceOffsetMs: 100 });
   await t.preload.prime(initial[0]!, current);
@@ -116,12 +246,44 @@ it('开头机位很快露出视频：开播前预热实际出现的位置，首�
 
 it('开播预热沿用十秒范围，每个素材只占一个位置；中途起播优先当前片段', () => {
   const t = mocked(song([[0, 12000], [12, 12000], [24, 12000]], [0, 11]));
-  expect(t.preload.initialEntries(0)).toEqual([]);
-  expect(t.preload.initialEntries(60)).toEqual([expect.objectContaining({ clipId: 'clip-0', frameNumber: 330, sourceOffsetMs: 11000 })]);
-  expect(t.preload.initialEntries(390)).toEqual([expect.objectContaining({ clipId: 'clip-1' })]);
+  const primed = (positionMs: number) => [...t.preload.initialEntries(positionMs, 'idle').decoders.values()];
+  expect(primed(0)).toEqual([]);
+  expect(primed(2000)).toEqual([expect.objectContaining({ clipId: 'clip-0', frameNumber: 330, sourceOffsetMs: 11000 })]);
+  expect(primed(13000)).toEqual([expect.objectContaining({ clipId: 'clip-1' })]);
 });
 
-type FakeInput = { scene: string; item: number; state: string; base: number; since: number; muted: boolean; enabled: boolean; look?: Record<string, unknown> };
+it('从特效所在的片段中段预热，起点和迟到位置都计入文件入点，只定位一次', async () => {
+  const project = song([[1, 12000, 450]]);
+  project.rundown[0]!.referenceMediaClips[0]!.effects = [{ kind: 'shake', id: 'shake', offsetMs: 1500, durationMs: 2000 }];
+  const t = mocked(project);
+  const opening = [...t.preload.initialEntries(3000, 'idle').decoders.values()][0]!;
+  expect(opening).toMatchObject({ frameNumber: 90, sourceOffsetMs: 2450 });
+  expect(opening.transform?.scale).toBeGreaterThan(1);
+  const late = await t.preload.upcoming(105, current);
+  expect(late).toMatchObject({ frameNumber: 105, sourceOffsetMs: 2950 });
+  expect(t.native.seek).toHaveBeenCalledExactlyOnceWith(opening.sourceName, 2950);
+});
+
+it('从中间定位只读一次当前视频，仍为机位之后才显示的其他素材预热', () => {
+  const project = song([[0, 12000], [12, 12000], [24, 12000]], [4, 3]);
+  const later = project.rundown[0]!.referenceMediaClips[1]!;
+  const asset = { ...project.mediaAssets[0]!, id: 'other', name: '另一段视频', relativePath: 'assets/other.mp4' };
+  project.mediaAssets.push(asset);
+  later.assetId = asset.id;
+  const { preload } = mocked(project);
+  const decoders = (ms: number, phase: Parameters<typeof preload.initialEntries>[1]) =>
+    [...preload.initialEntries(ms, phase).decoders.values()].map(event => event.clipId);
+  // The first clip is directly located at 3 s, hidden at 5 s, and visible again at 8 s.
+  expect(decoders(3000, 'playback')).toEqual(['clip-1']);
+  expect(decoders(5000, 'playback')).toEqual(['clip-0', 'clip-1']);
+  expect(decoders(8000, 'playback')).toEqual(['clip-1']);
+  expect(decoders(0, 'playback')).toEqual(['clip-0']);
+  expect(decoders(3000, 'idle')).toEqual(['clip-0', 'clip-1']);
+  expect(decoders(3000, 'background')).toEqual(['clip-0', 'clip-1']);
+  expect(decoders(5000, 'reconnect')).toEqual([]);
+});
+
+type FakeInput = { scene: string; item: number; state: string; base: number; since: number; muted: boolean; enabled: boolean; look?: Record<string, unknown>; reportedPlayingCursor?: number };
 /** A write of a scene item's look: whose, to what, and whether the audience saw that item then. */
 type LookWrite = { sceneName: string; input: string; look: Record<string, unknown>; onAir: boolean };
 type OnAir = { decoder: string | null; state: string; cursor: number };
@@ -225,6 +387,7 @@ function fakeObs() {
         list.splice(list.indexOf(found), 1); list.splice(Number(data.filterIndex), 0, found); return {};
       }
       case 'RemoveSourceFilter': { const found = filterOf(data); writeFilter(type, data); const list = filters.get(String(data.sourceName))!; list.splice(list.indexOf(found), 1); return {}; }
+      case 'Sleep': return {};
       case 'GetSourceScreenshot': return { imageData: 'data:image/png;base64,x' };
       case 'SetSceneItemTransform': {
         const entry = itemOf(data);
@@ -245,7 +408,8 @@ function fakeObs() {
       case 'GetMediaInputStatus': {
         const name = String(data.inputName), target = input(name), pending = landing.get(name);
         if (pending && performance.now() >= pending.at) { freeze(target); target.base = pending.to; landing.delete(name); }
-        return { mediaState: target.state, mediaCursor: Math.round(cursor(target)), mediaDuration: 60000 };
+        return { mediaState: target.state, mediaCursor: target.state === 'OBS_MEDIA_STATE_PLAYING' && target.reportedPlayingCursor !== undefined
+          ? target.reportedPlayingCursor : Math.round(cursor(target)), mediaDuration: 60000 };
       }
       case 'SetMediaInputCursor': {
         const name = String(data.inputName), to = Number(data.mediaCursor), target = input(name);
@@ -536,6 +700,81 @@ it('正式播放前预热首段和接续段，播放中不重复创建或预热�
   await t.preload.close();
 });
 
+it('OBS 起播就报 1531 毫秒时，旧读数不触发多余定位，变化或超时后仍纠偏', async () => {
+  const project = song([[0, 12000]]), obs = fakeObs(), asset = project.mediaAssets[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  const first = new SceneOutputTimeline(project, 'song').preloadEntries()[0]!;
+  await scenes.prepare(project.projectId, asset, path);
+  const target = obs.decoder(first.sourceName);
+  target.reportedPlayingCursor = 1531;
+  vi.useFakeTimers();
+  try {
+    for (const changed of [true, false]) {
+      const preload = new ObsMediaPreload(project, 'song', scenes, obs.native);
+      preload.register(project.projectId, asset, path);
+      await preload.prime(first, current);
+      await preload.execute(first, path);
+      vi.advanceTimersByTime(1050);
+      const correct = vi.fn(() => false);
+      await scenes.correctDrift(first, () => 1050, correct);
+      expect(correct).not.toHaveBeenCalled();
+      if (changed) expect(scenes.isStartupCursor(first.sourceName, 1540)).toBe(false);
+      else vi.advanceTimersByTime(1000);
+      await scenes.correctDrift(first, () => changed ? 1050 : 2050, correct);
+      expect(correct).toHaveBeenCalledOnce();
+      await preload.close();
+      vi.advanceTimersByTime(500);
+    }
+  } finally { vi.useRealTimers(); }
+});
+
+it('快速重播时等上次停止落地，结束的解码器不再等待暂停', async () => {
+  const t = await handover();
+  await t.preload.close();
+  const target = t.obs.decoder(t.primary);
+  target.state = 'OBS_MEDIA_STATE_PLAYING';
+  const timer = setTimeout(() => { target.state = 'OBS_MEDIA_STATE_ENDED'; }, 10);
+  t.obs.sent.length = 0;
+  try {
+    await t.scenes.prepare(t.project.projectId, t.project.mediaAssets[0]!, path);
+    expect(target.state).toBe('OBS_MEDIA_STATE_ENDED');
+    expect(t.obs.sent.some(line => line.startsWith('PAUSE'))).toBe(false);
+  } finally { clearTimeout(timer); }
+});
+
+it('移除所有片段后关歌也能收回主来源和预备来源', async () => {
+  const t = await handover();
+  const next = structuredClone(t.project);
+  next.rundown[0]!.referenceMediaClips = [];
+  t.preload.retarget(next, 'song');
+  await t.preload.close();
+  for (const name of [t.primary, t.standby]) expect(t.obs.decoder(name)).toMatchObject({ state: 'OBS_MEDIA_STATE_STOPPED', enabled: false });
+});
+
+it('再次准备同一节目时，已有主来源和预备来源都显式重启，刚创建的来源只接手首次解码', async () => {
+  const project = song([[0, 12000], [12, 12000]]);
+  const asset = project.mediaAssets[0]!, obs = fakeObs();
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  const first = new SceneOutputTimeline(project, 'song').preloadEntries()[0]!;
+  const prime = vi.spyOn(obs.native, 'prime');
+  for (let pass = 0; pass < 2; pass++) {
+    const preload = new ObsMediaPreload(project, 'song', scenes, obs.native);
+    await scenes.prepare(project.projectId, asset, path);
+    preload.register(project.projectId, asset, path);
+    await preload.prime(first, current);
+    await preload.primeFollowing(first, current);
+    await preload.close();
+    // OBS can report PAUSED even after stopping and hiding the decoder.
+    for (const name of [first.sourceName, `${first.sourceName}·预备`]) {
+      Object.assign(obs.decoder(name), { state: 'OBS_MEDIA_STATE_PAUSED', base: 41 });
+    }
+  }
+  expect(prime.mock.calls.map(([name, restart]) => [name, restart])).toEqual([
+    [first.sourceName, false], [`${first.sourceName}·预备`, false],
+    [first.sourceName, true], [`${first.sourceName}·预备`, true]
+  ]);
+});
+
 it('正式播放前取消时两份解码器都关闭，预备失败不进入时间线', async () => {
   const t = setup(), first = t.events[0]!;
   await t.preload.prime(first, current);
@@ -797,7 +1036,7 @@ it('按时交接：画面直接从正在播的解码器换到停在入点的预�
     const t = await handover();
     await t.preload.execute(t.events[1]!, path);
     // The new decoder is shown before its sound is set: it is never audible while hidden.
-    expect(t.obs.sent).toEqual(['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备', '切场景', 'PLAY 预备']);
+    expect(t.obs.sent).toEqual(['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备', 'PLAY 预备', '切场景']);
     expect(t.obs.onAir.map(view => `${view.decoder} ${view.state} @${view.cursor}`)).toEqual(['主 PLAYING @100', '预备 PLAYING @100']);
     expect(t.obs.decoder(t.primary)).toMatchObject({ state: 'OBS_MEDIA_STATE_PAUSED', enabled: false, muted: true });
     expect(t.preload.resolveSource(t.primary)).toBe(t.standby);
@@ -954,18 +1193,20 @@ it.each([['晚到 600 ms', 600], ['按时', 0]])('交接时有三个别的素材
 
 it.each<[string, string, (type: string, data: Record<string, unknown>, standby: string) => boolean, string[]]>([
   ['设置它的声音', 'SetInputMute', (type, data, standby) => type === 'SetInputMute' && data.inputName === standby, ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备']],
-  ['切场景', 'SetCurrentProgramScene', type => type === 'SetCurrentProgramScene', ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备']],
-  ['让它播起来', 'TriggerMediaInputAction', (type, data, standby) => type === 'TriggerMediaInputAction' && data.inputName === standby, ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备', '切场景']]
-])('按时交接时 OBS 显示了新解码器、%s时出错：新解码器算在画面上，记下的解码器就是它；红字写明这一段的画面停在第一帧、原因和后面照常播，不重发', async (_case, request, match, sent) => {
+  ['切场景', 'SetCurrentProgramScene', type => type === 'SetCurrentProgramScene', ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备', 'PLAY 预备']],
+  ['让它播起来', 'TriggerMediaInputAction', (type, data, standby) => type === 'TriggerMediaInputAction' && data.inputName === standby, ['静音 主', '隐藏 主', 'PAUSE 主', '显示 预备', '静音 预备']]
+])('按时交接时 OBS 显示了新解码器、%s时出错：新解码器算在画面上，记下的解码器就是它；分清停在第一帧和切换未确认，不重发', async (_case, request, match, sent) => {
   vi.useFakeTimers();
   try {
     const t = await handover(), [, second] = t.events;
     t.obs.failOnce((type, data) => match(type, data, t.standby));
     const message = await outcome(t.preload.execute(second!, path));
-    expect(message).toBe(`这一段的画面停在第一帧，没有播起来。原因：${request}：OBS 没能执行 ${request}。后面的素材照常播`);
+    const played = request === 'SetCurrentProgramScene';
+    expect(message).toBe(played ? `已发送播放指令，但没能确认 OBS 切到输出场景。请检查 OBS 当前画面。原因：${request}：OBS 没能执行 ${request}`
+      : `这一段的画面停在第一帧，没有播起来。原因：${request}：OBS 没能执行 ${request}。后面的素材照常播`);
     expect(t.obs.sent).toEqual(sent);
-    expect(t.obs.view()).toMatchObject({ decoder: '预备', state: 'PAUSED' });
-    // The clip's stop, pause, resume and the drift check reach the decoder the audience sees.
+    expect(t.obs.view()).toMatchObject({ decoder: '预备', state: played ? 'PLAYING' : 'PAUSED' });
+    // Cleanup and transport still reach the enabled decoder even if the scene switch failed.
     expect([t.scenes.isActive(t.primary), t.scenes.isActive(t.standby)]).toEqual([false, true]);
     expect(t.preload.onAirSource(t.primary)).toBe(t.standby);
   } finally { vi.useRealTimers(); }
@@ -1465,7 +1706,7 @@ it('接着往下播的这一段晚准备好时，它的预备解码器让给同�
     expect(t.reports).toContain('clip-2 start succeeded');
     expect(t.failures()).toEqual([]);
     // In time from its primed frame: the old decoder off, the new one shown, its sound, its scene, then played.
-    expect(obs.sent.slice(before)).toEqual(['静音 主', '隐藏 主', 'STOP 主', '显示 预备', '静音 预备', '切场景', 'PLAY 预备']);
+    expect(obs.sent.slice(before)).toEqual(['静音 主', '隐藏 主', 'STOP 主', '显示 预备', '静音 预备', 'PLAY 预备', '切场景']);
     expect(obs.view()).toMatchObject({ decoder: '预备', state: 'PLAYING' });
     expect(Math.abs(obs.view().cursor - 20500)).toBeLessThanOrEqual(100);
     await settle(t.session.stop());
@@ -2016,7 +2257,7 @@ it('入点接不上的下一段预热直接失败，上一段在被拒绝时暂�
     expect(unsent(t.logs)).toEqual(notOnAir);
     await t.run(3200, 12500);
     // clip-2 starts on time from its primed frame: shown, its sound, its scene, then played.
-    expect(obs.sent.slice(before)).toEqual(['显示 主', '静音 主', '切场景', 'PLAY 主']);
+    expect(obs.sent.slice(before)).toEqual(['显示 主', '静音 主', 'PLAY 主', '切场景']);
     expect(t.reports).toContain('clip-2 start succeeded');
     expect(obs.view()).toMatchObject({ decoder: '主', state: 'PLAYING' });
     expect(Math.abs(obs.view().cursor - 20500)).toBeLessThanOrEqual(100);
@@ -2376,7 +2617,7 @@ it('上一首停在最后一帧占着主解码器：这一首从预备解码器�
 it('两个解码器都停着上一首的画面：准备要用的那一个先让出，然后才写它；只有这时最后一帧会在开播前换掉（R14）', async () => {
   const project = song([[0, 4000]]), scenes = mockScenes(), native = mockNative(), events = new SceneOutputTimeline(project, 'song').preloadEntries();
   const primary = events[0]!.sourceName, hold = holding(primary, `${primary}·预备`);
-  scenes.prime.mockImplementation(async (event, _path, run) => { hold.order.push(`准备 ${event.sourceName}`); await run(); });
+  scenes.prime.mockImplementation(async (event, _path, run) => { hold.order.push(`准备 ${event.sourceName}`); await run(false); });
   const preload = new ObsMediaPreload(project, 'song', scenes, native, hold.pictures);
   preload.register(project.projectId, project.mediaAssets[0]!, path);
   await preload.prime(events[0]!, current);
@@ -2523,6 +2764,82 @@ async function earlier(project: LinkProject, obs: FakeObs, change: (primary: str
   await change(primary);
   return primary;
 }
+
+it('编辑器接管已预热的素材后，过期的准备不再停掉预览，新准备使用预备来源', async () => {
+  const project = song([[0, 12000]]), obs = fakeObs(), asset = project.mediaAssets[0]!;
+  const event = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, asset, path);
+  const first = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  first.register(project.projectId, asset, path);
+  await first.prime(event, current);
+  await scenes.seek({ ...event, sourceOffsetMs: 3000 }, path, obs.native.seek, undefined, undefined, 'editor');
+  await first.close();
+  await scenes.releasePrimed([event.sourceName]);
+  expect(obs.decoder(event.sourceName)).toMatchObject({ base: 3000, enabled: true, state: 'OBS_MEDIA_STATE_PAUSED' });
+  const next = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  next.register(project.projectId, asset, path);
+  await next.prime(event, current);
+  expect(obs.decoder(event.sourceName)).toMatchObject({ base: 3000, enabled: true, state: 'OBS_MEDIA_STATE_PAUSED' });
+  expect(obs.decoder(event.sourceName + '·预备')).toMatchObject({ base: 0, enabled: false });
+  await next.execute(event, path);
+  expect(obs.decoder(event.sourceName + '·预备')).toMatchObject({ enabled: true, state: 'OBS_MEDIA_STATE_PLAYING' });
+  expect(obs.decoder(event.sourceName).enabled).toBe(false);
+  await next.close();
+});
+
+it('编辑器预览让给预备来源后，切回素材不再选中旧预览，再次预热失败也保留节目最后一帧', async () => {
+  const project = song([[0, 12000]]), obs = fakeObs(), asset = project.mediaAssets[0]!;
+  const event = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const primary = event.sourceName, standby = primary + '·预备';
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, asset, path);
+  const preview = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  preview.register(project.projectId, asset, path);
+  await preview.prime(event, current);
+  await scenes.seek({ ...event, sourceOffsetMs: 3000 }, path, obs.native.seek, undefined, undefined, 'editor');
+  await preview.close();
+  const first = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  first.register(project.projectId, asset, path);
+  await first.prime(event, current);
+  await first.execute(event, path);
+  await scenes.switchScene(event.sceneName);
+  expect(obs.decoder(primary).enabled).toBe(false);
+  expect(obs.decoder(standby).enabled).toBe(true);
+  expect(scenes.isEditorPreview(primary)).toBe(false);
+  const hold = holding(standby);
+  const next = new ObsMediaPreload(project, 'song', scenes, { ...obs.native,
+    prime: () => Promise.reject(new Error('OBS 拒绝了画面定位，错误码 4'))
+  }, hold.pictures);
+  next.register(project.projectId, asset, path);
+  await expect(next.prime(event, current)).rejects.toThrow('错误码 4');
+  expect(hold.pictures.takeOver).not.toHaveBeenCalled();
+  expect(obs.decoder(standby).enabled).toBe(true);
+  await next.close();
+  await first.close();
+});
+
+it('属性拖动只调整已显示的对应素材，换段清除残留调色，迟到和节目占用时不写入', async () => {
+  const project = song([[0, 12000, 100]]), obs = fakeObs();
+  const event = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const adjustment = { temperature: -30, tint: 15, saturation: 20, hue: 50, brightness: 60, contrast: -20, gamma: 10, strength: 50 };
+  const changed = { ...event, transform: { ...leftLook, adjustment } };
+  const options = { path, allowed: () => undefined };
+  expect(await scenes.relook(changed, options)).toBe(false);
+  await scenes.execute(event, path);
+  await expect(scenes.relook(changed, { path, allowed: () => { throw new Error('节目占用'); } })).rejects.toThrow('节目占用');
+  expect(await scenes.relook({ ...changed, clipId: '另一段' }, options)).toBe(false);
+  expect(await scenes.relook(changed, { ...options, path: 'D:/elsewhere.mp4' })).toBe(false);
+  expect(await scenes.relook(changed, options)).toBeNull();
+  const filter = () => obs.filters.get(event.sourceName)?.find(entry => entry.filterName === FILTER);
+  expect(filter()?.filterSettings).toMatchObject({ opacity: 1, saturation: 0.1, hue_shift: 25, brightness: 0.3, gamma: 0.05, contrast: -0.1 });
+  expect(await scenes.relook({ ...changed, transform: { ...leftLook, opacity: 0.5 } }, options)).toBeNull();
+  expect(filter()?.filterSettings).toMatchObject({ opacity: 0.5, brightness: 0, saturation: 0, color_multiply: 0xffffff, hue_shift: 0, gamma: 0, contrast: 0 });
+  await scenes.execute({ ...event, phase: 'stop' }, path);
+  expect(await scenes.relook(changed, options)).toBe(false);
+});
 
 it('E17 规则：联动台的滤镜被人在 OBS 里删了：下次连接读到没有，照常重建，不标红；这次连接里写失败只红一次，下一段读一次再按读到的建', async () => {
   const project = withLooks(song([[0, 12000, 100]]), { 'clip-0': { ...leftLook, opacity: 0.4 } }), obs = fakeObs();
@@ -2743,4 +3060,286 @@ it('E17 规则：这次运行不信任本机记录的素材，联动台的滤镜
   await expect(shown.scenes.execute(unknown, 'C:/shows/assets/logo.png')).rejects.toThrow(lookFailure({ assetName: '台标' }, '不知道素材原来有多大，没法裁剪'));
   expect(other.decoder(event.sourceName).enabled).toBe(true);
   expect(filterRequests(other)).toEqual([]);
+});
+
+it('编辑器定位还在等待 OBS 回执，旧准备清理和下一次预热都不能抢这一路', async () => {
+  const project = song([[0, 12000]]), obs = fakeObs(), asset = project.mediaAssets[0]!;
+  const event = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, asset, path);
+  const first = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  first.register(project.projectId, asset, path);
+  await first.prime(event, current);
+  const release = obs.holdNextBatch();
+  const preview = scenes.seek({ ...event, sourceOffsetMs: 4000 }, path, obs.native.seek, undefined, undefined, 'editor');
+  await untilHeld(obs);
+  const closing = first.close().then(() => scenes.releasePrimed([event.sourceName]));
+  const next = new ObsMediaPreload(project, 'song', scenes, obs.native);
+  next.register(project.projectId, asset, path);
+  const preparing = next.prime(event, current);
+  release();
+  await Promise.all([closing, preview, preparing]);
+  expect(obs.decoder(event.sourceName)).toMatchObject({ base: 4000, enabled: true, state: 'OBS_MEDIA_STATE_PAUSED' });
+  expect(obs.decoder(event.sourceName + '·预备')).toMatchObject({ enabled: false, state: 'OBS_MEDIA_STATE_PAUSED' });
+  await next.close();
+});
+
+it('三分屏和黑白用同一个视频来源，切换九宫格、重连和退出都不残留效果', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const withSplit = editClipPicturesCommand('song', ['clip-0'], { effect: 'tripleRows', atMs: 0 }).execute(project);
+  const mono = editClipPicturesCommand('song', ['clip-0'], { effect: 'mono', atMs: 0 }).execute(withSplit);
+  const grid = editClipPicturesCommand('song', ['clip-0'], { effect: 'nine', atMs: 3000 }).execute(mono);
+  const timeline = new SceneOutputTimeline(grid, 'song');
+  const at = (frame: number) => timeline.at(frame).media[0]!;
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const name = at(0).sourceName;
+  const filters = () => obs.filters.get(name)!.filter(filter => filter.filterEnabled);
+  await scenes.execute(at(0), path);
+  expect(filters()).toMatchObject([
+    { filterKind: 'crop_filter', filterSettings: { relative: false, left: 0, top: 360, cx: 1920, cy: 360 } },
+    { filterKind: 'scroll_filter', filterSettings: { loop: true, cx: 1920, cy: 1080, speed_x: 0, speed_y: 0 } },
+    { filterKind: 'color_filter_v2', filterSettings: { saturation: -1 } }
+  ]);
+  const sent = obs.filterWrites.length;
+  await scenes.relook(at(1));
+  expect(obs.filterWrites).toHaveLength(sent);
+  await scenes.relook(at(100));
+  expect(filters()).toMatchObject([
+    { filterKind: 'scale_filter', filterSettings: { resolution: '640x360' } }, { filterKind: 'scroll_filter' }
+  ]);
+  await scenes.relook(at(10));
+  expect(filters().map(f => f.filterKind)).toEqual(['crop_filter', 'scroll_filter', 'color_filter_v2']);
+  const standby = await scenes.prepareStandby(name);
+  await scenes.copyPresentation(name, standby);
+  expect(obs.filters.get(standby) ?? []).toEqual([]);
+  scenes.clear();
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  await scenes.relook(at(200));
+  expect(filters()).toEqual([]);
+});
+
+it.each(['scroll_filter', 'color_filter_v2'])('分屏叠加黑白时报告实际失败的滤镜 %s，离开色块时清掉已经生效的部分', async kind => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const split = editClipPicturesCommand('song', ['clip-0'], { effect: 'tripleRows', atMs: 0 }).execute(project);
+  const mono = editClipPicturesCommand('song', ['clip-0'], { effect: 'mono', atMs: 0 }).execute(split);
+  const timeline = new SceneOutputTimeline(mono, 'song');
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  obs.unknownFilterKinds.add(kind);
+  const event = timeline.at(0).media[0]!;
+  const failure = await scenes.relook(event);
+  expect(failure).toContain('没有这种滤镜：' + kind);
+  expect(failure?.includes('分屏设置失败')).toBe(kind === 'scroll_filter');
+  expect(obs.filters.get(event.sourceName)?.some(item => item.filterEnabled)).toBe(true);
+  await scenes.relook(timeline.at(120).media[0]!);
+  expect(obs.filters.get(event.sourceName)?.some(item => item.filterEnabled)).toBe(false);
+});
+
+it('分屏滤镜重名时说明原因，保留已有滤镜和原画面', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const name = await earlier(project, obs, sourceName => obs.client.call('CreateSourceFilter', {
+    sourceName, filterName: '联动台·分屏平铺', filterKind: 'blur', filterSettings: { size: 8 }
+  }));
+  const edited = editClipPicturesCommand('song', ['clip-0'], { effect: 'tripleColumns', atMs: 0 }).execute(project);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  expect(await scenes.relook(new SceneOutputTimeline(edited, 'song').at(0).media[0]!)).toContain('分屏设置失败');
+  expect(obs.filters.get(name)).toEqual([{ filterName: '联动台·分屏平铺', filterKind: 'blur', filterEnabled: true, filterSettings: { size: 8 } }]);
+});
+
+const textureDirectory = fileURLToPath(new URL('../../renderer/public/effect-textures/', import.meta.url));
+it('纹理切换时复用同一个 OBS 图像蒙版，分屏后才套纹理。停用和重连不残留，预备来源不复制', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, textureDirectory);
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const event = (project: LinkProject) => new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const original = event(project), name = original.sourceName;
+  const active = () => obs.filters.get(name)?.filter(f => f.filterEnabled) ?? [];
+  await scenes.execute(original, path);
+  for (const effect of textureEffectKinds) {
+    const withTexture = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(project);
+    expect(await scenes.relook(event(withTexture))).toBeNull();
+    expect(active()).toMatchObject([{ filterKind: 'mask_filter_v2', filterSettings: {
+      type: ['spotlight', 'grain', 'scanlines'].includes(effect)
+        ? 'blend_mul_filter.effect' : 'blend_add_filter.effect'
+    } }]);
+    expect(active()[0]?.filterSettings.image_path).toContain(effect + '.png');
+    const writes = obs.filterWrites.length;
+    await scenes.relook(event(withTexture));
+    expect(obs.filterWrites).toHaveLength(writes);
+  }
+  const textured = editClipPicturesCommand('song', ['clip-0'], { effect: 'amberLeak', atMs: 0 }).execute(project);
+  for (const effect of ['tripleRows', 'quad', 'doubleColumns'] as const) {
+    const layered = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(textured);
+    expect(await scenes.relook(event(layered))).toBeNull();
+    expect(active().map(entry => entry.filterKind)).toEqual([effect === 'quad' ? 'scale_filter' : 'crop_filter', 'scroll_filter', 'mask_filter_v2']);
+    expect(active()[2]?.filterSettings.stretch).toBe(true);
+  }
+  const standby = await scenes.prepareStandby(name);
+  await scenes.copyPresentation(name, standby);
+  expect(obs.filters.get(standby) ?? []).toEqual([]);
+  scenes.clear();
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  await scenes.relook(original);
+  expect(active()).toHaveLength(0);
+});
+
+it('已有黑白调色时再加轮廓光和分屏，先平铺再叠光，最后整幅消色', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, textureDirectory);
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  let placed = project;
+  for (const effect of ['mono', 'rimLight', 'tripleRows', 'quad'] as const) {
+    placed = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(placed);
+    const event = new SceneOutputTimeline(placed, 'song').at(0).media[0]!;
+    expect(await scenes.relook(event)).toBeNull();
+    const enabled = obs.filters.get(event.sourceName)?.filter(item => item.filterEnabled).map(item => item.filterKind);
+    expect(enabled?.at(-1)).toBe('color_filter_v2');
+    if (effect === 'quad') expect(enabled).toEqual(['scale_filter', 'scroll_filter', 'mask_filter_v2', 'color_filter_v2']);
+    const writes = obs.filterWrites.length;
+    await scenes.relook(event);
+    expect(obs.filterWrites).toHaveLength(writes);
+  }
+});
+
+it('纹理文件缺失和 OBS 不支持图像蒙版时说明原因，不影响素材播放', async () => {
+  const project = song([[0, 12000]]);
+  const placed = editClipPicturesCommand('song', ['clip-0'], { effect: 'amberLeak', atMs: 0 }).execute(project);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  for (const missing of [true, false]) {
+    const obs = fakeObs();
+    const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, missing ? textureDirectory + 'missing' : textureDirectory);
+    await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+    await scenes.execute(original, path);
+    obs.unknownFilterKinds.add('mask_filter_v2');
+    const failure = await scenes.relook(new SceneOutputTimeline(placed, 'song').at(0).media[0]!);
+    expect(failure).toContain('画面纹理设置失败');
+    expect(failure).toContain(missing ? '缺少画面纹理文件' : '没有这种滤镜：mask_filter_v2');
+    expect(obs.filters.get(original.sourceName) ?? []).toEqual([]);
+  }
+});
+
+it('模糊和像素化共用两次缩放，切成动态残影后停用，退回原尺寸不残留', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, textureDirectory);
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  const active = () => obs.filters.get(original.sourceName)?.filter(f => f.filterEnabled) ?? [];
+  await scenes.execute(original, path);
+  for (const effect of ['softBlur', 'defocus', 'streakX', 'streakY', 'pixelate', 'mosaic', 'echo', 'trail'] as const) {
+    const placed = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(project);
+    const event = new SceneOutputTimeline(placed, 'song').at(0).media[0]!;
+    expect(await scenes.relook(event)).toBeNull();
+    if (effect === 'echo' || effect === 'trail') {
+      expect(active()).toMatchObject([{ filterKind: 'tblink_motion_trail', filterSettings: { long_trail: effect === 'trail' } }]);
+    } else {
+      expect(active()).toMatchObject([
+        { filterKind: 'scale_filter', filterSettings: { sampling: 'area' } },
+        { filterKind: 'scale_filter', filterSettings: { resolution: '1920x1080', sampling: ['pixelate', 'mosaic'].includes(effect) ? 'point' : 'bilinear' } }
+      ]);
+    }
+    const writes = obs.filterWrites.length;
+    await scenes.relook(event);
+    expect(obs.filterWrites).toHaveLength(writes);
+  }
+  await scenes.relook(original);
+  expect(active()).toEqual([]);
+  const older = fakeObs();
+  older.unknownFilterKinds.add('tblink_motion_trail');
+  const oldScenes = new ObsMediaScenes(older.client, older.request, operation => operation());
+  await oldScenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const withTrail = editClipPicturesCommand('song', ['clip-0'], { effect: 'trail', atMs: 0 }).execute(project);
+  expect(await oldScenes.relook(new SceneOutputTimeline(withTrail, 'song').at(0).media[0]!)).toContain('更新 OBS 视频组件');
+});
+
+it('四种慢门复用一个滤镜，切换时重置曝光方式，并在结束时关闭', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  await scenes.execute(original, path);
+  const filters = () => obs.filters.get(original.sourceName) ?? [];
+  for (const [effect, rate] of [['slowShutter', 8], ['rearSync', 6], ['lightPaint', 5], ['stepShutter', 4]] as const) {
+    const placed = editClipPicturesCommand('song', ['clip-0'], { effect, atMs: 0 }).execute(project);
+    const event = new SceneOutputTimeline(placed, 'song').at(0).media[0]!;
+    expect(await scenes.relook(event)).toBeNull();
+    expect(filters()).toMatchObject([{ filterKind: 'tblink_slow_shutter', filterEnabled: true,
+      filterSettings: { exposures_per_second: rate, rear_sync: effect === 'rearSync', light_paint: effect === 'lightPaint' } }]);
+    const writes = obs.filterWrites.length;
+    await scenes.relook(event);
+    expect(obs.filterWrites).toHaveLength(writes);
+  }
+  expect(await scenes.relook(original)).toBeNull();
+  expect(filters()).toMatchObject([{ filterKind: 'tblink_slow_shutter', filterEnabled: false }]);
+});
+
+it('旧版组件即使能播残影也不能冒充慢门，提示检查视频组件', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  obs.unknownFilterKinds.add('tblink_slow_shutter');
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const placed = editClipPicturesCommand('song', ['clip-0'], { effect: 'slowShutter', atMs: 0 }).execute(project);
+  expect(await scenes.relook(new SceneOutputTimeline(placed, 'song').at(0).media[0]!)).toContain('慢门没有生效。请在设备设置中点击“安装或更新组件”');
+});
+
+it('临时裁幅和纹理参数送到同一个 OBS 素材，结束恢复原裁剪并停用纹理', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const name = await earlier(project, obs, async source => {
+    const decoder = obs.decoder(source);
+    await obs.client.call('SetSceneItemTransform', { sceneName: decoder.scene, sceneItemId: decoder.item,
+      sceneItemTransform: { cropLeft: 30, cropTop: 12 } });
+  });
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation(), undefined, undefined, textureDirectory);
+  const frame = editClipPicturesCommand('song', ['clip-0'], { effect: 'frame1x1' });
+  const texture = editClipPicturesCommand('song', ['clip-0'], { effect: 'grain' });
+  const edited = editClipPicturesCommand('song', ['clip-0'], { effectEdit: { id: texture.effectId,
+    change: { kind: 'grain', tuning: { strength: 30 } } } }).execute(texture.execute(frame.execute(project)));
+  const timeline = new SceneOutputTimeline(edited, 'song');
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  await scenes.execute(timeline.at(0).media[0]!, path);
+  expect(obs.decoder(name).look).toMatchObject({ cropLeft: 420, cropRight: 420, cropTop: 0, cropBottom: 0 });
+  expect(obs.filters.get(name)?.find(filter => filter.filterEnabled)?.filterSettings.opacity).toBe(0.3);
+  expect(await scenes.relook(timeline.at(120).media[0]!)).toBeNull();
+  expect(obs.decoder(name).look).toMatchObject({ cropLeft: 30, cropTop: 12 });
+  expect(obs.filters.get(name)?.some(filter => filter.filterEnabled)).toBe(false);
+});
+
+it('十二种粒子使用一个滤镜，不重复写相同帧，关掉恢复原画面', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  await scenes.execute(original, path);
+  for (const effect of particleEffectKinds) {
+    const placed = editClipPicturesCommand('song', ['clip-0'], { effect }).execute(project);
+    const timeline = new SceneOutputTimeline(placed, 'song');
+    expect(await scenes.relook(timeline.at(0).media[0]!)).toBeNull();
+    expect(obs.filters.get(original.sourceName)).toMatchObject([{ filterKind: 'tblink_particles', filterEnabled: true }]);
+    const count = obs.filterWrites.length;
+    await scenes.relook(timeline.at(23).media[0]!);
+    expect(obs.filterWrites).toHaveLength(count);
+  }
+  expect(await scenes.relook(original)).toBeNull();
+  expect(obs.filters.get(original.sourceName)).toMatchObject([{ filterKind: 'tblink_particles', filterEnabled: false }]);
+});
+
+it('粒子滤镜缺失或 OBS 拒绝创建时，先还原前一个故障转场的调色，不残留绿屏', async () => {
+  for (const knownMissing of [true, false]) {
+    const obs = fakeObs(), project = song([[0, 12000]]);
+    const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+    await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+    const withEffect = (effect: 'neon' | 'snow') => new SceneOutputTimeline(
+      editClipPicturesCommand('song', ['clip-0'], { effect }).execute(project), 'song').at(4).media[0]!;
+    const first = withEffect('neon');
+    await scenes.execute(first, path);
+    expect(obs.filters.get(first.sourceName)?.some(f => f.filterEnabled)).toBe(true);
+    obs.unknownFilterKinds.add('tblink_particles');
+    if (knownMissing) scenes.configureParticleFilter(false);
+    const message = await scenes.relook(withEffect('snow'));
+    expect(message).toContain('粒子特效没有生效');
+    expect(message).toContain(knownMissing ? '没有加载粒子滤镜' : '没有这种滤镜');
+    expect(obs.filters.get(first.sourceName)?.some(f => f.filterEnabled)).toBe(false);
+    expect(await scenes.relook(new SceneOutputTimeline(project, 'song').at(0).media[0]!)).toBeNull();
+  }
 });

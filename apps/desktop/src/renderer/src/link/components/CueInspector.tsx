@@ -10,6 +10,7 @@ import { resolveObsSourceSize } from './obs-source-geometry';
 import { useFieldDraft } from './useFieldDraft';
 
 export function CueInspector(props: {
+  canvas: LinkProject['outputCanvas'];
   itemId: string;
   cue: LinkCue;
   frameRate: LinkProject['timebase']['frameRate'];
@@ -20,7 +21,7 @@ export function CueInspector(props: {
   const { itemId, cue, frameRate, execute, testAction } = props;
   // The inspector stays mounted while the cue is selected: an undo elsewhere shows here, typing is never cut off.
   const name = useFieldDraft(cue.name), notes = useFieldDraft(cue.notes);
-  const visual = resolveVisualCue(cue, props.inventory);
+  const visual = resolveVisualCue(cue, props.inventory, props.canvas);
   const visibleActions = cue.actions
     .map((action, index) => ({ action, index }))
     .filter(({ action }) => !visual || (action.id !== visual.showAction.id && action.id !== visual.transformAction?.id));
@@ -70,8 +71,6 @@ type VisualCue = {
   canvasHeight: number;
   sourceWidth: number | null;
   sourceHeight: number | null;
-  obsCanvasWidth: number | null;
-  obsCanvasHeight: number | null;
 };
 
 function VisualCueLayoutEditor(props: { itemId: string; cueId: string; visual: VisualCue; testAction: (action: LinkAction) => Promise<void> }): JSX.Element {
@@ -91,7 +90,7 @@ function VisualCueLayoutEditor(props: { itemId: string; cueId: string; visual: V
     : null;
   return <section className="visual-layout-editor">
     <h3>机位画面</h3>
-    <div className="visual-source-summary" title={`OBS 场景：${props.visual.showAction.sceneName}；来源：${props.visual.showAction.sourceName}`}><small>{props.visual.sourceWidth !== null && props.visual.sourceHeight !== null ? `原始尺寸 ${Math.round(props.visual.sourceWidth)} × ${Math.round(props.visual.sourceHeight)}` : '还没读取来源尺寸'}</small>{props.visual.obsCanvasWidth !== null && (props.visual.obsCanvasWidth !== props.visual.canvasWidth || props.visual.obsCanvasHeight !== props.visual.canvasHeight) ? <em>OBS 画布为 {props.visual.obsCanvasWidth} × {props.visual.obsCanvasHeight}，请改为 1080 × 1920</em> : null}</div>
+    <div className="visual-source-summary" title={`OBS 场景：${props.visual.showAction.sceneName}；来源：${props.visual.showAction.sourceName}`}><small>{props.visual.sourceWidth !== null && props.visual.sourceHeight !== null ? `原始尺寸 ${Math.round(props.visual.sourceWidth)} × ${Math.round(props.visual.sourceHeight)}` : '还没读取来源尺寸'}</small><small>画布 {props.visual.canvasWidth} × {props.visual.canvasHeight}</small></div>
     <div className="layout-preset-row">
       <Button variant="secondary" size="sm" icon={RotateCcw} onClick={() => replaceTransform(originalTransform(props.visual))}>原始大小</Button>
       <Button variant="secondary" size="sm" icon={Crosshair} onClick={() => patch({ positionX: props.visual.canvasWidth / 2, positionY: props.visual.canvasHeight / 2, alignment: 0 })}>画布居中</Button>
@@ -115,7 +114,7 @@ function VisualCueLayoutEditor(props: { itemId: string; cueId: string; visual: V
   </section>;
 }
 
-function resolveVisualCue(cue: LinkCue, inventory: LinkObsInventory | null): VisualCue | null {
+function resolveVisualCue(cue: LinkCue, inventory: LinkObsInventory | null, canvas: LinkProject['outputCanvas']): VisualCue | null {
   const showAction = cue.actions.find((action): action is VisualCue['showAction'] => action.kind === 'obs.setSceneItemEnabled');
   if (!showAction) return null;
   const transformAction = cue.actions.find((action): action is NonNullable<VisualCue['transformAction']> => action.kind === 'obs.setSceneItemTransform' && action.sceneName === showAction.sceneName && action.sourceName === showAction.sourceName) ?? null;
@@ -123,12 +122,10 @@ function resolveVisualCue(cue: LinkCue, inventory: LinkObsInventory | null): Vis
   return {
     showAction,
     transformAction,
-    canvasWidth: 1080,
-    canvasHeight: 1920,
+    canvasWidth: canvas.width,
+    canvasHeight: canvas.height,
     sourceWidth: sourceSize?.width ?? null,
-    sourceHeight: sourceSize?.height ?? null,
-    obsCanvasWidth: inventory?.videoSettings?.baseWidth ?? null,
-    obsCanvasHeight: inventory?.videoSettings?.baseHeight ?? null
+    sourceHeight: sourceSize?.height ?? null
   };
 }
 

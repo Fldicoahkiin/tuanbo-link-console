@@ -4,10 +4,10 @@ import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 
 /** Show/hide-source cues act on the scene now on program (operator decision
  * 2026-10-19); every other OBS action runs as authored. */
-export function executeObsCueAction(desktop: Pick<LinkDesktopApi, 'executeObsAction' | 'setObsProgramSourceEnabled'>, action: LinkAction): Promise<void> {
+export function executeObsCueAction(desktop: Pick<LinkDesktopApi, 'executeObsAction' | 'setObsProgramSourceEnabled'>, action: LinkAction, origin?: 'editor'): Promise<void> {
   return action.kind === 'obs.setSceneItemEnabled'
     ? desktop.setObsProgramSourceEnabled(action.sourceName, action.enabled)
-    : desktop.executeObsAction(action);
+    : origin ? desktop.executeObsAction(action, origin) : desktop.executeObsAction(action);
 }
 
 export class ObsIpcExecutor implements LinkActionExecutor {

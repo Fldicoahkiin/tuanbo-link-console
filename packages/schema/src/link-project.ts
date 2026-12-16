@@ -58,8 +58,11 @@ export const linkActionSchema = z.discriminatedUnion('kind', [
   actionBase.extend({
     kind: z.literal('obs.setProgramScene'),
     sceneName: z.string().min(1),
+    cameraLook: z.object({ updateOnly: z.boolean().optional(), sceneName: z.string().min(1), transform: z.lazy(() => clipFrameTransformSchema) }).strict().optional(),
     sceneLayers: z.array(z.string().min(1)).min(1).max(128).optional(),
+    updateLayersOnly: z.literal(true).optional(),
     transition: z.object({
+      disabled: z.boolean().optional(),
       name: z.string().min(1),
       durationMs: z.number().int().min(50).max(20_000)
     }).optional()
@@ -190,6 +193,7 @@ export const p1StartTriggerSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const linkCueSchema = z.object({
+  effects: z.array(z.lazy(() => pictureEffectSchema)).optional(),
   id: z.string().min(1),
   name: z.string().min(1),
   timecode: smpteTimecodeSchema,
@@ -209,6 +213,7 @@ export const referenceAudioSourceSchema = z.object({
 });
 
 export const audioTrackSchema = z.object({
+  muted: z.boolean().optional(), solo: z.boolean().optional(),
   id: z.string().min(1), title: z.string().min(1), source: referenceAudioSourceSchema,
   segments: z.array(audioSegmentSchema).min(1).max(10_000)
 }).strict().superRefine((track, ctx) => {
@@ -330,6 +335,13 @@ const cropShare = z.number().finite().min(0).lt(1);
 export const referenceCanvasCropSchema = z.object({ top: cropShare, right: cropShare, bottom: cropShare, left: cropShare }).strict()
   .refine(crop => crop.left + crop.right < 1 && crop.top + crop.bottom < 1, { message: '裁剪掉的部分不能比整个画面还多' });
 
+const adjustment = z.number().finite().min(-100).max(100);
+const pictureAdjustmentSchema = z.object({
+  temperature: adjustment, tint: adjustment, saturation: adjustment,
+  hue: z.number().finite().min(-180).max(180), brightness: adjustment, contrast: adjustment, gamma: adjustment,
+  strength: z.number().finite().min(0).max(100)
+}).strict();
+
 export const referenceCanvasTransformSchema = z.object({
   x: z.number().finite().min(-1).max(2),
   y: z.number().finite().min(-1).max(2),
@@ -343,22 +355,115 @@ export const referenceCanvasTransformSchema = z.object({
   /** Absent: not cropped. */
   crop: referenceCanvasCropSchema.optional(),
   /** 0 (not seen) to 1. Absent: fully opaque. */
-  opacity: z.number().finite().min(0).max(1).optional()
+  opacity: z.number().finite().min(0).max(1).optional(),
+  adjustment: pictureAdjustmentSchema.optional()
 });
 
 /** Whether a clip's look carries any part only releases after 0.5.8 keep (0.5.9 E17): mirror, crop or opacity. */
-export function canvasTransformHasLookParts(transform: Pick<z.infer<typeof referenceCanvasTransformSchema>, 'flipX' | 'flipY' | 'crop' | 'opacity'>): boolean {
-  return transform.flipX !== undefined || transform.flipY !== undefined || transform.crop !== undefined || transform.opacity !== undefined;
+export function canvasTransformHasLookParts(transform: Pick<z.infer<typeof referenceCanvasTransformSchema>, 'flipX' | 'flipY' | 'crop' | 'opacity' | 'adjustment'>): boolean {
+  return transform.flipX !== undefined || transform.flipY !== undefined || transform.crop !== undefined || transform.opacity !== undefined || transform.adjustment !== undefined;
 }
 
 export const visualLayerSchema = z.object({
+  muted: z.boolean().optional(), solo: z.boolean().optional(),
   id: z.string().min(1),
   name: z.string().trim().min(1),
   visible: z.boolean().default(true),
   locked: z.boolean().default(false)
 });
 
+// Names used by the effect picker, the evaluator and the document format.
+export const frameRatios = {
+  frame1x1: '1:1', frame4x5: '4:5', frame3x4: '3:4', frame2x3: '2:3', frame9x16: '9:16', frame9x21: '9:21',
+  frame4x3: '4:3', frame3x2: '3:2', frame16x9: '16:9', frame2x1: '2:1', frame21x9: '21:9', frame235: '2.35:1'
+} as const;
+export type FrameRatio = keyof typeof frameRatios;
+export const frameRatioKinds = Object.keys(frameRatios) as FrameRatio[];
+export function isFrameRatio(kind: string): kind is FrameRatio { return Object.hasOwn(frameRatios, kind); }
+const percent = z.number().int().min(0).max(100);
+const exposureRate = z.number().int().min(1).max(60);
+const particleSpeed = z.number().int().min(25).max(200);
+const frameDimensions = z.object({
+  width: z.number().int().min(1).max(16384), height: z.number().int().min(1).max(16384)
+}).strict();
+const framingFields = { dimensions: frameDimensions.optional(), manualCrop: referenceCanvasCropSchema.optional() };
+export const pictureTuningSchema = z.object({
+  strength: percent.optional(),
+  particleSpeed: particleSpeed.optional(),
+  curve: z.enum(['normal', 'easeIn', 'easeOut', 'smooth']).optional(),
+  ...framingFields,
+  framing: z.enum(['hold', 'narrow', 'open', 'both']).optional(),
+  focus: percent.optional(),
+  zoom: z.number().int().min(100).max(200).optional(),
+  exposures: exposureRate.optional()
+}).strict();
+export type PictureTuning = z.infer<typeof pictureTuningSchema>;
+
+export const splitEffectKinds = ['tripleRows', 'tripleColumns', 'doubleRows', 'doubleColumns', 'quad', 'nine'] as const;
+export const shutterEffectKinds = ['slowShutter', 'stepShutter', 'rearSync', 'lightPaint'] as const;
+export function isShutterEffect(kind: string): kind is typeof shutterEffectKinds[number] {
+  return shutterEffectKinds.some(value => value === kind);
+}
+export const detailEffectKinds = ['softBlur', 'defocus', 'streakX', 'streakY', 'pixelate', 'mosaic', 'echo', 'trail', ...shutterEffectKinds] as const;
+export const textureEffectKinds = ['spotlight', 'grain', 'scanlines', 'amberLeak', 'rimLight', 'blueStreak', 'sunShaft', 'mist'] as const;
+export const particleEffectKinds = [
+  'snow', 'windSnow', 'blizzard', 'goldFlakes', 'petals', 'confetti',
+  'rain', 'embers', 'fireflies', 'starDust', 'bubbles', 'fallLeaves'
+] as const;
+export function isParticleEffect(kind: string): kind is typeof particleEffectKinds[number] {
+  return particleEffectKinds.some(value => value === kind);
+}
+const stageGrades = ['indigo', 'mint', 'midnight'] as const;
+export const gradeEffectKinds = ['mono', 'noir', 'sepia', 'ice', 'rose', 'sunset', 'faded', ...stageGrades] as const;
+const stageMotions = [
+  'punchHold', 'pullReveal', 'whipPan', 'glide', 'stageBreath', 'silentFilm', 'crt', 'cinema',
+  'triplePunch', 'monoBeat', 'cameraFlash', 'elasticBeat', 'sideBeat',
+  'splitBurst', 'triplePulse', 'gridCascade', 'splitSwing',
+  'fadeIn', 'fadeOut', 'slideIn', 'slideOut', 'spinOut', 'popIn', 'shrinkOut', 'tvOff',
+  'handheld', 'crane', 'pan', 'dutchPush'
+] as const;
+export const stageEffectKinds = [...shutterEffectKinds, ...frameRatioKinds, ...particleEffectKinds, ...textureEffectKinds, ...stageGrades, ...stageMotions] as const;
+export const addedMotionKinds = ['irisClose', 'curtainOpen', 'curtainClose', 'boxOpen', 'boxClose',
+  'toMono', 'toColor', 'warmFlash', 'coldFlash', 'push', 'pull', 'orbit', 'stomp', 'tilt', 'snap', ...stageMotions] as const;
+const addedTransitions = ['cutFade', 'cutMono', 'cutWarm', 'cutCold', 'cutNeon', 'cutPunch', 'cutWhip', 'cutLift',
+  'cutRoll', 'cutBounce', 'cutTall', 'cutFoldX', 'cutFoldY', 'cutBox', 'cutTV', 'cutSplit'] as const;
+const extendedLooks = new Set<string>([...frameRatioKinds, ...splitEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...gradeEffectKinds, ...addedMotionKinds, ...addedTransitions]);
+
+// Only the evaluated frame carries a layout. Project clips store the timed effect, never a baked split.
+export const clipFrameTransformSchema = referenceCanvasTransformSchema.extend({
+  frameCrop: z.object({ ...framingFields, kind: z.enum(frameRatioKinds), amount: z.number().min(0).max(1), focus: percent }).strict().optional(),
+  splitFocus: percent.optional(),
+  textureStrength: percent.optional(),
+  particles: z.enum(particleEffectKinds).optional(),
+  particleStrength: percent.optional(),
+  particleSpeed: particleSpeed.optional(),
+  exposures: exposureRate.optional(),
+  detail: z.enum(detailEffectKinds).optional(), split: z.enum(splitEffectKinds).optional(), texture: z.enum(textureEffectKinds).optional()
+});
+export type ClipFrameTransform = z.infer<typeof clipFrameTransformSchema>;
+
+export const clipTransitionKinds = ['cutZoom', 'cutPull', 'cutWhite', 'cutBlack', 'cutGlitch', 'cutShake',
+  'cutLeft', 'cutRight', 'cutUp', 'cutDown', 'cutCurtain', 'cutShutter', 'cutSpin', 'cutStretch', ...addedTransitions] as const;
+export type ClipTransition = typeof clipTransitionKinds[number];
+export function isClipTransition(kind: string): kind is ClipTransition {
+  return clipTransitionKinds.some(value => value === kind);
+}
+
+const pictureEffectSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset',
+    'impact', 'shake', 'heartbeat', 'glitch', 'breathe', 'sway', 'spin', 'bounce',
+    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...frameRatioKinds, ...gradeEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...particleEffectKinds, ...splitEffectKinds, ...clipTransitionKinds]),
+  tuning: pictureTuningSchema.optional(),
+  motionSource: z.object({ offsetMs: z.number().int().nonnegative(), durationMs: z.number().int().positive() }).optional(),
+  offsetMs: z.number().int().nonnegative(),
+  durationMs: z.number().int().positive(),
+  disabled: z.boolean().optional(),
+  trackHidden: z.boolean().optional()
+});
+
 export const referenceMediaClipSchema = z.object({
+  effects: z.array(pictureEffectSchema).optional(),
   id: z.string().min(1),
   assetId: z.string().min(1),
   startTimecode: smpteTimecodeSchema,
@@ -375,8 +480,19 @@ export const referenceMediaClipSchema = z.object({
   obsTransform: z.literal('project').optional()
 });
 
+const trackKeys = z.array(z.string().min(1)).refine(keys => new Set(keys).size === keys.length, '轨道编号重复');
+const editorTracksSchema = z.object({
+  order: trackKeys, locked: trackKeys,
+  groups: z.array(z.object({ id: z.string().min(1), blocks: trackKeys }).strict())
+}).strict().refine(value => {
+  const ids = value.groups.map(group => group.id);
+  const blocks = value.groups.flatMap(group => group.blocks);
+  return new Set(ids).size === ids.length && new Set(blocks).size === blocks.length;
+}, '同一特效或转场不能同时属于两条轨道');
+
 export const rundownItemSchema = z.object({
   pixelTrack: pixelTrackSchema.optional(),
+  editorTracks: editorTracksSchema.optional(),
   p1UnavailableSourceKey: z.string().optional(),
   lighting: lightingDocumentSchema.optional(),
   /** The song's beats and sections, the only copy (schema 3). Read through core `songBeats(item)`. */
@@ -405,10 +521,10 @@ export const rundownItemSchema = z.object({
 });
 
 /** What the content editor changes in a song: its tracks, clips and cues. A song's content command parses only this. */
-export const rundownItemContentSchema = rundownItemSchema.pick({ visualLayers: true, referenceMediaClips: true, cues: true });
+export const rundownItemContentSchema = rundownItemSchema.pick({ editorTracks: true, visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20)]),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23)], { error: issue => newerProjectMessage(issue.input) }),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -471,6 +587,10 @@ export type RundownItemContent = z.infer<typeof rundownItemContentSchema>;
 export type LinkProject = z.infer<typeof linkProjectSchema>;
 
 export function parseLinkProject(value: unknown): LinkProject {
+  if (value !== null && typeof value === 'object' && 'schemaVersion' in value) assertReadableProjectVersion(value.schemaVersion);
+  if (value && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion === 20 &&
+      ('desk' in value || ('rundown' in value && Array.isArray(value.rundown) && value.rundown.some((item: unknown) =>
+        item && typeof item === 'object' && 'deskTrack' in item)))) return linkProjectSchema.parse({ ...value, schemaVersion: 23 });
   return linkProjectSchema.parse(value);
 }
 
@@ -538,7 +658,16 @@ function isSafeProjectPath(value: string): boolean {
 export type LinkProjectSchemaVersion = z.infer<typeof linkProjectSchema>['schemaVersion'];
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
-export const latestSchemaVersion: LinkProjectSchemaVersion = 20;
+export const latestSchemaVersion: LinkProjectSchemaVersion = 23;
+function newerProjectMessage(version: unknown): string | undefined {
+  if (typeof version === 'number' && version > latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
+  return undefined;
+}
+
+export function assertReadableProjectVersion(version: unknown): void {
+  const message = newerProjectMessage(version);
+  if (message) throw new Error(message);
+}
 /** The newest file version 0.5.8 and earlier open. Overwriting such a file with a newer version is asked first and
  * keeps the file as it was beside it (main process link-project-service), because going back to 0.5.8 is the rollback. */
 export const legacyReadableSchemaVersion: LinkProjectSchemaVersion = 2;
@@ -580,8 +709,24 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 3: anything in `schemaVersion3Reasons`, which only releases after 0.5.8 understand.
  * 2: lighting, a console read state or a console material library, which releases before lighting would drop.
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
+function pictureSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion | undefined {
+  if (project.rundown.some(item => item.cues.some(cue => cue.effects?.length) ||
+    item.referenceMediaClips.some(clip => clip.effects?.some(effect => isParticleEffect(effect.kind) || effect.tuning?.particleSpeed !== undefined ||
+      effect.tuning?.dimensions || effect.tuning?.manualCrop)))) return 22;
+  if (project.rundown.some(item => item.referenceMediaClips.some(clip =>
+    clip.effects?.some(effect => effect.tuning !== undefined || extendedLooks.has(effect.kind))))) return 21;
+  if (project.rundown.some(item => item.editorTracks || item.visualLayers.some(layer => layer.muted || layer.solo) ||
+    item.referenceAudio?.timeline?.tracks?.some(track => track.muted || track.solo) ||
+    item.referenceMediaClips.some(clip => clip.effects?.length || clip.canvasTransform.adjustment !== undefined) ||
+    item.cues.some(cue => cue.actions.some(action => action.kind === 'obs.setProgramScene' && action.transition?.disabled)))) return 20;
+  return undefined;
+}
+
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown' | 'vj' | 'pixelStage' | 'desk'>): LinkProjectSchemaVersion {
-  if (project.desk || project.rundown.some(item => item.deskTrack)) return 20;
+  const effects = pictureSchemaVersion(project);
+  if (project.desk || project.rundown.some(item => item.deskTrack)) return 23;
+  if (effects && (project.vj || project.pixelStage || project.rundown.some(item => item.pixelTrack || item.cues.some(cue => cue.actions.some(action => action.kind.startsWith("vj.")))))) return 23;
+  if (effects) return effects;
   if (project.rundown.some(item => item.pixelTrack?.cues.some(usesPixelCoverage))) return 19;
   if (project.rundown.some(item => item.cues.some(cue => cue.actions.some(action => action.kind === 'vj.phosphorColumn' && action.layer !== undefined)))) return 18;
   if (project.rundown.some(item => item.pixelTrack?.cues.some(usesImportedPaint))) return 17;
@@ -607,9 +752,8 @@ export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' 
 }
 
 function validateProjectInvariants(project: z.infer<typeof linkProjectSchema>, ctx: z.RefinementCtx): void {
-  if (project.schemaVersion > latestSchemaVersion) {
-    ctx.addIssue({ code: 'custom', message: '这个工程是用更新版本的联动台保存的。请先更新联动台再打开，免得丢掉新版本才有的内容', path: ['schemaVersion'] });
-  }
+  const newer = newerProjectMessage(project.schemaVersion);
+  if (newer) ctx.addIssue({ code: 'custom', message: newer, path: ['schemaVersion'] });
   const slots = new Set(project.desk?.scenes.map(scene => scene.slot));
   for (const item of project.rundown) if (item.deskTrack?.cues.some(cue => !slots.has(cue.slot))) ctx.addIssue({ code: 'custom', message: item.title + ' 引用了不存在的软件控台场景' });
   if (!project.pixelStage && project.rundown.some(item => item.pixelTrack?.useStage)) ctx.addIssue({ code: 'custom', message: '节目使用的灯箱舞台不存在' });
@@ -792,6 +936,13 @@ function validateItemContent(frameRate: MtcFrameRate, assetById: MediaAssetsById
   const visualIntervalsByLayer = new Map<string, TimelineValidationInterval[]>();
   const obsIntervalsBySource = new Map<string, TimelineValidationInterval[]>();
   for (const [clipIndex, clip] of item.referenceMediaClips.entries()) {
+    if (clip.effects?.length && (new Set(clip.effects.map(effect => effect.id)).size !== clip.effects.length ||
+        clip.effects.filter(effect => isClipTransition(effect.kind)).length > 1 ||
+        clip.effects.some(effect => (isClipTransition(effect.kind) && (effect.offsetMs !== 0 || effect.durationMs > 20000)) ||
+          effect.offsetMs + effect.durationMs > clip.durationMs ||
+          (effect.motionSource && effect.motionSource.offsetMs + effect.durationMs > effect.motionSource.durationMs)))) {
+      ctx.addIssue({ code: 'custom', message: '特效重复或超出所属片段', path: ['rundown', itemIndex, 'referenceMediaClips', clipIndex, 'effects'] });
+    }
     if (!assetById.has(clip.assetId)) {
       ctx.addIssue({
         code: 'custom',
@@ -839,6 +990,15 @@ function validateItemContent(frameRate: MtcFrameRate, assetById: MediaAssetsById
     validateDropFrameBoundary(cue.timecode, frameRate, [
       'rundown', itemIndex, 'cues', cueIndex, 'timecode', 'frames'
     ], ctx);
+    if (cue.effects?.length) {
+      const duration = cue.durationMs;
+      if (!duration || !cue.actions.some(action => action.kind === 'obs.setProgramScene') ||
+        new Set(cue.effects.map(effect => effect.id)).size !== cue.effects.length ||
+        cue.effects.some(effect => isClipTransition(effect.kind) || effect.offsetMs + effect.durationMs > duration ||
+          (effect.motionSource && effect.motionSource.offsetMs + effect.durationMs > effect.motionSource.durationMs))) {
+        ctx.addIssue({ code: 'custom', message: '机位特效重复、超出片段或缺少机位', path: ['rundown', itemIndex, 'cues', cueIndex, 'effects'] });
+      }
+    }
     const visualShowActions = cue.actions.filter((action) => action.kind === 'obs.setSceneItemEnabled' && action.enabled);
     const visualShow = visualShowActions.length > 0;
     if (visualShow && visualLayerIds.size > 0 && !cue.layerId) {

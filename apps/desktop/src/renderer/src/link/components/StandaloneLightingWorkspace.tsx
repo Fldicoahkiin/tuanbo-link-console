@@ -9,7 +9,7 @@ import { connectSavedMa2 } from '../stores/ma2-connection-store';
 import { useMa2NetworkStatusStore } from '../stores/ma2-network-status-store';
 import { loadLightingDraft, lightingHistory, markLightingSaved, replaceLightingFile, useStandaloneLighting } from '../stores/standalone-lighting-store';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
-import { LiveRigWorkspace } from './LiveRigWorkspace';
+import { LiveRigWorkspace, usePreparePresets } from './LiveRigWorkspace';
 import { StandaloneLightingTimeline } from './StandaloneLightingTimeline';
 import { Button, Dialog, IconButton } from '../ui';
 
@@ -24,6 +24,7 @@ export function StandaloneLightingWorkspace({ sidebar, toolbar, notify }: {
   const file = useStandaloneLighting();
   const status = useMa2NetworkStatusStore(s => s.status);
   const connectGate = useShowGate('ma2.sync.write');
+  usePreparePresets(notify);
   useEffect(() => { void loadLightingDraft(); }, []);
   const run = async (action: () => Promise<void>) => {
     if (working.current || !file.ready) return;

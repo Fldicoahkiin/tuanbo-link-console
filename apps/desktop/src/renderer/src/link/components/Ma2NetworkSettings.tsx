@@ -1,3 +1,5 @@
+import { Ma2ReadResults } from './Ma2ReadResults';
+import type { Ma2ReadAttempt } from '../view-models/ma2-read-results';
 import { ma2EditorProfile, setMa2Method, useMa2ModeStore, type Ma2EditorTransport } from '../stores/ma2-mode-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { useDocumentStore } from '../stores/document-store';
@@ -63,6 +65,7 @@ function useConnectionForm({ transport, onInvalidDraft, disabled, notify, onBusy
   useEffect(() => { onBusy(busy || searching); return () => onBusy(false); }, [busy, searching, onBusy]);
   const [progress, setProgress] = useState('');
   const [readResult, setReadResult] = useState('');
+  const [readAttempt, setReadAttempt] = useState<Ma2ReadAttempt>();
   const openDocument = useDocumentStore(state => state.documentId);
   const [reading, setReading] = useState(false);
   const [readRevision, setReadRevision] = useState(0);
@@ -77,7 +80,8 @@ function useConnectionForm({ transport, onInvalidDraft, disabled, notify, onBusy
   const hostInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (fieldError && !busy && !disabled && loaded) hostInput.current?.focus(); }, [fieldError, busy, disabled, loaded]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const computerNetwork = useMa2ComputerNetwork(loaded && !midi);
+  const [adapterRevision, setAdapterRevision] = useState(0);
+  const computerNetwork = useMa2ComputerNetwork(loaded && !midi, adapterRevision);
   const clearNetworkPlan = computerNetwork.setPlan;
   useEffect(() => { clearNetworkPlan(null); }, [host, clearNetworkPlan]);
   const changeCredentialTarget = (target: { host: string; username: string; port: number; monitorPort: number }): void => {
@@ -92,11 +96,16 @@ function useConnectionForm({ transport, onInvalidDraft, disabled, notify, onBusy
   };
   const readCues = async (): Promise<void> => {
     const documentId = useDocumentStore.getState().documentId;
+    const project = useDocumentStore.getState().project;
+    const attempt = { documentId, timeline: project?.ma2ReadState?.catalog.readAt, material: project?.ma2MaterialLibrary?.library?.readAt };
+    setReadAttempt({ ...attempt, state: 'reading' });
     setBusy(true); setReading(true); setReadResult(''); setError(''); setProgress('正在读取 Cue…');
     try {
       if (!status?.settings || status.state !== 'connected') throw new Error('请先连接所选控台');
       await loadConnectedMa2(status.settings, documentId, setProgress, message => { setReadResult(message); notify(message); });
+      setReadAttempt({ ...attempt, state: 'finished' });
     } catch (failure) {
+      setReadAttempt({ ...attempt, state: 'failed' });
       const message = failure instanceof Error ? failure.message : String(failure);
       setError(message); notify(message, 'error');
     }
@@ -130,7 +139,10 @@ function useConnectionForm({ transport, onInvalidDraft, disabled, notify, onBusy
       if (connect) {
         setProgress(midi ? '正在等待控台 MIDI 回复…' : `正在连接 ${host.trim()}:${port}，并验证登录…`);
         setPluginReady(false);
-        const connected = ma2NetworkStatusSchema.parse(await window.tbLink.connectMa2Network(midi ? undefined : { host: address, ...computerNetwork.options() }));
+        // connectFromForm may add an address even if the following login fails.
+        // Refresh in the background so restoration is available immediately.
+        const connected = ma2NetworkStatusSchema.parse(await window.tbLink.connectMa2Network(midi ? undefined : { host: address, ...computerNetwork.options() })
+          .finally(() => { if (!midi) setAdapterRevision(value => value + 1); }));
         setStatus(connected);
         useMa2NetworkStatusStore.setState({ status: connected, error: null });
         if (connected.error) { setError(connected.error); notify(connected.error, 'error'); }
@@ -176,13 +188,13 @@ function useConnectionForm({ transport, onInvalidDraft, disabled, notify, onBusy
     if (!savedDraft) onInvalidDraft();
     return savedDraft;
   });
-  useEffect(() => { setReadResult(''); }, [host, status?.connection, connected, openDocument]);
+  useEffect(() => { setReadResult(''); setReadAttempt(undefined); }, [host, status?.connection, connected, openDocument]);
 
   const profiles = (status?.profiles ?? []).filter(profile => Boolean(profile.midi) === midi);
   const selected = profiles.findIndex((profile) => profile.host === host && profile.port === port && profile.monitorPort === monitorPort && profile.username === username);
   const connectLabel = reading ? '正在读取 Cue…' : busy ? '连接中…' : connected && !dirty ? '读取 Cue' : midi ? '连接 MIDI 编辑' : '连接控台';
   return { host, port, monitorPort, username, password, pair, midi, autoConnect, status, profiles, selected, locked, busy, saved, loaded,
-    error, progress, fieldError, readResult, pluginReady, matching, connected, connectLabel, dirty, advancedOpen, hostInput,
+    error, progress, fieldError, readResult, readAttempt, pluginReady, matching, connected, connectLabel, dirty, advancedOpen, hostInput,
     showNetworkRepair, networkPanel, choose, found, searching, search, save, readCues, disconnect, check,
     setPair, setUsername, setTouched, setSaved, setError, setHost, setFieldError, changeCredentialTarget, setReadRevision,
     setAdvancedOpen, setPassword, setPasswordEdited, setAutoConnect, setPort, setMonitorPort };
@@ -193,7 +205,7 @@ export function Ma2NetworkSettings(props: ConnectionProps): JSX.Element {
   const ports = useIntegrationStore(state => state.midiPorts);
   const playbackPorts = useIntegrationStore(state => state.profile?.midiPortProfiles);
   const { host, port, monitorPort, username, password, pair, midi, autoConnect, status, profiles, selected, locked, busy, saved, loaded,
-    error, progress, fieldError, readResult, pluginReady, matching, connected, connectLabel, dirty, advancedOpen, hostInput,
+    error, progress, fieldError, readResult, readAttempt, pluginReady, matching, connected, connectLabel, dirty, advancedOpen, hostInput,
     showNetworkRepair, networkPanel, choose, found, searching, search, save, readCues, disconnect, check,
     setPair, setUsername, setTouched, setSaved, setError, setHost, setFieldError, changeCredentialTarget, setReadRevision,
     setAdvancedOpen, setPassword, setPasswordEdited, setAutoConnect, setPort, setMonitorPort } = useConnectionForm(props);
@@ -238,6 +250,7 @@ export function Ma2NetworkSettings(props: ConnectionProps): JSX.Element {
     </div>
     {found ? <Ma2DiscoveryResults result={found} disabled={locked} selectedHost={host} onChoose={address => choose(profiles.find(profile => profile.host === address.host && profile.port === address.port), address)} /> : null}
     </>}
+    <Ma2ReadResults attempt={readAttempt} />
     {readResult && <p className="settings-footnote">{readResult}</p>}
     <Ma2ConnectionFeedback loaded={loaded} error={error || (matching ? status?.error ?? '' : '')} progress={progress} busy={busy} saved={saved}
       onRetry={() => { setError(''); setReadRevision(value => value + 1); }} />

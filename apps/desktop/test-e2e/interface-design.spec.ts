@@ -37,15 +37,20 @@ test('侧栏不显示 AI 编灯，在灯光工作台可打开预设效果', asyn
     await expect(help.getByRole('button', { name: '连接控台' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(help).toHaveCount(0);
-    await workspace.getByRole('button',{name:'追逐',exact:true}).click();
+    await workspace.getByRole('button',{name:'跑灯',exact:true}).click();
+    const actions=workspace.getByRole('group',{name:'灯光动作'});
+    await actions.getByRole('button',{name:'交替',exact:true}).click();
     const chase=workspace.getByRole('button',{name:'隔灯折返',exact:true});
     await chase.hover();
     const canvas=chase.locator('canvas');
     const frame=()=>canvas.evaluate(node=>(node as HTMLCanvasElement).toDataURL());
     const initial=await frame();
     await expect.poll(frame).not.toBe(initial);
+    await actions.getByRole('button',{name:'全部',exact:true}).click();
     await expect(workspace.getByRole('button',{name:'光束灯',exact:true})).toHaveCount(0);
     const categories=workspace.getByRole('navigation',{name:'效果分类'});
+    await expect(categories.getByRole('button')).toHaveText(['跑灯','TP 轴','走色','碎闪','明暗','光束','MA2 原厂']);
+    const patterns: Record<string,string[]> = {副歌:[],炸点:[]};
     await page.emulateMedia({ reducedMotion: 'reduce' });
     // Compare the same still frame at the same size in both views.
     const previewSize = await page.addStyleTag({ content: '.fx-card[aria-pressed=true] canvas, .fx-stage canvas.fx-diagram { width: 150px; height: 48px; }' });
@@ -65,21 +70,54 @@ test('侧栏不显示 AI 编灯，在灯光工作台可打开预设效果', asyn
         const pixels=canvas.getContext('2d')!.getImageData(0,Math.floor(canvas.height*0.25),canvas.width,Math.ceil(canvas.height*0.5)).data;
         return !pixels.some((v,i)=>i%4===3 && v>20);
       }).map(node=>node.closest('button')?.getAttribute('aria-label')))).toEqual([]);
+      for(const [tag,images] of Object.entries(patterns)){
+        const cards=workspace.locator('.fx-card').filter({has:page.locator('.fx-card-title small').filter({hasText:tag})});
+        images.push(...await cards.locator('canvas').evaluateAll(nodes=>nodes.map(el=>(el as HTMLCanvasElement).toDataURL())));
+      }
     }
     await previewSize.evaluate(style=>{ style.parentNode?.removeChild(style); });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    for(const use of ['副歌','炸点']){
-      await workspace.getByRole('button',{name:use,exact:true}).click();
-      const cards=workspace.locator('.fx-card');
-      await expect(cards).toHaveCount(35);
-      await expect(cards.first().locator('.fx-pattern')).toContainText('拍');
-      await expect.poll(()=>cards.locator('canvas').evaluateAll(nodes=>new Set(nodes.map(el=>(el as HTMLCanvasElement).toDataURL())).size)).toBe(35);
+    for(const images of Object.values(patterns)){
+      expect(images).toHaveLength(35);
+      expect(new Set(images).size).toBe(35);
     }
+    const beats=workspace.getByRole('combobox',{name:'预设拍数'});
+    await categories.getByRole('button',{name:'TP 轴',exact:true}).click();
+    await actions.getByRole('button',{name:'八拍线条',exact:true}).click();
+    await expect(workspace.locator('.fx-card strong')).toHaveText(['交叉开扇','斜排对答','双扇合拢']);
+    await expect(workspace.locator('.fx-frames canvas')).toHaveCount(8);
+    await workspace.getByRole('combobox',{name:'示意灯数'}).selectOption('6');
+    const freeze=workspace.getByRole('button',{name:'第 5 拍',exact:true});
+    await freeze.click();
+    await expect(freeze).toHaveAttribute('aria-pressed','true');
+    const still=()=>workspace.locator('.fx-stage canvas').evaluate(node=>(node as HTMLCanvasElement).toDataURL());
+    const fan=await still();
+    await workspace.getByRole('button',{name:'第 1 拍',exact:true}).click();
+    await expect.poll(still).not.toBe(fan);
+    await workspace.getByRole('combobox',{name:'亮度节奏'}).selectOption('flash');
+    await workspace.getByRole('combobox',{name:'颜色变化'}).selectOption('color');
+    await expect(workspace.locator('.fx-advanced > summary')).toContainText('5 行效果');
+    await workspace.getByRole('combobox',{name:'亮度节奏'}).selectOption('keep');
+    await expect(workspace.locator('.fx-advanced > summary')).toContainText('4 行效果');
+    await workspace.getByRole('combobox',{name:'示意灯数'}).selectOption('0');
+    await actions.getByRole('button',{name:'交叉',exact:true}).click();
+    const hold=workspace.getByRole('switch',{name:'无调光时沿用亮度'});
+    await expect(hold).not.toBeChecked();
+    await hold.check();
+    await expect(hold).toBeChecked();
+    await beats.selectOption('6');
+    await expect(workspace.locator('.fx-card strong')).toHaveText(['交叉定格','左过右追','一抬两剪']);
+    await expect(workspace.locator('.fx-card .fx-pattern').first()).toContainText('6 拍');
+    await expect(workspace.locator('.fx-inspector h2')).toHaveText('交叉定格');
+    await categories.getByRole('button',{name:'碎闪',exact:true}).click();
+    await expect(beats).toHaveValue('');
     const once=workspace.getByRole('button',{name:'只跑一次',exact:true});
     await expect(once).toHaveAttribute('aria-pressed','true');
     await workspace.getByRole('button',{name:'循环',exact:true}).click();
     await expect(once).toHaveAttribute('aria-pressed','false');
-    await workspace.getByRole('button',{name:'副歌',exact:true}).click();
+    await categories.getByRole('button',{name:'明暗',exact:true}).click();
+    await expect(once).toHaveAttribute('aria-pressed','false');
+    await actions.getByRole('button',{name:'呼吸',exact:true}).click();
     await expect(once).toHaveCount(0);
     const save = workspace.locator('.fx-toolbar-actions').getByRole('button', { name: '保存为 Cue' });
     await expect(save).toBeVisible();

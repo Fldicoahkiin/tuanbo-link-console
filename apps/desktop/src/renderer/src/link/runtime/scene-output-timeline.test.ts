@@ -61,6 +61,15 @@ describe('机位片段结束恢复素材', () => {
     expect(timeline.at(450).media[0]?.clipId).toBe('clip');
     expect(new SceneOutputTimeline(project, 'song').at(450).cues[0]?.cue.id).toBe('camera');
   });
+  it('预热只取新入画的素材，叠加顺序、恢复位置和正式画面一致', () => {
+    const project = projectFixture(), item = project.rundown[0]!;
+    item.visualLayers.unshift({ id: 'overlay', name: '上层', visible: true, locked: false });
+    item.referenceMediaClips.push({ ...item.referenceMediaClips[0]!, id: 'overlay-clip', layerId: 'overlay' });
+    const timeline = new SceneOutputTimeline(project, item.id);
+    const opening = timeline.at(180).media, restored = timeline.at(450).media.find(event => event.clipId === 'clip')!;
+    expect(opening.map(event => event.clipId)).toEqual(['overlay-clip', 'clip']);
+    expect(timeline.preloadEntries()).toEqual([...opening, { ...restored, frameNumber: 450, sourceOffsetMs: 11000 }]);
+  });
   it('透明视频在机位上方时保留下方机位，并在特效结束时恢复机位', () => {
     const project = projectFixture();
     project.rundown[0]!.visualLayers.reverse();

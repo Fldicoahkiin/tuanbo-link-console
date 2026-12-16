@@ -36,10 +36,10 @@ describe('link project schema', () => {
     expect(requiredSchemaVersion(empty)).toBe(1);
     expect(requiredSchemaVersion(lit)).toBe(2);
     expect(requiredSchemaVersion(beat)).toBe(3);
-    expect(latestSchemaVersion).toBe(20);
+    expect(latestSchemaVersion).toBe(23);
     const deskTrack = { bpm: 120, delay: 0, cues: [] };
     const withTrack = { ...beat, rundown: [{ ...beat.rundown[0]!, deskTrack }] };
-    expect(requiredSchemaVersion(withTrack)).toBe(20);
+    expect(requiredSchemaVersion(withTrack)).toBe(23);
     expect(linkProjectSchema.safeParse({ ...withTrack, schemaVersion: 19 }).success).toBe(false);
     expect(parseLinkProject({ ...withTrack, schemaVersion: 20 }).rundown[0]?.deskTrack).toEqual(deskTrack);
     expect(legacyReadableSchemaVersion).toBe(2);
@@ -48,7 +48,7 @@ describe('link project schema', () => {
     expect(() => parseLinkProject({ ...beat, schemaVersion: 2 })).toThrow('必须使用 schema 3');
     expect(linkProjectSchema.safeParse({ ...empty, schemaVersion: latestSchemaVersion + 1 }).success).toBe(false);
     expect(linkProjectSchema.safeParse({ ...lit, schemaVersion: 1 }).success).toBe(false);
-    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] as const) {
+    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23] as const) {
       expect(parseLinkProject(JSON.parse(serializeLinkProject({ ...empty, schemaVersion }))).schemaVersion).toBe(schemaVersion);
     }
   });

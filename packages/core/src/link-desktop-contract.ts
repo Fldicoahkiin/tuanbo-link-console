@@ -9,6 +9,7 @@ import type {
   LinkMediaKind,
   LinkProject,
   LinkObsSnapshot,
+  ObsReleaseStatus,
   P1MediaBinding,
   P1PlaylistBinding,
   ReferenceAudio,
@@ -31,11 +32,15 @@ export type LinkAppInfo = {
   electronVersion: string;
   nodeVersion: string;
   availableDiskBytes: number;
+  /** File format accepted by this running desktop process. Older hosts omit it. */
+  maxProjectSchemaVersion?: number;
 };
 
 /** Keep large project graphs out of Electron's synchronous contextBridge copy.
  * The renderer facade decodes/validates these documents in its worker. */
 export type LinkDesktopBridgeApi = Omit<LinkDesktopApi, 'pickOpenProject' | 'openProject' | 'resolveRecoveryCopy'> & {
+  /** Hand the page a dedicated MessagePort. Binary frames transfer without a contextBridge copy. */
+  openObsLiveFramePort(requestId: string): void;
   pickProjectDocument(): Promise<{ version: 1; path: string; content: string; upgraded: boolean } | null>;
   openProjectDocument(path: string): Promise<{ version: 1; path: string; content: string; upgraded: boolean }>;
   /** `defaultPath` suggests a location when the save dialog opens (path null); `backupOriginal` keeps the
@@ -338,6 +343,7 @@ export type LinkDesktopApi = {
   ma2TimecodeRanges(source: import('@tb/schema').Ma2RangeSource): Promise<import('@tb/schema').Ma2TimecodeRanges>;
   createMa2Cue(payload: import('@tb/schema').Ma2NewCueRequest): Promise<import('@tb/schema').Ma2NewCueResult>;
   cancelMa2Read(id: string): Promise<void>;
+  deleteMa2Timeline(payload: import('@tb/schema').Ma2TimelineDeleteRequest): Promise<import('@tb/schema').Ma2TimelineDeleteResult>;
   editMa2Timeline(payload: import('@tb/schema').Ma2TimelineEditRequest): Promise<import('@tb/schema').Ma2TimelineEditResult>;
   createMa2(payload: import('@tb/schema').Ma2CreateRequest): Promise<import('@tb/schema').Ma2TimecodePreview>;
   readMa2Executor(payload: import('@tb/schema').Ma2ExecutorReadRequest): Promise<import('@tb/schema').Ma2ExecutorPreview>;
@@ -401,7 +407,7 @@ export type LinkDesktopApi = {
   resolveRecoveryCopy(payload: import('@tb/schema').RecoveryCopyQuery): Promise<LinkProject | null>;
   /** Removes a recovery copy; with `keep`, a copy that session wrote after that revision stays. */
   discardRecoveryCopy(payload: import('@tb/schema').RecoveryCopyDiscard): Promise<boolean>;
-  importReferenceAudio(payload: { projectPath: string; sourcePath: string; durationMs: number }): Promise<ReferenceAudio>;
+  importReferenceAudio(payload: { projectPath: string; sourcePath: string; durationMs?: number }): Promise<ReferenceAudio>;
   resolveReferenceAudioUrl(payload: { projectPath: string; relativePath: string }): Promise<string>;
   importMediaAsset(payload: {
     projectPath: string;
@@ -434,7 +440,7 @@ export type LinkDesktopApi = {
   findMissingAssetFiles(payload: import('@tb/schema').LinkProjectAssetFilesPayload): Promise<string[]>;
   pickAssetSourceDirectory(projectPath: string): Promise<string | null>;
   relinkAssetFiles(payload: import('@tb/schema').LinkProjectAssetRelinkPayload): Promise<import('@tb/schema').LinkProjectAssetRelinkResult>;
-  ensureMediaThumbnailUrl(payload: { projectPath: string; relativePath: string; sha256: string; kind: LinkMediaKind }): Promise<string>;
+  ensureMediaThumbnailUrl(payload: { projectPath: string; relativePath: string; sha256: string; kind: LinkMediaKind; strip?: { startMs: number; intervalMs: number } }): Promise<string>;
   detectCurrentP1Project(): Promise<string>;
   pickP1Project(): Promise<string | null>;
   importP1Project(payload: { p1ProjectPath: string; linkProjectPath: string; progressId?: string }, onProgress?: (progress: import('@tb/schema').LinkP1ProjectImportProgress) => void): Promise<LinkP1ProjectImportResult>;
@@ -493,7 +499,7 @@ export type LinkDesktopApi = {
   mapVjOutput(payload: VjMapOutput): Promise<void>;
   dragVjGeometry(payload: VjGeometryDrag): Promise<VjRegion[] | null>;
   setVjTestPattern(payload: VjTestPattern): Promise<void>;
-  prepareObsMediaScenes(projectPath: string, project: LinkProject, preciseSeeking: boolean): Promise<void>;
+  prepareObsMediaScenes(projectPath: string, plan: import('@tb/schema').ObsMediaScenePlan, preciseSeeking: boolean): Promise<void>;
   readObsOutputStatus(): Promise<{ streaming: boolean; recording: boolean }>;
   readObsLiveScene(): Promise<ObsLiveScene>;
   editObsLiveScene(edit: ObsLiveEdit): Promise<void>;
@@ -502,14 +508,17 @@ export type LinkDesktopApi = {
   onAudioDesk(listener: (result: import('@tb/schema').DeskResult) => void): () => void;
   getWindowVisible(): Promise<boolean>;
   onWindowVisibilityChanged(listener: (visible: boolean) => void): () => void;
-  getObsLiveFrame(): Promise<{ width: number; height: number; sequence: number; timestampNs: string; rgba: Uint8Array }>;
+  getObsLiveFrame(maxEdge?: number): Promise<{ width: number; height: number; sequence: number; timestampNs: string; rgba: Uint8Array }>;
   closeObsLivePreview(): Promise<void>;
-  repairObsBridge(): Promise<void>;
+  repairObsBridge(mode?: 'components'): Promise<void>;
+  checkObsRelease(): Promise<ObsReleaseStatus>;
+  launchObsInstaller(version: string): Promise<void>;
   getObsSourceScreenshot(payload: { sourceName: string; width?: number; height?: number }): Promise<string>;
-  executeObsAction(action: LinkAction): Promise<void>;
+  executeObsAction(action: LinkAction, origin?: 'editor'): Promise<void>;
   /** Full-scene mode: show or hide a source in the scene currently on program. */
   setObsProgramSourceEnabled(sourceName: string, enabled: boolean): Promise<void>;
   executeManagedMediaEvent(payload: { projectPath: string; event: import('./managed-media-timeline').ManagedMediaEvent }): Promise<void>;
+  previewManagedLook(payload: { projectPath: string; event: import('./managed-media-timeline').ManagedMediaEvent }): Promise<'inactive' | 'applied'>;
   seekManagedMedia(payload: { projectPath: string; event: import('./managed-media-timeline').ManagedMediaEvent }): Promise<void>;
   startExternalApplication(id: LinkProcessSnapshot['id']): Promise<LinkProcessSnapshot>;
   refreshExternalApplication(id: LinkProcessSnapshot['id']): Promise<LinkProcessSnapshot>;

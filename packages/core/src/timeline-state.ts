@@ -1,5 +1,9 @@
+import { cameraPictures, type PictureClipOwner } from './content-timeline';
+import { outputLayers } from './editor-track-layout';
 import { audioContainsMediaSource } from './audio-edit';
-import { IntervalIndex, SceneOutputTimeline } from './scene-output-timeline';
+import { IntervalIndex } from './interval-index';
+import { TimelineRows, timelineSnapshot } from './timeline-snapshot';
+import { SceneOutputTimeline } from './scene-output-timeline';
 import { collectManagedMediaTimeline } from './managed-media-timeline';
 import type {
   LinkAction,
@@ -63,6 +67,7 @@ export type ResolvedTimelineLayer = {
 export type ResolvedTimelineState = {
   itemId: string;
   playheadMs: number;
+  currentClips: ResolvedTimelineClip[];
   clips: ResolvedTimelineClip[];
   visualObsCues: ResolvedTimelineObsCue[];
   layers: ResolvedTimelineLayer[];
@@ -75,14 +80,6 @@ export type ResolvedTimelineState = {
 export type ScheduledTimelineCue = {
   cue: LinkCue;
   scheduledFrame: number;
-};
-
-/** Geometry is stable for a revision. Only on-air badges need the current frame. */
-export type TimelineTracks = {
-  itemId: string;
-  clips: readonly (TimelineSpan & { clip: ReferenceMediaClip })[];
-  visualObsCues: readonly (TimelineSpan & { cue: LinkCue })[];
-  shownAt(frame: number): readonly string[];
 };
 
 export function resolveTimelineState(
@@ -101,20 +98,31 @@ export function resolveTimelineState(
 export class TimelineStateIndex {
   private readonly clips: ResolvedTimelineClip[];
   private readonly visualObsCues: ResolvedTimelineObsCue[];
-  readonly tracks: TimelineTracks;
-  private previewIndex?: { clips: IntervalIndex<number>; cues: IntervalIndex<number>; byId: Map<string, number> };
+  readonly geometry: Pick<ResolvedTimelineState, 'clips' | 'visualObsCues'>;
+  private readonly cameraTimes: IntervalIndex<{ clip: PictureClipOwner; startMs: number; layer: VisualLayer | null }>;
+  private readonly clipTimes: IntervalIndex<number>;
+  private readonly cueTimes: IntervalIndex<number>;
+  private readonly clipIds = new Map<string, number>();
+  private readonly cueIds = new Map<string, number>();
+  private readonly inactiveClips: ResolvedTimelineClip[];
+  private readonly inactiveCues: ResolvedTimelineObsCue[];
   private previewStarts?: ResolvedTimelineClip[];
   private previewWindow?: { first: number; end: number; ids: readonly string[] };
   readonly output: SceneOutputTimeline;
   private readonly outsideOutput: ReadonlySet<string>;
   private readonly frameRate: MtcFrameRate;
   private readonly boundaries: number[];
-  private last: { stretch: number; state: ResolvedTimelineState } | null = null;
+  private last?: { stretch: number; motion: number | null; read: (ms: number) => ResolvedTimelineState };
   constructor(project: LinkProject, private readonly item: RundownItem) {
     const frameRate = project.timebase.frameRate;
     this.frameRate = frameRate;
     const assetById = new Map(project.mediaAssets.map((asset) => [asset.id, asset]));
-    const layerById = new Map(item.visualLayers.map((layer, layerIndex) => [layer.id, { layer, layerIndex }]));
+    const layerById = new Map(outputLayers(item.visualLayers).map((layer, layerIndex) => [layer.id, { layer, layerIndex }]));
+    this.cameraTimes = new IntervalIndex(cameraPictures(item).map(clip => {
+      const { startMs, endMs } = resolveTimelineSpan(clip.startTimecode, clip.durationMs, frameRate);
+      return { start: playbackTick(startMs), end: playbackTick(endMs),
+        value: { clip, startMs, layer: clip.layerId ? layerById.get(clip.layerId)?.layer ?? null : null } };
+    }));
     const clips = item.referenceMediaClips.map((clip): ResolvedTimelineClip => {
       const asset = assetById.get(clip.assetId);
       if (!asset) throw new Error(`媒体素材不存在：${clip.assetId}`);
@@ -138,7 +146,7 @@ export class TimelineStateIndex {
         visible,
         visual: active && layerVisible && isVisualAsset,
         covered: false,
-        audible: active && layerVisible && (asset.kind === 'audio' || (asset.kind === 'video' && clip.embeddedAudioEnabled !== false && !audioContainsMediaSource(item.referenceAudio, asset.id)))
+        audible: active && layerVisible && !layerEntry?.layer.muted && (asset.kind === 'audio' || (asset.kind === 'video' && clip.embeddedAudioEnabled !== false && !audioContainsMediaSource(item.referenceAudio, asset.id)))
       };
     });
     const visualObsCues = item.cues.flatMap((cue): ResolvedTimelineObsCue[] => {
@@ -164,16 +172,25 @@ export class TimelineStateIndex {
     });
     this.clips = clips;
     this.visualObsCues = visualObsCues;
+    this.geometry = { clips, visualObsCues };
+    this.clipTimes = new IntervalIndex(clips.map((entry, value) => ({ start: playbackTick(entry.startMs), end: playbackTick(entry.endMs), value })));
+    this.cueTimes = new IntervalIndex(visualObsCues.map((entry, value) => ({ start: playbackTick(entry.startMs), end: playbackTick(entry.endMs), value })));
+    this.inactiveClips = clips.map((entry, index) => {
+      this.clipIds.set(entry.clip.id, index);
+      return { ...entry, active: false, visible: false, visual: false, audible: false };
+    });
+    this.inactiveCues = visualObsCues.map((entry, index) => {
+      this.cueIds.set(entry.cue.id, index);
+      return { ...entry, active: false, visible: false };
+    });
     // The item may be an edited copy that is not in the project yet.
     const scoped = project.rundown.includes(item) ? project
       : { ...project, rundown: [...project.rundown.filter(entry => entry.id !== item.id), item] };
     // Clips the output cannot play (say a clip on no track) are not under the picture rule here: they
     // keep their own span, as before 0.5.9, and the preflight check tells the operator why they will not play.
-    const media = collectManagedMediaTimeline(scoped, item.id, assetById);
+    const media = collectManagedMediaTimeline(scoped, item.id);
     this.outsideOutput = new Set(media.refused.map(entry => entry.clipId));
     this.output = new SceneOutputTimeline(scoped, item.id, media.events);
-    this.tracks = { itemId: item.id, clips, visualObsCues, shownAt: frame =>
-      this.output.showCueIds().size ? this.output.pictureAt(frame).shows.map(show => show.cueId) : [] };
     const cutsMs = this.output.cutPoints().map(frame => frameToMilliseconds(frame, frameRate));
     this.boundaries = [...new Set([...clips, ...visualObsCues].flatMap(entry => [entry.startMs, entry.endMs]).concat(cutsMs))]
       .sort((left, right) => left - right);
@@ -181,6 +198,44 @@ export class TimelineStateIndex {
   /** Every time the state can change, sorted: clip and show cue starts and ends, and
    * where the picture changes (a camera's start and end, which covers or reveals clips). */
   boundariesMs(): readonly number[] { return this.boundaries; }
+
+  /** Keep document order, even when several layers start together or a
+   * transition already uses a clip inside the preload window. */
+  previewClips(state: ResolvedTimelineState, upcoming: readonly string[]): readonly ResolvedTimelineClip[] {
+    if (!upcoming.length) return state.currentClips;
+    const entries = new Map(state.currentClips.map(entry => [this.clipIds.get(entry.clip.id)!, entry]));
+    for (const id of upcoming) {
+      const index = this.clipIds.get(id);
+      if (index !== undefined && !entries.has(index)) entries.set(index, this.inactiveClips[index]!);
+    }
+    return [...entries].sort(([a], [b]) => a - b).map(([, entry]) => entry);
+  }
+
+  previewAt(playheadMs: number, upcoming: readonly string[]): ResolvedTimelineState {
+    const state = this.at(playheadMs);
+    return { ...state, clips: [...this.previewClips(state, upcoming)] };
+  }
+
+  /** The editable source is never the computed look of the current frame. */
+  sourceClip(id: string) {
+    const index = this.clipIds.get(id);
+    return index === undefined ? undefined : this.clips[index]?.clip;
+  }
+
+  /** Prefer the selected picture while it spans this time. A library drop explicitly picks a layer. */
+  effectTarget(atMs: number, preferredId?: string, layerId?: string): { clip: PictureClipOwner; layer: VisualLayer | null; startMs: number } | undefined {
+    if (!Number.isFinite(atMs) || atMs < 0) return undefined;
+    // Effect fields store integer milliseconds. A cut at 5.86666… s is displayed as 5.867.
+    const time = Math.round(atMs) + 0.5;
+    const candidates = [...this.cameraTimes.at(playbackTick(time)),
+      ...this.clipTimes.at(playbackTick(time)).map(index => this.clips[index]!).filter(entry => entry.asset.kind !== 'audio')];
+    if (layerId !== undefined) return candidates.find(entry => entry.clip.layerId === layerId);
+    const preferred = candidates.find(entry => entry.clip.id === preferredId);
+    if (preferred) return preferred;
+    const { clips, camera } = this.output.pictureAt(frameAtMilliseconds(time, this.frameRate));
+    const top = clips[0]?.clipId ?? (camera?.held ? undefined : camera?.cueId);
+    return candidates.find(entry => entry.clip.id === top);
+  }
 
   /** Offline preview preloads pictures starting in (positionMs, endMs]. Live OBS has its own decoder. */
   upcomingVisualIds(positionMs: number, endMs: number): readonly string[] {
@@ -202,79 +257,57 @@ export class TimelineStateIndex {
     return ids;
   }
 
-  /** The state at `playheadMs`. Between two boundaries nothing changes but `playheadMs`,
-   * so a query in the stretch last asked about reuses that answer. */
+  /** Only the local preview layer subscribes to changing transforms within a stretch. */
+  motionLook(clipId: string, ms: number) {
+    const frame = frameAtMilliseconds(ms, this.frameRate);
+    return this.output.motionAt(frame, clipId) ? this.output.mediaAt(clipId, frame).transform : undefined;
+  }
+
+  /** Reuse static stretches. A motion also needs the frame within the stretch. */
   at(playheadMs: number): ResolvedTimelineState {
     if (!Number.isFinite(playheadMs) || playheadMs < 0) throw new Error('播放头时间必须是非负有限毫秒数');
     const low = timelineSegmentAt(this.boundaries, playheadMs);
     const last = this.last;
-    if (last?.stretch === low) return last.state.playheadMs === playheadMs ? last.state : { ...last.state, playheadMs };
-    const state = this.resolve(playheadMs, this.clips, this.visualObsCues);
-    this.last = { stretch: low, state };
-    return state;
+    const frame = frameAtMilliseconds(playheadMs, this.frameRate);
+    const motion = this.output.motionAt(frame) ? frame : null;
+    if (last?.stretch === low && last.motion === motion) return last.read(playheadMs);
+    const read = this.resolve(playheadMs);
+    this.last = { stretch: low, motion, read };
+    return read(playheadMs);
   }
-  /** The offline stage needs only active spans and the next decoders. Keep the
-   * original document order, including hidden tracks and clips under cameras. */
-  previewAt(playheadMs: number, upcoming: readonly string[]): ResolvedTimelineState {
-    if (!Number.isFinite(playheadMs) || playheadMs < 0) throw new Error('播放头时间必须是非负有限毫秒数');
-    const tick = playbackTick(playheadMs);
-    const span = (entry: TimelineSpan, value: number) => ({ start: playbackTick(entry.startMs), end: playbackTick(entry.endMs), value });
-    const index = this.previewIndex ??= {
-      clips: new IntervalIndex(this.clips.map(span)), cues: new IntervalIndex(this.visualObsCues.map(span)),
-      byId: new Map(this.clips.map((entry, i) => [entry.clip.id, i]))
-    };
-    const indices = new Set(index.clips.at(tick));
-    for (const id of upcoming) {
-      const i = index.byId.get(id);
-      if (i !== undefined) indices.add(i);
-    }
-    return this.resolve(playheadMs, [...indices].sort((a, b) => a - b).map(i => this.clips[i]!),
-      index.cues.at(tick).sort((a, b) => a - b).map(i => this.visualObsCues[i]!));
-  }
-  private resolve(playheadMs: number, clipSpans: ResolvedTimelineClip[], cueSpans: ResolvedTimelineObsCue[]): ResolvedTimelineState {
-    const picture = this.output.pictureAt(frameAtMilliseconds(playheadMs, this.frameRate));
+  private resolve(playheadMs: number): (ms: number) => ResolvedTimelineState {
+    const frame = frameAtMilliseconds(playheadMs, this.frameRate);
+    const picture = this.output.pictureAt(frame);
     const seen = new Set(picture.clips.map(clip => clip.clipId));
     const covered = new Set(picture.covered.map(clip => clip.clipId));
     const shown = new Set(picture.shows.map(show => show.cueId));
-    // Written out field by field: this runs at every boundary the playhead crosses.
-    const clips = clipSpans.map((entry): ResolvedTimelineClip => {
+    // Reuse immutable inactive records. Each result owns its arrays, so a
+    // later seek cannot mutate a previous frame. Include output hits even
+    // when the decoder's interval differs from the item's own span.
+    const clipIndices = new Set(this.clipTimes.at(playbackTick(playheadMs)));
+    for (const id of [...seen, ...covered]) {
+      const index = this.clipIds.get(id);
+      if (index !== undefined) clipIndices.add(index);
+    }
+    const cueIndices = new Set(this.cueTimes.at(playbackTick(playheadMs)));
+    for (const id of shown) {
+      const index = this.cueIds.get(id);
+      if (index !== undefined) cueIndices.add(index);
+    }
+    const clips = new TimelineRows(this.inactiveClips, clipIndices, index => {
+      const entry = this.clips[index]!;
       const active = isTimelineSpanActive(entry, playheadMs);
       const visual = entry.visual && (this.outsideOutput.has(entry.clip.id) ? active : seen.has(entry.clip.id));
-      return { startMs: entry.startMs, endMs: entry.endMs, startFrame: entry.startFrame, endFrame: entry.endFrame, durationMs: entry.durationMs,
-        clip: entry.clip, asset: entry.asset, layer: entry.layer, layerIndex: entry.layerIndex, active,
-        // A picture clip is visible only when seen; sound follows its span.
-        visible: entry.visual ? visual : active && entry.visible, visual,
+      const transform = visual && seen.has(entry.clip.id) && this.output.hasEffects ? this.output.mediaAt(entry.clip.id, frame).transform : undefined;
+      const clip = transform && transform !== entry.clip.canvasTransform ? { ...entry.clip, canvasTransform: transform } : entry.clip;
+      return { ...entry, clip, active, visible: entry.visual ? visual : active && entry.visible, visual,
         covered: covered.has(entry.clip.id), audible: active && entry.audible };
     });
-    const visualObsCues = cueSpans.map((entry): ResolvedTimelineObsCue => ({
-      startMs: entry.startMs, endMs: entry.endMs, startFrame: entry.startFrame, endFrame: entry.endFrame, durationMs: entry.durationMs,
-      cue: entry.cue, showAction: entry.showAction, layer: entry.layer, layerIndex: entry.layerIndex,
-      active: entry.active && isTimelineSpanActive(entry, playheadMs), visible: shown.has(entry.cue.id) }));
-    const layers = this.item.visualLayers.map((layer, layerIndex): ResolvedTimelineLayer => ({
-      layer,
-      layerIndex,
-      activeVisualClips: [],
-      activeObsCues: []
-    }));
-    for (const entry of clips) {
-      if (entry.visual && entry.layerIndex !== null) layers[entry.layerIndex]!.activeVisualClips.push(entry);
-    }
-    for (const entry of visualObsCues) {
-      if (entry.visible) layers[entry.layerIndex]!.activeObsCues.push(entry);
-    }
-    const topFirstClips = clips.filter(entry => entry.active)
-      .sort((a, b) => (a.layerIndex ?? Number.MAX_SAFE_INTEGER) - (b.layerIndex ?? Number.MAX_SAFE_INTEGER));
-    return {
-      itemId: this.item.id,
-      playheadMs,
-      clips,
-      visualObsCues,
-      layers,
-      activeClipIds: topFirstClips.filter((entry) => entry.visible).map((entry) => entry.clip.id),
-      activeVisualClipIds: topFirstClips.filter((entry) => entry.visual).map((entry) => entry.clip.id),
-      activeAudioClipIds: topFirstClips.filter((entry) => entry.audible).map((entry) => entry.clip.id),
-      activeObsCueIds: visualObsCues.filter((entry) => entry.visible).map((entry) => entry.cue.id)
-    };
+    const cues = new TimelineRows(this.inactiveCues, cueIndices, index => {
+      const entry = this.visualObsCues[index]!;
+      return { ...entry, active: entry.active && isTimelineSpanActive(entry, playheadMs), visible: shown.has(entry.cue.id) };
+    });
+    return timelineSnapshot(this.item, clips, cues);
   }
 }
 
@@ -376,13 +409,16 @@ export function compileScheduledTimelineCues(cues: readonly LinkCue[], frameRate
     .map(({ cue, scheduledFrame }) => ({ cue, scheduledFrame }));
 }
 
-export function compileRundownTimelineCues(item: RundownItem, frameRate: MtcFrameRate): ScheduledTimelineCue[] {
-  const layers = new Map(item.visualLayers.map((layer) => [layer.id, layer]));
-  const runnableCues = item.cues.flatMap((cue): LinkCue[] => {
-    if (!cue.enabled || !cue.layerId) return cue.enabled ? [cue] : [];
-    const layer = layers.get(cue.layerId);
-    if (!layer) throw new Error(`Cue“${cue.name}”引用不存在的图层：${cue.layerId}`);
-    return layer.visible ? [cue] : [];
+export function compileRundownTimelineCues(item: RundownItem, frameRate: MtcFrameRate,
+  includeAction?: (action: LinkAction) => boolean): ScheduledTimelineCue[] {
+  const layers = new Map(outputLayers(item.visualLayers).map((layer) => [layer.id, layer]));
+  const runnableCues = item.cues.filter(cue => {
+    if (!cue.enabled) return false;
+    const layer = cue.layerId ? layers.get(cue.layerId) : undefined;
+    if (cue.layerId && !layer) throw new Error(`Cue“${cue.name}”引用不存在的图层：${cue.layerId}`);
+    // Validate the same track references on all channels. A MIDI pass need
+    // not expand and sort thousands of OBS-only source start/end pairs.
+    return layer?.visible !== false && (!includeAction || cue.actions.some(includeAction));
   });
   return compileScheduledTimelineCues(runnableCues, frameRate);
 }

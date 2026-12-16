@@ -120,6 +120,27 @@ describe('音乐后面的空白渲染成 WAV 里的静音（0.5.9 E13）', () =>
     } finally { await clean(directory); }
   });
 
+  it('静音和独奏保留原曲总长、所有音轨和可恢复的原声，缓存不会混用', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tblink-mix-switch-'));
+    try {
+      const first = { id: 'a', title: '音乐', source: await source(directory, 'a.wav', stereoWav(1200, -900), 300),
+        segments: [{ id: 'a1', startMs: 0, durationMs: 300, sourceOffsetMs: 0 }] };
+      const short = { id: 'b', title: '原声', source: await source(directory, 'b.wav', stereoWav(500, 600), 300),
+        segments: [{ id: 'b1', startMs: 0, durationMs: 50, sourceOffsetMs: 0 }], solo: true };
+      const service = new AudioEditService(new LinkProjectService()), project = join(directory, 'show.tblink');
+      const muted = await service.mix(project, [{ ...first, muted: true }]);
+      expect(muted.durationMs).toBe(300);
+      expect(silent((await readFile(join(directory, muted.relativePath))).subarray(44))).toBe(true);
+      const mix = await service.mix(project, [first, short]);
+      const samples = (await readFile(join(directory, mix.relativePath))).subarray(44);
+      expect(mix.durationMs).toBe(300);
+      expect(mix.timeline?.tracks).toEqual([first, short]);
+      expect(samples.readInt16LE(0)).toBe(500);
+      expect(silent(samples.subarray(50 * 192))).toBe(true);
+      expect((await service.mix(project, [first])).relativePath).toBe('a.wav');
+    } finally { await clean(directory); }
+  });
+
   it('多音轨：短的那条补齐到总长，最后一段音乐之后全是 0', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'tblink-tail-multi-'));
     try {

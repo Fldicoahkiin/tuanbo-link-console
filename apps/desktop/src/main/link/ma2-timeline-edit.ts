@@ -1,4 +1,5 @@
-import { ma2TimecodeRangesSchema, ma2TimelineEditRequestSchema, type Ma2TimecodeRanges, type Ma2TimelineEditRequest, type Ma2TimelineEditResult } from '@tb/schema';
+import { ma2InventoryFingerprint } from './ma2-catalog';
+import { ma2TimelineDeleteRequestSchema, ma2ObjectDirectorySchema, type Ma2TimelineDeleteRequest, ma2TimecodeRangesSchema, ma2TimelineEditRequestSchema, type Ma2TimecodeRanges, type Ma2TimelineEditRequest, type Ma2TimelineEditResult } from '@tb/schema';
 import { checkMa2MtcStart, ma2SongDirectory, toConsoleLabel } from '@tb/core/link';
 import type { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { readMa2BridgeSource } from './ma2-show-probe';
@@ -30,4 +31,24 @@ export async function editMa2Timeline(bridge: Pick<Ma2OnpcBridge, 'request' | 'e
   const result = await bridge.exchange('APPLY', request.target, current, desired, undefined, undefined, undefined, request.expectedSource);
   if (!sameMa2XmlObjects(result.response, desired)) throw new Error('控台修改后的内容尚未确认，请刷新时间线检查');
   return { name, startMs: request.startMs, backupFile: `tblink_backup_${result.requestId}`, ...movedBinding };
+}
+
+export async function deleteMa2Timeline(bridge: Pick<Ma2OnpcBridge, 'request' | 'exchange'>, input: Ma2TimelineDeleteRequest): Promise<string> {
+  const { target, expectedSource, fingerprint } = ma2TimelineDeleteRequestSchema.parse(input);
+  const listed = async () => {
+    const directory = ma2ObjectDirectorySchema.parse(JSON.parse(await bridge.request('LIST', 1)));
+    if (directory.show !== expectedSource.show || directory.generation !== expectedSource.generation || directory.version !== expectedSource.version) {
+      throw new Error('控台或 Show 已改变，请重新扫描总时间轴');
+    }
+    return directory.entries.find(row => row.target === target);
+  };
+  const entry = await listed();
+  if (!entry || entry.internal) throw new Error('这条时间线已消失或用于控台选曲，不能删除');
+  const xml = await bridge.request('READ', target);
+  const [tc] = inspectMa2TimecodeXml(xml).timecodes;
+  if (!tc || tc.index !== target - 1 || ma2InventoryFingerprint(tc) !== fingerprint) throw new Error('扫描后时间线已改变，请重新扫描并核对');
+  if (tc.attributes.play_mode && tc.attributes.play_mode !== 'Stop') throw new Error('请先在控台停止这条时间线');
+  const receipt = await bridge.exchange('DELETETC', target, xml, '', undefined, undefined, undefined, expectedSource);
+  if (await listed()) throw new Error('控台仍有这个编号的时间线，请重新扫描核对');
+  return 'tblink_backup_' + receipt.requestId;
 }

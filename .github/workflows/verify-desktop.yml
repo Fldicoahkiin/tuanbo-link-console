@@ -62,7 +62,18 @@ jobs:
         run: |
           pnpm --filter @tb/desktop exec electron-vite build --mode release
           node scripts/verify-release-bundle.mjs
+      # Linux is a test host only. Use Ubuntu's FFmpeg on that host, and
+      # keep the shipped Windows binary in both Windows test and release jobs.
+      - name: Use Ubuntu FFmpeg for the Linux import and decoding tests
+        run: |
+          if [ ! -x /usr/bin/ffmpeg ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          /usr/bin/ffmpeg -version
       - name: Unit tests
+        env:
+          FFMPEG_BIN: /usr/bin/ffmpeg
         # `pnpm test` without tools/ibt/build.mjs, which only builds on Windows.
         run: |
           pnpm test:release

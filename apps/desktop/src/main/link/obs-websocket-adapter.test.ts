@@ -11,6 +11,19 @@ import { NativeObsHost } from './native-obs-host';
 import type { ObsEditorPreview } from './obs-editor-preview';
 
 describe('ObsWebSocketAdapter', () => {
+  it('机位引用被隐藏或删除时通知画面预备，初次启用不打断准备', () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    const changed = vi.spyOn(adapter.mediaScenes, 'cameraReferenceChanged');
+    const item = { sceneName: '团播联动台·机位特效·近景', sceneItemId: 1, sourceName: '近景' };
+    client.emit('SceneItemEnableStateChanged', { ...item, sceneItemEnabled: true });
+    expect(changed).not.toHaveBeenCalled();
+    client.emit('SceneItemEnableStateChanged', { ...item, sceneItemEnabled: false });
+    client.emit('SceneItemRemoved', item);
+    client.emit('SceneItemCreated', { ...item, sceneItemId: 2, sourceUuid: '另一机位' });
+    expect(changed.mock.calls).toEqual([[item.sceneName], [item.sceneName], [item.sceneName, { sceneItemId: 2, sourceUuid: '另一机位' }]]);
+  });
+
   it('读回时 OBS 更换场景集合，不能把前一个集合的节目场景算作仍在跟随', async () => {
     const client = fakeObsClient();
     const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
@@ -67,6 +80,21 @@ describe('ObsWebSocketAdapter', () => {
     await expect(adapter.mediaScenes.switchScene('旧机位')).rejects.toThrow('已作废');
     await adapter.mediaScenes.switchScene('新机位');
   });
+  it('转场设置返回前更换了集合，余下操作不发给新集合', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    client.calls.length = 0;
+    const send = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementationOnce(async (type, data) => {
+      const result = await send(type, data);
+      client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '备用' });
+      return result;
+    });
+    await expect(adapter.execute({ id: 'cut', label: '切换', kind: 'obs.setProgramScene',
+      sceneName: '旧机位', transition: { name: '淡入淡出', durationMs: 200 } })).rejects.toThrow('取消');
+    expect(client.calls.map(([name]) => name)).toEqual(['SetCurrentSceneTransition']);
+  });
   it('切换场景集合期间拒绝切画面，集合就绪后只接受新指令', async () => {
     const client = fakeObsClient();
     const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
@@ -105,6 +133,91 @@ describe('ObsWebSocketAdapter', () => {
     await expect(adapter.openProjector({ connection: adapter.getSnapshot().connection, monitor, sceneName: '团播联动台输出' }))
       .rejects.toThrow('给 VJ 大屏用的 OBS 场景');
     expect(client.calls.every(([name]) => !['OpenSourceProjector', 'OpenVideoMixProjector', 'SetCurrentProgramScene'].includes(name))).toBe(true);
+  });
+
+  it.each(['先收到事件', '先收到回执', '没有事件', '切换时断线'])('启动打开大集合时等待回执和对应事件，只切一次：%s', async mode => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeObsClient();
+      const list = { currentSceneCollectionName: '原集合', sceneCollections: ['原集合', '副本'] };
+      const plan = { original: '原集合', copy: '副本', inputs: ['自有视频'] };
+      client.responses.set('GetSceneCollectionList', list);
+      client.responses.set('GetInputKindList', { inputKinds: ['tblink_media_source', 'wasapi_process_output_capture', ...Object.values(obsSourceKinds).map(kind => kind.inputKind)] });
+      client.responses.set('GetInputList', { inputs: [{ inputName: '自有视频' }] });
+      const original = client.call.bind(client);
+      vi.spyOn(client, 'call').mockImplementation(async (method, data) => {
+        const result = await original(method, data);
+        if (method === 'SetCurrentSceneCollection') {
+          const notify = () => {
+            list.currentSceneCollectionName = '副本';
+            client.emit('CurrentSceneCollectionChanged', data);
+          };
+          if (mode === '先收到事件') {
+            notify();
+            await new Promise(resolve => setTimeout(resolve, 3000));
+          } else if (mode === '先收到回执') setTimeout(notify, 3000);
+          else if (mode === '切换时断线') setTimeout(() => client.emit('ConnectionClosed', new Error('连接中断')), 2800);
+          else client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '其他集合' });
+        }
+        return result;
+      });
+      const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+      const connected = vi.fn();
+      adapter.subscribe(next => { if (next.status === 'connected') connected(); });
+      const opening = adapter.connect('ws://localhost:4455', '', 10000, undefined, { plan, canSwitch: () => true, failed: () => Promise.resolve() });
+      const success = mode.startsWith('先收到');
+      const settled = success ? expect(opening).resolves.toMatchObject({ status: 'connected', videoPositioning: 'ready' }) : expect(opening).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(connected).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(8000);
+      await settled;
+      expect(client.calls.filter(([kind]) => kind === 'SetCurrentSceneCollection')).toHaveLength(1);
+      if (!success) expect(connected).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it('只有读到组件且停止输出才进入副本；来源核验失败时回到原集合', async () => {
+    const client = fakeObsClient();
+    const list = { currentSceneCollectionName: '原集合', sceneCollections: ['原集合', '副本'] };
+    const plan = { original: '原集合', copy: '副本', inputs: ['自有视频'] };
+    client.responses.set('GetSceneCollectionList', list);
+    client.responses.set('GetInputKindList', { inputKinds: ['tblink_media_source', 'wasapi_process_output_capture', ...Object.values(obsSourceKinds).map(kind => kind.inputKind)] });
+    const original = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementation((method, data) => {
+      if (method === 'SetCurrentSceneCollection' && typeof data === 'object' && data && 'sceneCollectionName' in data) {
+        list.currentSceneCollectionName = String(data.sceneCollectionName);
+        client.emit('CurrentSceneCollectionChanged', data);
+      }
+      return original(method, data);
+    });
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    client.responses.set('GetRecordStatus', { outputActive: true });
+    await expect(adapter.selectOriginalVideoCollection(plan, () => true)).rejects.toThrow('停止节目、推流和录像');
+    client.responses.set('GetRecordStatus', { outputActive: false });
+    await expect(adapter.selectOriginalVideoCollection(plan, () => false)).rejects.toThrow('停止节目、推流和录像');
+    expect(client.calls.filter(([kind]) => kind === 'SetCurrentSceneCollection')).toEqual([]);
+    await expect(adapter.selectOriginalVideoCollection(plan, () => true)).rejects.toThrow('未能确认');
+    expect(list.currentSceneCollectionName).toBe('原集合');
+    client.responses.set('GetInputList', { inputs: [{ inputName: '自有视频' }] });
+    await adapter.selectOriginalVideoCollection(plan, () => true);
+    expect(list.currentSceneCollectionName).toBe('副本');
+
+    // A connected event starts preloading, so it must not expose the old source.
+    await adapter.disconnect();
+    list.currentSceneCollectionName = '原集合';
+    const collections: string[] = [];
+    adapter.subscribe(snapshot => { if (snapshot.status === 'connected') collections.push(list.currentSceneCollectionName); });
+    const failed = vi.fn(() => Promise.resolve());
+    await adapter.connect('ws://localhost:4455', '', 10000, undefined, { plan, canSwitch: () => true, failed });
+    expect(collections).toEqual(['副本']);
+    expect(failed).not.toHaveBeenCalled();
+    await adapter.disconnect();
+    list.currentSceneCollectionName = '原集合';
+    client.responses.set('GetStreamStatus', { outputActive: true });
+    const blocked = await adapter.connect('ws://localhost:4455', '', 10000, undefined, { plan, canSwitch: () => true, failed });
+    expect(blocked.videoPositioning).toBe('collection');
+    expect(failed).toHaveBeenCalledOnce();
+    expect(list.currentSceneCollectionName).toBe('原集合');
   });
   it('OBS 已监听但仍在启动：同一次认证只等 GetVersion 就绪，再公布已连接', async () => {
     const client = fakeObsClient();
@@ -1005,19 +1118,87 @@ describe('ObsWebSocketAdapter', () => {
     await expect(adapter.readInventory()).rejects.toThrow('GetInputSettings');
   });
 
-  it('按实际接口检查，旧协议和缺少来源时说明该升级什么', async () => {
+  it('连接只认握手地址，断开或新连接失败不沿用旧地址', async () => {
+    const client = fakeObsClient(), adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    const first = await adapter.connect('ws://127.0.0.1:21126', '');
+    expect(first.connectedAddress).toBe('ws://127.0.0.1:21126');
+    client.emit('ConnectionClosed', new Error('closed'));
+    expect(adapter.getSnapshot().connectedAddress).toBeUndefined();
+    const second = await adapter.connect('ws://127.0.0.1:4455', '');
+    expect(second.connectedAddress).toBe('ws://127.0.0.1:4455');
+    expect(second.connection).toBeGreaterThan(first.connection);
+    client.connectError = new Error('Authentication failed');
+    await expect(adapter.connect('ws://127.0.0.1:21126', '')).rejects.toThrow('Authentication failed');
+    expect(adapter.getSnapshot().connectedAddress).toBeUndefined();
+  });
+
+  it('旧版缺少可选的分组、显示器和音频采集功能，仍可连上并读取其余场景', async () => {
+    const client = fakeObsClient(), adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    const availableRequests = Object.values(obsFeatureRequests).flat().filter(request =>
+      !['GetGroupSceneItemList', 'GetMonitorList', 'SetSourceFilterIndex'].includes(request));
+    client.responses.set('GetVersion', { obsVersion: '28.0.0', obsWebSocketVersion: '5.0.0', availableRequests });
+    client.responses.set('GetInputKindList', { inputKinds: ['ffmpeg_source'] });
+    client.responses.set('GetInputList', { inputs: [{ inputName: '显示器', inputKind: 'monitor_capture' }] });
+    client.responses.set('GetSceneItemList', { sceneItems: [{ sourceName: '机位组', isGroup: true }] });
+    await expect(adapter.connect('ws://localhost:4455', '')).resolves.toMatchObject({ status: 'connected', videoPositioning: 'component' });
+    const inventory = await adapter.readInventory();
+    expect(inventory.scenes).toEqual(['Program']);
+    expect(inventory.sourceSizeErrors?.['机位组']).toContain('分组');
+    expect(inventory.sourceSizeErrors?.['显示器']).toContain('尺寸');
+    await expect(adapter.setInternalAudioCapture(true, 'app.exe', 'app')).rejects.toThrow('应用音频采集');
+    expect(adapter.getSnapshot().status).toBe('connected');
+    expect(client.calls.some(([request]) => ['GetGroupSceneItemList', 'GetMonitorList', 'CreateInput', 'CreateScene'].includes(request))).toBe(false);
+  });
+
+  it('按实际接口检查，缺少基本场景读取能力和不兼容协议时明确报错', async () => {
     const client = fakeObsClient(), adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
     const availableRequests = Object.values(obsFeatureRequests).flat();
     client.responses.set('GetVersion', { obsVersion: '40.0.0', obsWebSocketVersion: '5.x', availableRequests });
     await expect(adapter.connect('ws://localhost:4455', '')).resolves.toMatchObject({ obsVersion: '40.0.0' });
-    client.responses.set('GetVersion', { obsVersion: '28.0.0', availableRequests: availableRequests.filter(request => request !== 'GetGroupSceneItemList') });
+    client.responses.set('GetVersion', { obsVersion: '28.0.0', availableRequests: availableRequests.filter(request => request !== 'GetSceneItemList') });
     await expect(adapter.connect('ws://localhost:4455', '')).rejects.toThrow(/场景项编辑.*5.x/);
     expect(adapter.getSnapshot().status).toBe('error');
-    client.responses.delete('GetVersion');
-    client.responses.set('GetInputKindList', { inputKinds: ['ffmpeg_source'] });
-    await expect(adapter.connect('ws://localhost:4455', '')).rejects.toThrow('应用音频采集');
     client.connectError = new Error('Server sent no subprotocol');
     await expect(adapter.connect('ws://localhost:4444', '')).rejects.toThrow(/确认端口.*5.x/);
+  });
+
+  it('启动时端口已能读取，主窗口尚未响应，不能宣布已连接或写入场景', async () => {
+    const client = fakeObsClient();
+    let proceed!: () => void;
+    const probe = vi.fn(() => new Promise<void>(resolve => { proceed = resolve; }));
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket, 2000, undefined, undefined, undefined, probe);
+    const opening = adapter.connect('ws://localhost:4455', '');
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledWith('ws://localhost:4455', 2000));
+    expect(adapter.getSnapshot().status).toBe('connecting');
+    await expect(adapter.execute({ id: 'switch', kind: 'obs.setProgramScene', label: '切换', sceneName: '机位' })).rejects.toThrow('还没连接');
+    expect(client.calls.map(([name]) => name)).toEqual(['GetVersion', 'GetInputKindList']);
+    proceed();
+    await expect(opening).resolves.toMatchObject({ status: 'connected' });
+    await adapter.mediaScenes.switchScene('机位');
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('主窗口无应答时退出连接，不创建场景，不留下成功状态', async () => {
+    const client = fakeObsClient();
+    const probe = vi.fn().mockRejectedValue(new Error('OBS 主窗口没有响应'));
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket, 2000, undefined, undefined, undefined, probe);
+    await expect(adapter.connect('ws://localhost:4455', '')).rejects.toThrow('主窗口没有响应');
+    expect(adapter.getSnapshot().status).toBe('error');
+    expect(adapter.getSnapshot().error).toContain('主窗口没有响应');
+    expect(client.calls.map(([name]) => name)).toEqual(['GetVersion', 'GetInputKindList']);
+    expect(probe).toHaveBeenCalledOnce();
+  });
+
+  it('主窗口检查还在等待时断开连接，旧应答不能把连接恢复成绿色', async () => {
+    const client = fakeObsClient();
+    let proceed!: () => void;
+    const probe = vi.fn(() => new Promise<void>(resolve => { proceed = resolve; }));
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket, 2000, undefined, undefined, undefined, probe);
+    const opening = adapter.connect('ws://localhost:4455', '');
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce());
+    await adapter.disconnect(); proceed();
+    await expect(opening).rejects.toThrow('连接已结束');
+    expect(adapter.getSnapshot().status).toBe('disconnected');
   });
 
   it('鉴权失败明确进入 error，不吞错', async () => {
@@ -1305,3 +1486,25 @@ function responseFor(request: string): unknown {
   };
   return responses[request] ?? undefined;
 }
+
+it('按当前连接实际注册的滤镜判断慢门可用性，断开不沿用旧结果', async () => {
+  const client = fakeObsClient();
+  client.responses.set('GetVersion', { obsVersion: '33.0.3', obsWebSocketVersion: '5.6.3',
+    availableRequests: [...Object.values(obsFeatureRequests).flat(), 'GetSourceFilterKindList'] });
+  const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+  await adapter.connect('ws://localhost:4455', '');
+  client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: [] });
+  await adapter.checkShutter();
+  expect(adapter.getSnapshot().slowShutter).toBe('missing');
+  expect(adapter.getSnapshot().particles).toBe('missing');
+  client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: ['tblink_slow_shutter'] });
+  await adapter.checkShutter();
+  expect(adapter.getSnapshot().slowShutter).toBe('ready');
+  expect(adapter.getSnapshot().particles).toBe('missing');
+  client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: ['tblink_slow_shutter', 'tblink_particles'] });
+  await adapter.checkShutter();
+  expect(adapter.getSnapshot().particles).toBe('ready');
+  await adapter.disconnect();
+  expect(adapter.getSnapshot().slowShutter).toBeUndefined();
+  expect(adapter.getSnapshot().particles).toBeUndefined();
+});

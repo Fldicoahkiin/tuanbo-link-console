@@ -10,6 +10,7 @@ const email = process.env.TBLINK_CONTACT_EMAIL ?? 'info@jinhefilm.com';
 if (!/^[a-z0-9][a-z0-9._+-]*@jinhefilm\.com$/.test(email) || email.startsWith('admin@')) throw new Error('联系邮箱须为非 admin 的 jinhefilm.com 邮箱');
 const release = JSON.parse(await readFile(new URL('web/release.json', root), 'utf8'));
 if (!/^\d+\.\d+\.\d+$/.test(release.version) || release.url !== `https://updates.tuanbo-link.jinhefilm.com/windows/x64/Tuanbo-Link-Console-${release.version}-x64.exe` || !/^\d{4}-\d{2}-\d{2}$/.test(release.date)) throw new Error('正式发行元数据无效');
+if (!Number.isSafeInteger(release.size) || release.size < 1 || !/^[A-Za-z0-9+/]{86}==$/.test(release.sha512)) throw new Error('缺少官网安装包校验信息');
 // The download page lists the release notes of the released version and every earlier one; a later version's notes
 // may already be written and stay hidden until the release flow points release.json at it.
 const notes = notesUpTo(readReleaseNotes(fileURLToPath(new URL('../../release-notes/', root))), release.version);

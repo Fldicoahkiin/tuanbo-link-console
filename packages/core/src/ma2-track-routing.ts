@@ -148,9 +148,32 @@ export function unboundMa2Tracks(document: LightingDocument): LightingTrack[] {
   return document.tracks.filter(track => !bound.has(track.id) && track.clips.some(clip => clip.events.some(event => ['ma2', 'ma2-fader', 'empty-cue'].includes(event.kind))));
 }
 
+// A workbench lane is a temporary source for FIRSTCUES, never a request to
+// allocate the source executor as a parallel track on this song.
+function copiesToFirstTrack(binding: Binding, track: LightingTrack): boolean {
+  return Boolean(firstTimecodeTrack(binding)) && track.clips.some(clip => clip.events.length) && track.clips.every(clip => clip.events.every(event =>
+    event.kind === 'empty-cue' || event.kind === 'ma2' && event.action === 'goto' && event.sequence && event.cue && isWorkbenchCue(binding, track, event)));
+}
+
+export function firstTrackDestination(document: LightingDocument, track: LightingTrack) {
+  const binding = document.ma2Bindings?.length === 1 && document.ma2Bindings[0];
+  if (!binding || !copiesToFirstTrack(binding, track) || binding.baselineTracks.some(original => original.id === track.id)) return null;
+  return { timecode: binding.timecode, executor: firstTimecodeTrack(binding)!.executor };
+}
+
+export function pendingFirstTrackCues(document: LightingDocument): number {
+  const binding = document.ma2Bindings?.length === 1 && document.ma2Bindings[0];
+  if (!binding || !firstTimecodeTrack(binding)) return 0;
+  const lanes = unboundMa2Tracks(document).filter(track => copiesToFirstTrack(binding, track));
+  if (!lanes.length) return 0;
+  const ids = new Set(lanes.flatMap(track => track.clips.flatMap(clip => clip.events.map(event => event.id))));
+  return firstTrackCuePlan(document)?.points.filter(point => ids.has(point.id)).length ?? 0;
+}
+
 /** A song-level issue: an unassigned track must never be attributed to an arbitrary Timecode. */
-export function ma2TrackRoutingIssue(document: LightingDocument): string | null {
-  const tracks = unboundMa2Tracks(document);
+export function ma2TrackRoutingIssue(document: LightingDocument, beforeCopy = false): string | null {
+  const binding = beforeCopy && document.ma2Bindings?.length === 1 && document.ma2Bindings[0];
+  const tracks = unboundMa2Tracks(document).filter(track => !binding || !copiesToFirstTrack(binding, track));
   return tracks.length ? `还有 ${tracks.length} 条灯光轨道没有确定控台位置（${tracks.map(track => track.name).join('、')}）。请在控台同步中关联这些轨道的执行器；这些 Cue 尚未写入控台` : null;
 }
 
@@ -175,6 +198,7 @@ export function routeMa2Tracks(document: LightingDocument, assignments: readonly
   const next = structuredClone(document);
   const binding = next.ma2Bindings![0]!;
   for (const track of next.tracks.filter(value => unbound.has(value.id))) {
+    if (copiesToFirstTrack(binding, track)) continue;
     const events = track.clips.flatMap(clip => clip.events);
     const executors = events.map(event => {
       if (event.kind !== 'ma2' && event.kind !== 'ma2-fader') return null;

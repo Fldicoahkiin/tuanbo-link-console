@@ -38,6 +38,17 @@ it('当前版本已加载：核验真实帧，不关闭或重启', async () => {
   expect(calls).toEqual(['install:false', 'connect', 'verify']);
   expect(tools.confirm).not.toHaveBeenCalled();
 });
+it('普通预览只检查预览组件，不因缺少可选解码器让操作员退出 OBS', async () => {
+  const { setup, tools } = fixture();
+  tools.process.mockResolvedValue({ pid: 1, owned: false });
+  await setup.repair();
+  expect(tools.install).toHaveBeenCalledWith(false, false);
+  expect(tools.verify).toHaveBeenCalledOnce();
+  expect(tools.confirm).not.toHaveBeenCalled();
+  await setup.repair(true);
+  expect(tools.install).toHaveBeenLastCalledWith(false, true);
+});
+
 it('已占用的自有 OBS：确认后正常关闭、升级、重连和验帧', async () => {
   const { setup, calls, tools } = fixture();
   tools.process.mockResolvedValue({ pid: 1, owned: true });
@@ -109,4 +120,18 @@ it('文件替换成功也必须重启运行中的旧模块，不能只看旧模�
   expect(tools.confirm).toHaveBeenCalledWith('restart', expect.stringContaining('文件已更新'));
   expect(tools.stop).toHaveBeenCalledOnce();
   expect(tools.verify).toHaveBeenCalledOnce();
+});
+
+it('启动前自动比较并更新视频和预览组件，遇到已打开或同时启动的 OBS 不会要求重启', async () => {
+  const { setup, tools } = fixture();
+  tools.install.mockResolvedValue(true);
+  await setup.prepare(true);
+  expect(tools.install).toHaveBeenCalledWith(false, true);
+  tools.process.mockResolvedValue({ pid: 123, owned: true });
+  await expect(setup.prepare(true)).rejects.toThrow('手动更新');
+  expect(tools.install).toHaveBeenCalledOnce();
+  tools.process.mockResolvedValueOnce({ pid: null, owned: false });
+  await expect(setup.prepare(true)).rejects.toThrow('手动更新');
+  expect(tools.stop).not.toHaveBeenCalled();
+  expect(tools.confirm).not.toHaveBeenCalled();
 });

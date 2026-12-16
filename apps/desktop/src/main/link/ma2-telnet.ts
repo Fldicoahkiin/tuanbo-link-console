@@ -174,8 +174,8 @@ export class Ma2Telnet {
       clearTimeout(waiter.timer); this.waiter = null; waiter.resolve(result);
     } catch { this.fail(new Error('MA2 网络响应格式无效')); }
   }
-  private receive(stream: Stream, data: Buffer): void {
-    this.traffic.receivedBytes += data.length;
+  private telnetData(stream: Stream, data: Buffer): Buffer {
+    if (stream.negotiation === 'data' && !data.includes(255)) return data;
     const output: number[] = [];
     for (const byte of data) {
       switch (stream.negotiation) {
@@ -192,7 +192,11 @@ export class Ma2Telnet {
         case 'sub-iac': stream.negotiation = byte === 240 ? 'data' : 'sub'; break;
       }
     }
-    stream.buffer += stream.decoder.write(Buffer.from(output));
+    return Buffer.from(output);
+  }
+  private receive(stream: Stream, data: Buffer): void {
+    this.traffic.receivedBytes += data.length;
+    stream.buffer += stream.decoder.write(this.telnetData(stream, data));
     if (!this.waiter && stream.buffer.length > 65536) stream.buffer = stream.buffer.slice(-32768);
     if (stream.buffer.length > 1024 * 1024) { this.fail(new Error('MA2 网络响应超过限制')); return; }
     stream.buffer = stream.buffer.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
@@ -218,7 +222,28 @@ export function ma2CommandKind(line: string): string {
 }
 
 /** Native monitor lines have a timestamp; command echo must never match a result. */
-export function ma2ResponseLine(text: string, prefix: string): string | null {
+const monitorHeader = /^\d+h\d+m\d+\.\d+s[ \t]+(?:[A-Z][A-Z0-9_]{0,15}[ \t]*)?:[ \t]*$/;
+
+/** Search only for this request's nonce. Compile no per-packet patterns and
+ * visit each matching line once even when a reply spans many data chunks. */
+export function* ma2ResponseLines(text: string, prefix: string): Generator<string, void> {
   if (!/^[A-Z0-9_a-f:]+$/.test(prefix)) throw new Error('Invalid response prefix');
-  return new RegExp(`(?:^|[\\r\\n])(?:[0-9]+h[0-9]+m[0-9]+\\.[0-9]+s\\s+(?:[A-Z][A-Z0-9_]{0,15}\\s*)?:\\s*)?${prefix}([^\\r\\n]+)\\r?\\n`).exec(text)?.[1] ?? null;
+  for (let i = text.indexOf(prefix); i >= 0; i = text.indexOf(prefix, i + prefix.length)) {
+    let start = i;
+    while (start && text[start - 1] !== '\n' && text[start - 1] !== '\r') start--;
+    if (start !== i && !monitorHeader.test(text.slice(start, i))) continue;
+    const from = i + prefix.length;
+    const newline = text.indexOf('\n', from);
+    if (newline < 0) return;
+    const end = newline - (text[newline - 1] === '\r' ? 1 : 0);
+    if (end > from) {
+      const value = text.slice(from, end);
+      if (!value.includes('\r')) yield value;
+    }
+  }
+}
+
+export function ma2ResponseLine(text: string, prefix: string): string | null {
+  const match = ma2ResponseLines(text, prefix).next();
+  return match.done ? null : match.value;
 }

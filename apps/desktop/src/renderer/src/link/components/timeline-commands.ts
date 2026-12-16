@@ -1,4 +1,5 @@
-import { playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds } from '@tb/core/link';
+import { editableClips, groupActions, pasteGroup, type ClipGroup } from './clip-selection';
+import { playbackFramesPerSecond, type ClipBundle, resolveTimelineClipSpan, timecodeToMilliseconds } from '@tb/core/link';
 import type { AudioSegment, LightingDocument, LinkCue, MtcFrameRate, ReferenceMediaClip, VisualLayer } from '@tb/schema';
 import type { KeyHandlers } from '../keys/key-router';
 import type { LightingTimelineProps } from './LightingTimeline';
@@ -75,18 +76,19 @@ export type TimelineTarget = { kind: 'clip' | 'cue'; id: string };
  * What the content clipboard holds: what was copied, by id, pasted as it is when pasted; a cut clip (Ctrl+X, K10) also
  * as it was cut, since it is no longer in the song: pasting puts a copy of that back.
  */
-export type TimelineClipboard = (TimelineTarget & { cut?: ReferenceMediaClip }) | { kind: 'pixel'; id: string; cue: import('@tb/schema').PixelCue };
+export type TimelineClipboard = (TimelineTarget & { cut?: ReferenceMediaClip }) | { kind: 'bundle'; bundle: ClipBundle } | { kind: 'pixel'; id: string; cue: import('@tb/schema').PixelCue };
 
 /** The clip or trigger point a paste copies, or undefined when it is gone (and was not cut). */
 export function clipboardSource(clipboard: TimelineClipboard | null, clips: readonly ReferenceMediaClip[], cues: readonly LinkCue[]): ReferenceMediaClip | LinkCue | undefined {
-  if (!clipboard || clipboard.kind === 'pixel') return undefined;
+  if (!clipboard || clipboard.kind === 'pixel' || clipboard.kind === 'bundle') return undefined;
   if (clipboard.kind === 'cue') return cues.find(cue => cue.id === clipboard.id);
   return clips.find(clip => clip.id === clipboard.id) ?? clipboard.cut;
 }
 
 /** What paste does with the clipboard at `at`: copies what was copied, or puts a copy of the cut clip back. The keys and the right-click menu both paste through it. */
-export function pasteClipboard(actions: Pick<TimelineKeyProps, 'clips' | 'onDuplicateClip' | 'onDuplicateCue' | 'onPasteClip' | 'onPastePixel'>, clipboard: TimelineClipboard, at: number): void {
+export function pasteClipboard(actions: Pick<TimelineKeyProps, 'clips' | 'group' | 'onDuplicateClip' | 'onDuplicateCue' | 'onPastePixel' | 'onPasteClip'>, clipboard: TimelineClipboard, at: number): void {
   if (clipboard.kind === 'pixel') actions.onPastePixel?.(clipboard.cue, Math.round(at));
+  else if (clipboard.kind === 'bundle') pasteGroup(actions.group, clipboard.bundle, at);
   else if (clipboard.kind === 'cue') actions.onDuplicateCue(clipboard.id, at);
   else if (clipboard.cut && !actions.clips.some(clip => clip.id === clipboard.id)) actions.onPasteClip(clipboard.cut, at);
   else actions.onDuplicateClip(clipboard.id, at);
@@ -144,6 +146,7 @@ export type TimelineKeyProps = {
   onPastePixel?: (cue: import('@tb/schema').PixelCue, at: number) => void;
   selectedPixelId?: string | null; pixelLocked?: boolean; musicItem?: import('@tb/schema').RundownItem | undefined;
   onPixelEdit?: (cue: import('@tb/schema').PixelCue, change: import('@tb/core/link').PixelTimelineChange) => void;
+  group: ClipGroup;
   lightingWorkspace?: boolean | undefined;
   readonly playheadMs: number;
   frameRate: MtcFrameRate;
@@ -164,8 +167,7 @@ export type TimelineKeyProps = {
   /** A copy of `clip` (a cut one) on its track at `startMs`. */
   onPasteClip: (clip: ReferenceMediaClip, startMs: number) => void;
   onDuplicateCue: (cueId: string, startMs: number) => void;
-  /** `group`: the splits of one key press that are undone together (Ctrl+Shift+B); they leave the selection alone. */
-  onSplitClip: (clipId: string, timeMs: number, group?: string) => void;
+  onSplitClip: (clipId: string, timeMs: number) => void;
   onTrim: (ref: TimelineTarget, startMs: number, durationMs: number) => void;
   onDeleteClip: (clipId: string) => void;
   onDeleteCue: (cueId: string) => void;
@@ -235,10 +237,12 @@ export function toggleLightingClip(lighting: TimelineKeyProps['lighting']): { do
 export function timelineEditKeys(props: TimelineKeyProps, clipboard: TimelineClipboard | null, setClipboard: (target: TimelineClipboard) => void, tap?: (songMs: number) => void): KeyHandlers {
   const content = timelineClipboard({ lightingClipSelected: Boolean(props.lighting?.selectedClipId) }) === 'content';
   const selection = { clip: props.selectedClipId, trigger: props.selectedCueId };
+  const multiple = content && !props.lightingWorkspace && props.group.selected.size > 1 && Boolean(props.selectedClipId);
+  const group = groupActions(props, bundle => setClipboard({ kind: 'bundle', bundle }));
   const copied = copyTarget(selection);
-  const cut = content ? cutTarget(props) : null;
+  const cut = content && !multiple ? cutTarget(props) : null;
   const toggled = toggleLightingClip(props.lighting);
-  const duplicate = duplicateTarget(selection, props.clips, props.cues, props.frameRate);
+  const duplicate = multiple ? null : duplicateTarget(selection, props.clips, props.cues, props.frameRate);
   const split = splitTarget({ workbench: props.lightingWorkspace === true, audio: Boolean(props.audioEditor?.selected), audioDisabled: props.audioEditor?.disabled ?? true, clip: props.selectedClipId });
   const copyTo = (target: TimelineTarget, at: number): void => { if (target.kind === 'clip') props.onDuplicateClip(target.id, at); else props.onDuplicateCue(target.id, at); };
   return {
@@ -250,32 +254,14 @@ export function timelineEditKeys(props: TimelineKeyProps, clipboard: TimelineCli
     ...(toggled ? { 'edit.toggleEnabled': () => { if (toggled !== 'locked') props.lighting?.onChange(toggled.document, toggled.label); } } : {}),
     ...(tap ? { 'beat.add': () => tap(props.playheadMs) } : {}),
     'edit.delete': () => deleteTimelineSelection(props),
-    ...pixelSelectionKeys(props, setClipboard)
-  };
-}
-
-/** The selected lamp clip uses the same shortcut routing as the other editor tracks. */
-function pixelSelectionKeys(props: TimelineKeyProps, setClipboard?: (target: TimelineClipboard) => void): KeyHandlers {
-  if (!props.selectedPixelId || !props.onPixelEdit) return {};
-  const cue = props.musicItem?.pixelTrack?.cues.find(value => value.id === props.selectedPixelId);
-  if (!cue) return {};
-  const edit = (change: import('@tb/core/link').PixelTimelineChange): void => {
-    if (!props.pixelLocked) props.onPixelEdit?.(cue, change);
-  };
-  const endMs = cue.startMs + cue.durationMs;
-  const trim = (side: TrimSide): void => {
-    const at = Math.round(props.playheadMs);
-    if (cue.startMs < at && at < endMs) edit({ kind: 'trim', ...trimToPlayhead({ startMs: cue.startMs, endMs }, at, side) });
-  };
-  return {
-    ...(setClipboard ? {
-      'edit.copy': () => setClipboard({ kind: 'pixel', id: cue.id, cue }),
-      'edit.cut': () => { if (!props.pixelLocked) { setClipboard({ kind: 'pixel', id: cue.id, cue }); edit({ kind: 'remove' }); } }
+    ...pixelSelectionKeys(props, setClipboard),
+    ...(content && !props.lightingWorkspace && props.clips.length && !props.audioEditor?.selected ? {
+      'edit.selectAll': () => props.group.select(editableClips(props).map(clip => clip.id))
     } : {}),
-    'edit.delete': () => edit({ kind: 'remove' }),
-    'edit.duplicate': () => edit({ kind: 'copy', atMs: endMs, copyId: crypto.randomUUID() }),
-    'edit.split': () => edit({ kind: 'split', atMs: Math.round(props.playheadMs), rightId: crypto.randomUUID() }),
-    'edit.trimLeft': () => trim('start'), 'edit.trimRight': () => trim('end')
+    ...(multiple ? {
+      'edit.copy': group.copy, 'edit.cut': group.cut, 'edit.delete': () => { group.remove(); },
+      'edit.duplicate': group.duplicate, 'edit.split': () => group.cutAt(props.playheadMs, 'split')
+    } : {})
   };
 }
 
@@ -311,6 +297,10 @@ export function editorEditKeys(props: TimelineKeyProps): KeyHandlers {
       if (inside({ startMs: segment.startMs, endMs: segment.startMs + segment.durationMs }, at)) void audio.update(segment.id, trimAudioToPlayhead(segment, at, side));
       return;
     }
+    if (props.selectedClipId && props.group.selected.size > 1) {
+      props.group.cutAt([...props.group.selected], at, side);
+      return;
+    }
     const selected = selectedSpan(props);
     if (!selected || onLockedTrack(props, selected.target) || !inside(selected.span, at)) return;
     const trimmed = trimToPlayhead(selected.span, at, side);
@@ -321,12 +311,9 @@ export function editorEditKeys(props: TimelineKeyProps): KeyHandlers {
     'edit.trimRight': () => trim('end'),
     ...pixelSelectionKeys(props),
     'edit.splitAll': () => {
-      // One press, one step back: every clip's split goes into the same undo step (the audio's is its own, it is
-      // saved through the audio editor).
-      const at = props.playheadMs, group = `split-all:${crypto.randomUUID()}`;
-      for (const clip of props.clips) {
-        if (!onLockedTrack(props, { kind: 'clip', id: clip.id }) && inside(resolveTimelineClipSpan(clip, props.frameRate), at)) props.onSplitClip(clip.id, at, group);
-      }
+      const at = props.playheadMs;
+      const ids = editableClips(props).filter(clip => inside(resolveTimelineClipSpan(clip, props.frameRate), at)).map(clip => clip.id);
+      if (ids.length) props.group.cutAt(ids, at, 'split');
       const audio = props.audioEditor;
       if (audio && !audio.disabled && audio.segments.some(segment => inside({ startMs: segment.startMs, endMs: segment.startMs + segment.durationMs }, at))) void audio.split(at);
     }
@@ -443,4 +430,28 @@ export function keysBackToTimeline<B extends { getAttribute(name: string): strin
   const button = click.target?.closest('button') ?? null;
   if (click.detail === 0 || button === null || !toolbar.contains(button)) return false;
   return button.getAttribute('aria-haspopup') === null || button.getAttribute('aria-expanded') === 'true';
+}
+
+function pixelSelectionKeys(props: TimelineKeyProps, setClipboard?: (target: TimelineClipboard) => void): KeyHandlers {
+  if (!props.selectedPixelId || !props.onPixelEdit) return {};
+  const cue = props.musicItem?.pixelTrack?.cues.find(value => value.id === props.selectedPixelId);
+  if (!cue) return {};
+  const edit = (change: import('@tb/core/link').PixelTimelineChange): void => {
+    if (!props.pixelLocked) props.onPixelEdit?.(cue, change);
+  };
+  const endMs = cue.startMs + cue.durationMs;
+  const trim = (side: TrimSide): void => {
+    const at = Math.round(props.playheadMs);
+    if (cue.startMs < at && at < endMs) edit({ kind: 'trim', ...trimToPlayhead({ startMs: cue.startMs, endMs }, at, side) });
+  };
+  return {
+    ...(setClipboard ? {
+      'edit.copy': () => setClipboard({ kind: 'pixel', id: cue.id, cue }),
+      'edit.cut': () => { if (!props.pixelLocked) { setClipboard({ kind: 'pixel', id: cue.id, cue }); edit({ kind: 'remove' }); } }
+    } : {}),
+    'edit.delete': () => edit({ kind: 'remove' }),
+    'edit.duplicate': () => edit({ kind: 'copy', atMs: endMs, copyId: crypto.randomUUID() }),
+    'edit.split': () => edit({ kind: 'split', atMs: Math.round(props.playheadMs), rightId: crypto.randomUUID() }),
+    'edit.trimLeft': () => trim('start'), 'edit.trimRight': () => trim('end')
+  };
 }

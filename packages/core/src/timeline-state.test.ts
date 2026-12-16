@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SceneOutputTimeline } from './scene-output-timeline';
+import { TimelineRows } from './timeline-snapshot';
 import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, parseLinkProject, type LinkProject, type MtcFrameRate } from '@tb/schema';
 import { frameNumberToTimecode, playbackFramesPerSecond } from './mtc-timecode';
 import { collectManagedMediaTimeline, compileManagedMediaTimeline } from './managed-media-timeline';
@@ -35,6 +36,7 @@ describe('timeline state', () => {
       expect(index.previewAt(ms, []).activeVisualClipIds).toEqual(expected);
       expect(index.upcomingVisualIds(ms, 100)).toEqual(ms === before ? ['video-clip'] : []);
     }
+    expect(index.at(1600).activeObsCueIds).toEqual(['obs-clip']);
     expect(index.previewAt(1600, []).activeObsCueIds).toEqual(['obs-clip']);
   });
 
@@ -86,6 +88,49 @@ describe('timeline state', () => {
     const next = { ...value.rundown[0]!, visualLayers: value.rundown[0]!.visualLayers.map(layer => ({ ...layer, visible: false })) };
     expect(new TimelineStateIndex(value, next).at(2_000).activeClipIds).toEqual([]);
     expect(index.at(2_000).activeVisualClipIds).toEqual(['video-clip']);
+  });
+
+  it('播放、预载和回退只访问局部片段，编辑吸附仍能按原顺序读完整快照', () => {
+    const value = manyParts(1200);
+    const index = new TimelineStateIndex(value, value.rundown[0]!);
+    const materialized = vi.spyOn(TimelineRows.prototype, 'all');
+    try {
+      const checks = [0, 1, 800, 11234, 342000, 100, 0].map(ms => {
+        const state = index.at(ms);
+        const next = index.upcomingVisualIds(ms, ms + 2000);
+        const entries = index.previewClips(state, [...next, ...state.activeVisualClipIds]);
+        expect(entries.length).toBeLessThan(30);
+        return { state, entries, next };
+      });
+      expect(materialized).not.toHaveBeenCalled();
+      for (const { state, entries, next } of checks) {
+        expect(entries).toEqual(state.clips.filter(entry =>
+          entry.active || entry.visual || entry.covered || next.includes(entry.clip.id)));
+        expect(state.clips).toHaveLength(800);
+        expect(state.clips.map(entry => entry.clip.id)).toEqual(index.geometry.clips.map(entry => entry.clip.id));
+      }
+      expect(checks[0]!.state.clips).toBe(checks[1]!.state.clips);
+      expect(checks[0]!.state).toEqual(checks.at(-1)!.state);
+    } finally { materialized.mockRestore(); }
+  });
+
+  it('跨越大量边界只换当前记录，回退时保持旧画面快照完整', () => {
+    const value = project({ includeObs: false });
+    const item = value.rundown[0]!;
+    const template = item.referenceMediaClips[0]!;
+    item.referenceMediaClips = Array.from({ length: 5000 }, (_, i) => ({
+      ...template, id: String(i), startTimecode: frameNumberToTimecode(i * 90, '30')
+    }));
+    const index = new TimelineStateIndex(value, item);
+    const first = index.at(0);
+    const last = index.at(4999 * 3000);
+    expect(first.clips[1234]).toBe(last.clips[1234]);
+    expect(first.clips[0]?.active).toBe(true);
+    expect(last.clips[0]?.active).toBe(false);
+    expect(last.activeVisualClipIds).toEqual(['4999']);
+    expect(index.at(2000).activeVisualClipIds).toEqual([]);
+    expect(index.at(0).activeVisualClipIds).toEqual(['0']);
+    expect(last.clips[4999]?.active).toBe(true);
   });
 
   it('对本地片段使用统一半开区间边界', () => {

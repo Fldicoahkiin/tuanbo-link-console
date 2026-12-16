@@ -6,7 +6,7 @@ import { setVjConfigurationCommand, vjGroupMedia, vjClipSpeed, vjTimelineCues, t
 import { useDocumentStore } from '../stores/document-store';
 import { useSelectedProgram } from '../useSelectedProgram';
 import { Button, Select, TextInput } from '../ui';
-import { AssetThumbnail } from './MediaResourceTable';
+import { AssetThumbnail } from './AssetThumbnail';
 import { StageClipGrid } from './StageClipGrid';
 import { StageCanvas } from './StageCanvas';
 import { PhosphorEditor } from './PhosphorEditor';

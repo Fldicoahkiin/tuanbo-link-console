@@ -25,7 +25,9 @@ static void on_frame(void *unused, struct video_data *frame) {
     (void)unused;
     if (!TryEnterCriticalSection(&lock)) return;
     if (latest && frame->data[0] && frame->linesize[0] >= width * 4) {
-        for (uint32_t y = 0; y < height; y++) memcpy(latest + y * width * 4, frame->data[0] + y * frame->linesize[0], width * 4);
+        uint8_t *pixels = latest + 32;
+        if (frame->linesize[0] == width * 4) memcpy(pixels, frame->data[0], (size_t)height * width * 4);
+        else for (uint32_t y = 0; y < height; y++) memcpy(pixels + y * width * 4, frame->data[0] + y * frame->linesize[0], width * 4);
         sequence++; timestamp = frame->timestamp; SetEvent(ready);
     }
     LeaveCriticalSection(&lock);
@@ -81,6 +83,28 @@ static bool pipe_security(PSECURITY_DESCRIPTOR *descriptor) {
     free(user); CloseHandle(token);
     return built;
 }
+/* Sized ACKs are in units of 32 physical pixels. ACK 1 keeps the current
+ * dimensions, including for clients predating size negotiation. */
+static bool start_frames(struct obs_video_info *info, unsigned edge, uint8_t **packet) {
+    uint32_t longest = info->output_width > info->output_height ? info->output_width : info->output_height;
+    double ratio = edge < longest ? (double)edge / longest : 1;
+    width = ((uint32_t)(info->output_width * ratio) + 1) & ~1u;
+    height = ((uint32_t)(info->output_height * ratio) + 1) & ~1u;
+    if (width < 2 || height < 2) return false;
+    size_t size = 32 + (size_t)width * height * 4;
+    latest = malloc(size);
+    *packet = malloc(size);
+    if (!latest || !*packet) { free(latest); latest = NULL; free(*packet); *packet = NULL; return false; }
+    ResetEvent(ready);
+    struct video_scale_info conversion = {6, width, height, 0, 0}; // VIDEO_FORMAT_RGBA
+    add_video(&conversion, on_frame, NULL);
+    return true;
+}
+static void stop_frames(uint8_t **packet) {
+    remove_video(on_frame, NULL);
+    EnterCriticalSection(&lock); free(latest); latest = NULL; LeaveCriticalSection(&lock);
+    free(*packet); *packet = NULL;
+}
 static DWORD WINAPI serve(void *unused) {
     (void)unused;
     wchar_t name[128]; swprintf(name, 128, L"\\\\.\\pipe\\tblink-obs-preview-%lu", GetCurrentProcessId());
@@ -93,31 +117,38 @@ static DWORD WINAPI serve(void *unused) {
         if (!connect_client(pipe)) { CloseHandle(pipe); continue; }
         struct obs_video_info info = {0};
         if (stopping || !video_info(&info) || !info.output_width || !info.output_height) { CloseHandle(pipe); continue; }
-        double ratio = 960.0 / (info.output_width > info.output_height ? info.output_width : info.output_height);
-        if (ratio > 1) ratio = 1;
-        width = ((uint32_t)(info.output_width * ratio) + 1) & ~1u;
-        height = ((uint32_t)(info.output_height * ratio) + 1) & ~1u;
-        uint32_t length = width * height * 4;
-        latest = malloc(length); uint8_t *packet = malloc(length + 32);
-        if (!latest || !packet) { free(latest); latest = NULL; free(packet); CloseHandle(pipe); continue; }
-        sequence = 0; ResetEvent(ready);
-        struct video_scale_info conversion = {6, width, height, 0, 0}; // VIDEO_FORMAT_RGBA
-        add_video(&conversion, on_frame, NULL);
+        unsigned edge = 960;
+        uint8_t *packet = NULL;
+        sequence = 0;
+        if (!start_frames(&info, edge, &packet)) { CloseHandle(pipe); continue; }
+        uint32_t delivered = 0;
         while (!stopping) {
             if (WaitForSingleObject(ready, 2000) != WAIT_OBJECT_0) break;
             EnterCriticalSection(&lock);
-            uint32_t header[6] = {0x31504254, width, height, width * 4, length, sequence};
-            memcpy(packet, header, 24); memcpy(packet + 24, &timestamp, 8); memcpy(packet + 32, latest, length);
+            if (sequence == delivered) { LeaveCriticalSection(&lock); continue; }
+            delivered = sequence;
+            uint32_t length = width * height * 4;
+            uint32_t header[6] = {0x31504254, width, height, width * 4, length, 0x80000000u | sequence};
+            /* OBS can write the next frame while the pipe sends this one. */
+            uint8_t *spare = packet; packet = latest; latest = spare;
+            memcpy(packet, header, 24); memcpy(packet + 24, &timestamp, 8);
             LeaveCriticalSection(&lock);
             if (!transfer(pipe, packet, length + 32, true, transfer_timeout_ms)) break;
             /* The ACK requests the next frame. The canvas may stay idle between requests.
              * A closed client or the module's stop event still ends this read. */
             uint8_t ack;
-            if (!transfer(pipe, &ack, 1, false, INFINITE) || ack != 1) break;
+            if (!transfer(pipe, &ack, 1, false, INFINITE)) break;
+            if (ack == 1) continue;
+            if (ack < 6 || ack > 30) break;
+            unsigned requested = (unsigned)ack * 32;
+            if (requested != edge) {
+                stop_frames(&packet);
+                edge = requested;
+                if (!start_frames(&info, edge, &packet)) break;
+            }
         }
-        remove_video(on_frame, NULL);
-        EnterCriticalSection(&lock); free(latest); latest = NULL; LeaveCriticalSection(&lock);
-        free(packet); DisconnectNamedPipe(pipe); CloseHandle(pipe);
+        if (packet) stop_frames(&packet);
+        DisconnectNamedPipe(pipe); CloseHandle(pipe);
     }
     LocalFree(descriptor);
     return 0;

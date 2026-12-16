@@ -1,3 +1,4 @@
+import { assertAudioTrackLocks, assertContentTrackLocks } from './editor-track-locks';
 import {
   linkActionSchema,
   linkCueSchema,
@@ -7,6 +8,7 @@ import {
   requiredSchemaVersion,
   linkProjectSchema,
   validateItemRelations,
+  validateLinkProjectRelations,
   p1StartTriggerSchema,
   p1MediaBindingSchema,
   p1PlaylistBindingSchema,
@@ -343,12 +345,26 @@ function timestamp(now?: TimestampProvider): string {
 }
 
 export function addMediaAssetCommand(asset: LinkMediaAsset, now?: TimestampProvider): LinkCommand {
-  const parsed = linkMediaAssetSchema.parse(asset);
-  return createCommand('添加媒体素材', (project) => {
-    const existing = project.mediaAssets.find((candidate) => candidate.sha256 === parsed.sha256);
-    if (existing) throw new Error(`素材已存在：${existing.name}`);
-    project.mediaAssets.push(structuredClone(parsed));
-  }, now);
+  return addMediaAssetsCommand([asset], now);
+}
+
+/** Validate a whole drop in one project revision, independent of the file count. */
+export function addMediaAssetsCommand(assets: readonly LinkMediaAsset[], now: TimestampProvider = () => new Date().toISOString()): LinkCommand {
+  const parsed = assets.map(asset => linkMediaAssetSchema.parse(asset));
+  return {
+    id: crypto.randomUUID(), label: '添加媒体素材',
+    execute(project) {
+      const known = new Map(project.mediaAssets.map(asset => [asset.sha256, asset.name]));
+      for (const asset of parsed) {
+        if (known.has(asset.sha256)) throw new Error(`素材已存在：${known.get(asset.sha256)}`);
+        known.set(asset.sha256, asset.name);
+      }
+      const next = { ...project, mediaAssets: [...project.mediaAssets, ...parsed], updatedAt: linkProjectSchema.shape.updatedAt.parse(now()) };
+      validateLinkProjectRelations(next);
+      return next;
+    },
+    undo: before => before
+  };
 }
 
 export function addMediaFolderCommand(folder: LinkMediaFolder, now?: TimestampProvider): LinkCommand {
@@ -443,6 +459,7 @@ export function setReferenceAudioCommand(
 ): LinkCommand {
   return createCommand('设置参考音频', (project) => {
     const item = requireItem(project, itemId);
+    assertAudioTrackLocks(item, referenceAudio);
     if (referenceAudio === null) {
       for (const clip of item.referenceMediaClips) if (clip.assetId === item.referenceAudio?.sourceMediaAssetId) clip.embeddedAudioEnabled = false;
       delete item.referenceAudio;
@@ -465,7 +482,9 @@ export function editReferenceAudioCommand(itemId: string, audio: ReferenceAudio,
     // audio track must not reactivate the video's former embedded sound.
     if (audio.timeline?.tracks) for (const clip of item.referenceMediaClips) if (clip.assetId === item.referenceAudio?.sourceMediaAssetId) clip.embeddedAudioEnabled = false;
     assertNoAudioBeats(audio);
-    item.referenceAudio = referenceAudioSchema.parse(audio);
+    const parsed = referenceAudioSchema.parse(audio);
+    assertAudioTrackLocks(item, parsed);
+    item.referenceAudio = parsed;
     // A song that lasts past its music needs schema 3 (requiredSchemaVersion); the version only ever goes up.
     project.schemaVersion = withSchemaVersion(project).schemaVersion;
     if (item.playback && (item.playback.startMs >= audio.durationMs || item.playback.endMs > audio.durationMs)) {
@@ -478,6 +497,7 @@ export function moveVisualLayerCommand(itemId: string, layerId: string, targetIn
   return createItemContentCommand('调整视觉图层层序', itemId, (item) => {
     const sourceIndex = item.visualLayers.findIndex((layer) => layer.id === layerId);
     if (sourceIndex < 0) throw new Error(`视觉图层不存在：${layerId}`);
+    if (item.visualLayers[sourceIndex]?.locked) throw new Error('请先解锁轨道，再移动');
     assertExistingIndex(targetIndex, item.visualLayers.length, '视觉图层');
     const layer = item.visualLayers.splice(sourceIndex, 1)[0];
     if (!layer) throw new Error(`视觉图层不存在：${layerId}`);
@@ -485,12 +505,32 @@ export function moveVisualLayerCommand(itemId: string, layerId: string, targetIn
   }, now);
 }
 
+/** Row order, visibility and locks change only track metadata. Even a long song keeps
+ * its clips, actions, audio, lighting and their indices by reference. */
+export function createTrackCommand(label: string, itemId: string,
+  change: (item: RundownItem) => Pick<RundownItem, 'visualLayers' | 'editorTracks'>,
+  now: TimestampProvider = () => new Date().toISOString()): LinkCommand {
+  return {
+    id: crypto.randomUUID(), label,
+    execute(project) {
+      const current = requireItem(project, itemId);
+      const { visualLayers, editorTracks } = change(current);
+      const next = { ...current, visualLayers, ...(editorTracks && { editorTracks }) };
+      const rundown = project.rundown.map(item => item === current ? next : item);
+      return withSchemaVersion({ ...project, rundown, updatedAt: linkProjectSchema.shape.updatedAt.parse(now()) });
+    },
+    undo: before => before
+  };
+}
+
 export function updateVisualLayerCommand(itemId: string, layer: VisualLayer, now?: TimestampProvider): LinkCommand {
   const parsed = visualLayerSchema.parse(layer);
-  return createItemContentCommand('修改视觉图层', itemId, (item) => {
+  return createTrackCommand('修改视觉图层', itemId, (item) => {
     const index = item.visualLayers.findIndex((candidate) => candidate.id === parsed.id);
     if (index < 0) throw new Error(`视觉图层不存在：${parsed.id}`);
-    item.visualLayers[index] = structuredClone(parsed);
+    const visualLayers = item.visualLayers.slice();
+    visualLayers[index] = structuredClone(parsed);
+    return { visualLayers };
   }, now);
 }
 
@@ -503,6 +543,22 @@ export function removeVisualLayerCommand(itemId: string, layerId: string, now?: 
     item.cues = item.cues.filter(cue => cue.layerId !== layerId);
     item.visualLayers.splice(index, 1);
   }, now);
+}
+
+/** A placed clip stores a pixel scale. Save the base size it was edited
+ * against in the same undo step, never as a side effect of connecting OBS. */
+export function placeClipPictureCommand(
+  itemId: string, clip: ReferenceMediaClip, canvas: OutputCanvas, now?: TimestampProvider
+): LinkCommand {
+  const base = outputCanvasSchema.parse(canvas);
+  const replace = replaceReferenceMediaClipCommand(itemId, clip, now);
+  return {
+    ...replace,
+    execute(project) {
+      return replace.execute(project.outputCanvas.width === base.width && project.outputCanvas.height === base.height
+        ? project : { ...project, outputCanvas: base });
+    }
+  };
 }
 
 export function replaceReferenceMediaClipCommand(
@@ -535,13 +591,14 @@ export type ItemContentDraft = Readonly<Omit<RundownItem, ItemContentKey>> & Run
 
 /** `source` with its own copy of its content, to change. */
 export function draftItemContent(source: RundownItem): ItemContentDraft {
-  return { ...source, visualLayers: structuredClone(source.visualLayers),
+  return { ...source, ...(source.editorTracks && { editorTracks: structuredClone(source.editorTracks) }), visualLayers: structuredClone(source.visualLayers),
     referenceMediaClips: structuredClone(source.referenceMediaClips), cues: structuredClone(source.cues) };
 }
 
 /** `source` with the draft's content, parsed; every other field stays `source`'s object. */
 export function commitItemContent(source: RundownItem, draft: RundownItemContent): RundownItem {
-  return { ...source, ...rundownItemContentSchema.parse({ visualLayers: draft.visualLayers, referenceMediaClips: draft.referenceMediaClips, cues: draft.cues }) };
+  const content = rundownItemContentSchema.parse(draft);
+  return { ...source, ...content };
 }
 
 /** An edit of one song's content (tracks, clips, cues). Only that content is copied and parsed, and only that song's
@@ -559,6 +616,9 @@ export function createItemContentCommand(label: string, itemId: string, mutate: 
       const draft = draftItemContent(source);
       mutate(draft, project);
       const item = commitItemContent(source, draft);
+      // Opening an older project may split overlapping rows while keeping every child locked.
+      // The lock guards user edits here, outside that lossless normalization.
+      assertContentTrackLocks(source, item);
       const rundown = [...project.rundown]; rundown[index] = item;
       // A clip whose look goes to OBS needs schema 3 (requiredSchemaVersion); the version only ever goes up.
       const next = withSchemaVersion({ ...project, rundown, updatedAt: linkProjectSchema.shape.updatedAt.parse(now()) });

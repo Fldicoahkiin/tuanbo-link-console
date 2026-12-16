@@ -5,6 +5,7 @@ import type { PictureReading } from './picture-follow';
 import { compileManagedMediaTimeline, type ManagedMediaEvent } from './managed-media-timeline';
 import type { ManagedMediaOutcome } from './managed-output-runtime';
 import type { CueExecutionReport } from './cue-action-runner';
+import { editClipPicturesCommand } from './content-timeline';
 import type { RuntimeUpdate } from './cue-runtime';
 import type { LinkDesktopApi } from './link-desktop-contract';
 
@@ -242,6 +243,118 @@ function videoFixture(): LinkProject {
     rundown: [{ id: 'song', title: '歌曲', visualLayers: [{ id: 'video-layer', name: '视频' }], referenceMediaClips: [{ id: 'clip', assetId: 'video', layerId: 'video-layer', label: '视频', startTimecode: { hours: 0, minutes: 0, seconds: 0, frames: 0 }, durationMs: 10000 }], cues: [] }] });
 }
 
+it('播放中把震屏移到播放头再移开，只更新外观，最后一帧仍有震幅，结束帧还原', async () => {
+  const project = videoFixture();
+  const placed = editClipPicturesCommand('song', ['clip'], { effect: 'shake' }).execute(project);
+  const id = placed.rundown[0]!.referenceMediaClips[0]!.effects![0]!.id;
+  const moved = (offsetMs: number) => parseLinkProject(editClipPicturesCommand('song', ['clip'], {
+    effectEdit: { id, change: { offsetMs, durationMs: 2000 } }
+  }).execute(placed));
+  const test = setup(project);
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  const advance = async (ms: number) => { test.time(ms); session.clock(ms); await session.settled(); };
+  for (let t = 0; t <= 2000; t += 100) await advance(t);
+  const last = () => relookMedia.mock.calls.at(-1)?.[0].transform;
+  session.retarget(moved(1500), 2); await session.settled();
+  expect(last()?.scale).toBeGreaterThan(1);
+  session.retarget(moved(2100), 3); await session.settled();
+  expect(last()).toBeUndefined();
+  for (let t = 2100; t <= 4000; t += 100) await advance(t);
+  await advance(4067);
+  expect(last()?.scale).toBeGreaterThan(1.01);
+  await advance(4100);
+  expect(last()).toBeUndefined();
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledOnce();
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+  expect(test.faults).toEqual([]);
+  expect(test.actions).toEqual([]);
+});
+
+it('动态特效随节目时钟更新，跳过中间帧后恢复原样，不重启或重新定位素材', async () => {
+  const project = videoFixture();
+  project.rundown[0]!.referenceMediaClips[0]!.effects = [{ kind: 'impact', offsetMs: 200, durationMs: 600, id: 'impact' }];
+  const test = setup(project);
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  for (const t of [0, 100, 200, 300, 300, 400, 600, 800, 900]) { test.time(t); session.clock(t); await session.settled(); }
+  const scales = relookMedia.mock.calls.map(([event]) => event.transform?.scale);
+  expect(scales).toHaveLength(5);
+  expect(scales[0]).toBeGreaterThan(1.4);
+  expect(scales[1]).toBeGreaterThan(scales[3]!);
+  expect(scales.at(-1)).toBeUndefined();
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledTimes(1);
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+  expect(test.actions).toEqual([]);
+  const seek = setup(project);
+  await seek.session.prepare(400);
+  expect(seek.dependencies.seekMedia.mock.calls[0]?.[0].transform?.scale).toBe(scales[2]);
+});
+
+it('OBS 忙时合并动态特效，越过结尾只恢复原画面', async () => {
+  const project = videoFixture();
+  project.rundown[0]!.referenceMediaClips[0]!.effects = [{ kind: 'shake', offsetMs: 100, durationMs: 500, id: 'shake' }];
+  const test = setup(project);
+  let release: () => void = () => { throw new Error('没有发出画面'); };
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  relookMedia.mockImplementationOnce(() => new Promise(resolve => { release = () => { resolve(null); }; }));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  session.clock(0); await session.settled();
+  test.time(100); session.clock(100);
+  await vi.waitFor(() => expect(relookMedia).toHaveBeenCalledOnce());
+  for (let t = 150; t <= 700; t += 50) { test.time(t); session.clock(t); }
+  release(); await session.settled();
+  expect(relookMedia.mock.calls.map(([event]) => Boolean(event.transform))).toEqual([true, false]);
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledOnce();
+  expect(test.actions).toEqual([]);
+});
+
+it.each([350, 850])('多层特效遇到慢回执，后续图层取声卡已到的 %i ms，不补发过期的画面', async now => {
+  const project = videoFixture(), item = project.rundown[0]!;
+  project.mediaAssets.push({ ...project.mediaAssets[0]!, id: 'second', name: '第二路' });
+  item.visualLayers.push({ id: 'second', name: '第二层', visible: true, locked: false });
+  item.referenceMediaClips.push({ ...item.referenceMediaClips[0]!, id: 'second', assetId: 'second', layerId: 'second' });
+  for (const clip of item.referenceMediaClips) clip.effects = [{ kind: 'impact', offsetMs: 100, durationMs: 600, id: clip.id + '-impact' }];
+  const test = setup(project);
+  let release = (): void => { throw new Error('首层没有开始'); };
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  relookMedia.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(null); }));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  session.clock(0); await session.settled();
+  test.time(100); session.clock(100);
+  await vi.waitFor(() => expect(relookMedia).toHaveBeenCalledOnce());
+  for (let t = 150; t <= now; t += 50) { test.time(t); session.clock(t); }
+  release(); await session.settled();
+  const changes = relookMedia.mock.calls.map(([event]) => event);
+  const first = changes[0]!.clipId, later = changes.filter(event => event.clipId !== first);
+  const latest = changes.filter(event => event.clipId === first).at(-1)!;
+  expect(later.map(event => event.transform)).toEqual(now < 700 ? [latest.transform] : []);
+  expect(latest.transform?.scale).not.toBe(changes[0]!.transform?.scale);
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledTimes(2);
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+});
+
+it('特效边界只更新一次画面，不重启、不定位媒体，直接定位到特效内部也显示对应画面', async () => {
+  const project = videoFixture();
+  const clip = project.rundown[0]!.referenceMediaClips[0]!;
+  clip.effects = [{ kind: 'mirror', offsetMs: 300, durationMs: 400, id: 'mirror' }];
+  const test = setup(project);
+  const relookMedia = vi.fn<(event: ManagedMediaEvent) => Promise<string | null>>(() => Promise.resolve(null));
+  const session = new ObsProgramSession(project, 'C:/shows/test.tblink', 'song', { ...test.dependencies, relookMedia });
+  await session.prepare(0);
+  for (let t = 0; t <= 1000; t += 100) { test.time(t); session.clock(t); await session.settled(); }
+  expect(relookMedia.mock.calls.map(([event]) => event.transform?.flipX)).toEqual([true, undefined]);
+  expect(test.dependencies.executeManagedMediaEvent).toHaveBeenCalledTimes(1);
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+  const seek = setup(project);
+  await seek.session.prepare(450);
+  expect(seek.dependencies.seekMedia.mock.calls[0]?.[0].transform?.flipX).toBe(true);
+});
+
 it('素材预备晚于播放边界：补播成功清除该项报错，保留日志，同一片段不再重复', async () => {
   const project = videoFixture(); project.rundown[0]!.referenceMediaClips[0]!.startTimecode.seconds = 1;
   const test = setup(project), calls = test.dependencies.executeManagedMediaEvent.mock.calls;
@@ -260,6 +373,127 @@ it('素材预备晚于播放边界：补播成功清除该项报错，保留日�
   expect(test.dependencies.pictureItems.mock.calls.at(-1)?.[0]).toEqual([]);
   test.dependencies.prepareUpcoming.mockResolvedValueOnce(overdue); await test.advance(1700, 2400); await test.session.settled();
   expect(calls).toHaveLength(2); expect(test.session.error).toBeNull();
+});
+
+it('音乐已在播放时，单个原片按推进的声卡位置接回，确认真实运行后不再发一次播放', async () => {
+  const project = videoFixture(); project.rundown[0]!.referenceMediaClips[0]!.startTimecode.seconds = 1;
+  const test = setup(project);
+  await test.session.prepare(0); await test.advance(0, 1500);
+  test.actions.length = 0;
+  test.dependencies.seekMedia.mockImplementation((_event, running) => {
+    expect(running?.sourcePosition()).toBe(500);
+    test.time(1850);
+    expect(running?.sourcePosition()).toBe(850);
+    running!.playing();
+    return Promise.resolve();
+  });
+  expect(await test.session.recover(() => Promise.resolve())).toEqual({ sent: 1, succeeded: 1, failed: [], failure: null });
+  expect(test.actions.some(action => action.kind === 'obs.mediaAction')).toBe(false);
+  expect(test.faults).toEqual([]);
+});
+
+it('连续定位超过队列上限，只保留最后一个位置，不能丢掉松手的一帧', async () => {
+  const test = setup(videoFixture());
+  await test.session.prepare(0); await test.advance(0, 300);
+  const positions: number[] = [];
+  test.dependencies.seekMedia.mockImplementation((_event, running) => {
+    positions.push(running!.sourcePosition()); running!.playing();
+    return Promise.resolve();
+  });
+  for (let i = 1; i <= 120; i++) test.session.clock(i * 50, 300, true);
+  expect(test.session.pendingCount).toBe(1);
+  await test.session.settled();
+  expect(positions).toEqual([6000]);
+  expect(test.faults).toEqual([]);
+});
+
+it('播放中定位到机位不等上一段预热，旧位置的迟到回执不再生效', async () => {
+  const test = setup(), gate = deferred();
+  let obsolete = false;
+  test.dependencies.prepareUpcoming.mockImplementationOnce(async (_frame, current) => {
+    await gate.promise;
+    try { current(); } catch (error) { obsolete = true; throw error; }
+    return null;
+  });
+  await test.session.prepare(0); await test.advance(0, 300);
+  test.session.clock(2400, 300, true);
+  await test.session.settled();
+  expect(scenes(test).at(-1)).toBe('场景 2');
+  gate.release();
+  await test.session.release();
+  expect(obsolete).toBe(true);
+  expect(test.faults).toEqual([]);
+});
+
+it('播放中定位只解最后一次松手处，向后跳过的点动作不补，回到前面后照常触发', async () => {
+  const project = videoFixture();
+  project.rundown[0]!.cues = [{ ...fixture().rundown[0]!.cues[1]!, actions: [
+    { id: 'point', kind: 'obs.mediaAction', inputName: '点动作', label: '点动作', action: 'restart' }
+  ] }];
+  const test = setup(project);
+  let openingPosition = 3200;
+  test.dependencies.prepareOutputs.mockImplementationOnce(() => { openingPosition = 0; return Promise.resolve(); });
+  await test.session.prepare(() => openingPosition);
+  expect(test.dependencies.seekMedia).not.toHaveBeenCalled();
+  await test.advance(0, 300);
+  const positions: number[] = [];
+  test.dependencies.seekMedia.mockImplementation((_event, running) => {
+    positions.push(running!.sourcePosition());
+    running!.playing();
+    return Promise.resolve();
+  });
+  test.session.clock(6000, 300, true);
+  test.session.clock(8000, 300, true);
+  await test.session.settled();
+  expect(positions).toEqual([8000]);
+  expect(test.actions.some(action => action.id === 'point')).toBe(false);
+  test.session.clock(600, 300, true);
+  await test.session.settled();
+  for (let position = 640; position <= 1080; position += 40) {
+    test.time(position - 300); test.session.clock(position);
+    await test.session.settled();
+  }
+  expect(positions).toEqual([8000, 600]);
+  expect(test.actions.filter(action => action.id === 'point')).toHaveLength(1);
+  expect(test.dependencies.prepareOutputs).toHaveBeenCalledOnce();
+  expect(test.dependencies.releaseOutputs).not.toHaveBeenCalled();
+  expect(test.faults).toEqual([]);
+  expect(test.session.error).toBeNull();
+});
+
+it.each(['排队中的读取', '已返回的游标', '真实设备故障'])('播放中跳到视频最后三帧，越过片尾后处理%s并切到下一机位', async mode => {
+  const project = videoFixture(), item = project.rundown[0]!;
+  const camera = fixture().rundown[0]!.cues[1]!;
+  item.cues = [{ ...camera, timecode: { ...camera.timecode, seconds: 10 } }];
+  const test = setup(project);
+  await test.session.prepare(0); await test.advance(0, 300);
+  test.actions.length = 0;
+  let canSend = (): boolean => true;
+  test.dependencies.guardOutput = (allowed, operation) => { canSend = allowed; return operation(); };
+  test.dependencies.seekMedia.mockImplementation(async (_event, running) => {
+    expect(running?.sourcePosition()).toBe(9900);
+    expect(canSend()).toBe(true);
+    for (const delta of [40, 80, 120]) {
+      test.time(300 + delta); test.session.clock(9900 + delta);
+    }
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (mode === '真实设备故障') throw new Error('OBS 连接意外断开');
+    // A queued read checks its guard before dispatch. An in-flight read checks the music on return.
+    if (mode === '排队中的读取' && !canSend()) throw new Error('已取消读取');
+    running!.sourcePosition();
+    throw new Error('视频已到片尾，游标无法继续前进');
+  });
+  test.session.clock(9900, 300, true);
+  await test.session.settled();
+  await test.session.settled();
+  if (mode === '真实设备故障') expect(test.faults).toContainEqual(expect.stringContaining('OBS 连接意外断开'));
+  else {
+    expect(test.faults).toEqual([]);
+    expect(test.actions.some(action => action.kind === 'obs.mediaAction' && action.action === 'start')).toBe(false);
+    expect(test.dependencies.executeManagedMediaEvent.mock.calls.some(([{ event }]) => event.phase === 'stop' && event.clipId === 'clip')).toBe(true);
+  }
+  expect(test.actions.filter(action => action.kind === 'obs.setProgramScene').at(-1)).toMatchObject({ sceneName: '场景 1' });
+  expect(test.session.error).toBeNull();
 });
 
 it('OBS 重新连接后先重新准备场景，再按当前位置重建：素材定位到对齐位置后统一播放，不走预热起播', async () => {
@@ -1764,4 +1998,49 @@ describe('画面读回和手动接管（R8，2026-11-10 第 5 题）', () => {
     expect(test.readPicture.mock.calls.length).toBe(reads); expect(test.follows.length).toBe(follows);
     await test.session.release();
   });
+});
+
+it('机位特效跟随播放位置，动画期间只更新样子，片尾切回原机位', async () => {
+  const project = fixture();
+  const first = project.rundown[0]!.cues[0]!;
+  first.durationMs = 1000;
+  const test = setup(editClipPicturesCommand('song', [first.id], { effect: 'shake', atMs: 100, durationMs: 500 }).execute(project));
+  await test.session.prepare(0);
+  await test.advance(0, 700);
+  const actions = test.actions.filter(action => action.kind === 'obs.setProgramScene');
+  expect(actions[0]?.sceneName).toBe('场景 0');
+  expect(actions[1]?.cameraLook?.sceneName).toBe('场景 0');
+  expect(actions[1]?.updateLayersOnly).toBeUndefined();
+  expect(actions[2]?.updateLayersOnly).toBe(true);
+  expect(actions[2]?.cameraLook?.updateOnly).toBe(true);
+  expect(actions.at(-1)?.sceneName).toBe('场景 0');
+  expect(test.faults).toEqual([]);
+  await test.session.release();
+});
+
+it('机位动画被 OBS 拒绝后，变化的每一帧不算一次新切换，下一机位照常播', async () => {
+  const project = fixture();
+  project.rundown[0]!.cues[0]!.durationMs = 1000;
+  const test = setup(editClipPicturesCommand('song', ['cue-0'], { effect: 'shake', atMs: 100, durationMs: 800 }).execute(project), action => {
+    if (action.kind === 'obs.setProgramScene' && action.cameraLook) return Promise.reject(new Error('特效组件不可用'));
+    return Promise.resolve();
+  });
+  await test.session.prepare(0);
+  await test.advance(0, 1100);
+  const cuts = test.actions.filter(action => action.kind === 'obs.setProgramScene');
+  expect(cuts.filter(action => action.cameraLook)).toHaveLength(2);
+  expect(cuts.at(-1)?.sceneName).toBe('场景 1');
+  await test.session.release();
+});
+
+it('手动接管同一机位时，特效开头、动画和结束都不能切回，下一机位照常切', async () => {
+  const project = fixture();
+  project.rundown[0]!.cues[0]!.durationMs = 1000;
+  const test = setup(editClipPicturesCommand('song', ['cue-0'], { effect: 'shake', atMs: 200, durationMs: 500 }).execute(project));
+  await test.session.prepare(0);
+  await test.advance(0, 100);
+  test.session.programSceneChanged('手动');
+  await test.advance(200, 1100);
+  expect(test.actions.filter(action => action.kind === 'obs.setProgramScene').map(action => action.sceneName)).toEqual(['场景 0', '场景 1']);
+  await test.session.release();
 });

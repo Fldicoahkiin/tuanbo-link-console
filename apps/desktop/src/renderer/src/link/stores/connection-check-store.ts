@@ -29,6 +29,7 @@ export const useConnectionCheckStore = create<{
   completed: number;
   total: number;
   begin: (ids: string[]) => boolean;
+  receivedPreview: () => void;
   checking: (id: string) => void;
   finish: (id: string, state: Exclude<ConnectionCheck['state'], 'checking' | 'waiting'>, detail: string) => void;
   /** The step is not run because the show holds it back (`message`: what showGate said); it waits, it did not fail. */
@@ -41,6 +42,12 @@ export const useConnectionCheckStore = create<{
     // Steps run in sequence; earlier results must not stand in for this run.
     const waiting = Object.fromEntries([...new Set(ids)].map(id => [id, { state: 'waiting' as const, detail: '等前面的步骤完成', checkedAt: Date.now() }]));
     set(state => ({ running: true, checks: { ...state.checks, ...waiting }, pending: [...new Set(ids)], completed: 0, total: new Set(ids).size })); return true;
+  },
+  receivedPreview: () => {
+    const last = get().checks.preview;
+    if (last?.state !== 'ready' || last.basis !== checkBasis('preview', liveBasis())) {
+      get().finish('preview', 'ready', '已收到 OBS 预览画面');
+    }
   },
   checking: id => set(state => ({
     checks: { ...state.checks, [id]: { state: 'checking', detail: '正在连接并检查', checkedAt: Date.now() } },

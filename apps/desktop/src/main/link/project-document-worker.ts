@@ -2,7 +2,7 @@ import { pixelMaterialVideos } from '@tb/core/link';
 import { saveVideo } from './pixel-video-files';
 import type { LinkProject } from '@tb/schema';
 import { parentPort, workerData } from 'node:worker_threads';
-import { parseLinkProject, schemaVersion3Reasons } from '@tb/schema';
+import { assertReadableProjectVersion, parseLinkProject, schemaVersion3Reasons } from '@tb/schema';
 import { LinkProjectService } from './link-project-service';
 import { projectDocumentRequestSchema, projectDocumentResponseSchema, type ProjectDocumentRequest, type ProjectDocumentResponse } from './project-document-contract';
 
@@ -60,6 +60,7 @@ async function execute(request: ProjectDocumentRequest): Promise<ProjectDocument
 /** The version a project text declares; anything else is left to the full parse of the save. */
 function savedSchemaVersion(content: string): number {
   const version = (JSON.parse(content) as { schemaVersion?: unknown }).schemaVersion;
+  assertReadableProjectVersion(version);
   if (typeof version !== 'number') throw new Error('工程内容缺少格式版本，没有保存');
   return version;
 }

@@ -2,25 +2,21 @@ import { OBS_PREVIEW_REOPEN_MS } from '@tb/core/link';
 import { animationFrames, type FrameScheduler } from './drag-preview';
 import { timelineMotion } from './timeline-motion';
 
-/*
- * How often the OBS live canvas asks for a frame (0.5.9 E6, 05 设计 4.8). The loop runs on animation frames and asks
- * the main process for the next frame only when one is due, one request at a time, so the main process and the
- * native preview bridge do less work too: 30 frames a second; about 10 while a timeline part is dragged or the
- * timeline scrolls or zooms (timeline-motion.ts), back to 30 once it rested 300 ms. While a source is moved on the
- * live canvas itself there is no cap beyond the display's frames, as before, so what is dragged there stays smooth.
- */
+/* Native reads wait for a new OBS frame. They run alongside presentation and
+ * keep only the latest pixels until the display is ready. Polling readers
+ * schedule their requests on display refreshes. */
 
-export const LIVE_FRAME_MS = 1_000 / 30;
-export const MOVING_FRAME_MS = 100;
+export const LIVE_FRAME_MS = 1_000 / 60;
+export const MOVING_FRAME_MS = LIVE_FRAME_MS;
 /** OBS scene screenshots while the native preview recovers. */
 export const SCENE_SNAPSHOT_MS = 500;
 /** A due frame may come this much early: animation frames do not land on the exact millisecond. */
 const EARLY_MS = 1;
 
 /** The time between two requests now. */
-export function liveFrameInterval(state: { editingCanvas: boolean; timelineMoving: boolean }): number {
+export function liveFrameInterval(state: { editingCanvas: boolean; timelineMoving: boolean; playing?: boolean | undefined }): number {
   if (state.editingCanvas) return 0;
-  return state.timelineMoving ? MOVING_FRAME_MS : LIVE_FRAME_MS;
+  return state.timelineMoving || state.playing ? MOVING_FRAME_MS : LIVE_FRAME_MS;
 }
 
 export type LiveFrameWork<F> = {
@@ -29,6 +25,9 @@ export type LiveFrameWork<F> = {
   draw: (frame: F) => void;
   /** Whether a source is being moved on the live canvas. */
   editingCanvas: () => boolean;
+  playing?: () => boolean;
+  /** This stream waits for OBS to produce a fresh frame on each read. */
+  freshFrameStream?: boolean;
   /** The loop ended on a failure; nothing more is asked. */
   failed: (reason: unknown) => void;
 };
@@ -40,17 +39,24 @@ const browserClock: LiveFrameClock = { frames: animationFrames, now: () => perfo
 /** One live canvas's frames, from `start` until `stop` or a failure. */
 export class LiveFrameLoop<F> {
   private frame: number | null = null;
+  private paint: number | null = null;
+  private paintDeadline: ReturnType<typeof setTimeout> | null = null;
+  private latest: { value: F } | null = null;
   private last = Number.NEGATIVE_INFINITY;
   private over = false;
 
   constructor(private readonly work: LiveFrameWork<F>, private readonly clock: LiveFrameClock = browserClock) {}
 
-  start(): void { this.wait(); }
+  start(): void {
+    if (this.work.freshFrameStream && !this.over) this.read(this.clock.now());
+    else this.wait();
+  }
 
   /** No more frames are asked for or drawn; a request already out is let go. */
   stop(): void {
     this.over = true;
     if (this.frame !== null) this.clock.frames.cancel(this.frame);
+    this.cancelPaint(); this.latest = null;
     this.frame = null;
   }
 
@@ -60,29 +66,72 @@ export class LiveFrameLoop<F> {
     if (!this.over) this.frame = this.clock.frames.request(this.tick);
   }
 
+  private interval(): number {
+    return liveFrameInterval({ editingCanvas: this.work.editingCanvas(), playing: this.work.playing?.(), timelineMoving: this.clock.timelineMoving() });
+  }
+
+  private cancelPaint(): void {
+    if (this.paint !== null) this.clock.frames.cancel(this.paint);
+    if (this.paintDeadline !== null) clearTimeout(this.paintDeadline);
+    this.paint = null;
+    this.paintDeadline = null;
+  }
+
+  private readonly drawLatest = (): void => {
+    this.cancelPaint();
+    const frame = this.latest; this.latest = null;
+    if (this.over || !frame) return;
+    try {
+      this.work.draw(frame.value);
+      this.last = this.clock.now();
+      this.read(this.last);
+    } catch (reason) { this.fail(reason); }
+  };
+
+  private fail(reason: unknown): void {
+    if (this.over) return;
+    this.stop(); this.work.failed(reason);
+  }
+
   private readonly tick = (): void => {
     this.frame = null;
     if (this.over) return;
     const now = this.clock.now();
-    const interval = liveFrameInterval({ editingCanvas: this.work.editingCanvas(), timelineMoving: this.clock.timelineMoving() });
+    const interval = this.interval();
     const due = this.last + interval;
     if (now < due - EARLY_MS) { this.wait(); return; }
     // Kept on the beat (no drift from late frames), unless the loop fell a whole interval behind.
     this.last = now - due < interval ? due : now;
+    this.read(now);
+  };
+
+  private read(requestedAt: number): void {
     this.work.fetch().then((frame) => {
       if (this.over) return;
+      if (this.work.freshFrameStream) {
+        // Allow one fresh frame to wait for paint. Chromium can withhold rAF even in
+        // a visible window. Once the next 60 Hz frame is due, release the waiting read.
+        if (this.paint !== null) {
+          this.latest = { value: frame };
+          const remaining = this.last + MOVING_FRAME_MS - this.clock.now();
+          if (remaining <= EARLY_MS) this.drawLatest();
+          else this.paintDeadline = setTimeout(this.drawLatest, remaining);
+          return;
+        }
+        this.work.draw(frame);
+        this.paint = this.clock.frames.request(this.drawLatest);
+        this.last = this.clock.now();
+        this.read(this.last);
+        return;
+      }
       this.work.draw(frame);
       // A slow IPC read can already span the next display refresh. Ask for the current
       // picture immediately if due. Fast reads and uncapped canvas drags still follow rAF.
-      const nextInterval = liveFrameInterval({ editingCanvas: this.work.editingCanvas(), timelineMoving: this.clock.timelineMoving() });
-      if (nextInterval > 0 && this.clock.now() >= now + nextInterval) this.tick();
+      const nextInterval = this.interval();
+      if (nextInterval > 0 && this.clock.now() >= requestedAt + nextInterval) this.tick();
       else this.wait();
-    }).catch((reason: unknown) => {
-      if (this.over) return;
-      this.over = true;
-      this.work.failed(reason);
-    });
-  };
+    }).catch(reason => { this.fail(reason); });
+  }
 }
 
 /** The shared preview session (obs-preview-session), as the canvas uses it. */
@@ -138,25 +187,21 @@ export type LiveFrame = { width: number; height: number; rgba: Uint8Array };
 
 type Surface = { width: number; height: number; getContext(kind: '2d', options: { alpha: false }): Pick<CanvasRenderingContext2D, 'putImageData'> | null };
 
-/**
- * Draws frames onto the canvas with one `ImageData`, made again only when the frame's size changes; the context is
- * asked for once per canvas.
- */
+/** Wrap the received pixel buffer directly. The canvas consumes it synchronously. */
 export class LiveFramePainter {
   private surface: Surface | null = null;
   private context: Pick<CanvasRenderingContext2D, 'putImageData'> | null = null;
-  private image: ImageData | null = null;
-
-  constructor(private readonly target: () => Surface | null, private readonly createImage: (width: number, height: number) => ImageData = (width, height) => new ImageData(width, height)) {}
+  constructor(private readonly target: () => Surface | null, private readonly createImage =
+    (data: Uint8ClampedArray<ArrayBuffer>, width: number, height: number): ImageData => new ImageData(data, width, height)) {}
 
   draw(frame: LiveFrame): void {
     const surface = this.target();
-    if (surface !== this.surface) { this.surface = surface; this.context = surface?.getContext('2d', { alpha: false }) ?? null; this.image = null; }
+    if (surface !== this.surface) { this.surface = surface; this.context = surface?.getContext('2d', { alpha: false }) ?? null; }
     if (!surface || !this.context) throw new Error('无法创建 OBS 实时画布');
     if (frame.rgba.byteLength !== frame.width * frame.height * 4) throw new Error('OBS 预览画面数据不完整');
     if (surface.width !== frame.width || surface.height !== frame.height) { surface.width = frame.width; surface.height = frame.height; }
-    if (!this.image || this.image.width !== frame.width || this.image.height !== frame.height) this.image = this.createImage(frame.width, frame.height);
-    this.image.data.set(frame.rgba);
-    this.context.putImageData(this.image, 0, 0);
+    const { rgba } = frame;
+    const pixels = rgba.buffer instanceof ArrayBuffer ? new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength) : new Uint8ClampedArray(rgba);
+    this.context.putImageData(this.createImage(pixels, frame.width, frame.height), 0, 0);
   }
 }

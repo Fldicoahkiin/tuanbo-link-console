@@ -2,7 +2,7 @@ import { addMediaAssetCommand, addRundownItemCommand, programPlaylists } from '@
 import { rundownItemSchema } from '@tb/schema';
 import { assertDocumentSession, useDocumentStore } from '../stores/document-store';
 import { linkDesktopViewModel, linkFileViewModel } from '../view-models/link-desktop-view-model';
-import { detectMediaKind, readMediaMetadata } from './media-utils';
+import { detectMediaKind } from './media-utils';
 import { requireProjectLocation } from '../project-document';
 
 export async function importProgramFiles(files: File[], playlistId: string, notify: (message: string, tone?: 'info' | 'error') => void): Promise<void> {
@@ -20,10 +20,10 @@ export async function importProgramFiles(files: File[], playlistId: string, noti
       assertDocumentSession(document.documentId);
       const sourcePath = linkFileViewModel.getPathForFile(file);
       const kind = detectMediaKind(file);
-      const asset = kind === 'video' ? await linkDesktopViewModel.importMediaAsset({ projectPath: path, sourcePath, name: file.name, kind }) : null;
-      const durationMs = asset?.durationMs ?? (await readMediaMetadata(file)).durationMs;
-      if (!durationMs) throw new Error(`${file.name}：无法读取媒体时长`);
-      const referenceAudio = await linkDesktopViewModel.importReferenceAudio({ projectPath: path, sourcePath, durationMs });
+      const imported = kind === 'video' ? await linkDesktopViewModel.importMediaAsset({ projectPath: path, sourcePath, name: file.name, kind }) : null;
+      const asset = imported?.kind === 'video' ? imported : null;
+      const referenceAudio = await linkDesktopViewModel.importReferenceAudio({ projectPath: path, sourcePath, ...(asset?.durationMs ? { durationMs: asset.durationMs } : {}) });
+      const durationMs = asset?.durationMs ?? referenceAudio.durationMs;
       const layerId = crypto.randomUUID();
       const item = rundownItemSchema.parse({ id: crypto.randomUUID(), title: file.name, referenceAudio,
         ...(programPlaylists(document.project).some(list => list.id === playlistId) ? { playlistId } : {}),

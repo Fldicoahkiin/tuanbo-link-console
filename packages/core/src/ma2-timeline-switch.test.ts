@@ -2,10 +2,10 @@ import { addMa2SequenceCommand } from './ma2-new-timeline';
 import { placeConsoleCue } from './lighting-cue-placement';
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, createLightingDocument, type LinkProject, type Ma2Catalog, type Ma2TimecodePreview } from '@tb/schema';
-import { editMa2TimelinePropertiesCommand } from './ma2-timeline-properties';
+import { planMa2TimelineMoves, editMa2TimelinePropertiesCommand } from './ma2-timeline-properties';
 import type { LinkCommand } from './link-command';
 import { importMa2TimecodeCommand } from './ma2-import';
-import { appendMa2TimelineCuesCommand, detachMa2BindingCommand, ma2SongPairs, pairSongWithMa2ShowCommand, reconcileMa2ReadState, refreshMa2BindingCommand, withMa2Pairings } from './ma2-pairing-state';
+import { forgetMa2TimelineCommand, appendMa2TimelineCuesCommand, detachMa2BindingCommand, ma2SongPairs, pairSongWithMa2ShowCommand, reconcileMa2ReadState, refreshMa2BindingCommand, withMa2Pairings } from './ma2-pairing-state';
 import { saveMa2ReadStateCommand } from './ma2-program-import';
 import { matchMa2Programs } from './ma2-program-matching';
 
@@ -360,4 +360,35 @@ it('首次放素材时用已经按 MTC 对上的原时间线，保留新素材�
   expect(lighting.ma2Bindings?.map(binding => binding.timecode)).toEqual([112]);
   expect(lighting.timelineDestination).toBeUndefined();
   expect(lighting.tracks.flatMap(track => track.clips.flatMap(clip => clip.events))).toEqual(expect.arrayContaining([expect.objectContaining({ sequence: 20, cue: '3' }), expect.objectContaining({ id: 'event-112' })]));
+});
+
+it('仅移动同槽重叠项，保留其他起点并避开后续歌曲、空轨和选曲轨', () => {
+  const project = createEmptyLinkProject('整理');
+  const row = (target: number, offset: number, slot = 'TC Slot 2') =>
+    ({ target, name: String(target), slot, offset: String(offset), last: '120', length: '300', frame: '30 FPS' });
+  const entries = [row(3, 150), row(2, 0), row(1, 0), row(4, 420), row(5, 0, 'TC Slot 1'),
+    { ...row(6, 0), internal: true as const }, { ...row(7, 0), last: '' }];
+  const plan = planMa2TimelineMoves(project, { show: '测试', entries });
+  expect(plan.map(move => [move.target, move.startMs])).toEqual([[2, 25000], [3, 36000]]);
+  expect(entries.map(r => r.offset)).toEqual(['150', '0', '0', '420', '0', '0', '0']);
+  expect(() => planMa2TimelineMoves(project, { show: '测试', entries: [row(8, 2591800), row(9, 2591800)] })).toThrow('午夜');
+});
+
+it('删除读回后只移除这一条的目录和关联，保留可恢复的编排及歌曲', () => {
+  const before = fixture();
+  const command = forgetMa2TimelineCommand(112);
+  const after = command.execute(before);
+  expect(after.rundown.map(row => row.id)).toEqual(before.rundown.map(row => row.id));
+  expect(after.ma2ReadState!.catalog.entries.some(row => row.target === 112)).toBe(false);
+  expect(after.ma2ReadState!.detachedBindings?.some(row => row.binding.timecode === 112)).toBe(true);
+  expect(command.undo(before)).toEqual(before);
+});
+
+it('总时间轴改已绑定歌曲的起点，只有单首读回时也能保留原轨', () => {
+  const before = fixture();
+  delete before.ma2ReadState;
+  const after = editMa2TimelinePropertiesCommand(112, 'Updated', 90000, preview(112, 90000, 1000)).execute(before);
+  expect(after.rundown[0]!.playback?.mtcOffsetMs).toBe(90000);
+  expect(song(after).ma2Bindings?.[0]?.timeOriginMs).toBe(90000);
+  expect(after.ma2ReadState).toBeUndefined();
 });

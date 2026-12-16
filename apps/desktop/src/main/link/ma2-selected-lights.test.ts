@@ -6,6 +6,49 @@ import { Ma2LuaConsole } from './fixtures/ma2-lua-console';
 import { ma2LuaString, runMa2GuardedLua } from './ma2-lua-command';
 import callCue from './ma2-selected-cue-call.lua?raw';
 
+async function renderSelected(effect:string,keepDimmer=false) {
+  const desk=new Ma2LuaConsole(null);
+  setSelectedConsole(desk);
+  desk.lua(`FAKE.vars.SELECTEDFIXTURESCOUNT='4'
+    FAKE.objects['Form "Sin"']={number=8}
+    FAKE.objects['Form "Ramp 50"']={number=2}
+    local nodes={}
+    for i=1,4 do
+      local children={}
+      for _,name in ipairs({'PAN','DIM','COLORRGB1','COLORRGB2','COLORRGB3'}) do
+        table.insert(children,{properties={Attribute=name}})
+      end
+      FAKE.objects['Fixture '..i..'.1']={children=children}
+      FAKE.objects['Fixture '..i..'.1 Attribute DIM']={}
+      nodes[i]='<Subfixture fix_id="'..i..'"/>'
+    end
+    local cmd=gma.cmd
+    gma.cmd=function(s)
+      cmd(s)
+      if s:match('^Export Group') then FAKE.files['/fake/importexport/phrase_order.xml']=table.concat(nodes) end
+    end`);
+  await startSelectedLights({effect,bpm:120,keepDimmer},'3.3.4.3','phrase',
+    "FAKE.rendered=FAKE.files['/fake/importexport/phrase.xml'];return 'started',9999",
+    script=>runMa2GuardedLua(desk,script,()=>undefined));
+  return desk.lua('return FAKE.rendered')[0]!.toString();
+}
+
+it.each(['Pos_CrossRelease','Col_Cool'])('%s 沿用控台亮度时不补 DIM，默认行为保留',async effect=>{
+  const xml=await renderSelected(effect,true);
+  expect(xml).toContain(effect==='Col_Cool'?'attribute_name="COLORRGB1"':'attribute_name="PAN"');
+  expect(xml).not.toContain('attribute_name="DIM"');
+  expect(await renderSelected(effect)).toContain('attribute_name="DIM"/><Value>100</Value>');
+});
+
+it.each(['Phrase_CrossFan','Phrase_Diagonal','Phrase_TwinFan'])('%s 120 BPM 写成四秒乐句，对答每两秒重复一次，四束灯左右同步',async effect=>{
+  const xml=await renderSelected(effect);
+  const rows=Array.from(xml.matchAll(/attribute_name="PAN"\/><EffectFlags absolute_mode="false"[^>]*\/><EffectRate>([\d.]+)<\/EffectRate><EffectLow>([-\d.]+)<\/EffectLow>/g));
+  expect(rows).toHaveLength(4);
+  expect(rows.map(row=>Number(row[1]))).toEqual(Array.from({length:4},()=>effect==='Phrase_Diagonal'?0.5:0.25));
+  expect(Number(rows[0]![2])).toBe(Number(rows[3]![2])*(effect==='Phrase_Diagonal'?1:-1));
+  expect(xml.match(/attribute_name="DIM"/g)).toHaveLength(4);
+});
+
 it.each(['主动停止', '自动清理', 'Cue 已换'])('Programmer 中的效果按原 Cue 停止：%s', action => {
   const desk = new Ma2LuaConsole(null);
   desk.set('Sequence 9999', { label: '已有序列' });

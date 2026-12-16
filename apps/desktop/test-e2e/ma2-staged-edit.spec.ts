@@ -61,7 +61,7 @@ test('播放中编辑已绑定 Cue、撤销重做、停止与重开保留待提�
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '灯光工作台', exact: true }).click();
     await expect(page.locator('.audio-segment-canvas[data-ready="true"]').first()).toBeVisible();
     const side = page.getByRole('region', { name: '灯光同步操作' });
-    const status = side.getByRole('status');
+    const status = side.getByRole('status', { name: '同步状态' });
     const sync = side.getByRole('button', { name: '同步', exact: true });
     await page.getByRole('button', { name: '播放时间线', exact: true }).click();
     await expect(page.getByRole('button', { name: '暂停时间线', exact: true })).toBeVisible();

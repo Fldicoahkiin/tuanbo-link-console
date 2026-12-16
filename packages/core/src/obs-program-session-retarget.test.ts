@@ -99,6 +99,21 @@ describe('R9 播放中改画面这一遍立即生效（2026-11-10 第 1 题）',
     expect(test.dependencies.seekMedia).toHaveBeenCalledWith(expect.objectContaining({ sourceOffsetMs: 50 }));
   });
 
+  it.each(['24', '25', '30', '29.97df'] as const)('%s fps 下改机位后，声卡的新采样仍在同一帧时继续播放', async rate => {
+    const project = cameras();
+    project.timebase.frameRate = rate;
+    const t = setup(project);
+    await t.session.prepare(0);
+    await t.advance(0, 500);
+    const changed = cameras([camera(0), camera(1, '新机位'), camera(2)]);
+    changed.timebase.frameRate = rate;
+    t.session.retarget(changed, 2); await t.session.settled();
+    t.at(502); t.session.clock(502); await t.session.settled();
+    expect(t.session.error).toBeNull();
+    await t.advance(600, 1100);
+    expect(t.scenes().at(-1)).toBe('新机位');
+  });
+
   it('改了下一个机位：到点按新的切；改动不碰此刻的画面时一个请求也不发', async () => {
     const test = setup(cameras());
     await test.session.prepare(0); await test.advance(0, 500);
@@ -436,7 +451,11 @@ describe('R9 第二轮：没在走的时候改、改到一半被打断、改不�
     test = setup(video(), { moveMedia, retargetOutputs: () => { test!.at(3000); test!.session.clock(3000); return Promise.resolve(); } });
     await test.session.prepare(0); await test.advance(0, 2000);
     test.session.retarget(video({ startSeconds: 1 }), 2); await test.session.settled();
-    expect(moveMedia.mock.calls[0]![0]).toMatchObject({ clipId: 'clip', sourceOffsetMs: 2000 });
+    const [event, currentPosition] = moveMedia.mock.calls[0]!;
+    expect(event).toMatchObject({ clipId: 'clip', sourceOffsetMs: 2000 });
+    // A new observation can differ from elapsed wall time while OBS is busy.
+    test.at(3200); test.session.clock(3100);
+    expect(currentPosition()).toBe(2100);
   });
 
   it('队列里才发现建不起来的一版：画面停下并写明原因，原来的计划不再半新半旧地跑', async () => {

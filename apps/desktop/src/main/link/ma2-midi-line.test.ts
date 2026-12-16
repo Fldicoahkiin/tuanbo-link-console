@@ -13,6 +13,10 @@ import { showStopped } from './fixtures/show-gates';
 import { setSelectedConsole } from './fixtures/ma2-selected-console';
 import { Ma2StageService } from './ma2-stage-service';
 import { packMidiRequest, unpackMidiReply } from './ma2-midi-codec';
+import { deleteMa2Timeline } from './ma2-timeline-edit';
+import { ma2InventoryFingerprint } from './ma2-catalog';
+import { inspectMa2TimecodeXml } from './ma2-timecode-xml';
+import { usbMidiBundle } from './ma2-midi-install';
 import { Ma2MidiLine } from './ma2-midi-line';
 import { ma2MidiFiles, ma2MidiPlugin } from './ma2-midi-plugin';
 import { Ma2OnpcBridge } from './ma2-onpc-bridge';
@@ -88,10 +92,11 @@ it('长请求按块压缩，跨窗口、重复字节和中文均可无损往返�
   expect(unpackMidiReply(payload!)).toEqual(xml);
 });
 
-it.each(['\n', '\r\n'])('MIDI 逐组倒序到达仍可识别 Show、读回、写入并还原，修改只导入一次，换行 %j', async newline => {
+it.each([['\n', '3.3.4.3'], ['\r\n', '3.7.0.5']] as const)('MIDI 逐组倒序到达仍可识别 Show、读回、写入并还原，修改只导入一次，换行 %j，版本 %s', async (newline, version) => {
   const { line, desk, bridge, closed } = lab();
   desk.set('Timecode 9902', { xml: timecode.replace(/\r?\n/g, newline) });
-  expect(await line.connect()).toBe('3.3.4.3');
+  desk.lua("FAKE.vars.VERSION=VERSION;FAKE.vars.HOSTTYPE='Console'", { VERSION: version });
+  expect(await line.connect()).toBe(version);
   const sent = line.readTraffic().sentBytes;
   expect(await readMa2ShowSource(line)).toMatchObject({ show: 'tblink_fake_show' });
   expect(line.readTraffic().sentBytes - sent).toBe(6);
@@ -339,6 +344,72 @@ it('选灯、效果预览、读取、保存和停止只用 MIDI，未选中的�
   expect(await stage.readIdentification(id)).toBe('active');
   expect(await stage.saveSelected({ id, page: 1, slot: 104 })).toMatchObject({ page: 1, slot: 104 });
   expect(await stage.stopIdentification(id)).toBe('released');
+  desk.lua(`FAKE.objects['Form "Ramp 50"']={number=9}
+    FAKE.objects['Fixture 1.1 Attribute DIM']={}
+    table.insert(FAKE.objects['Fixture 1.1'].children,{properties={Attribute='PAN'}})
+    local command=gma.cmd
+    gma.cmd=function(s)
+      local name=s:match('^Import ([%w_]+)%.xml At Sequence')
+      if name then FAKE.cue=FAKE.files['/fake/importexport/'..name..'.xml'] end
+      command(s)
+    end`);
+  const layered=await stage.previewSelected({effect:'Pos_CrossRelease',bpm:120,destination:'programmer',keepDimmer:true});
+  const xml=desk.lua('return FAKE.cue')[0]!.toString();
+  expect(xml).toContain('attribute_name="PAN"');
+  expect(xml).not.toContain('attribute_name="DIM"');
+  expect(await stage.stopIdentification({stopEffect:layered.id})).toBe('released');
+  line.disconnect();
+});
+
+it('MIDI 走色只在预设库一致时发编号，与完整传输生成同样的 Cue，微调后仍传实际参数', async () => {
+  const { line, desk } = lab();
+  const version = await line.connect();
+  const source = await readMa2ShowSource(line);
+  setSelectedConsole(desk);
+  desk.lua(`local children=FAKE.objects['Fixture 1.1'].children
+    for _,attr in ipairs({'COLORRGB1','COLORRGB2','COLORRGB3'}) do
+      table.insert(children,{properties={Attribute=attr}})
+    end
+    local command=gma.cmd
+    gma.cmd=function(s)
+      local name=s:match('^Import ([%w_]+)%.xml At Sequence')
+      if name then FAKE.cue=FAKE.files['/fake/importexport/'..name..'.xml'] end
+      command(s)
+    end`);
+  async function capture(bank: 'same' | 'different' | 'absent', size: number) {
+    const operations: string[] = [];
+    const stage = new Ma2StageService(() => ({
+      version, generation: 1, run: () => line.command(), release: () => line.command(),
+      directory: () => Promise.reject(new Error('不应读取本机文件')),
+      edit: async fields => {
+        const op = String(fields[0]);
+        operations.push(op);
+        if (op === 'selectedready' && bank === 'absent') return line.work(source, [op], () => undefined);
+        const result = await line.work(source, fields, () => undefined);
+        return op === 'selectedready' && bank === 'different' ? result.replace(/[a-f0-9]{24}/, '0'.repeat(24)) : result;
+      },
+    }), '');
+    await stage.prepareSelected();
+    const before = line.readTraffic().sentBytes;
+    const preview = await stage.previewSelected({ effect: 'Col_StepReply', bpm: 127.5, size,
+      keepDimmer: true, destination: 'programmer' });
+    const sent = line.readTraffic().sentBytes - before;
+    const op = operations.at(-1);
+    const xml = desk.lua('return FAKE.cue')[0]!.toString().replaceAll('tbl_ident_' + preview.id.replaceAll('-', ''), 'TEST');
+    await stage.stopIdentification(preview.id);
+    return { xml, op, sent };
+  }
+  const fast = await capture('same', 100);
+  const full = await capture('different', 100);
+  const edited = await capture('same', 85);
+  const legacy = await capture('absent', 100);
+  expect(fast.sent).toBe(5 * 28 * 6);
+  expect(fast.op).toBe('fx');
+  expect(fast.sent).toBeLessThan(full.sent / 2);
+  expect(fast.xml).toBe(full.xml);
+  expect(legacy.xml).toBe(full.xml);
+  expect([legacy.op, full.op, edited.op]).toEqual(['selectedlayer', 'selectedlayer', 'selectedlayer']);
+  expect(edited.xml).not.toBe(full.xml);
   line.disconnect();
 });
 
@@ -411,7 +482,10 @@ it('按键保留原生 Flash 及松开动作，旧 Show 的按下不发送', asy
 it('导出的安装插件先核对时码和空表，确认后写 115 项并读回，已有设置不覆盖', () => {
   const setup = readFileSync(new URL('../../../../../tools/ma2/tblink_midi_setup.lua', import.meta.url), 'utf8');
   const xml = readFileSync(new URL('../../../../../tools/ma2/tblink_bridge.xml', import.meta.url), 'utf8');
-  const files = new Map(ma2MidiFiles(bridgeSource, xml, midi, setup));
+  const all = ma2MidiFiles(bridgeSource, xml, midi, setup);
+  const files = new Map(all);
+  const usb = usbMidiBundle(all);
+  expect(usb.files[1]!.body).toContain('luafile="' + usb.base + '.lua"');
   expect(files.get('tblink_midi_setup.xml')).toContain('luafile="tblink_midi_setup.lua"');
   const desk = new Ma2LuaConsole(null);
   const summary = desk.lua(`
@@ -438,7 +512,35 @@ it('导出的安装插件先核对时码和空表，确认后写 115 项并读�
     ok=true;run()
     local first=box
     run()
+    local start=assert(load(USB,'usb','t'))()
+    assert(not TBLINK_MIDI_RX)
+    entries[1].CMD="Lua 'TBLINK_MIDI_RX(4)'"
+    start();assert(not TBLINK_MIDI_RX)
+    entries[1].CMD='Lua "TBLINK_MIDI_RX(0)"'
+    entries[115]=nil
+    start();assert(TBLINK_MIDI_RX and #entries==115)
+    start();assert(not TBLINK_MIDI_RX)
+    ok=false;start();assert(TBLINK_MIDI_RX)
+    start();assert(not TBLINK_MIDI_RX)
     return first,box,tostring(#entries),entries[112].Note,entries[113].Note,entries[115].Note
-  `, { SOURCE: files.get('tblink_midi_setup.lua')! });
+  `, { SOURCE: files.get('tblink_midi_setup.lua')!, USB: usb.files[0]!.body });
   expect(summary.map(b => b.toString())).toEqual(['TBLINK MIDI', 'TBLINK MIDI stopped', '115', '111', '125', '127']);
+});
+
+it('MIDI 版也能在备份后删除已核对的时间线，不删除执行器和序列', async () => {
+  const { desk, bridge, line } = lab();
+  await line.connect();
+  try {
+    desk.lua(`local cmd=gma.cmd; gma.cmd=function(s)
+      cmd(s)
+      if s=='Delete Timecode 9902 /nc' then FAKE.objects['Timecode 9902']=nil end
+    end`);
+    const backup = await deleteMa2Timeline(bridge, {
+      dataDirectory: '', network: { host: 'midi', port: 30000, monitorPort: 30001, username: 'test' },
+      target: 9902, expectedSource: await readMa2ShowSource(line),
+      fingerprint: ma2InventoryFingerprint(inspectMa2TimecodeXml(timecode).timecodes[0]!)
+    });
+    expect(backup).toMatch(/^tblink_backup_/);
+    expect(desk.commands().filter(command => command.startsWith('Delete'))).toEqual(['Delete Timecode 9902 /nc']);
+  } finally { line.disconnect(); await line.closed; }
 });

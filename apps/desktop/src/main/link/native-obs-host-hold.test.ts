@@ -45,6 +45,7 @@ function fakeObs() {
   const handle = (type: string, data: Record<string, unknown>): unknown => {
     if (refuse.has(type)) throw new Error(`OBS 拒绝了 ${type}`);
     switch (type) {
+      case 'Sleep': return {};
       case 'SetSceneItemIndex': {
         const id = Number(data.sceneItemId);
         order.splice(order.indexOf(id), 1); order.splice(Number(data.sceneItemIndex), 0, id);
@@ -248,7 +249,7 @@ it('下一首用别的素材：它的画面上了以后才停掉上一首那一�
   test.obs.log.length = 0;
   await test.play('b'); await until(() => count(test.obs.log, '隐藏 主') === 1);
   // b's own decoder is of another material: it plays first, then a's goes.
-  expect(test.obs.log).toEqual(['显示 另一个·主', '节目 素材', 'PLAY 另一个·主', 'STOP 主', '隐藏 主']);
+  expect(test.obs.log).toEqual(['显示 另一个·主', 'PLAY 另一个·主', '节目 素材', 'STOP 主', '隐藏 主']);
   expect(test.obs.blank).toEqual([]);
   expect(test.failures).toEqual([]);
   await test.host.close();
@@ -293,7 +294,7 @@ it('同一首停了又重播、马上又停：第一次停下的那一帧在重�
   await test.host.stop();
   test.obs.log.length = 0;
   await test.play('b'); await until(() => test.obs.log.includes('隐藏 预备'));
-  expect(test.obs.log).toEqual(['显示 主', '节目 素材', 'PLAY 主', 'STOP 预备', '隐藏 预备']);
+  expect(test.obs.log).toEqual(['显示 主', 'PLAY 主', '节目 素材', 'STOP 预备', '隐藏 预备']);
   expect(test.obs.blank).toEqual([]);
   expect(test.failures).toEqual([]);
   await test.host.close();
@@ -480,6 +481,42 @@ it.each([
   expect(opacity(false)).toBe(held);
   expect(opacity(true)).toBe('b' in looks ? looks.b.opacity : 1);
   expect([...test.obs.filters.keys()].every(source => source.startsWith('团播联动台·素材·'))).toBe(true);
+  expect(test.obs.blank).toEqual([]);
+  expect(test.failures).toEqual([]);
+  await test.host.close();
+});
+
+it.each([false, true])('回到零秒暂停后点击原始大小，只在新帧到位后撤下旧帧，OBS 拒绝显示为 %s', async refused => {
+  const project = show(true, 'video', { a: { ...left, scale: 3 } });
+  const test = setup(project);
+  await test.play('a');
+  await until(() => test.obs.log.includes('PLAY 主'));
+  await test.host.stop();
+  expect(test.host.heldDecoders().size).toBe(1);
+  await test.prepareAt('a', 0);
+  const { sessionId } = test.audio();
+  test.host.observe(clockFromNativeStatus({ ...test.audio(), status: 'paused' }, (process.hrtime.bigint() / 100n).toString()));
+  const clip = project.rundown[0]!.referenceMediaClips[0]!;
+  const edited = { ...project, rundown: project.rundown.map(item => item.id === 'a'
+    ? { ...item, referenceMediaClips: [{ ...clip, canvasTransform: { ...clip.canvasTransform, scale: 1, x: 0.5, y: 0.5 } }] } : item) };
+  test.obs.log.length = 0;
+  if (refused) test.obs.refuse.add('SetSceneItemEnabled');
+  test.host.retarget({ version: 1, sessionId, revision: 5, snapshot: createObsProgramSnapshot(edited, 'a', 5) });
+  await until(() => test.host.status?.appliedRevision === 5);
+  expect(test.host.status?.appliedRevision, test.failures.join(' / ')).toBe(5);
+  if (refused) {
+    expect(test.host.heldDecoders().size).toBe(1);
+    expect(test.obs.log).not.toContain('隐藏 主');
+    expect(test.obs.blank).toEqual([]);
+    test.obs.refuse.clear();
+    await test.host.close();
+    return;
+  }
+  await until(() => test.host.heldDecoders().size === 0);
+  expect(test.host.heldDecoders().size, test.obs.log.join(' / ')).toBe(0);
+  const visible = [...test.obs.inputs.values()].filter(input => input.enabled);
+  expect(visible).toHaveLength(1);
+  expect(visible[0]?.look).toMatchObject({ scaleX: 1, scaleY: 1 });
   expect(test.obs.blank).toEqual([]);
   expect(test.failures).toEqual([]);
   await test.host.close();

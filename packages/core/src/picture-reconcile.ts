@@ -106,6 +106,8 @@ export function planPictureReconcile(desired: OnAirPicture, ledger: PictureLedge
   const wantedProgram = pictureProgram(target);
   const sameProgram = (value: ProgramState): boolean => value.sceneName === wantedProgram?.sceneName && value.cueId === wantedProgram.cueId;
   const programWrite: LedgerWrite | null = wantedProgram && { element: 'program', value: wantedProgram, target: programSignature(wantedProgram) };
+  const takeover = ledger.takenOver && wantedProgram && ledger.takenOver.target === takeoverSignature(desired, wantedProgram)
+    ? ledger.takenOver : null;
   const programDone = ledger.program.state === 'confirmed' && sameProgram(ledger.program.value);
   const single = target.kind === 'clip' ? target.clipId : null;
   const singleClip = single === null ? undefined : desired.clips.find(clip => clip.clipId === single);
@@ -193,16 +195,22 @@ export function planPictureReconcile(desired: OnAirPicture, ledger: PictureLedge
     collect(decide(write, known, state => state.mode === 'stopped'), to(stops), reason => ({ kind: 'decoder.stop', sourceName, reason, write }));
   }
 
-  if (target.kind === 'composition') {
+  // Composing can also select the output scene. During a hand switch, wait for
+  // the next visual cut, including when a look begins or ends on this camera.
+  if (target.kind === 'composition' && !takeover) {
     const signature = compositionSignature(target.layers);
-    const write: LedgerWrite = { element: 'composition', key: target.sceneName, value: signature, target: signature };
+    // Compare the rendered frame after success. Keep one repair budget for the
+    // whole effect span so changing zoom cannot turn every frame into a retry.
+    const recoveryTarget = target.cameraEffect
+      ? JSON.stringify([target.cameraEffect.cueId, target.cameraEffect.from, target.layers.map(layer => layer.sceneName)]) : signature;
+    const write: LedgerWrite = { element: 'composition', key: target.sceneName, value: signature, target: recoveryTarget };
     if (visiblePreparing) waiting.push({ element: pictureElementKey(write), kind: 'preparing', detail: '叠加里的素材还在准备' });
     else collect(decide(write, ledger.compositions.get(target.sceneName), value => value === signature), to(compositions),
       reason => ({ kind: 'composition.update', sceneName: target.sceneName, layers: target.layers, reason, write }));
   }
   if (programWrite && scene !== null) {
-    if (ledger.takenOver && ledger.takenOver.target === programWrite.target)
-      waiting.push({ element: 'program', kind: 'taken-over', detail: `画面被手动接管（${ledger.takenOver.sceneName}），到下一段再照常切换` });
+    if (takeover)
+      waiting.push({ element: 'program', kind: 'taken-over', detail: `画面被手动接管（${takeover.sceneName}），到下一段再照常切换` });
     else if (visiblePreparing) waiting.push({ element: 'program', kind: 'preparing', detail: '要切过去的素材还在准备' });
     // A single material whose decoder is not on it yet comes on program only with its own start.
     else if (singleOwned) collect(decide(programWrite, ledger.takenOver ? undefined : ledger.program, sameProgram), to(programs),
@@ -276,12 +284,20 @@ export function groupPictureOps(ops: readonly PictureOp[]): PictureOp[][] {
 /** The program the target wants: its scene and, for a camera or a held camera, that Cue. */
 export function pictureProgram(target: OnAirPicture['target']): ProgramState | null {
   const sceneName = pictureProgramScene(target);
-  return sceneName === null ? null : { sceneName, cueId: target.kind === 'scene' || target.kind === 'hold' ? target.cueId : null };
+  return sceneName === null ? null : { sceneName, cueId: target.kind === 'scene' || target.kind === 'hold' ? target.cueId
+    : target.kind === 'composition' ? target.cameraEffect?.cueId ?? null : null };
+}
+/** A temporary effect wrapper is the same camera cut, including under an overlay. */
+export function takeoverSignature(picture: OnAirPicture, program: ProgramState): string {
+  const { target, camera } = picture;
+  if (target.kind !== 'composition') return programSignature(program);
+  if (camera && target.layers.length === 1) return programSignature({ sceneName: target.layers[0]!.sceneName, cueId: camera.cueId });
+  return JSON.stringify([target.layers.map(layer => layer.sceneName), camera?.cueId, picture.clips.map(clip => clip.clipId)]);
 }
 /** The wanted program's signature: its scene and, for a camera, its Cue. */
 export function programSignature(program: ProgramState): string { return JSON.stringify([program.sceneName, program.cueId]); }
 export function decoderTarget(clipId: string, mode: DecoderState['mode']): string { return `${clipId}:${mode}`; }
-export function compositionSignature(layers: readonly CompositionLayer[]): string { return JSON.stringify(layers.map(layer => layer.sceneName)); }
+export function compositionSignature(layers: readonly CompositionLayer[]): string { return JSON.stringify(layers.map(layer => layer.transform ? [layer.sceneName, layer.transform] : layer.sceneName)); }
 
 function judge<T>(element: string, target: string, known: Known<T> | undefined, matches: (value: T) => boolean, context: ReconcileContext, fresh: OpReason): Verdict {
   if (!known) return { send: fresh };

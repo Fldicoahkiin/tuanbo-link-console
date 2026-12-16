@@ -80,7 +80,7 @@ export class ObsRequestScheduler {
 
   getTimings(): ObsRequestTiming[] { return this.timings.map(timing => ({ ...timing })); }
 
-  request<T>(operation: () => Promise<T>, label: string): Promise<T> {
+  request<T>(operation: () => Promise<T>, label: string, executionTimeoutMs = this.timeoutMs): Promise<T> {
     const inherited = this.context.getStore();
     const context = { ...inherited, generation: inherited?.generation ?? this.generation, priority: inherited?.priority ?? 'control' };
     if (context.generation !== this.generation) return Promise.reject(new ObsRequestNotSent('OBS 旧连接的请求已取消'));
@@ -121,9 +121,9 @@ export class ObsRequestScheduler {
             job.started = true; startedAt = performance.now(); this.requestCount++;
             clearTimeout(job.timer);
             job.timer = setTimeout(() => {
-              const error = new ObsRequestUnanswered(`OBS ${label} 请求超时（${this.timeoutMs} ms）；不确定是否已执行，请检查 OBS 后重新连接`);
+              const error = new ObsRequestUnanswered(`OBS ${label} 请求超时（${executionTimeoutMs} ms）；不确定是否已执行，请检查 OBS 后重新连接`);
               this.invalidate(error); this.onTimeout(error);
-            }, this.timeoutMs);
+            }, executionTimeoutMs);
             context.dispatched?.();
             return this.context.run(context, operation);
           }).then(value => finish(null, value), error => finish(error));

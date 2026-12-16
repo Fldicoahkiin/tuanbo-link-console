@@ -11,6 +11,28 @@ test('默认 MIDI 可直接编辑，网线可选，切换后不沿用旧连接�
     import { SettingsPage } from './src/renderer/src/link/components/SettingsPage';
     import { Ma2Settings } from './src/renderer/src/link/components/DeviceSettings';
     import { useIntegrationStore } from './src/renderer/src/link/stores/integration-store';
+    import { createEmptyLinkProject } from '@tb/schema';
+    import { useDocumentStore } from './src/renderer/src/link/stores/document-store';
+    import { useMa2ReadStore } from './src/renderer/src/link/stores/ma2-read-store';
+    import { useMa2MaterialReadStore } from './src/renderer/src/link/stores/ma2-material-read-store';
+    window.addEventListener('read-sample', () => {
+      const source = '2.10.0.5:30000', readAt = '2026-12-15T12:30:00Z';
+      const directory = size => ({ show: 'whistledance_rehearsal_1129', generation: '1', version: '3.9',
+        entries: Array.from({ length: size }, (_, i) => ({ target: i+1, name: String(i+1) })) });
+      const times = directory(71), pool = directory(704);
+      const catalog = { directory: times, readAt, entries: times.entries.map(({ target }) => ({ target, events: Array(target === 1 ? 34 : 20) })) };
+      const library = { directory: pool, readAt, sequences: pool.entries.map(({ target }) => ({ sequence: target, cues: Array(target <= 30 ? 2 : 3) })), errors: [] };
+      useDocumentStore.setState({ project: { ...createEmptyLinkProject('排练'), ma2ReadState: { source, catalog }, ma2MaterialLibrary: { source, library } } });
+    });
+    window.addEventListener('read-busy', () => {
+      const { documentId } = useDocumentStore.getState();
+      useMa2ReadStore.setState({ documentId, busy: true });
+      useMa2MaterialReadStore.setState({ documentId, busy: true, waiting: true, message: '等待节目停止' });
+    });
+    window.addEventListener('read-failed', () => {
+      useMa2ReadStore.setState({ busy: false, error: '控台已断开，请重新连接。' });
+      useMa2MaterialReadStore.setState({ busy: false, waiting: false, message: '读取已取消' });
+    });
     const noop = () => {};
     useIntegrationStore.setState({ midiPorts: ['input','output'].map(direction => ({
       id:direction, direction, name:direction+'-desk', state:'connected', connection:'closed', manufacturer:'Test'
@@ -100,7 +122,27 @@ test('默认 MIDI 可直接编辑，网线可选，切换后不沿用旧连接�
   await expect(guides.getByRole('button', { name: '写入 U 盘' })).toBeEnabled();
   await page.getByRole('button', { name: '连接控台', exact: true }).click();
   await expect(install).toBeEnabled();
+  const results = page.getByRole('region', { name: '最近读取结果' });
+  await page.evaluate(() => window.dispatchEvent(new Event('read-sample')));
+  await expect(results.getByText('读取成功')).toHaveCount(2);
+  await expect(results.getByText(/71 \/ 71 条时间线/)).toBeInViewport();
+  await expect(results.getByText(/704 \/ 704 个序列/)).toBeInViewport();
+  await expect(results.locator('[data-tone="success"]')).toHaveCount(2);
   await page.screenshot({ path: info.outputPath('lan.png'), fullPage: true });
+  const panel = page.locator('.settings-primary-form:visible').first();
+  await panel.screenshot({ path: info.outputPath('ma2-success.png') });
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await panel.screenshot({ path: info.outputPath('ma2-light.png') });
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await page.evaluate(() => window.dispatchEvent(new Event('read-busy')));
+  await expect(results.getByText('读取中', { exact: true })).toBeVisible();
+  await expect(results.getByText('等待中', { exact: true })).toBeVisible();
+  await panel.screenshot({ path: info.outputPath('ma2-waiting.png') });
+  await page.evaluate(() => window.dispatchEvent(new Event('read-failed')));
+  await expect(results.locator('[data-tone="failed"]')).toContainText('控台已断开');
+  await expect(results.getByText('读取成功')).toHaveCount(0);
+  await expect(results.getByText(/上次记录/)).toHaveCount(2);
+  await panel.screenshot({ path: info.outputPath('read-failed.png') });
   await install.click();
   await expect(guides.getByText(/网线直装可跳过/)).toHaveCount(0);
   await expect(page.getByText('安装目标已核对')).toBeVisible();
@@ -112,6 +154,8 @@ test('默认 MIDI 可直接编辑，网线可选，切换后不沿用旧连接�
   await expect(page.getByLabel('接收控台回复')).toHaveValue('input-desk');
   await expect(connect).toBeEnabled();
   await mode.getByRole('radio', { name: '本机 onPC' }).check();
+  await expect(results).toHaveCount(1);
+  await expect(results.getByText('读取失败')).toBeVisible();
   await expect(guides.getByText('网线直装', { exact: true })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event('lock')));
   await expect(midi).toBeDisabled();
@@ -122,6 +166,8 @@ test('默认 MIDI 可直接编辑，网线可选，切换后不沿用旧连接�
   await expect(connect).toBeVisible();
   for (const width of [750, 320]) {
     await page.setViewportSize({ width, height: 680 });
+    await expect(results).toHaveCount(1);
+    expect(await results.evaluate(region => region.scrollWidth <= region.clientWidth)).toBe(true);
     await page.getByRole('button', { name: '查看 MIDI 插件安装步骤' }).click();
     await expect(guides.getByText('网线直装', { exact: true })).toBeInViewport();
     await page.screenshot({ path: info.outputPath('narrow-' + width + '.png'), fullPage: true });

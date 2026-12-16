@@ -44,6 +44,12 @@ tools/obs/native-preview/zig.zip
 tools/obs/native-preview/*.dll
 tools/obs/native-preview/*.lib
 tools/obs/native-preview/*.pdb
+tools/obs/media-source/build/
+tools/obs/media-source/*.dll
+tools/obs/media-source/*.tbdll
+tools/obs/media-source/*.lib
+tools/obs/media-source/*.pdb
+tools/obs/media-source/*.zip
 
 # 本机开发输出、验收数据及历史交付包（保留在本地）
 apps/desktop/out-*/

@@ -8,7 +8,7 @@ import { showGate, type LightingOffCheck, type ShowGate, type ShowOperation, typ
  * that decides (00-order §2.4). The main process asks again and has the last word, so a mirror one change late holds
  * nothing up for long.
  */
-export const useShowStateStore = create<{ show: ShowState; lightingOff: LightingOffCheck }>(() => ({ show: { phase: 'idle', program: null },
+export const useShowStateStore = create<{ show: ShowState; received: boolean; lightingOff: LightingOffCheck }>(() => ({ received: false, show: { phase: 'idle', program: null },
   /** The lights-off read-back (M8), as main's ledger last sent it: read by the status center only. */
   lightingOff: { running: [], unconfirmed: [] } }));
 

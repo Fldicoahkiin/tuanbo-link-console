@@ -11,6 +11,7 @@ export * from './p1-follow-session';
 export * from './cue-runtime';
 export * from './cue-action-runner';
 export * from './link-command';
+export * from './editor-track-layout';
 export * from './song-volume-gesture';
 export * from './audio-edit';
 export * from './ibt-beat-result';
@@ -26,6 +27,7 @@ export * from './pixel-cue-frame-update';
 export * from './project-version-change';
 export * from './managed-media-timeline';
 export * from './media-obs-transform';
+export { compileClipLooks, pictureControls } from './clip-effects';
 export * from './content-timeline';
 export * from './vj-engine';
 export * from './vj-timeline';
@@ -127,7 +129,7 @@ export * from './stage-cue-score';
 
 export { newMa2TimelineCommand, addMa2SequenceCommand } from './ma2-new-timeline';
 
-export { checkMa2TimelineStart, editMa2TimelinePropertiesCommand, ma2TimelineOwner } from './ma2-timeline-properties';
+export { planMa2TimelineMoves, suggestMa2TimelineStart, checkMa2TimelineStart, editMa2TimelinePropertiesCommand, ma2TimelineOwner } from './ma2-timeline-properties';
 export * from './song-light-show';
 export * from './song-light-placement';
 

@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { windowsPowerShellExecutable } from './windows-powershell';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, parse, resolve } from 'node:path';
@@ -33,6 +36,35 @@ function bundle(files: Files) {
   });
 }
 
+export async function singleUsbDrive(): Promise<string | null> {
+  const script = `$ErrorActionPreference='Stop'
+    Get-Disk | Where-Object { $_.BusType -eq 'USB' -and !$_.IsBoot -and !$_.IsSystem -and !$_.IsReadOnly } |
+      Get-Partition | Where-Object { $_.DriveLetter -match '^[A-Za-z]$' } |
+      Get-Volume | Where-Object { $_.DriveType -eq 'Removable' } | ForEach-Object { $_.DriveLetter }`;
+  const { stdout } = await promisify(execFile)(await windowsPowerShellExecutable(),
+    ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 5000 });
+  const letter = stdout.trim();
+  return /^[a-z]$/i.test(letter) ? letter + ':\\' : null;
+}
+
+export function usbMidiBundle(files: Files) {
+  const [setup, main] = bundle(files);
+  const lua = [
+    'local setup=(function()', setup!.files[0]!.body, 'end)()',
+    'local run=(function()', main!.files[0]!.body, 'end)()',
+    'local started=false',
+    'return function()',
+    '  if started then run();started=false;return end',
+    "  assert(not TBLINK_MIDI_RX,'Stop the other MIDI plugin first')",
+    '  if setup(true) then run();started=true end',
+    'end', ''
+  ].join('\n');
+  const id = createHash('sha256').update(lua).update(main!.files[1]!.body).digest('hex').slice(0, 12);
+  const base = 'tblink_midi_usb_' + id;
+  const xml = main!.files[1]!.body.replace(main!.base, base).replace(main!.label, 'TBLINK MIDI USB ' + id);
+  return { base, files: [{ name: base + '.lua', body: lua }, { name: base + '.xml', body: xml }] };
+}
+
 async function folder(parent: string, child: string): Promise<string> {
   const dir = join(parent, child);
   await mkdir(dir, { recursive: true });
@@ -41,8 +73,8 @@ async function folder(parent: string, child: string): Promise<string> {
   return dir;
 }
 
-export async function writeMidiFiles(files: Files, directory: string, guard: () => void): Promise<string> {
-  const parts = bundle(files);
+export async function writeMidiFiles(files: Files, directory: string, guard: () => void, usb = false): Promise<string> {
+  const parts = usb ? [usbMidiBundle(files)] : bundle(files);
   guard();
   const dir = await folder(directory, 'plugins');
   const missing = [];
@@ -101,7 +133,7 @@ export async function installMidiPlugin(target: Ma2PluginInstall, files: Files, 
       throw new Error('请选择 U 盘最外层的盘符');
     }
     ports.guard();
-    return writeMidiFiles(files, await folder(root, 'gma2'), ports.guard);
+    return writeMidiFiles(files, await folder(root, 'gma2'), ports.guard, true);
   }
   return ports.manager.withMidiInstaller(target.network, target.connection, async (line, current) => {
     const check = (): void => { current(); ports.guard(); };

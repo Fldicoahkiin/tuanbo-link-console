@@ -84,12 +84,14 @@ test('从 asar 读取单个文件', () => {
 });
 
 test('官网下载信息由已发布的 latest.yml 生成，日期按北京时间', () => {
-  const published = `version: 0.4.29\nfiles:\n  - url: Tuanbo-Link-Console-0.4.29-x64.exe\n    sha512: BJJm\n    size: 130125531\npath: Tuanbo-Link-Console-0.4.29-x64.exe\nsha512: BJJm\nreleaseDate: '2026-09-28T18:15:14.517Z'\n`;
+  const published = `version: 0.4.29\nfiles:\n  - url: Tuanbo-Link-Console-0.4.29-x64.exe\n    sha512: ${installerSha512}\n    size: 130125531\npath: Tuanbo-Link-Console-0.4.29-x64.exe\nsha512: ${installerSha512}\nreleaseDate: '2026-09-28T18:15:14.517Z'\n`;
   assert.deepEqual(websiteRelease(published, publish.url), {
-    version: '0.4.29', date: '2026-09-29', size: 130125531,
+    version: '0.4.29', date: '2026-09-29', size: 130125531, sha512: installerSha512,
     url: 'https://updates.tuanbo-link.jinhefilm.com/windows/x64/Tuanbo-Link-Console-0.4.29-x64.exe',
     source: 'https://updates.tuanbo-link.jinhefilm.com/windows/x64/latest.yml'
   });
+  assert.throws(() => websiteRelease(published.replace(installerSha512, 'BJJm'), publish.url), /SHA-512/);
+  assert.throws(() => websiteRelease(published.replace('130125531', '0'), publish.url), /大小/);
   assert.throws(() => websiteRelease(published.replaceAll('0.4.29', '0.5.0-test.3'), publish.url), /正式版本/);
   assert.throws(() => websiteRelease(published.replace('path: Tuanbo-Link-Console-0.4.29-x64.exe', 'path: Tuanbo-Link-Test-NoActivation-0.4.29-x64.exe'), publish.url), /正式安装包/);
   assert.throws(() => websiteRelease(published.replace(/releaseDate.*\n/, ''), publish.url), /releaseDate/);

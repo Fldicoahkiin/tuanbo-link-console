@@ -5,7 +5,7 @@ import { Button, Disclosure, Field, Select, TextInput } from '../ui';
 import { ma2AddressInput } from '../view-models/ma2-address-input';
 import { inspectMa2ComputerNetwork } from '../view-models/ma2-computer-network';
 
-export function useMa2ComputerNetwork(enabled: boolean) {
+export function useMa2ComputerNetwork(enabled: boolean, revision: number) {
   const [state, setState] = useState<Ma2NetworkSetupState | null>(null);
   const [adapterId, setAdapterId] = useState('');
   const [address, setAddress] = useState('');
@@ -21,7 +21,7 @@ export function useMa2ComputerNetwork(enabled: boolean) {
     let alive = true;
     void window.tbLink.getMa2NetworkSetup().then(value => { if(alive)setState(ma2NetworkSetupStateSchema.parse(value)); }).catch((cause:unknown)=>{if(alive)setError(String(cause));});
     return ()=>{alive=false;};
-  }, [enabled]);
+  }, [enabled, revision]);
   const options = () => ({ ...(adapterId ? { adapterId } : {}), ...(manual && address.trim() ? { address: ma2AddressInput(address, '电脑 IP') } : {}), prefix });
   const inspect = async (host: string): Promise<void> => {
     setPlan(null); const current = await refresh(); const target = ma2AddressInput(host);

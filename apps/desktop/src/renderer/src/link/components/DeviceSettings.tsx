@@ -4,13 +4,12 @@ import type { LinkObsInventory } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
 import { useIntegrationStore } from '../stores/integration-store';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
-import { useMa2ModeStore } from '../stores/ma2-mode-store';
+import { useMa2ModeStore, type Ma2EditorTransport } from '../stores/ma2-mode-store';
 import { legacyAudioDeviceNotice, playerEngineLabel } from '../view-models/internal-audio-engine';
 import { Button, Card, Disclosure, Field, Notice, Select, Switch } from '../ui';
 import { IntegrationFooter } from './IntegrationOverview';
 import { MidiPortField, MscDeviceField } from './LightingMidiSettings';
 import { Ma2ConnectionSettings, type Ma2SettingsPane } from './Ma2ConnectionSettings';
-import { Ma2ReadResults } from './Ma2ReadResults';
 import { MtcPortField } from './TimecodeSettings';
 import { usePlayerConnections } from './usePlayerConnections';
 import type { SettingsCategory } from './settings-navigation';
@@ -74,9 +73,13 @@ export function Ma2Settings({ disabled, notify, onBusy, onNavigate }: Common & {
   const auditionTimelineCue = useDisplayPreferences(state => state.auditionTimelineCue);
   const [maintenanceHost, setMaintenanceHost] = useState<HTMLDivElement | null>(null);
   const [pane, setPane] = useState<Ma2SettingsPane>('connection');
+  // Selecting a new transport logs out the old target. The form still owns the
+  // selected transport until the new settings are saved.
+  const [transport, setTransport] = useState<Ma2EditorTransport>(method === 'network' ? 'saved' : 'midi');
+  const showCatalog = method === 'network' || transport === 'network';
   const panes = [
     { id: 'connection', title: '连接与试听' },
-    ...(method === 'local' ? [] : [{ id: 'songs' as const, title: method === 'network' ? '歌曲导入与同步' : 'MIDI 连接说明' }]),
+    ...(method === 'local' ? [] : [{ id: 'songs' as const, title: showCatalog ? '歌曲导入与同步' : 'MIDI 连接说明' }]),
     { id: 'maintenance', title: '程序与维护' }
   ] as const;
   return <>
@@ -84,8 +87,7 @@ export function Ma2Settings({ disabled, notify, onBusy, onNavigate }: Common & {
       {panes.map(entry => <Button key={entry.id} variant="ghost" aria-pressed={pane === entry.id} onClick={() => setPane(entry.id)}>{entry.title}</Button>)}
     </nav>
     <div className={pane === 'songs' ? 'settings-stack' : 'settings-columns'}>
-      <Ma2ConnectionSettings pane={pane} onConnection={() => setPane('connection')} disabled={disabled} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={() => setPane('maintenance')} onAudioSettings={() => onNavigate('audio')}>
-        {method !== 'midi' && <Ma2ReadResults />}
+      <Ma2ConnectionSettings pane={pane} transport={transport} setTransport={setTransport} showCatalog={showCatalog} onConnection={() => setPane('connection')} disabled={disabled} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={() => setPane('maintenance')} onAudioSettings={() => onNavigate('audio')}>
         <Card title="Cue 试听">
           <Switch label="时间线选中 Cue 试听" help="开启后，单击时间线上的 Cue 可以试听。拖动只调整位置。" checked={auditionTimelineCue} onChange={event => {
             try { useDisplayPreferences.getState().setAuditionTimelineCue(event.currentTarget.checked); }

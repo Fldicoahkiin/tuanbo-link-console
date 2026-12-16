@@ -51,7 +51,12 @@ async function verify() {
     const previous = await client('0.0.1', feed, 'download');
     let downloaded = false;
     let reportedPercent = -25;
+    let receivedBytes = 0;
     previous.on('download-progress', progress => {
+      if (progress.transferred > receivedBytes) {
+        receivedBytes = progress.transferred;
+        timeout.refresh();
+      }
       const percent = Math.floor(progress.percent / 25) * 25;
       if (percent > reportedPercent) { reportedPercent = percent; console.log(`Live download: ${percent}%`); }
     });

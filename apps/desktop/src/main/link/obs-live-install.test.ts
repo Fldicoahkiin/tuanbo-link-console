@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { installObsLiveBridge } from './obs-live-install';
+import { createHash } from 'node:crypto';
+import { installObsPlugins } from './obs-live-install';
+import { obsPluginFiles } from './obs-plugin-files';
 import { obsPluginFingerprint } from './obs-plugin-fingerprint';
 
 const files = vi.hoisted(() => ({ readFile: vi.fn(), mkdir: vi.fn(), writeFile: vi.fn(), rename: vi.fn(), unlink: vi.fn() }));
+const preview = [{ name: 'tblink-realtime-preview.dll' as const, source: 'source.dll' }];
 vi.mock('node:fs/promises', () => files);
 
 function dll(): Buffer {
@@ -31,7 +34,7 @@ onWindows('相同代码只有编译时间与 CodeView 标识不同，不覆盖�
   installed.writeUInt32LE(42, 72); installed.writeUInt32LE(99, 404); installed.fill(17, 444, 460);
   expect(obsPluginFingerprint(source)).toBe(obsPluginFingerprint(installed));
   files.readFile.mockResolvedValueOnce(source).mockResolvedValueOnce(installed);
-  await installObsLiveBridge('source.dll');
+  await installObsPlugins(preview);
   expect(files.writeFile).not.toHaveBeenCalled(); expect(files.rename).not.toHaveBeenCalled();
 });
 onWindows('实际代码变化不能被当成同版本；文件占用时保留原 DLL 并清理临时文件', async () => {
@@ -39,17 +42,17 @@ onWindows('实际代码变化不能被当成同版本；文件占用时保留原
   expect(obsPluginFingerprint(source)).not.toBe(obsPluginFingerprint(installed));
   files.readFile.mockResolvedValueOnce(source).mockResolvedValueOnce(installed);
   files.rename.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }));
-  await expect(installObsLiveBridge('source.dll')).rejects.toThrow('原插件已保留');
+  await expect(installObsPlugins(preview)).rejects.toThrow('原插件已保留');
   expect(files.writeFile.mock.calls[0]?.[0]).toMatch(/\.tmp$/);
   expect(files.writeFile.mock.calls[0]?.[2]).toEqual({ flag: 'wx' });
   expect(files.unlink.mock.calls[0]?.[0]).toBe(files.writeFile.mock.calls[0]?.[0]);
 });
 onWindows('首次安装完成暂存后才替换目标，权限错误明确报告', async () => {
   files.readFile.mockResolvedValueOnce(dll()).mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }));
-  await installObsLiveBridge('source.dll');
+  await installObsPlugins(preview);
   expect(files.rename).toHaveBeenCalledTimes(1);
   files.readFile.mockResolvedValueOnce(dll()).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
-  await expect(installObsLiveBridge('source.dll')).rejects.toThrow('denied');
+  await expect(installObsPlugins(preview)).rejects.toThrow('管理员确认');
 });
 it('无效 PE 文件与越界调试目录不能通过指纹比较', () => {
   expect(() => obsPluginFingerprint(Buffer.alloc(12))).toThrow();
@@ -62,8 +65,8 @@ onWindows('首次创建目录无权限时调用授权安装，并重新核验已
   files.readFile.mockResolvedValueOnce(binary).mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' })).mockResolvedValueOnce(binary);
   files.mkdir.mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
   const elevate = vi.fn().mockResolvedValue(undefined);
-  await installObsLiveBridge('source.dll', elevate);
-  expect(elevate).toHaveBeenCalledWith('source.dll', expect.stringMatching(/^[a-f0-9]{64}$/));
+  await installObsPlugins(preview, elevate);
+  expect(elevate).toHaveBeenCalledWith([{ ...preview[0], sha256: createHash('sha256').update(binary).digest('hex') }]);
   expect(files.unlink).not.toHaveBeenCalled();
 });
 
@@ -71,5 +74,20 @@ onWindows('授权后文件不匹配不能报告安装成功', async () => {
   const changed = dll(); changed[500] = 99;
   files.readFile.mockResolvedValueOnce(dll()).mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' })).mockResolvedValueOnce(changed);
   files.mkdir.mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
-  await expect(installObsLiveBridge('source.dll', vi.fn().mockResolvedValue(undefined))).rejects.toThrow('OBS 组件校验失败');
+  await expect(installObsPlugins(preview, vi.fn().mockResolvedValue(undefined))).rejects.toThrow('OBS 组件校验失败');
+});
+
+onWindows('一次授权安装缺失的媒体组件，已有预览不重复写入，授权后逐一核对', async () => {
+  const binary = dll();
+  const missing = Object.assign(new Error('missing'), { code: 'ENOENT' });
+  files.readFile.mockResolvedValueOnce(binary).mockResolvedValueOnce(binary)
+    .mockResolvedValueOnce(binary).mockRejectedValueOnce(missing)
+    .mockResolvedValueOnce(binary).mockRejectedValueOnce(missing)
+    .mockResolvedValueOnce(binary).mockResolvedValueOnce(binary);
+  files.mkdir.mockRejectedValue(Object.assign(new Error('denied'), { code: 'EACCES' }));
+  const elevate = vi.fn().mockResolvedValue(undefined);
+  const sources = obsPluginFiles.map(({ name }) => ({ name, source: name }));
+  await expect(installObsPlugins(sources, elevate)).resolves.toBe(true);
+  expect(elevate).toHaveBeenCalledExactlyOnceWith(sources.slice(1).map(file => ({ ...file, sha256: createHash('sha256').update(binary).digest('hex') })));
+  expect(files.writeFile).not.toHaveBeenCalled();
 });

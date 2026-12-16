@@ -1,18 +1,24 @@
+import { extendClipSelection, type ClipGroup } from './clip-selection';
 import { useCallback, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type MouseEvent, type PointerEvent } from 'react';
-import { contentPlaceTaken, contentTrimBounds, frameAtMilliseconds, playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds, type ContentRef, type TimelineTracks, type TimelineSpan } from '@tb/core/link';
+import { TrackWindow } from './track-window';
+import { bladeEvents } from './useBladeTool';
+import { useClipTransitions } from './ClipTransitions';
+import type { PictureRows } from './picture-tracks';
+import { placementProbe, contentTrimBounds, frameAtMilliseconds, playbackFramesPerSecond, resolveTimelineClipSpan, timecodeToMilliseconds, type ContentRef, type ResolvedTimelineState, type TimelineSpan } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, LinkProject, MtcFrameRate, ReferenceMediaClip, RundownItem, VisualLayer } from '@tb/schema';
-import { OBS_DRAG_TYPE, parseObsResource, readMediaDrag, type ObsResource } from './resource-library-model';
+import { MEDIA_DRAG_TYPE, OBS_DRAG_TYPE, type ObsResource } from './ResourceLibrary';
+import { parseObsResource } from './resource-library-model';
 import { clipLabel, cueLabel, TimelineClip, TimelineCue, timelineCueSpan, type TimelineItemHeld } from './TimelineItems';
-import { TimelineNewLayerDrop } from './TimelineNewLayerDrop';
+import { TimelineNewLayerDrop, type NewLayerDrop } from './TimelineNewLayerDrop';
 import type { TimelineTarget } from './TimelineContextMenu';
 import { markedOnAir, type Airtime } from './timeline-air';
-import { timelineInteractionTime, trackWindow } from './timeline-geometry';
+import { timelineInteractionTime } from './timeline-geometry';
 import { heldSnapPoints, timelineItemDuration, timelineSnapPoints } from './timeline-snap-points';
 import { useContentTrim, type ContentTrimDrag, type TrimBounds } from './useContentTrim';
 import { useTimelineItemDrag, type TimelineDrag } from './useTimelineItemDrag';
 import type { TimelineViewport } from './useTimelineViewport';
 import { usePlayheadValue, type EditorPlayhead } from './editor-playhead';
-import { EdgeScroll, TRACK_HEIGHT, showsNewTrackAbove, snapshotTimeAt, trackLayout, type DragViewport, type ItemDragSnapshot, type SnapGuide } from './drag-preview';
+import { EdgeScroll, TRACK_HEIGHT, showsNewTrackAbove, snapshotTimeAt, trackLayout, visualTrackTop, type VisualTrackLayout, type DragViewport, type ItemDragSnapshot, type SnapGuide } from './drag-preview';
 import './timeline-drag-hints.css';
 import { useScrollPaint, type ScrollPosition } from './timeline-scroll';
 import type { PendingMark } from '../view-models/picture-on-air';
@@ -30,28 +36,35 @@ export type ContentEditRules = {
 };
 
 export function contentEditRules(project: LinkProject, itemId: string): ContentEditRules {
+  let probe: ContentEditRules['placeTaken'] | undefined;
   return {
     trimBounds: (ref) => contentTrimBounds(project, itemId, ref),
-    placeTaken: (ref, startMs, layerId) => contentPlaceTaken(project, itemId, ref, startMs, layerId)
+    placeTaken: (ref, startMs, layerId) => {
+      if (!probe) {
+        const item = project.rundown.find(song => song.id === itemId);
+        if (!item) throw new Error('节目已经不在了');
+        probe = placementProbe(item, project.timebase.frameRate);
+      }
+      return probe(ref, startMs, layerId);
+    }
   };
 }
 
-/**
- * The rules for the song on the page, the same object while the page shows that song (0.5.9 E3), so the timeline's
- * props stay the same between edits. They read the project as it is when they are asked, at a press.
- */
 export function useContentEditRules(project: LinkProject | null, item: RundownItem | null): ContentEditRules | null {
-  const latest = useRef(project);
-  latest.current = project;
   const itemId = item?.id;
+  const latest = useRef<ContentEditRules | null>(null);
+  latest.current = useMemo(() => project && itemId !== undefined ? contentEditRules(project, itemId) : null, [project, itemId]);
   return useMemo(() => {
     if (itemId === undefined) return null;
-    const current = (): LinkProject => { if (!latest.current) throw new Error('工程已经关闭'); return latest.current; };
-    return { trimBounds: (ref) => contentTrimBounds(current(), itemId, ref), placeTaken: (ref, startMs, layerId) => contentPlaceTaken(current(), itemId, ref, startMs, layerId) };
+    const current = (): ContentEditRules => { if (!latest.current) throw new Error('工程已经关闭'); return latest.current; };
+    return { trimBounds: ref => current().trimBounds(ref), placeTaken: (ref, startMs, layerId) => current().placeTaken(ref, startMs, layerId) };
   }, [itemId]);
 }
 
 export type ContentTracksProps = {
+  pictureRows?: PictureRows | undefined;
+  renderPictures?: ((newLayer: NewLayerDrop) => JSX.Element) | undefined;
+  blade?: ((id: string, timeMs: number) => void) | undefined;
   layers: VisualLayer[];
   clips: ReferenceMediaClip[];
   cues: LinkCue[];
@@ -60,7 +73,7 @@ export type ContentTracksProps = {
   durationMs: number;
   /** Read when snapping; the on-air marks follow it, drawn again only when they change (0.5.9 E2). */
   playhead: EditorPlayhead;
-  timelineState: TimelineTracks;
+  timelineState: ResolvedTimelineState;
   /** The parts covered by upper cameras in this timeline, dimmed. */
   airtime: Airtime;
   /** What OBS plays by, for the on-air marks (view-models/picture-on-air): while the song plays, the airtime of
@@ -70,6 +83,8 @@ export type ContentTracksProps = {
   pending: ReadonlySet<string>;
   /** What those parts say (view-models/picture-on-air, R9). */
   pendingMark: PendingMark;
+  group: ClipGroup;
+  projectPath?: string | null;
   selectedClipId: string | null;
   selectedCueId: string | null;
   /** The song's beat points snapping adds (`songBeatSnapPoints`, from `songBeats`); none for a song without beats. */
@@ -81,7 +96,7 @@ export type ContentTracksProps = {
   rules: ContentEditRules;
   viewport: Pick<TimelineViewport, 'viewportRef' | 'pixelsPerSecond' | 'scroll' | 'view' | 'timeAtClientX' | 'scrollLeftTo' | 'maxScrollLeft'>;
   /** Where the first track starts, where the lighting row sits between tracks, and how much of the top the ruler covers. */
-  tracks: { start: number; lightingIndex: number; lightingHeight: number; coveredTop: number };
+  tracks: VisualTrackLayout;
   snap: { enabled: boolean; thresholdMs: number };
   lanePointer: Pick<HTMLAttributes<HTMLElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'>;
   focusTimeline: () => void;
@@ -93,6 +108,7 @@ export type ContentTracksProps = {
   onMoveCue: (cueId: string, startMs: number, layerId?: string | null) => void;
   onTrim: (ref: ContentRef, startMs: number, durationMs: number) => void;
   onDropAsset: (assetId: string, startMs: number, layerId?: string | null, pictureOnly?: boolean) => void;
+  onDropFiles: (files: File[], start: number, layer: string | null, pictureOnly: boolean) => void;
   onDropObsResource: (resource: ObsResource, startMs: number, layerId?: string | null) => void;
 };
 
@@ -110,10 +126,23 @@ function partAt(event: { target: EventTarget | null; currentTarget: Element }): 
   return { ref: { kind, id }, part, handle: edge === 'start' || edge === 'end' ? handle : null, edge: edge === 'start' || edge === 'end' ? edge : null };
 }
 
+function selectMultiple(event: PointerEvent<HTMLElement>, id: string, layer: VisualLayer, props: ContentTracksProps): void {
+  event.preventDefault();
+  event.stopPropagation();
+  props.focusTimeline();
+  if (!layer.locked) extendClipSelection(props, id, event.shiftKey, event.ctrlKey);
+}
+
+function replaceDroppedPicture(event: DragEvent<HTMLElement>, group: ClipGroup, assetId: string): void {
+  const hit = partAt(event);
+  if (hit?.ref.kind === 'clip') group.editPicture([hit.ref.id], { assetId });
+}
+
 /** The editor's clip and camera tracks: placing, moving and trimming, and which
  * parts the output shows. The lighting workbench has none of this. */
 export function ContentTracks(props: ContentTracksProps): JSX.Element {
   const { viewport, snap } = props;
+  const cuts = useClipTransitions(props);
   const select = (ref: ContentRef): void => { if (ref.kind === 'clip') props.onSelectClip(ref.id); else props.onSelectCue(ref.id); };
   const activate = (ref: ContentRef, clientX?: number): void => {
     const span = partSpan(ref, props);
@@ -185,17 +214,20 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
   }, [pixelsPerSecond, rebaseDrag, rebaseTrim]));
   const moving = itemDrag.drag?.target.moved === true ? itemDrag.drag : null;
   // Worked out every frame, but the tracks draw again only when what is on air changes, such as at a camera switch.
-  const onAirKey = usePlayheadValue(props.playhead, positionMs => {
-    const frame = frameAtMilliseconds(positionMs, props.frameRate);
-    return [...markedOnAir(props.onAirtime, props.pending, frame, props.timelineState.shownAt(frame))].sort().join('\n');
-  });
+  const onAirKey = usePlayheadValue(props.playhead, positionMs => [...markedOnAir(props.onAirtime, props.pending,
+    frameAtMilliseconds(positionMs, props.frameRate), props.timelineState.activeObsCueIds)].sort().join('\n'));
   const onAir = useMemo(() => new Set(onAirKey ? onAirKey.split('\n') : []), [onAirKey]);
   const drop = (event: DragEvent<HTMLElement>, layer?: VisualLayer): void => {
     event.preventDefault();
     event.stopPropagation();
+    const assetId = event.dataTransfer.getData(MEDIA_DRAG_TYPE);
+    if (assetId && event.altKey) return replaceDroppedPicture(event, props.group, assetId);
     const startMs = timelineInteractionTime(viewport.timeAtClientX(event.clientX), props.durationMs, props.frameRate, snap.enabled, snapPoints(), snap.thresholdMs);
-    const media = readMediaDrag(event.dataTransfer);
-    if (media) { props.onDropAsset(media.assetId, startMs, layer?.id ?? null, media.pictureOnly); return; }
+    if (event.dataTransfer.files.length) {
+      props.onDropFiles(Array.from(event.dataTransfer.files), startMs, layer?.id ?? null, event.shiftKey);
+      return;
+    }
+    if (assetId) { props.onDropAsset(assetId, startMs, layer?.id ?? null, event.shiftKey); return; }
     const value = event.dataTransfer.getData(OBS_DRAG_TYPE);
     if (value) props.onDropObsResource(parseObsResource(value), startMs, layer?.id ?? null);
   };
@@ -204,6 +236,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     if (event.button !== 0) return;
     const hit = partAt(event);
     if (!hit) { props.lanePointer.onPointerDown?.(event); return; }
+    if (hit.ref.kind === 'clip' && (event.ctrlKey || event.shiftKey) && !hit.handle) return selectMultiple(event, hit.ref.id, layer, props);
     if (hit.handle && hit.edge) {
       if (layer.locked) { event.stopPropagation(); return; }
       const span = hit.ref.kind === 'clip' ? partSpan(hit.ref, props) : timedCueSpan(hit.ref.id, props);
@@ -219,44 +252,58 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     onPointerMove: (event) => { itemDrag.move(event); trim.move(event); props.lanePointer.onPointerMove?.(event); },
     onPointerUp: (event) => { itemDrag.end(event); trim.end(event); props.lanePointer.onPointerUp?.(event); },
     onPointerCancel: (event) => { itemDrag.cancel(event); trim.cancel(event); props.lanePointer.onPointerCancel?.(event); },
-    onClick: (event) => { const hit = partAt(event); if (hit) { select(hit.ref); if (event.detail === 0 && !hit.handle) activate(hit.ref); } },
+    onClick: (event) => { const hit = partAt(event); if (hit) { if (hit.ref.kind === 'clip' && (event.ctrlKey || event.shiftKey)) return; select(hit.ref); if (event.detail === 0 && !hit.handle) activate(hit.ref); } },
     onContextMenu: (event: MouseEvent<HTMLElement>) => {
       const hit = partAt(event);
       if (!hit) return;
       event.preventDefault();
-      select(hit.ref);
+      if (hit.ref.kind !== 'clip' || !props.group.selected.has(hit.ref.id)) select(hit.ref);
       props.onOpenMenu(hit.ref, event.clientX, event.clientY);
     }
   });
-  const rows = useTrackRows(props, itemDrag.drag, trim.drag);
+  // Culled to the scroll block's window (useTimelineViewport `view`), so a scroll inside the block draws nothing again.
+  const { view } = viewport;
+  const clipsByLayer = useMemo(() => new TrackWindow(props.clips, clip => resolveTimelineClipSpan(clip, props.frameRate)), [props.clips, props.frameRate]);
+  const cuesByLayer = useMemo(() => new TrackWindow(props.cues, cue => timelineCueSpan(cue, props.frameRate)
+    ?? { startMs: timecodeToMilliseconds(cue.timecode, props.frameRate), durationMs: 0 }), [props.cues, props.frameRate]);
+  const leftMs = (view.left - CULL_MARGIN) * 1000 / viewport.pixelsPerSecond;
+  const rightMs = (view.left + view.width + CULL_MARGIN) * 1000 / viewport.pixelsPerSecond;
+  const pinned = (kind: ContentRef['kind']) => [kind === 'clip' ? props.selectedClipId : props.selectedCueId,
+    itemDrag.drag?.kind === kind ? itemDrag.drag.id : null, trim.drag?.ref.kind === kind ? trim.drag.ref.id : null];
+  const pinnedClips = pinned('clip'), pinnedCues = pinned('cue');
 
+  const newLayer: NewLayerDrop = { active: moving?.target.layerId === null, onDrop: event => drop(event) };
   return <>
     {/* Painted in the frames of a drag or trim (paintGuide, the trim's length note), hidden otherwise. */}
     <div ref={guideLine} className="timeline-snap-guide" hidden><span>已吸附</span></div>
     <small ref={durationNote} className="timeline-trim-length" hidden />
 
     {props.layers.map((layer, index) => {
-      const row = rows[index]!;
+      const rowTop = visualTrackTop(props.tracks, index);
+      const rowInView = rowTop + TRACK_HEIGHT >= view.top - TRACK_HEIGHT && rowTop <= view.top + view.height + TRACK_HEIGHT;
       const dropTarget = moving?.target.layerId === layer.id;
       // Dropped here the part would overlap another, so it goes on a new track above this one (drag-preview.ts `taken`).
       const dropAbove = moving !== null && showsNewTrackAbove(moving.target, layer.id);
       // The row and drop target stay in the grid. Only offscreen contents are
       // left out; a held drag or trim and the selection stay drawn.
       const heldAs = (ref: ContentRef): TimelineItemHeld => partHeld(ref, itemDrag.drag, trim.drag);
-      return <div key={layer.id} style={{ order: 100 + index * 100 }}
+      return <div key={layer.id} style={{ order: props.tracks.orders?.[index] ?? 100 + index * 100 }}
         className={`timeline-lane cue-lane all-lane ${layer.locked ? 'is-locked' : ''} ${layer.visible ? '' : 'is-hidden'} ${dropTarget ? 'is-drop-target' : ''} ${dropAbove ? 'is-drop-above' : ''} ${moving?.originLayerId === layer.id ? 'has-item-drag' : ''}`}
         data-visual-layer-id={layer.id} data-layer-locked={String(layer.locked)} {...lanePointer(layer)}
-        onDragOver={(event) => event.preventDefault()} onDrop={(event) => drop(event, layer)}>
+        data-blade={Boolean(props.blade)} {...bladeEvents(props)}
+        onDragOver={event => { if (!cuts.drag(event, layer, false)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }}
+        onDragLeave={cuts.clear} onDrop={event => { if (!cuts.drag(event, layer, true)) drop(event, layer); }}>
+        {rowInView && cuts.markers(layer)}
         <span className={`visual-layer-drop-state ${layer.locked ? 'is-locked' : ''}`}>
           {dropAbove ? <em ref={dropNote} style={{ left: (moving.target.startMs + timelineItemDuration(props, moving)) / 1000 * viewport.pixelsPerSecond + 8 }}>放到新轨道</em> : null}
         </span>
-        {row.clips?.map((clip) => {
+        {clipsByLayer.visible(layer.id, rowInView, leftMs, rightMs, pinnedClips).map(clip => {
           const ref = { kind: 'clip', id: clip.id } as const;
-          return <TimelineClip key={clip.id} clip={clip} asset={props.assets.get(clip.assetId)} frameRate={props.frameRate}
-            pixelsPerSecond={viewport.pixelsPerSecond} selected={props.selectedClipId === clip.id} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
+          return <TimelineClip key={clip.id} viewLeft={viewport.view.left} viewWidth={viewport.view.width} playing={props.playing} projectPath={props.projectPath} clip={clip} asset={props.assets.get(clip.assetId)} frameRate={props.frameRate}
+            pixelsPerSecond={viewport.pixelsPerSecond} selected={props.group.selected.has(clip.id)} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
             locked={layer.locked} onAir={props.airtime.get(`media:${clip.id}`)} held={heldAs(ref)} />;
         })}
-        {row.cues?.map((cue) => {
+        {cuesByLayer.visible(layer.id, rowInView, leftMs, rightMs, pinnedCues).map(cue => {
           const ref = { kind: 'cue', id: cue.id } as const;
           return <TimelineCue key={cue.id} cue={cue} frameRate={props.frameRate} pixelsPerSecond={viewport.pixelsPerSecond}
             selected={props.selectedCueId === cue.id} active={onAir.has(`cue:${cue.id}`)} pending={props.pending.has(`cue:${cue.id}`) ? props.pendingMark : null} locked={layer.locked}
@@ -264,39 +311,8 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
         })}
       </div>;
     })}
-    <TimelineNewLayerDrop active={moving?.target.layerId === null} onDrop={(event) => drop(event)} />
+    {props.renderPictures?.(newLayer) ?? <TimelineNewLayerDrop {...newLayer} />}
   </>;
-}
-
-function useTrackRows(props: ContentTracksProps, drag: TimelineDrag | null, trim: ContentTrimDrag | null) {
-  // Culled to the scroll block's window (useTimelineViewport `view`), so a scroll inside the block draws nothing again.
-  const { view, pixelsPerSecond } = props.viewport;
-  const { selectedClipId, selectedCueId, layers, frameRate, tracks: { start, lightingIndex, lightingHeight } } = props;
-  const clipsInView = useMemo(() => trackWindow(props.clips, clip => resolveTimelineClipSpan(clip, frameRate)), [props.clips, frameRate]);
-  const cuesInView = useMemo(() => trackWindow(props.cues, cue => {
-    const span = timelineCueSpan(cue, frameRate);
-    if (span) return span;
-    const point = timecodeToMilliseconds(cue.timecode, frameRate);
-    return { startMs: point, endMs: point };
-  }), [props.cues, frameRate]);
-  const dragKind = drag?.kind, dragId = drag?.id;
-  const trimKind = trim?.ref.kind, trimId = trim?.ref.id;
-  // Only recull on a change of geometry, selection or held item. A cut only changes badges.
-  return useMemo(() => {
-    const left = (view.left - CULL_MARGIN) * 1000 / pixelsPerSecond;
-    const right = (view.left + view.width + CULL_MARGIN) * 1000 / pixelsPerSecond;
-    const clipPins = [selectedClipId, dragKind === 'clip' && dragId, trimKind === 'clip' && trimId];
-    const cuePins = [selectedCueId, dragKind === 'cue' && dragId, trimKind === 'cue' && trimId];
-    return layers.map((layer, index) => {
-      const top = start + index * TRACK_HEIGHT + (index >= lightingIndex ? lightingHeight : 0);
-      const visible = top + TRACK_HEIGHT >= view.top - TRACK_HEIGHT && top <= view.top + view.height + TRACK_HEIGHT;
-      return {
-        clips: clipsInView(layer.id, visible, left, right, clipPins),
-        cues: cuesInView(layer.id, visible, left, right, cuePins)
-      };
-    });
-  }, [view, pixelsPerSecond, layers, clipsInView, cuesInView, start, lightingIndex, lightingHeight,
-    selectedClipId, selectedCueId, dragKind, dragId, trimKind, trimId]);
 }
 
 /** What a part is doing now: pressed, moved or trimmed. */
@@ -330,7 +346,10 @@ function partSpan(ref: ContentRef, props: Pick<ContentTracksProps, 'clips' | 'cu
 
 /** The small line a held part shows at this place (and, trimmed, this length), as TimelineItems draws it. */
 function partLabel(ref: ContentRef, startMs: number, durationMs: number | undefined, props: Pick<ContentTracksProps, 'clips' | 'cues' | 'assets' | 'frameRate'>): string | null {
-  if (ref.kind === 'clip') return clipLabel(props.assets.get(props.clips.find((clip) => clip.id === ref.id)?.assetId ?? ''), startMs, props.frameRate);
+  if (ref.kind === 'clip') {
+    const clip = props.clips.find(entry => entry.id === ref.id);
+    return clip ? clipLabel(props.assets.get(clip.assetId), durationMs ?? clip.durationMs, props.frameRate) : null;
+  }
   const cue = props.cues.find((entry) => entry.id === ref.id);
   if (!cue) return null;
   const span = timelineCueSpan(cue, props.frameRate);

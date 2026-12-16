@@ -1232,3 +1232,20 @@ it('控台已确认后的定时检查只询问 Show 和连接，读取遇到播�
   expect(await prepareMa2RealtimeSession()).toBe(false);
   expect(useMa2SyncStore.getState().session).toMatchObject({ status: 'waiting' });
 });
+
+it('原曲起点已确认且有原轨时，重叠只提示处理选曲，允许同步原编排', async () => {
+  const value = project();
+  const song = value.rundown[0]!;
+  delete song.lighting!.timelineDestination;
+  song.playback = { volume: 100, startMs: 0, endMs: 0, mtcOffsetMs: 0, shortcut: '' };
+  song.lighting!.ma2Bindings = [{ id: 'bound', timecode: 3, name: '节目', sourceXml: '<MA/>', readAt: new Date().toISOString(),
+    playback: 'editable', timeOriginMs: 0, baselineTracks: structuredClone(song.lighting!.tracks), mappings: [] }];
+  useDocumentStore.getState().setProject(value, 'song.tblink');
+  const message = 'Timecode 3 和 2 的时间范围重叠，请修改其中一条的 MTC 起始码';
+  const directory = { ...source, entries: [{ target: 2, name: '另一首' }, { target: 3, name: '节目' }] };
+  catalog.mockResolvedValueOnce({ directory, readAt: new Date().toISOString(), entries: [], songOffsets: [{ target: 3, offset: '0' }], playbackConflict: message });
+  syncMa2Once('first');
+  expect(await prepareMa2RealtimeSession()).toBe(true);
+  expect(useMa2SyncStore.getState().songs.first?.playbackClockNote).toContain(message);
+  expect(playbackPreparation).not.toHaveBeenCalled();
+});

@@ -15,6 +15,17 @@ describe('managed media timeline', () => {
     expect(reads).toBe(0);
     expect(materialSceneTargets(project)).toHaveLength(2);
   });
+
+  it('节目编译不为素材库中未使用的文件计算 OBS 来源名', () => {
+    const project = projectWithClips([clip('one', 'video', 'layer-top', 0, 1000)]);
+    const asset = project.mediaAssets[0]!;
+    let lookups = 0;
+    for (let i = 0; i < 2000; i++) project.mediaAssets.push({ ...asset, id: 'unused-' + i, get name() { lookups++; return '素材'; } });
+    const events = compileManagedMediaTimeline(project, 'item').events;
+    expect(events).toHaveLength(2);
+    expect(events[0]?.sourceName).toBe(materialSceneNames(project.projectId, asset).sourceName);
+    expect(lookups).toBe(0);
+  });
   it('同一素材跨轨叠加使用独立来源和播放位置，同轨分割继续复用自己的解码器', () => {
     const project = projectWithClips([clip('one', 'video', 'layer-top', 0, 1000)]);
     const item = project.rundown[0]!;

@@ -39,15 +39,25 @@ async function readLimitedObsCommandLine(identity: LocalObsIdentity, identityHel
   return found.commandLine;
 }
 
+export function portableObsCommand(commandLine: string): boolean {
+  return /(?:^|\s)"?(?:--portable|-p)"?(?:\s|$)/i.test(commandLine);
+}
+
+export async function localObsConfigDirectory(options: {
+  obs: IntegrationProfile['obs']; roamingDirectory: string; running: boolean; commandLine: string;
+}): Promise<string> {
+  const root = resolve(dirname(options.obs.executablePath), '../..');
+  const portable = portableObsCommand(options.commandLine)
+    || (!options.running && options.obs.arguments.some(argument => argument === '--portable' || argument === '-p'))
+    || await exists(join(root, 'portable_mode')) || await exists(join(root, 'obs_portable_mode'));
+  return portable ? join(root, 'config/obs-studio') : join(options.roamingDirectory, 'obs-studio');
+}
+
 export async function prepareLocalObsConnection(options: {
   obs: IntegrationProfile['obs']; roamingDirectory: string; running: boolean; commandLine: string; obsVersion?: string | null;
 }): Promise<{ address: string; password: string; configurationPath: string; changed: boolean }> {
-  const root = resolve(dirname(options.obs.executablePath), '../..');
-  const portable = /(?:^|\s)(?:--portable|-p)(?:\s|$)/.test(options.commandLine)
-    || (!options.running && options.obs.arguments.some(argument => argument === '--portable' || argument === '-p'))
-    || await exists(join(root, 'portable_mode')) || await exists(join(root, 'obs_portable_mode'));
   if (/--websocket[_-]/.test(options.commandLine)) throw new Error('这个 OBS 用命令行参数改了连接设置，请用下方的手动连接；联动台不会猜密码，也不会改动正在运行的 OBS');
-  const directory = portable ? join(root, 'config/obs-studio') : join(options.roamingDirectory, 'obs-studio');
+  const directory = await localObsConfigDirectory(options);
   let configurationPath = join(directory, 'plugin_config/obs-websocket/config.json');
   const version = /^(\d+)\.(\d+)/.exec(options.obsVersion ?? '');
   const major = Number(version?.[1]), minor = Number(version?.[2]);
@@ -59,7 +69,7 @@ export async function prepareLocalObsConnection(options: {
     const iniText = await readOptionalConfig(iniPath);
     const parsed = obsWebSocketIni(iniText ?? '');
     if (major < 28 && !parsed.present && original === null) {
-      throw new Error('这个 OBS 还没有可用的 WebSocket 5.x 配置。请安装与该版本配套的 5.x 插件并打开一次 OBS，或安装 Windows 64 位 OBS Studio 32.2.2 或 33.0.1。');
+      throw new Error('这个 OBS 还没有可用的 WebSocket 5.x 配置。请安装与该版本配套的 5.x 插件并打开一次 OBS。');
     }
     if (parsed.present || (usesGlobalIni && (major >= 28 || original === null))) {
       ini = parsed; configurationPath = iniPath; original = iniText;

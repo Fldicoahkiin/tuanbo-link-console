@@ -1,14 +1,29 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toUserErrorMessage } from '@tb/core/link';
 import { obsLiveSceneSchema, type ObsLiveEdit, type ObsLiveItem, type ObsLiveScene } from '@tb/schema';
+import { useIntegrationStore } from '../stores/integration-store';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
-import { obsPreviewRequestSize } from './obs-source-geometry';
+import { OBS_PREVIEW_MAX_DIMENSION, obsPreviewRequestSize } from './obs-source-geometry';
 import { useConnectionCheckStore } from '../stores/connection-check-store';
 import { ObsLiveSelection } from './ObsLiveSelection';
 import { obsPreviewSession } from '../view-models/obs-preview-session';
 import { LiveFramePainter, recoveringLivePreview, SCENE_SNAPSHOT_MS } from './obs-live-frames';
 
 let liveSession: Promise<void> = Promise.resolve();
+
+/** Resize notifications keep layout reads out of the per-frame loop. */
+function observeCanvasSize(canvas: HTMLCanvasElement | null) {
+  let edge = 0;
+  const observer = new ResizeObserver(entries => {
+    const rect = entries[0]?.contentRect;
+    if (rect) edge = Math.max(rect.width, rect.height);
+  });
+  if (canvas) observer.observe(canvas);
+  return {
+    maxEdge: (): number | undefined => edge > 0 ? Math.min(OBS_PREVIEW_MAX_DIMENSION, Math.ceil(edge * window.devicePixelRatio)) : undefined,
+    close: () => observer.disconnect()
+  };
+}
 
 /** The editor's say over sources that are the picture of one of the song's materials (E16): `refuse` is asked before
  * a move starts (a reason stops it before anything reaches OBS), and `released` keeps the move the pointer let go of
@@ -18,7 +33,7 @@ export type ObsLiveMaterialEdits = {
   released: (item: ObsLiveItem, transform: ObsLiveItem['sceneItemTransform'], scene: ObsLiveScene) => void;
 };
 
-export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAspectChange, material }: { editable?: boolean; onAspectChange?: (ratio: number) => void; material?: ObsLiveMaterialEdits }): JSX.Element {
+export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, playing = false, onAspectChange, material }: { editable?: boolean; playing?: boolean; onAspectChange?: (ratio: number) => void; material?: ObsLiveMaterialEdits }): JSX.Element {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [scene, setScene] = useState<ObsLiveScene | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +46,8 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
   const pending = useRef<ObsLiveEdit | null>(null);
   const sending = useRef(false);
   const editing = useRef(false);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   const editRevision = useRef(0);
   const [restart, setRestart] = useState(0);
   const [snapshot, setSnapshot] = useState<{ scene: string; url: string } | null>(null);
@@ -40,6 +57,7 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
   useEffect(() => { active.current = true; return () => { active.current = false; pending.current = null; }; }, []);
   const acceptScene = useCallback((next: ObsLiveScene): void => {
     if (!active.current) return;
+    useIntegrationStore.getState().observeCanvas(next.width, next.height);
     const changed = sceneName.current !== next.sceneName;
     if (changed) { pending.current = null; editing.current = false; setSelected(null); setEditError(null); }
     sceneName.current = next.sceneName;
@@ -90,17 +108,20 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
       previewFailed.current = true;
       setError(toUserErrorMessage(reason));
     };
-    const frames = recoveringLivePreview(() => obsPreviewSession.open(), {
+    const size = observeCanvasSize(canvas.current);
+    const frames = recoveringLivePreview(() => obsPreviewSession.open(size.maxEdge), {
       draw: frame => {
         if (!active) return;
         painter.draw(frame);
         if (previewFailed.current) { previewFailed.current = false; setError(null); setSnapshot(null); }
       },
       editingCanvas: () => editing.current,
+      playing: () => playingRef.current,
+      freshFrameStream: true,
       failed
     });
     liveSession = liveSession.then(async () => { if (active) await frames.run(); }).catch(failed);
-    return () => { active = false; frames.stop(); };
+    return () => { active = false; size.close(); frames.stop(); };
   }, [restart, visible, painter]);
   // During a pipe outage show OBS's current scene using its normal low-priority screenshot request.
   const programName = scene?.sceneName, width = scene?.width, height = scene?.height;
@@ -164,7 +185,9 @@ export const ObsLiveCanvas = memo(function ObsLiveCanvas({ editable = true, onAs
     void send();
   };
   return <div className="obs-live-container">
-    <div className="obs-live-canvas" style={{ aspectRatio: scene ? `${scene.width} / ${scene.height}` : '16 / 9', width: `min(calc(100cqw - 40px), calc((100cqh - 40px) * ${scene ? scene.width / scene.height : 16 / 9}))` }}>
+    <div className="obs-live-canvas" style={{ aspectRatio: scene ? `${scene.width} / ${scene.height}` : '16 / 9',
+      '--canvas-ratio': scene ? scene.width / scene.height : 16 / 9,
+      width: 'var(--live-canvas-width, min(calc(100cqw - 40px), calc((100cqh - 40px) * var(--canvas-ratio))))' } as React.CSSProperties}>
     <canvas ref={canvas} aria-label="OBS 实时画面" />
     {error && snapshot && snapshot.scene === programName ? <img className="obs-preview-snapshot" src={snapshot.url} alt="OBS 场景预览" /> : null}
     {editable && scene && !error ? <ObsLiveSelection key={scene.sceneName} scene={scene} selected={selected} onSelect={setSelected} onEdit={edit}

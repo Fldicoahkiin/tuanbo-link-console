@@ -97,10 +97,10 @@ export function usePlayheadSegment(playhead: EditorPlayhead, boundaries: readonl
 /** The timeline state at the playhead, worked out again only when the playhead crosses a
  * clip's or camera's start or end (`TimelineStateIndex.boundariesMs`, start inclusive, end
  * exclusive). Its `playheadMs` is the start of that stretch. */
-export function useTimelineSegment(playhead: EditorPlayhead, index: TimelineStateIndex | null, upcoming: readonly string[]): ResolvedTimelineState | null {
-  const boundaries = useMemo(() => index?.boundariesMs() ?? [], [index]);
+export function useTimelineSegment(playhead: EditorPlayhead, index: TimelineStateIndex | null): ResolvedTimelineState | null {
+  const boundaries = useMemo(() => index ? playheadBoundaries(index.boundariesMs()) : [], [index]);
   const segment = usePlayheadSegment(playhead, boundaries);
-  return useMemo(() => index?.previewAt(segmentStartMs(boundaries, segment), upcoming) ?? null, [boundaries, index, segment, upcoming]);
+  return useMemo(() => index?.at(segmentStartMs(boundaries, segment)) ?? null, [boundaries, index, segment]);
 }
 
 /** Writes the playhead into the DOM before the frame paints: on every move, and again

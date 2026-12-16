@@ -305,7 +305,7 @@ function missingObsTarget(action: LinkAction, obs: ReturnType<typeof obsTargets>
   switch (action.kind) {
     case 'obs.setProgramScene':
       if (!obs.scenes.has(action.sceneName)) return `OBS 场景不存在：${action.sceneName}`;
-      return action.transition && !obs.transitions.has(action.transition.name) ? `OBS 转场不存在：${action.transition.name}` : null;
+      return action.transition && !action.transition.disabled && !obs.transitions.has(action.transition.name) ? `OBS 转场不存在：${action.transition.name}` : null;
     case 'obs.setSceneItemEnabled':
     case 'obs.setSceneItemTransform':
     case 'obs.setSceneItemIndex':

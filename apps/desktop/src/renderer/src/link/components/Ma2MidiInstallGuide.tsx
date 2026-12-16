@@ -51,7 +51,7 @@ export function Ma2MidiInstallGuide({ selected, target, disabled, switchingLocke
       <div>
         <span><Usb aria-hidden="true" />U 盘安装</span>
         <Button variant="secondary" size="sm" disabled={disabled} loading={pending === 'usb'} onClick={() => void install({ kind: 'usb' })}>写入 U 盘</Button>
-        <p>选择 U 盘根目录，写入后将 U 盘插到控台。</p>
+        <p>自动识别唯一的 U 盘。插到控台后，只需导入一个插件。</p>
       </div>
       <div>
         <span><Monitor aria-hidden="true" />本机 onPC</span>
@@ -64,9 +64,14 @@ export function Ma2MidiInstallGuide({ selected, target, disabled, switchingLocke
     <div className="ma2-install-guide">
       <h3>安装后怎么用</h3>
       <ol>
-        {(last?.kind !== 'console' || last.connection !== target?.connection) && <li>U 盘或本机安装时，在 Plugin 池选两个空位，分别点 Edit → Import，导入 Setup 和主插件的 XML。网线直装可跳过。</li>}
-        <li>关闭 MIDI Thru。确认时码槽无信号且 MIDI Remote 为空，再运行一次 TBLINK MIDI Setup 并确认。已有映射时先核对，勿重复运行。</li>
-        <li>启动主插件 TBLINK MIDI。若要随 Show 启动，只给主插件勾选 Execute on Load，再保存副本。</li>
+        {last?.kind === 'usb' ? <>
+          <li>将 U 盘插入 MA2，在 Plugin 池选一个空位，点 Edit → Import，选 U 盘里的 tblink_midi_usb 文件。</li>
+          <li>关闭 MIDI Thru。停掉外部时间码，运行 TBLINK MIDI USB 并确认。首次会在空表中建立 115 条映射并启动插件。</li>
+        </> : <>
+          {(last?.kind !== 'console' || last.connection !== target?.connection) && <li>本机安装时，在 Plugin 池选两个空位，分别点 Edit → Import，导入 Setup 和主插件的 XML。网线直装可跳过。</li>}
+          <li>关闭 MIDI Thru。确认时码槽无信号且 MIDI Remote 为空，运行 TBLINK MIDI Setup 并确认，再启动 TBLINK MIDI。</li>
+        </>}
+        <li>打开 MIDI Remote 的 Enable。要随 Show 启动，给 {last?.kind === 'usb' ? 'TBLINK MIDI USB' : '主插件 TBLINK MIDI'} 勾选 Execute on Load，再保存副本。</li>
         <li>选 MIDI，指定收发口，点“连接 MIDI 编辑”。检查读写通信后点“读取 Cue”，再到灯光工作台编辑和同步。</li>
       </ol>
       {selected !== 'midi' && <Button variant="secondary" size="sm" disabled={switchingLocked} onClick={() => onSwitch('midi')}>切换到 MIDI</Button>}

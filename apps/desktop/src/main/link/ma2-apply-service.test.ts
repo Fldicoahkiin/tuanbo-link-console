@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createEmptyLinkProject, type Ma2ApplyRequest } from '@tb/schema';
 import { MA2_BRIDGE_BUSY_BEFORE_REQUEST, bindMa2TrackCommand, LightingRecorder, ma2MtcRange, ma2MtcSelections, ma2MtcSelectionCommand } from '@tb/core/link';
 import { convertMa2Timecode } from './ma2-timecode-conversion';
+import { Ma2NetworkWire } from './ma2-network-wire';
 import { Ma2ApplyService } from './ma2-apply-service';
 import { Ma2BridgeFailure, Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { editMa2TimecodeEvents, inspectMa2TimecodeXml } from './ma2-timecode-xml';
@@ -392,6 +393,29 @@ describe('本机 MA2 同步服务', () => {
     expect(bridge.request).toHaveBeenCalledTimes(2);
     expect(bridge.exchange).toHaveBeenCalledExactlyOnceWith('SYNC', 9902, expect.stringContaining('<Sequ'), expect.stringContaining('time="15"'));
   });
+  it('网线连续改点用一次最新快照，仍能读到控台刚改的 Cue 和写前冲突', async () => {
+    const { bridge, request } = setup();
+    const wire = new Ma2NetworkWire({ command: vi.fn() }, false, undefined, true);
+    const service = new Ma2ApplyService({ ...bridge, hasSnapshot: () => true, preferEditSnapshot: xml => wire.preferEditSnapshot(xml) }, showStopped);
+    request.document.tracks[0]!.clips[0]!.events[0]!.at = 500;
+    const first = await service.apply(request);
+    if (first.status !== 'verified') throw new Error(first.message);
+    const live = vi.fn(() => Promise.resolve(first.confirmed));
+    bridge.request.mockClear();
+    bridge.request.mockResolvedValueOnce(snapshot(first.confirmed.sourceXml.replace('time="15"', 'time="21"')));
+    const fresh = await service.previewEdit(9902, undefined, [], live, true);
+    expect(fresh.sourceXml).toContain('time="21"');
+    expect(live).not.toHaveBeenCalled();
+    expect(bridge.request.mock.calls).toEqual([['SCOPE', 9902, 'edit:']]);
+    expect(wire.preferEditSnapshot('光'.repeat(6000))).toBe(false);
+    expect(new Ma2NetworkWire({ command: vi.fn() }).preferEditSnapshot(xml)).toBe(false);
+    bridge.exchange.mockRejectedValueOnce(new Error('Timecode or Sequence changed after preview'));
+    request.document.tracks[0]!.clips[0]!.events[0]!.at = 1000;
+    const conflicts: Ma2ApplyRequest['conflicts'] = [[request.document.tracks[0]!.clips[0]!.events[0]!.id, 'local']];
+    const result = await service.apply({ ...request, readback: fresh, conflicts });
+    expect(result).toMatchObject({ status: 'incomplete', mayHaveWritten: false });
+    expect(bridge.exchange).toHaveBeenCalledTimes(2);
+  });
   it('同一时间线和执行器新增了未触发过的 Cue，重新取实际序列供写入使用', async () => {
     const { bridge, request } = setup();
     const service = new Ma2ApplyService({ ...bridge, hasSnapshot: () => true }, showStopped);
@@ -482,4 +506,37 @@ describe('本机 MA2 同步服务', () => {
     expect(bridge.exchange).toHaveBeenCalledTimes(1);
     expect(bridge.request).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each(['ready', 'overlap'] as const)('本次时段已确认 %s，原区间内改点不重复扫描全场，也不改选曲表', async state => {
+  const original = xml.replace('slot="TC Slot 1"', 'slot="TC Slot 2" lenght="900"');
+  const { request, bridge } = setup(original);
+  const source = { show: '现场', version: '3.3.4.3', generation: '本次' };
+  const prepare = vi.fn(() => Promise.resolve(false));
+  const service = new Ma2ApplyService(bridge, showStopped, { source: () => Promise.resolve(source), verify: vi.fn(), prepare });
+  service.recordSongClock(source, { target: 9902, name: '灯光', slot: 'TC Slot 2', frame: '30 FPS', offset: '0', length: '900', last: '45' }, request.readback.readAt, state);
+  request.clockReadAt = request.readback.readAt;
+  request.document.tracks[0]!.clips[0]!.events[0]!.at = 500;
+  const result = await service.apply(request);
+  if (result.status !== 'verified') throw new Error(result.message);
+  expect(bridge.exchange).toHaveBeenCalledOnce();
+  expect(prepare).not.toHaveBeenCalled();
+  expect(result.confirmed.document.tracks[0]!.clips[0]!.events[0]!.at).toBe(500);
+});
+
+it.each([false, true])('已重叠时曲尾 Cue 也能写回并读回，不改起点，手动检查 %s', async checked => {
+  const original = xml.replace('slot="TC Slot 1"', 'slot="TC Slot 2" lenght="300"');
+  const { request, service, entry, bridge } = songClock(original, '300', '45', 200);
+  if (checked) {
+    request.clockReadAt = request.readback.readAt;
+    service.recordSongClock({ show: '现场', version: '3.3.4.3', generation: '本次' }, entry, request.clockReadAt, 'overlap');
+  }
+  const clip = request.document.tracks[0]!.clips[0]!;
+  clip.duration = 30000;
+  clip.events[1]!.at = 15000;
+  const result = await service.apply(request);
+  if (result.status !== 'verified') throw new Error(result.message);
+  expect(bridge.exchange).toHaveBeenCalledOnce();
+  expect(result.confirmed.document.tracks[0]!.clips[0]!.events[1]!.at).toBe(15000);
+  expect(result.playbackClockNote).toContain('重叠');
 });

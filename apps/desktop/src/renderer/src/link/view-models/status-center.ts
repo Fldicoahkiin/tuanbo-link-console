@@ -44,6 +44,11 @@ export type StatusGroup = { id: 'audio' | 'obs' | 'ma2' | 'other'; name: string;
 
 const row = (id: string, name: string, destination: StatusDestination, status: ConnectionStatus): StatusRow => ({ id, name, destination, ...status });
 const checkLabel = { checking: '连接中', ready: '已就绪', error: '待处理', skipped: '未启用' };
+export function originalVideoNotice(obs: LinkObsSnapshot): string | null {
+  if (obsConnectionStatus(obs).state !== 'ready') return null;
+  if (obs.videoPositioning === 'collection') return '当前场景集合里的视频可以升级原片定位。请在节目停止后点“检查并修复组件”，联动台会保留原集合并打开升级后的副本。';
+  return null;
+}
 /** A one-click connection result stands for the row until the live state says otherwise. */
 function checked(row: StatusRow, check: ConnectionCheck | undefined): StatusRow {
   if (check?.state === 'waiting' || check?.state === 'blocked') return { ...row, state: 'idle', value: check.state === 'waiting' ? '等待中' : '未执行', detail: check.detail };
@@ -101,13 +106,14 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
   const { project, profile, method, local, obs, processes, checks, network, networkError } = input;
   const internal = project?.playbackSource === 'internal';
   // Logging in again on its own during the show, or a plugin waiting for the stop (M5): the live state, not the last check.
+  const obsStatus = obsConnectionStatus(obs);
   const midiEditor = method === 'network' && Boolean(network?.settings?.midi);
   const ma2Wait = method === 'network' ? ma2NetworkWaitStatus(network) : null;
   const rows: StatusRow[] = [
     checked(row('ma2-app', 'MA2 onPC 程序', { category: 'ma2' }, { value: processes.ma2.status === 'running' ? '运行中' : '未运行', state: processes.ma2.status === 'running' ? 'ready' : 'idle', detail: processes.ma2.error ?? '一键连接会启动选好的本机 onPC；网络通信另外检查' }), checks['ma2-app']),
     checked(row('ma3d', 'MA 3D 预演', { category: 'ma2' }, { value: processes.ma3d.status === 'running' ? '运行中' : '未运行', state: processes.ma3d.status === 'running' ? 'ready' : 'idle', detail: processes.ma3d.error ?? '一键连接会启动选好的 MA 3D；请在 MA 3D 里加入对应控台的 Session' }), checks.ma3d),
-    row('obs', 'OBS 控制', { category: 'obs' }, obsConnectionStatus(obs)),
-    checked(row('preview', 'OBS 预览', { category: 'obs' }, { value: obs.status === 'connected' ? '未检查' : '待 OBS 连接', state: 'idle', detail: '一键连接会检查内置组件，并接收 OBS 预览画面' }), obs.status === 'connected' ? checks.preview : undefined),
+    row('obs', 'OBS 控制', { category: 'obs' }, obsStatus),
+    checked(row('preview', 'OBS 预览', { category: 'obs' }, { value: obsStatus.state === 'ready' ? '未检查' : '待 OBS 连接', state: 'idle', detail: '一键连接会检查内置组件，并接收 OBS 预览画面' }), obsStatus.state === 'ready' ? checks.preview : undefined),
     checked(row('audio', '音频输出', { category: 'audio' }, { value: '检测中', state: 'idle', detail: '检查选好的声音输出设备' }), checks.audio),
     checked(row('midi', '系统 MIDI', { category: 'audio' }, { value: '检测中', state: 'idle', detail: '检查系统 MIDI 服务与驱动' }), checks.midi),
     checked(row('loop', '虚拟 MIDI', { category: 'virtual' }, { value: '未检查', state: 'idle', detail: '软件之间传 MIDI 用；实体 MIDI 接口不受影响' }), checks.loop),
@@ -136,6 +142,10 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
       inventoryPending: native && input.nativeDevices === null && input.nativeDeviceError === null, systemError: checks.midi?.state === 'error' ? checks.midi.detail : undefined })));
   }
   const picture = pictureStatus(input.player) ?? p1PictureStatus(input.p1Picture);
+  const notice = originalVideoNotice(obs);
+  const videoUpgrade: ConnectionStatus | undefined = notice && project?.mediaAssets.some(asset => asset.kind === 'video')
+    ? { state: 'warning', value: '定位可升级', detail: notice } : undefined;
+  if (videoUpgrade) rows.push(row('video-positioning', '原片定位', { category: 'obs', focus: 'obs-connection' }, videoUpgrade));
   if (picture) rows.push(row('picture', '这首歌的画面', { category: 'obs' }, picture));
   const find = (id: string): StatusRow | undefined => rows.find(entry => entry.id === id);
   const playing = input.player.status === 'playing';
@@ -158,7 +168,7 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
   const overview: StatusOverview[] = [
     { name: '音频', status: audio, destination: internal || !project ? { category: 'audio', focus: 'audio-output' } : { category: 'source' } },
     // A connected OBS whose song picture has parts in red shows those; a lost connection is the OBS row's own.
-    { name: '视频', status: picture && find('obs')?.state === 'ready' ? picture : find('obs'), destination: { category: 'obs', focus: 'obs-connection' } },
+    { name: '视频', status: picture && find('obs')?.state === 'ready' ? picture : videoUpgrade ?? find('obs'), destination: { category: 'obs', focus: 'obs-connection' } },
     { name: 'MIDI 触发', status: lighting, destination: lightingConnectionDestination },
     { name: '编辑灯光', status: ma2EditingConnectionStatus({ method, network, midiEditor, networkError, local, bridge: checks.bridge }), destination: { category: 'ma2', focus: 'ma2-connection' } }
   ];

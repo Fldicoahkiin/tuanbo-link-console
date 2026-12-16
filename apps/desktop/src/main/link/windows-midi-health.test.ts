@@ -17,12 +17,21 @@ describe('MIDI 系统故障隔离', () => {
     expect(probe).toHaveBeenCalledTimes(1);
     await expect(health.check(true)).resolves.toBe('ready');
   });
+  it.each(['denied', 'service-denied', 'missing', 'failed', 'stopping'] as const)('准备指定接口不能绕过 %s', async failure => {
+    const probe = vi.fn<() => Promise<MidiHealth>>().mockResolvedValueOnce(failure).mockResolvedValue('ready');
+    const health = new WindowsMidiHealth(probe);
+    await expect(health.check()).resolves.toBe(failure);
+    await expect(health.check(false, 'selected-output')).resolves.toBe(failure);
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
   it('并发权限请求共用一次检测，失败后不自动重试', async () => {
     let finish: (result: MidiHealth) => void = () => { throw new Error('检测尚未开始'); };
     const probe = vi.fn(() => new Promise<MidiHealth>((resolve) => { finish = resolve; }));
     const health = new WindowsMidiHealth(probe);
     const first = health.check();
     expect(health.check()).toBe(first);
+    expect(health.check(false, 'selected-output')).toBe(first);
     finish('timeout');
     await expect(first).resolves.toBe('timeout');
     await expect(health.check()).resolves.toBe('timeout');

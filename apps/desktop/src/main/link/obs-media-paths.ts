@@ -9,7 +9,7 @@ const verified = new VerifiedMediaFiles(hashFile);
  * Editor preview and formal playback must agree on input ownership. */
 export function obsMediaCachePaths(projectPath: string, sha256: string): string[] {
   if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error('素材 SHA-256 无效');
-  return ['.mkv', '.rgba.mkv', '.source-pixels.mkv', '.seek-ready.mkv', '.seek-intra.mkv']
+  return ['.mkv', '.rgba.mkv', '.source-pixels.mkv', '.seek-ready.mkv', '.seek-intra.mkv', '.vpx.seek-ready.mkv', '.vpx.seek-intra.mkv']
     .map(extension => join(dirname(projectPath), 'cache', 'obs-seek-jpeg2000', `${sha256}${extension}`));
 }
 

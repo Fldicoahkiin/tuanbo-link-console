@@ -1,5 +1,5 @@
 import { createObsProgramSnapshot } from './obs-program-snapshot';
-import { idleTimecodeOutput, timecodeOutputChange, type TimecodeOutputMemory } from './native-timecode-output';
+import { idleTimecodeOutput, timecodeOutputChange, timecodeProgress, type TimecodeOutputMemory, type TimecodeProgress } from './native-timecode-output';
 import { playlistItems, programPlaylists } from './program-playlists';
 import { toUserErrorMessage, toUserErrorReason } from './link-user-error';
 import type { LinkDesktopApi } from './link-desktop-contract';
@@ -21,6 +21,8 @@ import { savedSongVolume } from './link-command';
 /** The program's own asks for the next song while one is held (0.5.9 S8b), in the main process beside the song's audio
  * and picture: never a control of theirs, so nothing of the song that plays is cancelled or sent again. */
 export type ProgramNextApi = {
+  /** Reuse this program's already running picture for a confirmed internal-audio seek. */
+  retainPlayingPicture?(picture: NativeObsStop, itemId: string, seekGeneration: number): boolean;
   selectNativeAudio?(projectPath: string, snapshot: PlaybackSnapshot | null, audioDeviceId?: string, midiPort?: string | null): Promise<void>;
   pictureConnected?(): boolean;
   /** The next song's audio prepared ahead again (NativePlayerService.prepareNext). */
@@ -115,6 +117,7 @@ export class NativeProgramPlayer {
   private ingestPending = false;
   private pendingPosition: number | null = null;
   private lastPosition = -1;
+  private progress: TimecodeProgress | null = null;
   private timecodeOutput: TimecodeOutputMemory = idleTimecodeOutput;
   private readonly boundaries = new Set<(event: PlaybackBoundary) => void>();
   private readonly unsubscribe: () => void;
@@ -124,7 +127,7 @@ export class NativeProgramPlayer {
   private preloadGeneration = 0;
   private selectedItemId: string | null = null;
   /** The selected song's preparation: its picture as this program's project had it at `revision`, in `projectPath`. */
-  private selectedPreload: { request: NativeObsStop; itemId: string; revision: number; projectPath: string } | null = null;
+  private selectedPreload: { identity: string | null; request: NativeObsStop; itemId: string; revision: number; projectPath: string } | null = null;
   /** The selected song's preparation is made again once the edits pause (0.5.9 S7): a drag sends many versions. */
   private preloadRefresh: ReturnType<typeof setTimeout> | null = null;
   /** The sound card a run plays on (0.5.9 S7): read from the settings as a song starts from stopped, kept until the
@@ -347,6 +350,7 @@ export class NativeProgramPlayer {
   obsReconnected(): void {
     const selected = this.selectedPreload;
     if (!selected || this.disposed || !this.projectPath || this.holding() || this.dependencies.configuration().preload === false) return;
+    selected.identity = null;
     this.refreshPreload(selected.itemId);
   }
   private refreshPreload(itemId: string): void {
@@ -364,12 +368,18 @@ export class NativeProgramPlayer {
   private preloadNow(itemId: string): void {
     try {
       const prepared = nativeProgramSnapshot(this.project, itemId, this.revision, undefined, this.dependencies.configuration().audioSampleRate ?? 48000);
+      const picture = { projectPath: this.projectPath, preciseSeeking: this.dependencies.preciseSeeking?.() ?? false,
+        snapshot: createObsProgramSnapshot(this.project, itemId, this.revision) };
+      const identity = nextPictureIdentity(picture, prepared.snapshot.positionMs);
+      // The handover checks this same identity. Reordering rows or reading the console again
+      // must not stop and restart an unchanged decoder under the editor.
+      if (this.selectedPreload?.identity === identity) { this.selectedPreload.revision = this.revision; return; }
       const request: NativeObsStop = { version: 1, sessionId: this.sessionId, generation: ++this.preloadGeneration };
-      const selection = { request, itemId, revision: this.revision, projectPath: this.projectPath }; this.selectedPreload = selection;
-      void this.api.preloadNativeObs({ ...request, projectPath: this.projectPath, positionMs: prepared.snapshot.positionMs,
-        preciseSeeking: this.dependencies.preciseSeeking?.() ?? false, snapshot: createObsProgramSnapshot(this.project, itemId, this.revision) })
+      const selection = { request, itemId, revision: this.revision, projectPath: this.projectPath, identity: identity as string | null };
+      this.selectedPreload = selection;
+      void this.api.preloadNativeObs({ ...request, ...picture, positionMs: prepared.snapshot.positionMs })
         // Once the song is being played it prepares its own picture; a preselection refused meanwhile is not a failure.
-        .catch(error => { if (!this.disposed && this.selectedPreload === selection && !['preparing', 'playing', 'paused'].includes(this.state.status)) this.reportUnavailable(`节目画面没有准备好：${toUserErrorMessage(error)}`); });
+        .catch(error => { selection.identity = null; if (!this.disposed && this.selectedPreload === selection && !['preparing', 'playing', 'paused'].includes(this.state.status)) this.reportUnavailable(`节目画面没有准备好：${toUserErrorMessage(error)}`); });
     } catch (error) { this.reportUnavailable(`节目画面无法准备：${toUserErrorMessage(error)}`); }
   }
   private async cancelPreload(): Promise<void> {
@@ -402,11 +412,11 @@ export class NativeProgramPlayer {
     this.mtcSuppressed = !this.state.mtcEnabled;
     const reuseSession = itemId === this.state.itemId && ['playing', 'paused'].includes(this.state.status);
     if (this.state.itemId !== itemId && this.state.status === 'playing') this.markPlayed();
-    this.cancelScheduled(); this.runtimePrepared = false; this.timecodeOutput = idleTimecodeOutput; this.boundary('seek');
+    this.cancelScheduled(); this.runtimePrepared = false; this.timecodeOutput = idleTimecodeOutput; this.progress = null; this.boundary('seek');
     this.start = { leftover: null, obs: null, fault: null }; this.carried = null;
     // A MIDI CC7 volume is for this run of the song only: another song plays at its own volume.
     const override = itemId === this.state.itemId ? this.state.volumeOverride ?? null : null;
-    this.update({ status: 'preparing', itemId, error: null, errorTitle: null, notice: null, fault: null, pictureItems: [], pictureFollow: null, mtcConnectionFailed: false, volumeOverride: override });
+    this.update({ status: 'preparing', itemId, error: null, errorTitle: null, notice: null, fault: null, pictureItems: [], pictureFollow: null, mtcConnectionFailed: false, mtcPortName: null, mtcSentPositionMs: null, volumeOverride: override });
     return this.enqueue(token, async () => {
       if (!this.projectPath) throw new Error('请先保存工程，再播放');
       // An engine in error has exited and rejects every command; prepare replaces it.
@@ -449,7 +459,7 @@ export class NativeProgramPlayer {
         autoDetectMtc: sendMtc && !midiPortName && Boolean(item.p1Media || item.lighting), mtcQuarterFramesOnly: config.mtcSendMode === 'quarter-frames' });
       this.receive(result);
       if (!this.current(token)) { await this.command({ kind: 'stop' }); return; }
-      if (this.mtcSuppressed && result.mtcPortName) await this.command({ kind: 'stop-mtc' });
+      if (this.mtcSuppressed && sendMtc) await this.command({ kind: 'stop-mtc' });
       if (!this.current(token)) return;
       // The console runs the lighting from the timecode; nothing of it is prepared here.
       // WASAPI places audio on an actual sample (e.g. a fractional millisecond
@@ -525,10 +535,11 @@ export class NativeProgramPlayer {
     if (this.state.status !== 'paused') return;
     const positionMs = this.native!.positionMs;
     await this.prepareRuntime(this.state.itemId!, positionMs, true, token, this.actionPass);
-    if (!this.current(token)) return;
+    if (!this.current(token) || !this.intends('playing')) return;
     // A pause drops a volume change still queued, and a fade-out left the gain down: the song plays on at its volume.
     const target = this.outputVolume() / 100;
     if (this.native!.gain !== target) { await this.command({ kind: 'volume', volume: target, durationMs: 0 }); if (!this.current(token)) return; }
+    if (!this.intends('playing')) return;
     this.reflectGain = false; this.update({ volume: target * 100 });
     await this.command({ kind: 'play' }); if (!this.current(token)) return;
     this.startCompanionClock();
@@ -672,10 +683,12 @@ export class NativeProgramPlayer {
   /** Placed paused or playing as the operator last asked for, also when a seek arrives while the one before it is still
    * prepared (0.5.9 S5: holding ← after a pause no longer plays on). */
   seek(positionMs: number): Promise<void> { return this.state.itemId ? this.play(this.state.itemId, positionMs, this.transportIntent === 'paused') : Promise.resolve(); }
-  scrub(itemId: string, positionMs: number): Promise<void> {
+  scrub(itemId: string, positionMs: number, continuePlaying = false): Promise<void> {
     if (this.state.status === 'error') return Promise.resolve();
-    if (itemId !== this.state.itemId || !['playing', 'paused'].includes(this.state.status)) return this.play(itemId, positionMs, true);
-    const token = ++this.epoch, scrub: Scrub = { token, positionMs, pressed: false };
+    const placed = itemId === this.state.itemId && ['playing', 'paused'].includes(this.state.status);
+    if (continuePlaying && (!placed || !this.intends('playing'))) return Promise.resolve();
+    if (!placed) return this.play(itemId, positionMs, true);
+    const token = ++this.epoch, scrub: Scrub = { token, positionMs, pressed: continuePlaying };
     // A scrub places the song anew: its actions start a new pass there (0.5.9 S8b).
     ++this.actionPass;
     this.scrubbing = scrub; this.cancelScheduled(); this.boundary('seek');
@@ -684,18 +697,31 @@ export class NativeProgramPlayer {
     this.start = { leftover: null, obs: null, fault: null };
     return this.enqueue(token, async () => {
       try {
+        const retained = continuePlaying && this.obsSession !== null && this.api.retainPlayingPicture?.(this.obsSession, itemId, this.nativeGeneration + 1);
         await this.command({ kind: 'seek', positionMs }); if (!this.current(token)) return;
-        await this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '定位时画面清理失败')); if (!this.current(token)) return;
-        await this.prepareObs(itemId, token); if (!this.current(token)) return;
-        this.update({ status: 'paused', positionMs: this.native!.positionMs });
-        if (this.runtimePrepared && this.dependencies.scrub) await this.optionalRuntime(() => this.dependencies.scrub!(positionMs), '联动定位失败');
+        const placedMs = this.native!.positionMs;
+        if (!retained) await this.replaceScrubPicture(itemId, token, !continuePlaying);
+        if (!this.current(token)) return;
+        this.update({ status: 'paused', positionMs: placedMs });
+        if (this.runtimePrepared && this.dependencies.scrub) await this.optionalRuntime(() => this.dependencies.scrub!(placedMs), '联动定位失败');
+        if (!this.current(token)) return;
+        if (!scrub.pressed) this.transportIntent = 'paused';
+        if (this.intends('playing')) {
+          await this.playOn(token);
+          if (this.current(token) && this.intends('paused') && this.native?.status === 'playing') await this.pauseNow(token);
+        }
+        // A pause while the sound card was placing the song supersedes the running
+        // seek. With no new running clock, show the confirmed still through normal placement.
+        if (retained && this.current(token) && this.intends('paused')) await this.replaceScrubPicture(itemId, token, true);
       } finally { if (this.scrubbing === scrub) this.scrubbing = null; }
-      if (!this.current(token)) return;
-      // Without a press the scrub leaves the song paused there. Play was the last pressed while it placed the song: it
-      // plays on from there, with the picture it prepared.
-      if (!scrub.pressed) this.transportIntent = 'paused';
-      if (this.transportIntent === 'playing') await this.playOn(token);
     });
+  }
+  private async replaceScrubPicture(itemId: string, token: number, wait: boolean): Promise<void> {
+    const cleanup = this.stopObs().catch((error: unknown) => this.pictureNotStopped(error, '定位时画面清理失败'));
+    if (wait) await cleanup;
+    if (!this.current(token)) return;
+    const picture = this.prepareObs(itemId, token);
+    if (wait) await picture;
   }
   skip(direction: -1 | 1): Promise<void> {
     const items = this.items(), index = items.findIndex(item => item.id === this.state.itemId);
@@ -796,17 +822,22 @@ export class NativeProgramPlayer {
     if (timecode.fault) this.startFault(timecode.fault);
     if (timecode.clearFault && shown) this.clearFault(shown);
     if (timecode.notice) this.reportUnavailable(timecode.notice);
-    let mtcSentPositionMs: number | null = null;
-    if (status.status === 'playing' && status.mtcPortName && !status.mtcError && status.mtcSent > 0) {
-      if (status.mtcSent > (previous?.mtcSent ?? 0)) mtcSentPositionMs = status.offsetMs + status.positionMs;
-      else if (previous?.status === 'playing' && previous.itemId === status.itemId && previous.mtcPortName === status.mtcPortName
-        && status.mtcSent === previous.mtcSent) mtcSentPositionMs = this.state.mtcSentPositionMs ?? null;
+    const warning = this.progress?.warning;
+    this.progress = timecodeProgress(this.progress, previous, status);
+    if (this.progress?.warning && !warning) this.startFault(this.progress.warning);
+    if (warning && !this.progress?.warning) {
+      this.clearFault(warning);
+      if (this.progress?.sentPositionMs != null) this.dependencies.notice?.('播放器已确认 MIDI 时间码继续发出', status.itemId);
     }
-    this.update({ mtcConnectionFailed: Boolean(status.mtcError), mtcPortName: status.mtcError ? null : status.mtcPortName, mtcSentPositionMs });
+    const mtc = { mtcConnectionFailed: Boolean(status.mtcError || this.progress?.warning), mtcPortName: status.mtcError ? null : status.mtcPortName,
+      mtcSentPositionMs: this.progress?.sentPositionMs ?? null };
+    // Publish one coherent observation per playing tick, before any end action.
+    const consume = this.state.status === 'playing' && !this.finishing && !status.audioError && status.status !== 'error';
+    if (!consume) this.update(mtc);
     if (status.audioError || status.status === 'error') { if (this.state.status !== 'error') this.fail(new Error(status.audioError ?? '音频服务已失效，请重新播放')); return; }
     // A dropout or a refused timecode send the song carried on from (2026-11-10 decision 2): red, playback goes on.
     if (status.outputFault && status.outputFault !== heard) this.reportFault(status.outputFault);
-    if (this.state.status === 'playing') this.consumeClock();
+    if (consume) this.consumeClock(mtc);
   }
   private receiveObs(status: NativeObsStatus): void {
     if (this.disposed || !this.obsSession || status.sessionId !== this.obsSession.sessionId
@@ -955,9 +986,9 @@ export class NativeProgramPlayer {
     if (envelope) this.update({});
     if (envelope) await this.api.stopNativeObs(envelope);
   }
-  private consumeClock(): void {
+  private consumeClock(mtc?: Pick<InternalPlayerState, 'mtcConnectionFailed' | 'mtcPortName' | 'mtcSentPositionMs'>): void {
     const output = this.native; if (!output || this.finishing) return;
-    this.update({ positionMs: output.positionMs, mtcPositionMs: this.allowMtc ? output.positionMs + output.offsetMs : null,
+    this.update({ ...mtc, positionMs: output.positionMs, mtcPositionMs: this.allowMtc ? output.positionMs + output.offsetMs : null,
       ...(this.reflectGain ? { volume: output.gain * 100 } : {}) });
     if (output.status === 'ended') { void this.finish(); return; }
     if (output.status !== 'playing' || output.positionMs === this.lastPosition) return;

@@ -3,7 +3,7 @@ import { ma2PendingChanges } from './ma2-pending-changes';
 import { ma2SongPairs } from './ma2-pairing-state';
 import { hasMa2SongSyncTarget, ma2SongPoints } from './ma2-song-sequence';
 import { programTimeOrigin } from './ma2-time-origin';
-import { ma2TrackRoutingIssue } from './ma2-track-routing';
+import { ma2TrackRoutingIssue, pendingFirstTrackCues } from './ma2-track-routing';
 
 export type SongLightingStatus =
   /** No console show is known to start where the song starts; `reason` says why when there is one. */
@@ -38,12 +38,18 @@ export function songLightingStatus(project: LinkProject, itemId: string): SongLi
   const timecode = Number(target);
   const pending = ma2PendingChanges(project).filter(change => change.itemId === itemId);
   const problems = pending.flatMap(change => change.error ? [`控台 Timecode ${change.target}：${change.error}`] : []);
-  const routingIssue = item.lighting && ma2TrackRoutingIssue(item.lighting);
-  if (routingIssue) problems.push(routingIssue);
+  let copies = 0;
+  if (item.lighting) {
+    try {
+      copies = pendingFirstTrackCues(item.lighting);
+      const routingIssue = ma2TrackRoutingIssue(item.lighting, true);
+      if (routingIssue) problems.push(routingIssue);
+    } catch (error) { problems.push(error instanceof Error ? error.message : String(error)); }
+  }
   for (const value of match.unresolved) if (bound.has(value.target)) problems.push(value.reason);
   const format = project.ma2ReadState?.catalog.entries.find(entry => entry.target === timecode)?.frameFormat;
   return { state: 'matched', timecode, startMs: programTimeOrigin(item), frameRate: consoleFrameRate(format),
-    pending: pending.reduce((total, change) => total + change.changes.length, 0), problems,
+    pending: copies + pending.reduce((total, change) => total + change.changes.length, 0), problems,
     notes: match.notes.filter(note => note.target === timecode).map(note => note.text) };
 }
 

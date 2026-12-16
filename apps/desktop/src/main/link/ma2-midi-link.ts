@@ -61,7 +61,12 @@ export class Ma2MidiLink {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const reply = new Promise<Buffer[]>((resolve, reject) => {
       this.pending = { frame: new Ma2MidiFrame(), parts: [], resolve, reject };
-      timer = setTimeout(() => reject(new Error('控台没有回复，结果无法确认。请检查 MIDI 回传和插件后重新读取')), final ? 15000 : 2500);
+      const before = this.traffic.receivedBytes;
+      timer = setTimeout(() => reject(new Error(this.traffic.receivedBytes !== before
+        ? 'MIDI 回复不完整。请关闭 MIDI Thru，检查回传线和接口。'
+        : notes.length === 1 && notes[0] === 127
+          ? '控台没有回复。请启动 TBLINK MIDI，打开 MIDI Remote 的 Enable，检查电脑输出接控台 IN、输入接控台 OUT。'
+          : '控台没有回复，结果无法确认。请检查 MIDI 回传和插件后重新读取')), final ? 15000 : 2500);
     });
     try {
       const send = async () => {

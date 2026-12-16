@@ -46,3 +46,13 @@ it('原生定位协议保存 UTF-8 来源和毫秒位置，拒绝非受管来源
   expect(() => encodeNativeSeek(name, -1)).toThrow(); expect(() => encodeNativeSeek(name, NaN)).toThrow();
   expect(() => encodeNativeSeek(name + '\0其他来源', 0)).toThrow();
 });
+
+it('编辑定位等待 OBS 连接时已经起播，不再移动正式画面', async () => {
+  const position = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  let stopped = true;
+  const seek = new ObsNativeSeek(() => Promise.resolve(1234), {
+    selected: () => { stopped = false; return Promise.resolve(); }, position
+  }, () => Promise.resolve(false));
+  await expect(seek.seek('ws://localhost:4455', '团播联动台·素材·测试', 1500, () => stopped)).rejects.toThrow('已取消');
+  expect(position).not.toHaveBeenCalled();
+});

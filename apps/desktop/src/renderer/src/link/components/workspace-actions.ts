@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import {
-  addMediaAssetCommand,
+  editClipPicturesCommand, type ClipPictureEdit, cutClipsAtCommand, placeClipBundleCommand, type ClipBundle, type ClipCut,
   frameNumberToTimecode,
   lockedLayerMessage,
   millisecondsToFrameNumber,
@@ -9,6 +9,8 @@ import {
   placeContentCommand,
   placeRepeatedVideoCommand,
   quantizeTimelineRange,
+  placeClipPictureCommand,
+  placementTrack,
   removeContentCommand,
   replaceReferenceMediaClipCommand,
   splitContentCommand,
@@ -24,6 +26,7 @@ import {
 import {
   DEFAULT_REFERENCE_CANVAS_TRANSFORM,
   type LinkAction, type LinkCue, type LinkProject,
+  type OutputCanvas,
   type ReferenceCanvasTransform,
   type ReferenceMediaClip
 } from '@tb/schema';
@@ -34,12 +37,13 @@ import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { formatMilliseconds } from './media-utils';
 import type { ObsResource } from './ResourceLibrary';
 import { actionsFromObsResource, importWorkspaceMedia, placeVjFiles, type WorkspaceMediaImportMode } from './workspace-action-helpers';
-import { importVideoAudio } from './video-audio-import';
+import { importVideoAudio, mediaPlacement } from './video-audio-import';
 
 export type WorkspaceActionsInput = {
   project: LinkProject;
   projectPath: string | null;
   documentId: number;
+  isCurrent?: () => boolean;
   item: LinkProject['rundown'][number] | null;
   cue: LinkCue | null;
   playheadMs: number;
@@ -58,7 +62,13 @@ export type WorkspaceActionsInput = {
  */
 export function useWorkspaceActions(input: Omit<WorkspaceActionsInput, 'project' | 'playheadMs'> & { project: LinkProject | null; playhead: { read(): number } }): ReturnType<typeof createWorkspaceActions> | null {
   const { project, projectPath, documentId, item, cue, playhead, coordinator, execute, notify, setSelectedCueId, setSelectedClipId, setSelectedAssetId, setSelectedObsResource } = input;
-  return useMemo(() => project ? createWorkspaceActions({ project, projectPath, documentId, item, cue, get playheadMs() { return playhead.read(); },
+  const active = useRef<string | null>(null);
+  const itemId = item?.id;
+  useLayoutEffect(() => {
+    active.current = itemId ?? null;
+    return () => { active.current = null; };
+  }, [itemId]);
+  return useMemo(() => project ? createWorkspaceActions({ isCurrent: () => active.current === (item?.id ?? null), project, projectPath, documentId, item, cue, get playheadMs() { return playhead.read(); },
     coordinator, execute, notify, setSelectedCueId, setSelectedClipId, setSelectedAssetId, setSelectedObsResource }) : null,
   [project, projectPath, documentId, item, cue, playhead, coordinator, execute, notify, setSelectedCueId, setSelectedClipId, setSelectedAssetId, setSelectedObsResource]);
 }
@@ -70,6 +80,38 @@ export function createWorkspaceActions(input: WorkspaceActionsInput) {
     importVjToTimeline: (files: File[], at: number, layerId?: string | null) =>
       mediaActions.importMedia(files, null, 'vj-library', placeVjFiles(input, cueActions.addVjCue, at, layerId)),
     ...mediaActions,
+    clipGroup: {
+      editPicture: (ids: readonly string[], edit: ClipPictureEdit, gesture?: string) => {
+        const item = input.item;
+        if (!item) return;
+        const command = editClipPicturesCommand(item.id, ids, edit);
+        const grouped = gesture && 'effectEdit' in edit
+          ? { ...command, historyGroup: 'effect:' + edit.effectEdit.id + ':' + gesture } : command;
+        if (runMutation(input, () => input.execute(grouped))) {
+          if ('adjustment' in edit) input.notify('已将调色应用到 ' + ids.length + ' 段画面。');
+          if ('assetId' in edit || 'transform' in edit) input.notify('assetId' in edit ? '已替换 ' + ids.length + ' 段画面，独立音轨未变。' : '已粘贴画面属性。');
+          return command.effectId;
+        }
+      },
+      place: (bundle: ClipBundle, at: number | 'after', operation: 'move' | 'copy') => {
+        const item = input.item;
+        let ids: string[] | null = null;
+        if (item) runMutation(input, () => {
+          const placed = placeClipBundleCommand(item.id, bundle, at, operation);
+          input.execute(placed.command);
+          ids = placed.ids;
+        });
+        return ids;
+      },
+      remove: (ids: readonly string[]) => {
+        const item = input.item;
+        return Boolean(item && runMutation(input, () => input.execute(removeContentCommand(item.id, ids.map(id => ({ kind: 'clip', id }))))));
+      },
+      cutAt: (ids: readonly string[], ms: number, mode: ClipCut) => {
+        const item = input.item;
+        if (item && ids.length) runMutation(input, () => input.execute(cutClipsAtCommand(item.id, ids, ms, mode)));
+      }
+    },
     ...createClipActions(input),
     ...cueActions,
     ...createIntegrationActions(input)
@@ -77,46 +119,62 @@ export function createWorkspaceActions(input: WorkspaceActionsInput) {
 }
 
 function createMediaActions(input: WorkspaceActionsInput) {
-  const importMedia = async (files: File[], folderId: string | null, mode: WorkspaceMediaImportMode = 'library', place?: (assetId: string, name: string) => void): Promise<void> => {
+  const importMedia = async (files: File[], folderId: string | null, destination?: WorkspaceMediaImportMode | { start: number; layer: string | null; pictureOnly: boolean },
+    place?: (assetId: string, name: string) => void): Promise<void> => {
+    const drop = typeof destination === 'object' ? destination : undefined;
+    const mode = typeof destination === 'string' ? destination : 'library';
     if (!input.projectPath) {
       input.notify('请先保存工程，再导入本地素材。', 'error');
       return;
     }
-    if (mode === 'vj-at-playhead' && !input.item) { input.notify('请先选择节目，再导入 VJ 画面。', 'error'); return; }
-    const position = input.playheadMs;
+    const target: ContentTrackTarget = trackTarget(drop?.layer, 'top');
+    if (drop && !runMutation(input, () => {
+      if (!input.item) throw new Error('请先选择当前节目');
+      placementTrack(input.item, target);
+    })) return;
     await importWorkspaceMedia({
-      mode,
-      projectPath: input.projectPath,
-      files,
-      folderId,
-      documentId: input.documentId,
-      execute: input.execute,
-      addAsset: addMediaAssetCommand,
-      onImported: (assetId, assetName, existing) => {
-        input.setSelectedAssetId(assetId);
-        if (place) { place(assetId, assetName); return; }
-        if (existing) { input.notify(`素材库已有「${assetName}」，已选中。`); return; }
-        if (mode === 'vj-at-playhead') {
-          const document = useDocumentStore.getState();
-          if (document.documentId !== input.documentId || !document.project) throw new Error('工程已经切换');
-          addAssetClip(assetId, position, undefined, true, { project: document.project });
-          return;
+      projectPath: input.projectPath, files, folderId, documentId: input.documentId,
+      execute: input.execute, mode, onImported: place ?? input.setSelectedAssetId, notify: input.notify,
+      ...(drop ? {
+        isCurrent: () => input.isCurrent?.() !== false,
+        pictureOnly: drop.pictureOnly,
+        place: async (entries, library) => {
+          if (useDocumentStore.getState().project !== input.project) throw new Error('工程已修改，请重新拖入');
+          const placement = mediaPlacement(input, entries, drop.start, target, library);
+          if (!drop.pictureOnly && entries.some(entry => entry.asset.kind === 'video')) {
+            await importVideoAudio(input, placement);
+          } else {
+            input.execute(placement.command);
+            placement.select();
+          }
         }
-        input.notify(mode === 'vj-library' ? `已导入 VJ 素材：${assetName}` : `已导入参考素材：${assetName}`);
-      },
-      notify: input.notify
+      } : {})
     });
   };
-  const addAssetClip = (assetId: string, startMs: number, layerId?: string | null, pictureOnly = false,
-    { project = input.project, repeat = 1, stillDurationMs }: { project?: LinkProject; repeat?: number; stillDurationMs?: number | undefined } = {}): boolean => {
+  const addAssetClip = (assetId: string, startMs: number, layerId?: string | null, pictureOnly = false): boolean => {
     if (!input.item) {
       input.notify('请先选择当前节目。', 'error');
       return false;
     }
-    const item = input.item;
     return runMutation(input, () => {
-      const asset = requireAsset(project, assetId);
-      if (pictureOnly && asset.kind === 'audio') throw new Error('请选择视频或图片作为 VJ 素材');
+      const asset = requireAsset(input.project, assetId);
+      const placement = mediaPlacement(input, [{ asset }], startMs, trackTarget(layerId, 'top'));
+      if (asset.kind === 'video' && !pictureOnly) {
+        placementTrack(input.item!, trackTarget(layerId, 'top'));
+        void importVideoAudio(input, placement).catch((error: unknown) => input.notify('添加视频原声失败：' + toMessage(error), 'error'));
+        return;
+      }
+      input.execute(placement.command);
+      placement.select();
+    });
+  };
+  const addVjMaterial = (assetId: string, repeat: number, stillDurationMs?: number) => {
+    const item = input.item;
+    if (!item) { input.notify('请先选择当前节目。', 'error'); return false; }
+    return runMutation(input, () => {
+      const startMs = input.playheadMs;
+      const asset = requireAsset(input.project, assetId);
+      if (asset.kind === 'audio') throw new Error('请选择视频或图片作为 VJ 素材');
       const customStill = asset.kind === 'image' ? stillDurationMs : undefined;
       const requestedDurationMs = customStill ?? asset.durationMs ?? 5_000;
       const quantizedStartMs = timecodeToMilliseconds(timecodeAt(input, startMs), input.project.timebase.frameRate);
@@ -131,28 +189,14 @@ function createMediaActions(input: WorkspaceActionsInput) {
         durationMs: range.durationMs,
         canvasTransform: DEFAULT_REFERENCE_CANVAS_TRANSFORM
       };
-      const topVisible = pictureOnly && layerId === undefined ? item.visualLayers.find(layer => layer.visible && !layer.locked) : undefined;
-      const target = pictureOnly && layerId === undefined
-        ? topVisible ? { track: topVisible.id } : { newTrack: 'top' as const }
-        : trackTarget(layerId, 'top');
-      if (asset.kind === 'video' && !pictureOnly) {
-        const video = { ...next, embeddedAudioEnabled: false };
-        const command = placeContentCommand(item.id, { clip: video }, target, '添加视频');
-        // A locked or missing track is reported now, not after the sound is extracted.
-        command.execute(input.project);
-        void importVideoAudio(input, asset, video, range.startMs, command);
-        return;
-      }
-      const clip = pictureOnly && asset.kind === 'video' ? { ...next, embeddedAudioEnabled: false } : next;
-      input.execute(repeat === 1 ? placeContentCommand(item.id, { clip }, target, pictureOnly ? '添加 VJ 画面' : '添加素材')
+      const layer = item.visualLayers.find(row => row.visible && !row.locked && !vjTrackIds(item.cues).has(row.id));
+      const target = layer ? { track: layer.id } : { newTrack: 'top' as const };
+      const clip = asset.kind === 'video' ? { ...next, embeddedAudioEnabled: false } : next;
+      input.execute(repeat === 1 ? placeContentCommand(item.id, { clip }, target, '添加 VJ 画面')
         : placeRepeatedVideoCommand(item.id, clip, repeat, target));
-      input.setSelectedClipId(next.id);
-      input.setSelectedAssetId(asset.id);
-      input.setSelectedCueId(null);
     });
   };
-  return { importMedia, addAssetClip, addVjMaterial: (assetId: string, count: number, stillDurationMs?: number) =>
-    addAssetClip(assetId, input.playheadMs, undefined, true, { repeat: count, stillDurationMs }) };
+  return { importMedia, addAssetClip, addVjMaterial };
 }
 
 function createClipActions(input: WorkspaceActionsInput) {
@@ -177,16 +221,14 @@ function createClipActions(input: WorkspaceActionsInput) {
     const item = input.item;
     runMutation(input, () => input.execute(trimContentCommand(item.id, ref, startMs, startMs + durationMs)));
   };
-  /** `group`: one of several splits made by one key press (Ctrl+Shift+B): undone together, and the selection stays. */
-  const splitClip = (clipId: string, milliseconds: number, group?: string): void => split({ kind: 'clip', id: clipId }, milliseconds, group);
-  const split = (ref: ContentRef, milliseconds: number, group?: string): void => {
+  const splitClip = (clipId: string, milliseconds: number): void => split({ kind: 'clip', id: clipId }, milliseconds);
+  const split = (ref: ContentRef, milliseconds: number): void => {
     if (!input.item) return;
     const item = input.item;
     runMutation(input, () => {
       const rightId = crypto.randomUUID();
       const command = splitContentCommand(item.id, ref, milliseconds, rightId);
-      input.execute(group === undefined ? command : { ...command, historyGroup: group });
-      if (group !== undefined) return;
+      input.execute(command);
       input.setSelectedClipId(ref.kind === 'clip' ? rightId : null);
       input.setSelectedCueId(ref.kind === 'cue' ? rightId : null);
     });
@@ -208,14 +250,22 @@ function createClipActions(input: WorkspaceActionsInput) {
   const duplicateClip = (clipId: string, startMs: number): void => placeCopy(item => requireClip(item, clipId), startMs, '复制素材片段');
   const pasteClip = (clip: ReferenceMediaClip, startMs: number): void => placeCopy(() => clip, startMs, '粘贴素材片段');
   /** `group`: one gesture of a slider (the opacity, E17): its steps are undone together. */
-  const transformClip = (clipId: string, canvasTransform: ReferenceCanvasTransform, group?: string): void => {
+  const transformClip = (clipId: string, canvasTransform: ReferenceCanvasTransform, group?: string, canvas?: OutputCanvas, placement?: 'fit'): void => {
     if (!input.item) return;
     const item = input.item;
     runMutation(input, () => {
       const clip = requireClip(item, clipId);
       assertClipUnlocked(input, clip);
       // An edit in the editor is the look on air from now on: it goes to OBS when the material is prepared (E16).
-      const command = replaceReferenceMediaClipCommand(item.id, { ...clip, canvasTransform, obsTransform: 'project' });
+      const next = { ...clip, canvasTransform, obsTransform: 'project' as const };
+      const before = clip.canvasTransform;
+      // A repeat of Fit can correct a stale project canvas without changing
+      // the scale. An unrelated colour or opacity edit must not resize it.
+      const placed = before.x !== canvasTransform.x || before.y !== canvasTransform.y
+        || before.scale !== canvasTransform.scale || before.scaleX !== canvasTransform.scaleX || before.scaleY !== canvasTransform.scaleY;
+      const command = canvas && (placed || placement === 'fit')
+        ? placeClipPictureCommand(item.id, next, canvas)
+        : replaceReferenceMediaClipCommand(item.id, next);
       input.execute(group === undefined ? command : { ...command, historyGroup: `clip-look:${clipId}:${group}` });
     });
   };
@@ -227,17 +277,6 @@ function createClipActions(input: WorkspaceActionsInput) {
       const clip = requireClip(item, clipId);
       assertClipUnlocked(input, clip);
       input.execute(replaceReferenceMediaClipCommand(item.id, { ...clip, obsTransform: 'project' }));
-    });
-  };
-  /** The clip shows as OBS has it: the editor's own adjustment is dropped, and nothing about the look goes to OBS. */
-  const keepObsClipLook = (clipId: string): void => {
-    if (!input.item) return;
-    const item = input.item;
-    runMutation(input, () => {
-      const clip = { ...requireClip(item, clipId) };
-      delete clip.obsTransform;
-      assertClipUnlocked(input, clip);
-      input.execute(replaceReferenceMediaClipCommand(item.id, { ...clip, canvasTransform: DEFAULT_REFERENCE_CANVAS_TRANSFORM }));
     });
   };
   const setClipEmbeddedAudioEnabled = (clipId: string, embeddedAudioEnabled: boolean): void => {
@@ -254,7 +293,7 @@ function createClipActions(input: WorkspaceActionsInput) {
     const item = input.item;
     if (runMutation(input, () => input.execute(removeContentCommand(item.id, [{ kind: 'clip', id: clipId }])))) input.setSelectedClipId(null);
   };
-  return { moveClip, moveClipToTop, trim, splitClip, splitCue: (cueId: string, milliseconds: number) => split({ kind: 'cue', id: cueId }, milliseconds), duplicateClip, pasteClip, transformClip, sendClipLookToObs, keepObsClipLook, setClipEmbeddedAudioEnabled, removeClip };
+  return { moveClip, moveClipToTop, trim, splitClip, splitCue: (cueId: string, milliseconds: number) => split({ kind: 'cue', id: cueId }, milliseconds), duplicateClip, pasteClip, transformClip, sendClipLookToObs, setClipEmbeddedAudioEnabled, removeClip };
 }
 
 function createCueActions(input: WorkspaceActionsInput, addAssetClip: (assetId: string, startMs: number, layerId?: string | null) => boolean) {
@@ -371,7 +410,7 @@ function createCue(input: WorkspaceActionsInput, milliseconds: number, actions: 
 function trackTarget(layerId: string | null | undefined, fallback: { track: string | undefined } | 'top'): ContentTrackTarget {
   if (layerId === null) return { newTrack: 'bottom' };
   const track = layerId ?? (fallback === 'top' ? undefined : fallback.track);
-  return track === undefined ? 'top' : { track };
+  return track === undefined ? { newTrack: 'top' } : { track };
 }
 
 function runMutation(input: WorkspaceActionsInput, operation: () => void): boolean {

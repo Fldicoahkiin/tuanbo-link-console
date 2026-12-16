@@ -1,22 +1,34 @@
-import { lightingEventTime, type LightingTempoMap } from '@tb/core/link';
-import type { LightingEvent, LightingTrack } from '@tb/schema';
+import { TrackWindow } from './track-window';
+import { lightingClipSpan, lightingEventTime, type LightingTempoMap } from '@tb/core/link';
+import type { LightingClip, LightingEvent, LightingTrack } from '@tb/schema';
 
 type TimedEvent = { event: LightingEvent; clipId: string; ms: number; order: number };
 type EventDrag = { ids: readonly string[]; event: LightingEvent; clipId: string; deltaMs: number };
 
 export class LightingEventIndex {
+  private readonly lane: TrackWindow<{ id: string; layerId: string; track: LightingTrack; clip: LightingClip; startMs: number; durationMs: number }>;
   readonly ordered: TimedEvent[] = [];
   private readonly byId = new Map<string, TimedEvent>();
 
   constructor(tracks: LightingTrack[], tempo: LightingTempoMap) {
+    const clips = [];
     for (const track of tracks) for (const clip of track.clips) {
+      let { startMs, endMs } = lightingClipSpan(clip, tempo);
       for (const [order, event] of clip.events.entries()) {
         const point = { event, clipId: clip.id, ms: lightingEventTime(clip, event, tempo), order };
+        startMs = Math.min(startMs, point.ms);
+        endMs = Math.max(endMs, point.ms);
         this.ordered.push(point);
         this.byId.set(event.id, point);
       }
+      clips.push({ id: clip.id, layerId: 'combined', track, clip, startMs, durationMs: endMs - startMs });
     }
+    this.lane = new TrackWindow(clips, clip => clip);
     this.ordered.sort((a, b) => a.ms - b.ms);
+  }
+
+  visibleClips(start: number, end: number, held: readonly (string | null | undefined)[]) {
+    return this.lane.visible('combined', true, start, end, held);
   }
 
   visible(start: number, end: number, drag: EventDrag | null): Map<string, LightingEvent[]> {

@@ -30,7 +30,7 @@ describe('MediaPreviewService', () => {
         await writeFile(args.at(-1)!, 'generated');
         if (args[args.indexOf('-i') + 1]!.endsWith('0.mp4')) throw new Error('source decoder failed');
       } finally { active--; }
-    }, () => 'ffmpeg.exe', () => Promise.resolve('yuv420p'));
+    }, () => 'ffmpeg.exe', () => Promise.resolve({ format: 'yuv420p', input: [] }));
     const fixtures: { relative: string; digest: string }[] = [];
     for (let index = 0; index < 8; index++) {
       const source = join(media, `${index}.mp4`), content = `video-${index}`;
@@ -90,7 +90,7 @@ describe('MediaPreviewService', () => {
     const calls: string[][] = [];
     const service = new MediaPreviewService(new LinkProjectService(), async (_executable, args) => {
       calls.push(args); await writeFile(args.at(-1)!, 'encoded-cache');
-    }, () => 'ffmpeg.exe', () => Promise.resolve('yuv420p'));
+    }, () => 'ffmpeg.exe', () => Promise.resolve({ format: 'yuv420p', input: [] }));
     const request = () => service.ensureObsSeekVideo(join(root, 'show.tblink'), 'assets/reference-media/source.mp4', digest);
     const [first, second] = await Promise.all([request(), request()]);
     cleanupFiles.push(first, `${first}.sha256`);
@@ -120,7 +120,7 @@ describe('MediaPreviewService', () => {
     const digest = createHash('sha256').update('original').digest('hex');
     const service = new MediaPreviewService(new LinkProjectService(), async (_executable, args) => {
       await new Promise(resolve => setTimeout(resolve, 20)); await writeFile(args.at(-1)!, 'encoded-cache');
-    }, () => 'ffmpeg.exe', () => Promise.resolve('yuv420p'));
+    }, () => 'ffmpeg.exe', () => Promise.resolve({ format: 'yuv420p', input: [] }));
     const first = service.ensureObsSeekVideo(join(root, 'show.tblink'), 'assets/reference-media/original.mp4', digest);
     const second = service.ensureObsSeekVideo(join(root, 'show.tblink'), 'assets/reference-media/changed.mp4', digest);
     const results = await Promise.allSettled([first, second]);
@@ -146,7 +146,7 @@ describe('MediaPreviewService', () => {
         await writeFile(temporaryPath, 'partial-output', 'utf8');
         throw new Error('模拟转码失败');
       },
-      () => 'fake-ffmpeg.exe'
+      () => 'fake-ffmpeg.exe', () => Promise.resolve({ format: 'yuv420p', input: [] })
     );
 
     await expect(service.ensureVideoPreview(

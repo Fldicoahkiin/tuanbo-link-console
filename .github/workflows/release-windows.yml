@@ -173,6 +173,10 @@ jobs:
           node scripts/verify-desktop-artifacts.mjs --dist
           if ($LASTEXITCODE -ne 0) { throw 'Artifact checks failed' }
 
+      - name: Verify fresh install, overwrite, activation window and uninstall before publishing
+        shell: pwsh
+        run: ./scripts/verify-windows-installer.ps1
+
       - name: Sign latest.yml with the release key
         # The private key exists only in this step's environment; it is never written to disk.
         env:

@@ -41,41 +41,40 @@ function testLoop(display: ReturnType<typeof testDisplay>, editing = { value: fa
 }
 
 describe('OBS 实时画布的帧数上限', () => {
-  it('平时每秒约 30 帧，请求本身就按上限发，不是全速取再丢', async () => {
+  it('静止时每秒约 60 帧，按显示节奏请求画面', async () => {
     const display = testDisplay(144);
     const { loop, fetched, drawn } = testLoop(display);
     loop.start();
     await display.run(1_000);
-    expect(fetched.length).toBeGreaterThanOrEqual(29);
-    expect(fetched.length).toBeLessThanOrEqual(31);
+    expect(fetched.length).toBeGreaterThanOrEqual(59);
+    expect(fetched.length).toBeLessThanOrEqual(61);
     expect(drawn.length).toBe(fetched.length);
   });
 
-  it('时间线在动时每秒最多 10 帧', async () => {
+  it('时间线拖动时以最高 60 帧显示最新画面', async () => {
     const display = testDisplay(144);
     const { loop, fetched } = testLoop(display);
     loop.start();
     await display.run(1_000, () => display.motion.moved());
-    expect(fetched.length).toBeLessThanOrEqual(10);
-    expect(fetched.length).toBeGreaterThanOrEqual(9);
-    // Kept on a 100 ms beat: a frame may land a display frame late, the next one is not pushed back for it.
+    expect(fetched.length).toBeLessThanOrEqual(61);
+    expect(fetched.length).toBeGreaterThanOrEqual(59);
     for (let index = 1; index < fetched.length; index += 1) expect((fetched[index] ?? 0) - (fetched[index - 1] ?? 0)).toBeGreaterThan(MOVING_FRAME_MS - 1_000 / 144);
   });
 
-  it('停下 300 ms 后回到每秒 30 帧，没到 300 ms 还是 10 帧', async () => {
+  it('停下 300 ms 后仍保持每秒 60 帧，手离开不降速', async () => {
     const display = testDisplay(144);
     const { loop, fetched } = testLoop(display);
     loop.start();
     await display.run(500, () => display.motion.moved());
     const stoppedAt = display.now();
     await display.run(TIMELINE_REST_MS - 20);
-    expect(fetched.filter(time => time > stoppedAt).length).toBeLessThanOrEqual(3);
+    expect(fetched.filter(time => time > stoppedAt).length).toBeGreaterThanOrEqual(15);
     await display.run(20);
     const restedAt = display.now();
     await display.run(1_000);
     const after = fetched.filter(time => time > restedAt).length;
-    expect(after).toBeGreaterThanOrEqual(29);
-    expect(after).toBeLessThanOrEqual(31);
+    expect(after).toBeGreaterThanOrEqual(59);
+    expect(after).toBeLessThanOrEqual(61);
   });
 
   it('在实时画布上拖来源时不设上限，跟着屏幕刷新走，时间线在动也一样', async () => {
@@ -86,6 +85,7 @@ describe('OBS 实时画布的帧数上限', () => {
     expect(fetched.length).toBeGreaterThanOrEqual(59);
     expect(liveFrameInterval({ editingCanvas: true, timelineMoving: true })).toBe(0);
     expect(liveFrameInterval({ editingCanvas: false, timelineMoving: false })).toBe(LIVE_FRAME_MS);
+    expect(liveFrameInterval({ editingCanvas: false, timelineMoving: false, playing: true })).toBe(MOVING_FRAME_MS);
   });
 
   it('一次只有一个请求在路上：上一帧没回来不发下一个', async () => {
@@ -108,6 +108,47 @@ describe('OBS 实时画布的帧数上限', () => {
     await display.run(100);
     expect(drawn.length).toBe(1);
     expect(fetches).toBe(2);
+  });
+
+  it('可见画布的显示刷新回调停了，原生新帧仍按时交给画布；退出取消待画帧', async () => {
+    vi.useFakeTimers();
+    try {
+      const display = testDisplay(1), drawn: number[] = [];
+      let deliver!: (id: number) => void;
+      const fetch = vi.fn(() => new Promise<number>(resolve => { deliver = resolve; }));
+      const loop = new LiveFrameLoop({ fetch, freshFrameStream: true, editingCanvas: () => false,
+        draw: (id) => drawn.push(id), failed: vi.fn() }, { ...display.clock, now: Date.now });
+      loop.start();
+      expect(fetch).toHaveBeenCalledOnce();
+      for (let id = 1; id <= 60; id++) {
+        deliver(id); await vi.advanceTimersByTimeAsync(1000 / 60);
+      }
+      expect(drawn).toEqual(Array.from({ length: 60 }, (_, index) => index + 1));
+      expect(fetch).toHaveBeenCalledTimes(61);
+      deliver(61); await Promise.resolve();
+      loop.stop(); const count = drawn.length;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(drawn).toHaveLength(count);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(display.waiting()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([true, false])('播放状态 %s 下原生帧抵达后并行取下一帧，慢屏幕只画最新一帧', async playing => {
+    const display = testDisplay(60), drawn: number[] = [];
+    let deliver!: (id: number) => void;
+    const fetch = vi.fn(() => new Promise<number>(resolve => { deliver = resolve; }));
+    const loop = new LiveFrameLoop({ fetch, freshFrameStream: true, playing: () => playing, editingCanvas: () => false,
+      draw: (id) => drawn.push(id), failed: vi.fn() }, display.clock);
+    loop.start(); await display.run(17);
+    deliver(1); await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(2); expect(drawn).toEqual([1]);
+    deliver(2); await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await display.run(17);
+    expect(drawn).toEqual([1, 2]); expect(fetch).toHaveBeenCalledTimes(3);
+    loop.stop(); deliver(3); await display.run(50);
+    expect(drawn).toEqual([1, 2]);
   });
 
   it('取帧耗时超过刷新间隔时，画完就取最新帧', async () => {
@@ -274,37 +315,36 @@ describe('画到画布上', () => {
       getContext: () => { contexts += 1; return { putImageData: (image: ImageData) => { put.push(image); } }; }
     };
     const created: ImageData[] = [];
-    const createImage = (width: number, height: number): ImageData => {
-      const image: ImageData = { width, height, data: new Uint8ClampedArray(width * height * 4), colorSpace: 'srgb' };
+    const createImage = (data: Uint8ClampedArray<ArrayBuffer>, width: number, height: number): ImageData => {
+      const image: ImageData = { width, height, data, colorSpace: 'srgb' };
       created.push(image);
       return image;
     };
     return { surface, put, created, createImage, contexts: () => contexts };
   }
 
-  it('同样大小的帧用同一个 ImageData，画布的 context 只取一次', () => {
+  it('直接绘制收到的像素，子数组的起点与长度正确，画布 context 只取一次', () => {
     const test = testSurface();
     const painter = new LiveFramePainter(() => test.surface, test.createImage);
     for (let index = 0; index < 5; index += 1) {
-      const next = frame(2, 1);
+      const next = { ...frame(2, 1), rgba: new Uint8Array(40).subarray(32) };
       next.rgba[0] = index;
       painter.draw(next);
-      expect(test.created[0]?.data[0]).toBe(index);
+      expect(test.created[index]?.data.buffer).toBe(next.rgba.buffer);
+      expect(test.created[index]?.data[0]).toBe(index);
     }
-    expect(test.created).toHaveLength(1);
     expect(test.put).toHaveLength(5);
-    expect(new Set(test.put).size).toBe(1);
     expect(test.contexts()).toBe(1);
     expect([test.surface.width, test.surface.height]).toEqual([2, 1]);
   });
 
-  it('画面大小变了才重新建 ImageData 和画布尺寸', () => {
+  it('不同大小的画面保持原像素尺寸', () => {
     const test = testSurface();
     const painter = new LiveFramePainter(() => test.surface, test.createImage);
     painter.draw(frame(2, 2));
     painter.draw(frame(4, 2));
     painter.draw(frame(4, 2));
-    expect(test.created.map(image => [image.width, image.height])).toEqual([[2, 2], [4, 2]]);
+    expect(test.created.map(image => [image.width, image.height])).toEqual([[2, 2], [4, 2], [4, 2]]);
     expect([test.surface.width, test.surface.height]).toEqual([4, 2]);
   });
 

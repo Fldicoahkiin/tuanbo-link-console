@@ -1,17 +1,20 @@
+import { outputLayers } from './editor-track-layout';
 import type {
   LinkMediaAsset,
   LinkProject,
   MtcFrameRate,
-  ReferenceCanvasTransform,
+  ObsMediaScenePlan,
+  ClipFrameTransform,
   RundownItem
 } from '@tb/schema';
 import { frameNumberToTimecode } from './mtc-timecode';
 import { audioContainsMediaSource } from './audio-edit';
-import { clipObsTransform } from './media-obs-transform';
+import { clipObsTransform, needsSourceSize } from './media-obs-transform';
 import { frameAtMilliseconds, resolveTimelineClipSpan } from './timeline-state';
 
 export const MANAGED_OBS_SCENE_NAME = '团播联动台输出';
 export const MANAGED_OBS_SOURCE_PREFIX = '团播联动台·';
+export const CAMERA_LOOK_PREFIX = MANAGED_OBS_SOURCE_PREFIX + '机位特效·';
 
 /** Material and composition keys still distinguish timeline layers and decoder ownership.
  * OBS renders all of these keys inside one program scene. Camera names remain literal. */
@@ -39,8 +42,8 @@ export type ManagedMediaEvent = {
   embeddedAudioEnabled: boolean;
   /** The clip's look in OBS, set on the decoder's scene item before it goes on air; undefined leaves OBS's look as it
    * is (`media-obs-transform.ts`). */
-  transform?: ReferenceCanvasTransform | undefined;
-  /** The material's own size in pixels, the size a crop of `transform` is a share of (0.5.9 E17): only with a crop. */
+  transform?: ClipFrameTransform | undefined;
+  /** The material's own size in pixels, the size a crop of `transform` is a share of (0.5.9 E17): with a crop or split. */
   sourceSize?: { width: number; height: number } | undefined;
 };
 
@@ -67,10 +70,11 @@ export function compileManagedMediaTimeline(project: LinkProject, itemId: string
  * editor) that must still show a project the schema accepts while preflight blocks it. */
 export function collectManagedMediaTimeline(project: LinkProject, itemId: string, indexed?: ReadonlyMap<string, LinkMediaAsset>): ManagedMediaTimeline & { refused: RefusedMediaClip[] } {
   const item = requireItem(project, itemId);
-  if (!item.referenceMediaClips.length) return { itemId, frameRate: project.timebase.frameRate, events: [], refused: [] };
   const assets = indexed ?? new Map(project.mediaAssets.map(asset => [asset.id, asset]));
-  const sceneFor = itemScenes(project.projectId, itemId);
-  const layerIndices = new Map(item.visualLayers.map((layer, index) => [layer.id, index]));
+  const sceneByLayer = additionalTargets(project.projectId, item, assets);
+  const baseScenes = new Map<string, ReturnType<typeof materialSceneNames>>();
+  const layers = outputLayers(item.visualLayers);
+  const layerIndices = new Map(layers.map((layer, index) => [layer.id, index]));
   const refused: RefusedMediaClip[] = [];
   const refuse = (clipId: string, reason: string): [] => { refused.push({ clipId, reason }); return []; };
   const events = item.referenceMediaClips.flatMap((clip): ManagedMediaEvent[] => {
@@ -78,10 +82,11 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
     if (!asset) return refuse(clip.id, `媒体素材不存在：${clip.assetId}`);
     if (asset.kind === 'audio' && audioContainsMediaSource(item.referenceAudio, asset.id)) return [];
     if (!clip.layerId) return refuse(clip.id, `素材片段“${clip.label}”还没分配视觉图层`);
-    const scene = sceneFor(asset, clip.layerId);
     const layerIndex = layerIndices.get(clip.layerId);
     if (layerIndex === undefined) return refuse(clip.id, `素材片段“${clip.label}”引用不存在的视觉图层`);
-    if (!item.visualLayers[layerIndex]?.visible) return [];
+    if (!layers[layerIndex]?.visible) return [];
+    let scene: ReturnType<typeof materialSceneNames> | undefined = sceneByLayer.get(JSON.stringify([asset.id, clip.layerId])) ?? baseScenes.get(asset.id);
+    if (!scene) { scene = materialSceneNames(project.projectId, asset); baseScenes.set(asset.id, scene); }
     const span = resolveTimelineClipSpan(clip, project.timebase.frameRate);
     const look = asset.kind === 'audio' ? undefined : clipObsTransform(clip);
     const base = {
@@ -97,11 +102,11 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
       assetKind: asset.kind,
       relativePath: asset.relativePath,
       sourceOffsetMs: clip.sourceOffsetMs ?? 0,
-      embeddedAudioEnabled: asset.kind === 'audio' || asset.kind === 'video' && clip.embeddedAudioEnabled !== false
+      embeddedAudioEnabled: !layers[layerIndex].muted && (asset.kind === 'audio' || asset.kind === 'video' && clip.embeddedAudioEnabled !== false
         && !(project.playbackSource === 'internal' && audioContainsMediaSource(item.referenceAudio, asset.id))
-        && (project.playbackSource !== 'internal' || project.internalVideoAudio === true),
+        && (project.playbackSource !== 'internal' || project.internalVideoAudio === true)),
       transform: look,
-      ...(look?.crop && asset.width !== undefined && asset.height !== undefined ? { sourceSize: { width: asset.width, height: asset.height } } : {})
+      ...(needsSourceSize(look) && asset.width !== undefined && asset.height !== undefined ? { sourceSize: { width: asset.width, height: asset.height } } : {})
     } as const;
     return [
       { ...base, id: `managed-media:${clip.id}:start`, phase: 'start', frameNumber: span.startFrame },
@@ -117,43 +122,33 @@ export function materialSceneNames(projectId: string, asset: Pick<LinkMediaAsset
   return { sceneName, sourceName: `${sceneName}·来源` };
 }
 
-type MaterialTarget = { asset: LinkMediaAsset; sceneName: string; sourceName: string; layerId?: string };
-
-/** First track in document order owns the base decoder, even if hidden.
- * Timeline compilation and OBS setup must assign exactly the same names. */
-function itemScenes(projectId: string, itemId: string, extra?: MaterialTarget[]) {
-  const tracks = new Map<string, Map<string, MaterialTarget>>();
-  return (asset: LinkMediaAsset, layerId: string): MaterialTarget => {
-    let layers = tracks.get(asset.id);
-    if (!layers) { layers = new Map(); tracks.set(asset.id, layers); }
-    const cached = layers.get(layerId);
-    if (cached) return cached;
-    const base = materialSceneNames(projectId, asset);
-    let target: MaterialTarget = { asset, ...base };
-    if (layers.size) {
-      const sceneName = `${base.sceneName}·轨道·${stableHash(`${itemId}:${layerId}`)}`;
-      target = { asset, layerId, sceneName, sourceName: `${sceneName}·来源` };
-      extra?.push(target);
-    }
-    layers.set(layerId, target);
-    return target;
-  };
-}
-
 /** Separate decoders for the same asset on different tracks; sequential clips
  * on one track retain the existing two-slot preloader and source presentation. */
-export function materialSceneTargets(project: LinkProject, itemId?: string): MaterialTarget[] {
+export function materialSceneTargets(project: ObsMediaScenePlan, itemId?: string): Array<{ asset: LinkMediaAsset; sceneName: string; sourceName: string; layerId?: string }> {
   const result: ReturnType<typeof materialSceneTargets> = project.mediaAssets.map(asset => ({ asset, ...materialSceneNames(project.projectId, asset) }));
   const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
   for (const item of project.rundown) {
     if (itemId && item.id !== itemId) continue;
-    const sceneFor = itemScenes(project.projectId, item.id, result);
-    for (const clip of item.referenceMediaClips) {
-      if (!clip.layerId) continue;
-      const asset = assets.get(clip.assetId);
-      if (!asset) continue;
-      sceneFor(asset, clip.layerId);
-    }
+    for (const target of additionalTargets(project.projectId, item, assets).values()) result.push(target);
+  }
+  return result;
+}
+
+/** Same first-layer assignment for preflight and playback. Compilation only names this song's sources. */
+function additionalTargets(projectId: string, item: ObsMediaScenePlan['rundown'][number], assets: ReadonlyMap<string, LinkMediaAsset>) {
+  const firstLayer = new Map<string, string>();
+  const result = new Map<string, ReturnType<typeof materialSceneTargets>[number]>();
+  for (const clip of item.referenceMediaClips) {
+    if (!clip.layerId) continue;
+    const asset = assets.get(clip.assetId);
+    if (!asset) continue;
+    if (!firstLayer.has(asset.id)) firstLayer.set(asset.id, clip.layerId);
+    if (firstLayer.get(asset.id) === clip.layerId) continue;
+    const key = JSON.stringify([asset.id, clip.layerId]);
+    if (result.has(key)) continue;
+    const base = materialSceneNames(projectId, asset);
+    const sceneName = `${base.sceneName}·轨道·${stableHash(`${item.id}:${clip.layerId}`)}`;
+    result.set(key, { asset, layerId: clip.layerId, sceneName, sourceName: `${sceneName}·来源` });
   }
   return result;
 }
@@ -186,17 +181,6 @@ export function lockedLayerMessage(layer: { name: string }): string { return `�
 
 export function managedMediaEventTimecode(event: ManagedMediaEvent, frameRate: MtcFrameRate) {
   return frameNumberToTimecode(event.frameNumber, frameRate);
-}
-
-/** First event strictly after the frame. Equal-frame stops and starts stay together. */
-export function firstMediaAfter(events: readonly ManagedMediaEvent[], frame: number): number {
-  let low = 0, high = events.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (events[middle]!.frameNumber <= frame) low = middle + 1;
-    else high = middle;
-  }
-  return low;
 }
 
 function compareManagedMediaEvents(left: ManagedMediaEvent, right: ManagedMediaEvent): number {

@@ -143,7 +143,7 @@ async function until(done: () => boolean): Promise<void> {
 const failedStart = (logs: readonly string[]): string | undefined => logs.find(line => line.startsWith('error 播放素材 · 视频 · failed'));
 
 /** The stop of a clip, which goes out as the song's picture is taken off (R14: at the close here, not at the stop). */
-const STOPPED = '[STOP SetInputMute SetSceneItemEnabled]', STARTED = '[SetSceneItemEnabled SetInputMute SetCurrentProgramScene PLAY]';
+const STOPPED = '[STOP SetInputMute SetSceneItemEnabled]', STARTED = '[SetSceneItemEnabled SetInputMute PLAY SetCurrentProgramScene]';
 
 it('OBS 照常执行：素材开始播放，到会话的结果是成功（2026-11-11 R3b）', async () => {
   watchSteps(); const test = setup();

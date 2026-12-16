@@ -30,9 +30,13 @@ export const nativeObsRetargetSchema = z.object({ version: z.literal(1), session
 export type NativeObsRetarget = z.infer<typeof nativeObsRetargetSchema>;
 export const nativeObsPreloadSchema = nativeObsPrepareSchema.extend({ positionMs: z.number().finite().min(0).max(86_400_000) });
 export type NativeObsPreload = z.infer<typeof nativeObsPreloadSchema>;
+const editorPictureSnapshot = obsProgramSnapshotSchema.refine(value =>
+  value.assets.every(asset => asset.kind !== 'audio') && value.item.referenceMediaClips.every(clip => clip.embeddedAudioEnabled === false),
+  'OBS 试听画面不能包含素材声音');
 export const editorPreviewPictureRequestSchema = z.discriminatedUnion('kind', [
-  nativeObsPreloadSchema.omit({ nextFiles: true, generation: true }).extend({ kind: z.literal('start') }),
-  z.object({ kind: z.literal('position'), sessionId: z.string().uuid(), positionMs: z.number().finite().min(0).max(86_400_000) }).strict(),
+  nativeObsPreloadSchema.omit({ nextFiles: true, generation: true }).extend({ kind: z.literal('start'), snapshot: editorPictureSnapshot }),
+  z.object({ kind: z.literal('position'), sessionId: z.string().uuid(), positionMs: z.number().finite().min(0).max(86_400_000),
+    seek: z.literal(true).optional(), snapshot: editorPictureSnapshot.optional() }).strict(),
   z.object({ kind: z.literal('stop'), sessionId: z.string().uuid() }).strict()
 ]);
 export type EditorPreviewPictureRequest = z.infer<typeof editorPreviewPictureRequestSchema>;

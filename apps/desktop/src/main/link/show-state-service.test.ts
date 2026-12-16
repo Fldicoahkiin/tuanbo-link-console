@@ -126,3 +126,19 @@ it('主进程跟随 P1 时由它定 P1：等下一首算拿着、跟丢了算断
   input = undefined; show.p1Changed();
   expect(show.current()).toMatchObject({ phase: 'idle' });
 });
+
+it('编辑器定位和单独准备只在本次停播期间有效，快速启停和窗口重载都撤回旧请求', async () => {
+  const { show, player } = await opened();
+  const edit = show.beginPictureEdit('editor.preview');
+  const prepare = show.beginPictureEdit('obs.standalonePrepare');
+  expect(edit() && prepare()).toBe(true);
+  player.changed(playing);
+  expect(edit()).toBe(false);
+  expect(() => show.beginPictureEdit('editor.preview')).toThrow();
+  player.changed(emptyInternalPlayerState);
+  expect(edit() || prepare()).toBe(false);
+  const latest = show.beginPictureEdit('editor.preview');
+  expect(latest()).toBe(true);
+  show.pageGone();
+  expect(latest()).toBe(false);
+});

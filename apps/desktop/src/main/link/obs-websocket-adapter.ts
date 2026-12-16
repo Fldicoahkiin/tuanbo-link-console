@@ -1,11 +1,13 @@
 import { ObsLiveEditor } from './obs-live-editor';
-import { checkObsRequests, checkObsSourceKinds, obsConnectFailure } from './obs-compatibility';
+import { checkObsRequests, obsConnectFailure } from './obs-compatibility';
 import { ObsRequestScheduler } from './obs-request-scheduler';
 import { encodeObsAudioWindow, selectObsAudioWindow } from './obs-audio-window';
 import { ObsSourceManager } from './obs-source-manager';
 import { ObsMediaScenes } from './obs-media-scenes';
 import { ObsVjEngine } from './obs-vj-engine';
 import type { VjFrameTarget } from '@tb/schema';
+import { PARTICLE_FILTER_KIND, SHUTTER_FILTER_KIND } from './obs-picture-layout';
+import { EXACT_OBS_VIDEO, type MediaCollectionCopy } from './obs-media-collection';
 import { MemoryMaterialOwnLooks, type MaterialOwnLooks } from './obs-material-own-looks';
 import type { ObsEditorPreview } from './obs-editor-preview';
 import { mkdir } from 'node:fs/promises';
@@ -35,6 +37,11 @@ export type ObsConnectionSnapshot = {
   /** Which connection this is: every time OBS becomes connected it gets a new number, so a check made on an earlier
    * connection is not shown for this one (status-center, check-basis.ts). */
   connection: number;
+  connectedAddress?: string;
+  revision: number;
+  particles?: 'ready' | 'missing' | 'unknown';
+  slowShutter?: 'ready' | 'missing' | 'unknown';
+  videoPositioning?: 'ready' | 'component' | 'collection' | 'unsupported';
 };
 
 export type ObsInventory = {
@@ -81,11 +88,15 @@ const MEDIA_ACTIONS: Record<Extract<LinkAction, { kind: 'obs.mediaAction' }>['ac
   previous: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PREVIOUS'
 };
 const DEFAULT_REQUEST_TIMEOUT_MS = 2_000;
+// OBS rebuilds the full source graph before acknowledging a collection change.
+// The reply and the matching event share this single offline maintenance budget.
+const COLLECTION_LOAD_MS = 10_000;
 
 export class ObsWebSocketAdapter implements LinkActionExecutor {
   readonly id = 'obs-websocket-5';
   readonly liveEditor: ObsLiveEditor;
   readonly sources: ObsSourceManager;
+  private changingCollection = false;
   readonly mediaScenes: ObsMediaScenes;
   readonly vj: ObsVjEngine;
   private readonly client: OBSWebSocket;
@@ -112,13 +123,14 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   /** Bumped by every connect, so a record from an earlier connection is checked first. */
   private connection = 0;
   private checkingReadiness = false;
-  private changingCollection = false;
+  private availableRequests = new Set<string>();
   private snapshot: ObsConnectionSnapshot = {
     status: 'disconnected',
     obsVersion: null,
     webSocketVersion: null,
     error: null,
-    connection: 0
+    connection: 0,
+    revision: 0
   };
 
   constructor(
@@ -127,7 +139,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     private readonly requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     readonly editorPreview?: ObsEditorPreview,
     /** Where the console's material decoders keep their own look in OBS (0.5.9 E16): on this machine in the app. */
-    ownLooks: MaterialOwnLooks = new MemoryMaterialOwnLooks()
+    ownLooks: MaterialOwnLooks = new MemoryMaterialOwnLooks(),
+    textureDirectory?: string,
+    private readonly confirmWindow?: (address: string, timeoutMs: number) => Promise<void>
   ) {
     this.client = client;
     this.requests = new ObsRequestScheduler(requestTimeoutMs, error => {
@@ -135,18 +149,11 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.updateSnapshot({ status: 'error', error: error.message });
     });
     this.liveEditor = new ObsLiveEditor(client, (operation, label) => this.request(operation, label), operation => this.requests.run('control', operation),
-      (sceneName, sceneItemId) => this.mediaScenes.beforeLiveTransform(sceneName, sceneItemId));
+      (sceneName, sceneItemId) => this.mediaScenes.beforeLiveTransform(sceneName, sceneItemId),
+      (width, height) => this.mediaScenes.observeCanvas(width, height));
     this.sources = new ObsSourceManager(client, (operation, label) => this.request(operation, label), operation => this.requests.run('control', operation));
     // Material scenes put the song's picture on air: the `program` tier (OBS 请求谁先发).
     // Prepared inside `preparePlaybackMedia` they stay in `background`.
-    this.mediaScenes = new ObsMediaScenes(client, (operation, label) => {
-      if (this.changingCollection) return Promise.reject(new Error('OBS 正在切换场景集合，已取消画面操作'));
-      const current = this.mediaScenes.collectionGuard();
-      return this.request(operation, label).then(result => {
-        if (!current()) throw new Error('OBS 场景集合已更换，旧画面操作的结果已作废');
-        return result;
-      });
-    }, operation => this.requests.run('program', () => this.requests.guarded(this.mediaScenes.collectionGuard(), operation)), ownLooks);
     this.vj = new ObsVjEngine(client, {
       run: operation => this.requests.run('control', operation),
       request: (operation, label) => this.request(operation, label),
@@ -156,28 +163,44 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     });
     this.client.on('CurrentSceneCollectionChanging', () => this.vj.invalidate());
     this.client.on('ConnectionClosed', () => this.vj.invalidate());
+    this.mediaScenes = new ObsMediaScenes(client, (operation, label) => {
+      if (this.changingCollection) return Promise.reject(new Error('OBS 正在切换场景集合，已取消画面操作'));
+      const current = this.mediaScenes.collectionGuard();
+      return this.requests.guarded(current, () => this.request(operation, label)).then(result => {
+        if (!current()) throw new Error('OBS 场景集合已更换，旧画面操作的结果已作废');
+        return result;
+      });
+    }, operation => this.requests.run('program', () => this.requests.guarded(this.mediaScenes.collectionGuard(), operation)), ownLooks,
+      () => this.markVideoCollectionUpgrade(), textureDirectory);
     for (const event of ['SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged'] as const) {
       this.client.on(event, () => this.mediaScenes.invalidateScenes());
     }
     this.client.on('SceneRemoved', ({ sceneName }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.clear();
-      if (sceneName === VJ_OBS_PREFIX + VJ_MIXER_LABEL) this.vj.invalidate();
+      else this.mediaScenes.invalidateCamera(sceneName);
     });
     this.client.on('SceneNameChanged', ({ oldSceneName }) => {
       if (oldSceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.clear();
-      else this.mediaScenes.invalidateLayout();
-      if (oldSceneName === VJ_OBS_PREFIX + VJ_MIXER_LABEL) this.vj.invalidate();
+      else { this.mediaScenes.invalidateCamera(oldSceneName); this.mediaScenes.invalidateLayout(); }
     });
     this.client.on('InputNameChanged', () => this.mediaScenes.invalidateLayout());
     this.client.on('SceneItemEnableStateChanged', ({ sceneName, sceneItemId, sceneItemEnabled }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeVisibility(sceneItemId, sceneItemEnabled);
+      else if (!sceneItemEnabled) this.mediaScenes.cameraReferenceChanged(sceneName);
     });
     this.client.on('SceneItemListReindexed', ({ sceneName, sceneItems }) => {
       if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeOrder(sceneItems);
     });
-    for (const event of ['SceneItemCreated', 'SceneItemRemoved'] as const) {
-      this.client.on(event, ({ sceneName }) => { if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.invalidateLayout(); });
-    }
+    this.client.on('SceneItemCreated', ({ sceneName, sceneUuid, sceneItemId, sourceName, sourceUuid }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeCreated(sceneUuid, sourceName, sceneItemId, sourceUuid);
+      else this.mediaScenes.cameraReferenceChanged(sceneName, { sourceUuid, sceneItemId });
+    });
+    this.client.on('SceneItemRemoved', ({ sceneName, sceneItemId, sourceName }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) {
+        this.mediaScenes.invalidateCamera(sourceName, sceneItemId);
+        this.mediaScenes.invalidateLayout();
+      } else this.mediaScenes.cameraReferenceChanged(sceneName);
+    });
     this.client.on('CurrentSceneCollectionChanging', () => {
       this.changingCollection = true;
       this.mediaScenes.clear();
@@ -187,6 +210,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.changingCollection = false;
     });
     this.client.on('CurrentProgramSceneChanged', ({ sceneName }) => {
+      this.mediaScenes.programChanged();
       for (const listener of this.programListeners) listener(sceneName);
     });
     this.client.on('SceneTransitionStarted', () => { this.transitioning = true; });
@@ -194,8 +218,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     const musicChanged = (): void => { this.musicCarried.clear(); this.musicEpoch++; };
     for (const event of ['SceneRemoved', 'SceneNameChanged', 'SceneListChanged', 'CurrentSceneCollectionChanged', 'InputNameChanged', 'SceneItemCreated',
       'SceneItemRemoved', 'SceneItemEnableStateChanged'] as const) this.client.on(event, musicChanged);
+    this.client.on('CurrentProfileChanged', () => this.mediaScenes.invalidateCanvas());
     const inventoryChanged = (): void => { for (const listener of this.inventoryListeners) listener(); };
-    for (const event of ['SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged', 'CurrentSceneCollectionChanged', 'InputCreated', 'InputRemoved', 'InputNameChanged', 'SceneItemCreated', 'SceneItemRemoved'] as const) {
+    for (const event of ['CurrentProfileChanged', 'SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged', 'CurrentSceneCollectionChanged', 'InputCreated', 'InputRemoved', 'InputNameChanged', 'SceneItemCreated', 'SceneItemRemoved'] as const) {
       this.client.on(event, inventoryChanged);
     }
     // What this app showed may have changed in OBS: another scene collection (an
@@ -234,6 +259,90 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   getSnapshot(): ObsConnectionSnapshot {
     return { ...this.snapshot };
+  }
+
+  async checkShutter(): Promise<void> {
+    this.assertConnected();
+    const connection = this.connection;
+    if (!this.availableRequests.has('GetSourceFilterKindList')) {
+      this.updateSnapshot({ slowShutter: 'unknown', particles: 'unknown' });
+      return;
+    }
+    try {
+      const list = await this.request(() => this.client.call('GetSourceFilterKindList'), '检查 OBS 慢门和粒子滤镜');
+      this.requireCurrentConnection(connection);
+      const particles = list.sourceFilterKinds.includes(PARTICLE_FILTER_KIND);
+      this.mediaScenes.configureParticleFilter(particles);
+      this.updateSnapshot({
+        slowShutter: list.sourceFilterKinds.includes(SHUTTER_FILTER_KIND) ? 'ready' : 'missing',
+        particles: particles ? 'ready' : 'missing'
+      });
+    } catch (error) {
+      if (connection === this.connection && this.snapshot.status === 'connected') this.updateSnapshot({ slowShutter: 'unknown', particles: 'unknown' });
+      throw error;
+    }
+  }
+
+  markVideoCollectionUpgrade(): void {
+    if (this.snapshot.videoPositioning === 'ready') this.updateSnapshot({ videoPositioning: 'collection' });
+  }
+
+  markVideoVersionUnsupported(): void {
+    if (this.snapshot.videoPositioning === 'component') this.updateSnapshot({ videoPositioning: 'unsupported' });
+  }
+
+  async currentCollectionName(): Promise<string> {
+    return (await this.request(() => this.client.call('GetSceneCollectionList'), '读取正在使用的场景集合')).currentSceneCollectionName;
+  }
+
+  async selectOriginalVideoCollection(plan: MediaCollectionCopy, canSwitch: () => boolean): Promise<void> {
+    if (this.snapshot.videoPositioning !== 'ready' && this.snapshot.videoPositioning !== 'collection') return;
+    await this.openVideoCollection(plan, canSwitch);
+    this.updateSnapshot({ videoPositioning: 'ready' });
+  }
+
+  private async openVideoCollection(plan: MediaCollectionCopy, canSwitch: () => boolean): Promise<void> {
+    const connection = this.connection;
+    const list = await this.request(() => this.client.call('GetSceneCollectionList'), '读取 OBS 场景集合');
+    if (list.currentSceneCollectionName !== plan.copy && list.currentSceneCollectionName !== plan.original)
+      throw new Error('OBS 已切到另一个场景集合，请重新检查组件');
+    const switching = list.currentSceneCollectionName === plan.original;
+    try {
+      this.requireCurrentConnection(connection);
+      if (switching) await this.switchStoppedCollection(plan.original, plan.copy, canSwitch);
+      this.requireCurrentConnection(connection);
+      const readback = await this.request(() => this.client.call('GetInputList', { inputKind: EXACT_OBS_VIDEO }), '核对升级的素材来源');
+      this.requireCurrentConnection(connection);
+      if (await this.currentCollectionName() !== plan.copy) throw new Error('OBS 已切到其他场景集合，请重新检查组件');
+      this.requireCurrentConnection(connection);
+      const upgraded = new Set(readback.inputs.map(input => input.inputName));
+      if (!plan.inputs.every(name => upgraded.has(name))) throw new Error('OBS 未能确认升级后的所有素材来源');
+    } catch (error) {
+      if (switching && connection === this.connection && !this.changingCollection && this.snapshot.status !== 'error' && this.snapshot.status !== 'disconnected') {
+        const current = await this.request(() => this.client.call('GetSceneCollectionList'), '核对升级过程中使用的集合');
+        if (connection === this.connection && current.currentSceneCollectionName === plan.copy) await this.switchStoppedCollection(plan.copy, plan.original, canSwitch);
+      }
+      throw error;
+    }
+  }
+
+  private async switchStoppedCollection(from: string, to: string, canSwitch: () => boolean): Promise<void> {
+    const list = await this.request(() => this.client.call('GetSceneCollectionList'), '检查待打开的场景集合');
+    if (list.currentSceneCollectionName !== from || list.sceneCollections.filter(name => name === to).length !== 1)
+      throw new Error('OBS 场景集合已变化或还没加载副本，请重新检查组件');
+    const status = await this.requests.run('background', () => this.queryOutputs());
+    if (!canSwitch() || status.streaming || status.recording) throw new Error('OBS 已在输出，停止节目、推流和录像后再升级素材定位');
+    let signal!: () => void;
+    const changed = new Promise<void>(resolve => { signal = resolve; });
+    const onChange = (event: { sceneCollectionName: string }): void => { if (event.sceneCollectionName === to) signal(); };
+    this.client.on('CurrentSceneCollectionChanged', onChange);
+    try {
+      await this.requests.request(async () => {
+        if (!canSwitch()) throw new Error('节目已经开始，请停止后再升级素材定位');
+        await this.client.call('SetCurrentSceneCollection', { sceneCollectionName: to });
+        await changed;
+      }, '打开场景集合', COLLECTION_LOAD_MS);
+    } finally { this.client.off('CurrentSceneCollectionChanged', onChange); }
   }
 
   /** Read-only audit: monitor audio must never be captured by desktop or process inputs. */
@@ -281,7 +390,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     return () => this.programListeners.delete(listener);
   }
 
-  async connect(url: string, password: string, timeoutMs = 10_000): Promise<ObsConnectionSnapshot> {
+  async connect(url: string, password: string, timeoutMs = 10_000, diagnoseLocal?: (error: unknown) => Promise<string | null>,
+    startup?: { plan: MediaCollectionCopy; canSwitch: () => boolean; failed: (error: unknown) => Promise<unknown> }): Promise<ObsConnectionSnapshot> {
     this.requests.invalidate(new Error('OBS 正在更换连接，旧请求已取消'));
     this.mediaScenes.clear(); this.changingCollection = false;
     const connection = ++this.connection;
@@ -301,12 +411,40 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       checkObsRequests(version.obsVersion, version.availableRequests);
       const kinds = await this.readWhenReady(connection, deadline, () => this.client.call('GetInputKindList'), 'OBS 来源类型检查');
       this.requireCurrentConnection(connection);
-      checkObsSourceKinds(version.obsVersion, kinds.inputKinds);
+      if (this.confirmWindow) {
+        const remaining = Math.ceil(deadline - performance.now());
+        if (remaining <= 0) throw new Error('等待 OBS 启动超时，请查看 OBS 窗口是否有提示');
+        await withTimeout(this.confirmWindow(url, Math.min(remaining, this.requestTimeoutMs)), remaining, '等待 OBS 主窗口响应');
+        this.requireCurrentConnection(connection);
+      }
+      this.availableRequests = new Set(version.availableRequests);
+      this.mediaScenes.clear(); this.changingCollection = false;
+      this.mediaScenes.configureInputKinds(kinds.inputKinds);
+      this.mediaScenes.configureLocalProgramRead(this.availableRequests.has('GetCurrentProgramScene')
+        && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname));
+      this.requests.connect();
+      // Publishing 'connected' starts editor preloads immediately. A legacy input
+      // discovered then used to cancel the pending switch to the prepared copy.
+      let videoPositioning: ObsConnectionSnapshot['videoPositioning'] = kinds.inputKinds.includes(EXACT_OBS_VIDEO) ? 'ready' : 'component';
+      if (startup && videoPositioning === 'ready') {
+        try {
+          await this.openVideoCollection(startup.plan, () => connection === this.connection && startup.canSwitch());
+        } catch (error) {
+          this.requireCurrentConnection(connection);
+          // A refused upgrade can leave the original usable. An invalidated
+          // scheduler or an unfinished switch must never publish 'connected'.
+          if (this.snapshot.status === 'error' || this.changingCollection) throw error;
+          videoPositioning = 'collection';
+          await startup.failed(error);
+        }
+        this.requireCurrentConnection(connection);
+      }
       this.checkingReadiness = false;
       this.editorPreview?.configure(url);
-      this.requests.connect();
       this.updateSnapshot({
         status: 'connected',
+        connectedAddress: url,
+        videoPositioning,
         obsVersion: version.obsVersion,
         webSocketVersion: version.obsWebSocketVersion,
         error: null
@@ -317,7 +455,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.checkingReadiness = false;
       await this.client.disconnect();
       this.requireCurrentConnection(connection);
-      const message = obsConnectFailure(error);
+      const message = await diagnoseLocal?.(error) ?? obsConnectFailure(error);
+      this.requireCurrentConnection(connection);
       this.updateSnapshot({ status: 'error', error: message });
       throw new Error(`OBS WebSocket 连接失败：${message}`, { cause: error });
     }
@@ -358,7 +497,12 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   execute(action: LinkAction): Promise<void> {
     const urgent = action.kind === 'obs.mediaAction' && (action.action === 'stop' || action.action === 'pause');
-    return this.requests.run(urgent ? 'urgent' : 'program', () => this.executeAction(action));
+    if (this.changingCollection) return Promise.reject(new Error('OBS 正在切换场景集合，已取消画面操作'));
+    const current = this.mediaScenes.collectionGuard();
+    return this.requests.run(urgent ? 'urgent' : 'program', () => this.requests.guarded(current, async () => {
+      await this.executeAction(action);
+      if (!current()) throw new Error('OBS 场景集合已更换，旧画面操作的结果已作废');
+    }));
   }
 
   guardPlaybackOperation<T>(canSend: () => boolean, operation: () => Promise<T>, dispatched?: () => void): Promise<T> {
@@ -373,23 +517,27 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     if (this.snapshot.status !== 'connected') throw new Error('OBS WebSocket 还没连接');
 
     switch (action.kind) {
-      case 'obs.setProgramScene':
-        if (action.sceneLayers) { await this.mediaScenes.compose(action.sceneName, action.sceneLayers); return; }
-        if (action.transition) {
+      case 'obs.setProgramScene': {
+        const sceneName = action.sceneLayers ? MANAGED_OBS_SCENE_NAME : action.sceneName;
+        const present = () => action.sceneLayers
+          ? this.mediaScenes.compose(action.sceneName, action.sceneLayers, action.cameraLook, action.updateLayersOnly && !action.transition)
+          : this.mediaScenes.switchScene(action.sceneName);
+        if (action.transition && !action.transition.disabled) {
           const desiredTransition = action.transition;
           await this.request(() => this.client.call('SetCurrentSceneTransition', { transitionName: desiredTransition.name }), 'SetCurrentSceneTransition');
           const transition = await this.request(() => this.client.call('GetCurrentSceneTransition'), 'GetCurrentSceneTransition');
           if (!transition.transitionFixed) await this.request(() => this.client.call('SetCurrentSceneTransitionDuration', { transitionDuration: desiredTransition.durationMs }), 'SetCurrentSceneTransitionDuration');
-          const override = await this.request(() => this.client.call('GetSceneSceneTransitionOverride', { sceneName: action.sceneName }), 'GetSceneSceneTransitionOverride');
+          const override = await this.request(() => this.client.call('GetSceneSceneTransitionOverride', { sceneName }), 'GetSceneSceneTransitionOverride');
           if (override.transitionName) {
-            await this.request(() => this.client.call('SetSceneSceneTransitionOverride', { sceneName: action.sceneName, transitionName: '', transitionDuration: 0 }), 'SetSceneSceneTransitionOverride');
-            try { await this.mediaScenes.switchScene(action.sceneName); }
-            finally { await this.request(() => this.client.call('SetSceneSceneTransitionOverride', { sceneName: action.sceneName, transitionName: override.transitionName, transitionDuration: override.transitionDuration }), '恢复场景转场覆盖'); }
+            await this.request(() => this.client.call('SetSceneSceneTransitionOverride', { sceneName, transitionName: '', transitionDuration: 0 }), 'SetSceneSceneTransitionOverride');
+            try { await present(); }
+            finally { await this.request(() => this.client.call('SetSceneSceneTransitionOverride', { sceneName, transitionName: override.transitionName, transitionDuration: override.transitionDuration }), '恢复场景转场覆盖'); }
             return;
           }
         }
-        await this.mediaScenes.switchScene(action.sceneName);
+        await present();
         return;
+      }
       case 'obs.setSceneItemEnabled': {
         const sceneItemId = action.sceneName === MANAGED_OBS_SCENE_NAME
           ? await this.ensureManagedSceneItem(action.sourceName)
@@ -495,11 +643,13 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     const kind = collectNameValueMap(inputs.inputs, 'inputName', 'inputKind')[name];
     if (!enabled && kind === undefined) return;
     if (kind !== undefined && kind !== 'wasapi_process_output_capture') throw new Error('联动台的音频来源名称被其他类型的来源占用了，请在 OBS 里改名');
-    await this.mediaScenes.ensureOutput();
-    const initialWindow = windowClass ? encodeObsAudioWindow(executable, title, windowClass) : null;
     if (kind === undefined) {
       const kinds = await this.request(() => this.client.call('GetInputKindList'), 'GetInputKindList');
       if (!kinds.inputKinds.includes('wasapi_process_output_capture')) throw new Error('当前的 OBS 或 Windows 版本不支持应用音频采集，联动台的音乐暂时送不进 OBS');
+    }
+    await this.mediaScenes.ensureOutput();
+    const initialWindow = windowClass ? encodeObsAudioWindow(executable, title, windowClass) : null;
+    if (kind === undefined) {
       await this.request(() => this.client.call('CreateInput', { sceneName: MANAGED_OBS_SCENE_NAME, inputName: name,
         inputKind: 'wasapi_process_output_capture', inputSettings: initialWindow ? { window: initialWindow, priority: 0 } : {}, sceneItemEnabled: false }), 'CreateInput');
     }
@@ -588,7 +738,8 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
         if (inputName === null) { read.push({ sourceName: decoder.sourceName, state: 'absent', driftMs: null }); continue; }
         const status = await this.request(() => this.client.call('GetMediaInputStatus', { inputName }), '读回素材播放位置');
         const state = MEDIA_READ_STATES[status.mediaState] ?? 'other';
-        const driftMs = state === 'playing' && typeof status.mediaCursor === 'number' ? status.mediaCursor - decoder.positionAt(performance.now()) : null;
+        const driftMs = state === 'playing' && typeof status.mediaCursor === 'number'
+          && !this.mediaScenes.isStartupCursor(inputName, status.mediaCursor) ? status.mediaCursor - decoder.positionAt(performance.now()) : null;
         read.push({ sourceName: decoder.sourceName, state, driftMs });
       }
       const music: MusicReading = this.globalMusicActive ? await this.globalMusicReading()
@@ -662,6 +813,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       this.request(() => this.client.call('GetSceneTransitionList'), 'GetSceneTransitionList'),
       this.request(() => this.client.call('GetVideoSettings'), 'GetVideoSettings')
     ]);
+    this.mediaScenes.observeCanvas(videoResponse.baseWidth, videoResponse.baseHeight);
     const scenes = collectNames(sceneResponse.scenes, 'sceneName');
     const inputs = collectNames(inputResponse.inputs, 'inputName');
     const inputKinds = collectNameValueMap(inputResponse.inputs, 'inputName', 'inputKind');
@@ -687,6 +839,10 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       if (groupNames.length === 0) break;
       await forEachBounded(groupNames, async (groupName) => {
         visitedGroups.add(groupName);
+        if (!this.availableRequests.has('GetGroupSceneItemList')) {
+          sourceSizeErrors[groupName] = '当前 OBS 无法读取分组内的来源，其他场景仍可使用';
+          return;
+        }
         const response = await this.request(() => this.client.call('GetGroupSceneItemList', { sceneName: groupName }), 'GetGroupSceneItemList');
         sceneItems[groupName] = collectNames(response.sceneItems, 'sourceName');
         sceneItemTransforms[groupName] = collectSceneItemTransforms(response.sceneItems);
@@ -697,7 +853,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     }
     const detailInputs = details ? inputs.filter(name => details.inputs.has(name)) : inputs;
     const monitorInputs = detailInputs.filter((inputName) => inputKinds[inputName] === 'monitor_capture');
-    const monitorResponse = monitorInputs.length > 0
+    const canReadMonitor = ['GetMonitorList', 'GetInputSettings', 'GetInputPropertiesListPropertyItems'].every(name => this.availableRequests.has(name));
+    if (!canReadMonitor) for (const name of monitorInputs) sourceSizeErrors[name] = '当前 OBS 无法读取这台显示器的尺寸';
+    const monitorResponse = monitorInputs.length > 0 && canReadMonitor
       ? await this.request(() => this.client.call('GetMonitorList'), 'GetMonitorList')
       : null;
     await forEachBounded(detailInputs, async (inputName) => {
@@ -818,6 +976,10 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   private async readOutputStatusInSession(): Promise<ObsOutputStatus> {
     this.assertConnected();
+    return this.queryOutputs();
+  }
+
+  private async queryOutputs(): Promise<ObsOutputStatus> {
     const [stream, record] = await Promise.all([
       this.request(() => this.client.call('GetStreamStatus'), 'GetStreamStatus'),
       this.request(() => this.client.call('GetRecordStatus'), 'GetRecordStatus')
@@ -959,7 +1121,13 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   private updateSnapshot(update: Partial<Omit<ObsConnectionSnapshot, 'connection'>>): void {
     const connection = update.status === 'connected' && this.snapshot.status !== 'connected' ? this.snapshot.connection + 1 : this.snapshot.connection;
-    this.snapshot = { ...this.snapshot, ...update, connection };
+    this.snapshot = { ...this.snapshot, ...update, connection, revision: this.snapshot.revision + 1 };
+    if (this.snapshot.status !== 'connected') {
+      delete this.snapshot.connectedAddress;
+      delete this.snapshot.videoPositioning;
+      delete this.snapshot.slowShutter;
+      delete this.snapshot.particles;
+    }
     const snapshot = this.getSnapshot();
     for (const listener of this.listeners) listener(snapshot);
   }

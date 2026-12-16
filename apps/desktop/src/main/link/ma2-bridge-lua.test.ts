@@ -414,6 +414,47 @@ it('内部选曲对象保留占位标记，第零帧的事件计入时间范围'
   expect(JSON.parse(await wire.exchange(requestId(2), 'TCRANGES', 1, '', () => undefined))).toMatchObject({ entries: [{ target: 9900, internal: true, last: '0' }] });
 });
 
+it.each(['LIST', 'LISTSEQ', 'TCRANGES'] as const)('复查 %s 原生目录时相同内容不重传，改名和换 Show 当场可见', async op => {
+  const desk = new Ma2LuaConsole();
+  const wire = new Ma2NetworkWire(desk, false, undefined, true);
+  const type = op === 'LISTSEQ' ? 'Sequence' : 'Timecode';
+  const assign = (n: number, name: string) => desk.set(`${type} ${n}`, { name, xml: timecodeXml(n, [[7, n]], name) });
+  for (let i = 1; i <= 96; i++) assign(i, '控台素材'.repeat(15) + i);
+  const read = async (n: number) => {
+    const at = desk.lines.length;
+    const value = await wire.exchange(requestId(n), op, 1, '', () => undefined);
+    const chunks = desk.lines.slice(at).filter(line => line.includes("'readbatch'") || line.includes("'read'")).length;
+    return { value, chunks };
+  };
+  const before = await read(1);
+  expect(before.chunks).toBeGreaterThan(0);
+  expect(await read(2)).toEqual({ value: before.value, chunks: 0 });
+  assign(74, '现场改名');
+  const changed = await read(3);
+  expect(changed.value).toContain('现场改名');
+  expect(changed.chunks).toBeGreaterThan(0);
+  desk.lua("FAKE.vars.SHOWFILE='another_show'");
+  expect((await read(4)).value).toContain('another_show');
+  expect(wire.unreleasedRequests).toEqual([]);
+});
+
+it('复查当前歌曲时仍导出序列，新时间戳和新的 Cue 名都来自本次读回', async () => {
+  const desk = new Ma2LuaConsole();
+  const wire = new Ma2NetworkWire(desk, false, undefined, true);
+  const xml = timecodeXml(9902, [[3, 1]], '现场节目'.repeat(1500));
+  desk.set('Timecode 9902', { xml }); desk.set('Sequence 3', { xml: sequenceXml(3) });
+  const read = (n: number) => wire.exchange(requestId(n), 'SCOPE', 9902, 'edit:', () => undefined);
+  const first = await read(1);
+  const at = desk.lines.length;
+  const second = await read(2);
+  expect(second).not.toBe(first);
+  expect(second.slice(second.indexOf('<Timecode '))).toBe(first.slice(first.indexOf('<Timecode ')));
+  expect(desk.lines.slice(at)).toHaveLength(1);
+  expect(desk.commands().filter(c => c.startsWith('Export Sequence 3 '))).toHaveLength(2);
+  desk.set('Sequence 3', { xml: sequenceXml(3).replace('name="一"', 'name="已核对"') });
+  expect(await read(3)).toContain('name="已核对"');
+});
+
 it('50 条时间线分散到 9999：跨空号和分步边界，范围、编号和每个 Cue 都读全', async () => {
   const ma2 = new Ma2LuaConsole();
   const numbers = Array.from({ length: 50 }, (_, index) => index === 49 ? 9999 : index * 203 + 1);
@@ -569,8 +610,53 @@ it.each(['edit:3', 'edit:'])('新增或移动 Cue 的预览只导出一次序列
   expect(desk.commands().some(cmd => cmd.startsWith('Import '))).toBe(false);
 });
 
-it.each(['beginsync', 'run'])('两个 Show 的编号和内容相同，在 %s 前切换也不能覆盖另一个 Show', async action => {
+function previousDeltaBridge(desk: Ma2LuaConsole): void {
+  // Previous builds accepted through inline_limit and ignored extra arguments.
+  desk.lua('local old=TBLINK_NET;TBLINK_NET=function(...) local args=table.pack(...);return old(table.unpack(args,1,15)) end');
+}
+
+it.each([false, true])('短改动只预约一次，写前核对与回读都保留，旧版连接组件 %s', async previous => {
   const desk = new Ma2LuaConsole();
+  if (previous) previousDeltaBridge(desk);
+  const xml = timecodeXml(9902, [[3, 1]]);
+  desk.set('Timecode 9902', { xml }); desk.set('Sequence 3', { xml: sequenceXml(3) });
+  const wire = new Ma2NetworkWire(desk, false, undefined, true);
+  const snap = await wire.exchange(requestId(1), 'SCOPE', 9902, 'edit:', () => undefined);
+  const from = desk.lines.length;
+  let gated = false;
+  const after = await wire.exchange(requestId(2), 'SYNC', 9902, syncBody(snap, xml.replace('time="15"', 'time="27"')), () => undefined,
+    undefined, undefined, (_done, beforeImport) => {
+      if (!beforeImport) return;
+      expect(desk.commands().some(c => c.startsWith('Import '))).toBe(false);
+      gated = true;
+    });
+  expect(gated).toBe(true);
+  expect(after).toContain('time="27"');
+  expect(after).toContain('<Sequ index="2"');
+  const actions = desk.lines.slice(from).map(line => /','([a-z]+)','/.exec(line)?.[1]);
+  expect(actions.slice(0, -2)).toEqual(previous ? ['beginsync', 'chunk', 'run'] : ['beginsync']);
+  expect(actions.slice(-2)).toEqual(['step', 'step']);
+  expect(desk.commands().filter(c => c.startsWith('Import '))).toHaveLength(1);
+  expect(wire.unreleasedRequests).toEqual([]);
+});
+
+it('短改动在预检后开始播放，放弃写入并释放预约', async () => {
+  const desk = new Ma2LuaConsole();
+  const xml = timecodeXml(9902, [[3, 1]]);
+  desk.set('Timecode 9902', { xml }); desk.set('Sequence 3', { xml: sequenceXml(3) });
+  const wire = new Ma2NetworkWire(desk, false, undefined, true);
+  const snap = await wire.exchange(requestId(1), 'SCOPE', 9902, 'edit:', () => undefined);
+  await expect(wire.exchange(requestId(2), 'SYNC', 9902, syncBody(snap, xml.replace('time="15"', 'time="27"')), () => undefined,
+    undefined, undefined, (_done, beforeImport) => {
+      if (beforeImport) throw new Error('开始播放');
+    })).rejects.toMatchObject({ message: '开始播放', sent: false });
+  expect(desk.commands().some(c => c.startsWith('Import '))).toBe(false);
+  expect(wire.unreleasedRequests).toEqual([]);
+});
+
+it.each(['beginsync', 'run', 'step'])('两个 Show 的编号和内容相同，在 %s 前切换也不能覆盖另一个 Show', async action => {
+  const desk = new Ma2LuaConsole();
+  if (action === 'run') previousDeltaBridge(desk);
   const xml = timecodeXml(9902, [[3, 1]]);
   desk.set('Timecode 9902', { xml }); desk.set('Sequence 3', { xml: sequenceXml(3) });
   const wire = new Ma2NetworkWire(desk, false, undefined, true);

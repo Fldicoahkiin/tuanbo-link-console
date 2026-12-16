@@ -54,7 +54,9 @@ export function ma2NetworkWaitStatus(network: Pick<Ma2NetworkStatus, 'relogin' |
 
 /** Live transport state wins over results of an earlier connection/inventory check. */
 export function obsConnectionStatus(obs: LinkObsSnapshot): ConnectionStatus {
-  if (obs.status === 'connected') return { state: 'ready', value: '已连接', detail: 'OBS 已连接；预览和场景清单另外检查' };
+  if (obs.status === 'connected') return obs.connectedAddress
+    ? { state: 'ready', value: '已连接', detail: obs.connectedAddress }
+    : { state: 'warning', value: '未确认', detail: '未能确认当前连接的 OBS 地址，请断开后重新连接。' };
   // OBS reconnecting by itself after it dropped (R7): waiting, not red, until the limit.
   const auto = obs.autoReconnect;
   if (auto?.state === 'gave-up') return { state: 'error', value: '自动重连没成功', detail: auto.text };

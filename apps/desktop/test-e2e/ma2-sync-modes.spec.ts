@@ -38,7 +38,7 @@ test('灯光工作台里选同步方式：写入方式三选一、控台改动�
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
 
-    await expect(sync.getByRole('status')).toHaveText('未关联控台时间线');
+    await expect(sync.getByRole('status', { name: '同步状态' })).toHaveText('未关联控台时间线');
     await sync.getByRole('button', { name: '同步', exact: true }).click();
     const details = page.getByRole('dialog', { name: '同步状态详情' });
     await expect(details).toContainText('同步方式：覆盖 · 以联动台为准');
@@ -83,16 +83,16 @@ test('工作台同步按钮显示真实核对状态，重复打开详情不会�
     const side = page.getByRole('region', { name: '灯光同步操作' });
     const button = side.getByRole('button', { name: '同步', exact: true });
     const reads = () => app.evaluate(() => Number(process.env.TBLINK_SIDEBAR_READS ?? 0));
-    await expect(side.getByRole('status')).toContainText('尚未核对');
+    await expect(side.getByRole('status', { name: '同步状态' })).toContainText('尚未核对');
     expect(await reads()).toBe(0);
     await button.click();
     await expect.poll(reads).toBe(1);
-    await expect(side.getByRole('status')).toContainText('正在核对控台');
+    await expect(side.getByRole('status', { name: '同步状态' })).toContainText('正在核对控台');
     await page.keyboard.press('Escape');
     await button.click();
     expect(await reads()).toBe(1);
     await app.evaluate(({ ipcMain }) => ipcMain.emit('test:release-sidebar-read'));
-    await expect(side.getByRole('status')).toContainText('已同步');
+    await expect(side.getByRole('status', { name: '同步状态' })).toContainText('已同步');
     await expect(page.getByRole('dialog', { name: '同步状态详情' })).toContainText('控台确认于');
     expect(await reads()).toBe(1);
   } finally { await closeDiscarding(app); }

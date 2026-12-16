@@ -30,8 +30,16 @@
 
 ## MA2 同步
 
-2026-12-13 连接方式默认 MIDI，已有明确选择优先。ma2-mode-store.ts 选择对应的历史配置。选好双向编辑接口并保存后，MIDI 和网线共用托管连接与同步流程。空白 MIDI 设置只发原有时间码。M4 读取和小改动可省略双方都能还原的字段，校验仍以完整消息为准。M3 插件继续使用原有传输格式。见 ma2-mode-store.test.ts 和 ma2-midi-settings.browser.spec.ts。
+2026-12-16，网线复读时，`ma2-catalog-page.ts` 与控台各留最近 16 页。每次重新导出并比较原生时间线，只有同一 Show、同一请求编号且除导出头外完全一致的条目才回确认。每轮重新取序列并核对引用。目录和短快照由 `ma2-network-wire.ts` 还原本次逐字核对过的内容，新的文件头或读数照常返回。连续小改动先读一次当前编排，最多 256 字节的改动可随预约执行只读预检。写前仍单独检查节目是否停止，写后仍读回时间线和序列。见 `ma2-catalog.test.ts`、`ma2-bridge-lua.test.ts`、`ma2-network-wire.test.ts` 和 `ma2-apply-service.test.ts`。
 
+2026-12-15，已关联目标核对起点后，重叠只影响播放提示。用 `ma2OverlapNote` 识别占用冲突。同一次手动核对的时段只在当前连接及 Show 内使用一次，正常时段未变化且触发及选曲均已验证时，原区间内改点不再扫描第二遍。写前比较、备份和回读仍保留。见 `apps/desktop/src/main/link/ma2-apply-service.test.ts`、`apps/desktop/src/renderer/src/link/runtime/ma2-realtime-session.test.ts`。
+
+起点建议和整理计划共用 `packages/core/src/ma2-timeline-properties.ts`，总时间轴统一经 `apps/desktop/src/renderer/src/link/runtime/ma2-timeline-actions.ts` 执行。单条删除只在新版桥写前重新导出完整对象并核对，见 `apps/desktop/src/main/link/ma2-timeline-edit.test.ts` 和 `packages/core/src/ma2-timeline-switch.test.ts`。
+
+
+2026-12-12，手动同步新增或移到原结尾的末个 Go/Goto 时，录制的配对松键算在这一步里。只用参与播放的轨道判断后面是否另有结束动作，保留操作员设置的更长结尾和独立 Off。检查下一首的安全间隔仍计入静音轨占用的时间。已写入控台的旧时间线不会随播放器更新自动改写。见 `ma2-event-write.test.ts` 和 `ma2-apply-service.test.ts`。
+
+2026-12-13 连接方式默认 MIDI，已有明确选择优先。ma2-mode-store.ts 选择对应的历史配置。选好双向编辑接口并保存后，MIDI 和网线共用托管连接与同步流程。空白 MIDI 设置只发原有时间码。M4 读取和小改动可省略双方都能还原的字段，校验仍以完整消息为准。M3 插件继续使用原有传输格式。见 ma2-mode-store.test.ts 和 ma2-midi-settings.browser.spec.ts。
 2026-12-13 双向 MIDI M3 试用沿用以下逐首同步、备份、三方合并及读回规则。Ma2MidiLine 只传已定义操作和参数，插件在控台端执行预装动作。连续请求以完整回复确认下一次会话序号，大包双向无损压缩。取消或出错不重放写入。ma2-midi-line.test.ts 检查乱序、损坏、过期副本和切换 Show，实机未验。
 
 完整读取控台时，联动台分组取时间线原生 XML，同一组引用的序列集中读一次。控台在读取序列后重新导出有关的时间线，两次内容一致时只回确认，发生变化则逐条报告。一次读取结束时仍复核时间线和序列目录。完整序列库读取在控台内双读 Cue 的索引、编号和名称，一组只传一次；读取进度每批最多 16 个序列，逐个文件保存完成后才通知界面。见 `ma2-catalog.test.ts`、`ma2-native-library.test.ts` 和 `ma2-material-recovery.test.ts`。
@@ -126,6 +134,7 @@
 
 ## 执行器按键和推杆走哪条通道
 
+
 2026-12-13 明确选择双向 MIDI M3 时，按键仍走插件。推杆仅在 ma2-midi-faders.ts 读到控台的状态和百分比时开放。一次只发送一个值，连续拖动同一根推杆只保留还没发出的最新值。不会登录网页遥控或把发送值当成实测值。ma2-midi-line.test.ts 使用模拟属性，实体控台待验。
 
 `apps/desktop/src/main/link/ma2-executor-channel.ts`（2026-11-11）：推杆和推杆页的按键走网页遥控；执行器页 Button 区（101–190）的按键默认走控台插件，和 0.5.8 一样，这时对控台不多连、不多读。操作员在 Button 栏的小菜单里选了网页遥控（每台电脑记住，`runtime/ma2-realtime-preference.ts`）才去试读 Button 区，读回的格号和请求的一致才走网页遥控，否则照旧走插件并写明原因；1–90 和 191 以后的按键一直走插件。通道只因为操作员改选择或重新连接而变，出错不换，演出中也一样（`ma2-channel-rules.test.ts` 守着）。两条通道上松开都会取消还在路上的按下。别处不再自己判断按键走哪条
@@ -171,6 +180,8 @@ onPC 原生轨道的播放箭头读写 `Track.muted`，省略表示参与播放�
 
 ## 新增轨道写到哪里
 
+2026-12-15，已有可确认的原第一轨时，拖入的工作台 Cue 在提交前就显示原轨去向，不把来源执行器登记成待建并行轨。只有需要独立路由的其他轨道才提示指定执行器。见 `packages/core/src/song-lighting-status.test.ts`。
+
 工作台拖入控台 Cue 会核对实际写入的执行器。同一素材、复制范围和时间已存在于同一位置时沿用已有点。移动或添加点只检查这次涉及的冲突，独奏和静音遵循轨道参与规则。原时间线上的第一轨和控台保留的并行轨分开判断。一个组合内可以把同一执行器上的两份素材合为一个 Cue。两个独立点真的竞争同一执行器时，提示列出时间、执行器或序列、两步动作。相关回归见 `packages/core/src/lighting-cue-placement.test.ts` 和 `packages/core/src/lighting-music.test.ts`。
 
 复制范围由操作员选择。每份素材可以只复制本步写入的灯光，也可以带上从前面步骤继承的灯光。两者分别使用 MA2 原生命令的 `/status=false` 和 `/status=true`。写回时逐份使用同一顺序，按控台回读核对灯具内容。成员的选择随工程和收藏保存。新节目的延迟素材写在对应时间的下一点，已确认点再次编辑可看到原来使用的来源。原序列丢失、需要从已确认的完整快照恢复继承值时，由控台在未分配给执行器的临时序列计算。`packages/core/src/ma2-song-sequence.test.ts` 和 `packages/core/src/ma2-track-routing.test.ts` 验证组内次序、时间及来源保留。
@@ -192,6 +203,7 @@ onPC 原生轨道的播放箭头读写 `Track.muted`，省略表示参与播放�
 网络桥空闲时不启动常驻 Lua 定时任务。只有按住 Flash、Temp、Swop 等需要断线自动松开的按键时，`tools/ma2/tblink_bridge.lua` 才启动单次看门任务；有按键仍按住才继续下一次，松开、租约过期、桥换代或停止时释放按键并退出。文件桥的请求轮询同样使用单次任务，停止或换代后不续行。正常的 Go/Goto、同步和读取不新增常驻任务。旧版无限任务的现场清理由诊断确认目标后单独处理，自动连接流程不发送全局 Off、Off Plugin 或 ReloadPlugins，不能影响其他插件。测试：`apps/desktop/src/main/link/ma2-bridge-timers.test.ts`。
 
 ## MIDI 选曲隔离
+
 
 2026-12-13 双向 MIDI M3 编辑使用相同的选曲动作编译和读回，辅助序列只允许时间码动作。测试见 ma2-midi-line.test.ts。现场仍须验证完整选曲和跳转。正式播放和 P1 的时间码路径不变。
 

@@ -1,3 +1,4 @@
+import { useDocumentStore } from './stores/document-store';
 import { useIntegrationStore } from './stores/integration-store';
 import { linkDesktopViewModel as desktop } from './view-models/link-desktop-view-model';
 
@@ -23,10 +24,20 @@ export function subscribeObsSceneSync(notify: (message: string, tone?: 'info' | 
       });
     }, 100);
   };
-  const unsubscribeInventory = desktop.onObsInventoryChanged(refresh);
-  const unsubscribeStatus = desktop.onObsStatus((snapshot) => {
-    if (snapshot.status === 'connected') refresh();
-    else { ++version; useIntegrationStore.getState().setInventory(null); }
+  // The editor unmounts when switching pages. Keep its last confirmed size
+  // across page changes, but never lend a lost connection's size to another file.
+  const unsubscribeDocument = useDocumentStore.subscribe(state => state.documentId, () => {
+    const { obsCanvas, lastEditorCanvas } = useIntegrationStore.getState();
+    if (lastEditorCanvas && !obsCanvas) useIntegrationStore.setState({ lastEditorCanvas: null });
   });
-  return () => { cancelled = true; if (timer) clearTimeout(timer); unsubscribeInventory(); unsubscribeStatus(); };
+  const unsubscribeInventory = desktop.onObsInventoryChanged(refresh);
+  // A hot reload attaches to an already connected OBS. Its initial snapshot comes through the
+  // store without a new socket event. Observe both sources once, including a later reconnect.
+  const unsubscribeStatus = useIntegrationStore.subscribe((next, previous) => {
+    if (next.obs.status === previous.obs.status && next.obs.connection === previous.obs.connection) return;
+    if (next.obs.status === 'connected') refresh();
+    else ++version;
+  });
+  if (useIntegrationStore.getState().obs.status === 'connected') refresh();
+  return () => { cancelled = true; if (timer) clearTimeout(timer); unsubscribeDocument(); unsubscribeInventory(); unsubscribeStatus(); };
 }

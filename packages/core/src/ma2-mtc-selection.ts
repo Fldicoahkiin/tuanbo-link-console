@@ -43,6 +43,11 @@ export function ma2MtcConflictTargets(message: string): [number, number] | null 
   return pair ? [Number(pair[1]), Number(pair[2])] : null;
 }
 
+/** A known overlap affects automatic playback, but not the identity of an existing timeline. */
+export function ma2OverlapNote(message: string | undefined): string | undefined {
+  return message && ma2MtcConflictTargets(message) ? '选曲未就绪。' + message : undefined;
+}
+
 export function ma2SelectorTrackProblem(conflict: NonNullable<Ma2TimecodeRanges['selectorTrackConflict']>): string {
   return `Timecode ${conflict.timecode} 第 ${conflict.track} 轨会触发选曲执行器 ${conflict.executor}，可能重复启动灯光。请关闭这条轨道的播放，或把它改到歌曲执行器，再同步。`;
 }
@@ -114,13 +119,26 @@ function checkMtcRange(entries: readonly ConsoleRange[], slot: string, candidate
 }
 
 /** Keep an edited final Cue through the music, inside the available interval on the same MIDI slot. */
-export function ma2EditedCueHold(entries: readonly ConsoleRange[], target: number, offset: number, cueTick: number, songEndTick: number, afterRollSeconds?: number): number {
+export function ma2EditedCueHold(entries: readonly ConsoleRange[], target: number, offset: number, cueTick: number, songEndTick: number, afterRollSeconds?: number, edit?: { checked: boolean; warn: (note: string) => void }): number {
   const current = entries.find(entry => entry.target === target && !entry.internal);
   if (!current || current.slot !== MA2_SONG_TIMECODE_SLOT || ma2MtcRange(current).start !== offset) {
     throw new Error(`Timecode ${target} 的起始码或时间码源已变化，请重新核对当前节目`);
   }
   const end = Math.max(offset + cueTick + 1, songEndTick);
-  checkMtcRange(entries, current.slot, { timecode: target, start: offset, end }, afterRollSeconds);
+  try { checkMtcRange(entries, current.slot, { timecode: target, start: offset, end }, afterRollSeconds); }
+  catch (error) {
+    const note = error instanceof Error && ma2OverlapNote(error.message);
+    if (!note || !edit) throw error;
+    // Real-time edits may arrive without a manual preflight. Don't create a new
+    // collision on an unchecked range, but let existing overlapping songs sync.
+    if (!edit.checked) {
+      const range = ma2MtcRange(current);
+      const occupied = entries.some(other => other.target !== target && !other.internal && other.slot === current.slot && other.last !== ''
+        && ma2MtcSeparation(range, ma2MtcRange(other)) < ma2MtcGapTicks(afterRollSeconds));
+      if (!occupied) throw error;
+    }
+    edit.warn(note);
+  }
   return end - offset;
 }
 

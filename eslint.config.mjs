@@ -119,6 +119,7 @@ export default tseslint.config(
       'artifacts/**',
       'tmp/**',
       'tools/obs/native-preview/compiler/**',
+      'tools/obs/media-source/build/**',
       'tools/obs/native-preview/portable/**',
       '%SystemDrive%/**',
       '**/.agents/**',
