@@ -7,6 +7,7 @@ type LayoutInput = {
   workspaceMode?: 'visual' | 'lighting' | 'pixel' | 'stage';
   lightingWorkspace?: boolean;
   pixelRow?: boolean;
+  deskRow?: boolean;
   sectionRow?: boolean;
   musicRow?: boolean;
   lighting?: { document: { markers: readonly { id: string }[]; tracks: readonly unknown[]; laneIndex?: number | undefined } };
@@ -50,6 +51,7 @@ export function timelineLayout(props: LayoutInput, contentWidth: number, pixelsP
     rows.push(height + 'px');
     bottom += height;
   });
+  if (props.deskRow) rows.push(TRACK_HEIGHT + 'px');
   if (props.pixelRow) rows.push(TRACK_HEIGHT + 'px');
   rows.push(props.lightingWorkspace ? 'minmax(0, 1fr)' : showAudioTracks ? 'minmax(90px, 1fr)' : 'minmax(36px, 1fr)');
   const contentStyle: TimelineStyle = { width: contentWidth, gridTemplateRows: rows.join(' '), '--timeline-grid-size': `${gridSize}px` };

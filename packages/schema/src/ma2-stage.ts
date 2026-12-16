@@ -172,6 +172,15 @@ export const stageIdentifyReceiptSchema = z.object({ id: z.string().uuid(), chec
 export type StageIdentifyReceipt = z.infer<typeof stageIdentifyReceiptSchema>;
 export const stageIdentifyStateSchema = z.enum(['active', 'finished', 'released', 'showChanged', 'superseded']);
 export type StageIdentifyState = z.infer<typeof stageIdentifyStateSchema>;
+export const deskStageRequestSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('connected') }).strict(),
+  z.object({ kind: z.literal('files'), xml: z.array(z.string().min(1).max(32 * 1024 * 1024)).min(1).max(2) }).strict(),
+]);
+export type DeskStageRequest = z.infer<typeof deskStageRequestSchema>;
+export const deskStageSnapshotSchema = z.object({
+  show: z.string().trim().min(1).max(512), inventory: stageInventorySchema,
+}).strict();
+export type DeskStageSnapshot = z.infer<typeof deskStageSnapshotSchema>;
 export const liveRigSchema = z.object({
   token: z.string().uuid(), show: z.string().min(1), inventory: stageInventorySchema,
 }).strict();

@@ -14,11 +14,11 @@ function Field({ name, initial, commit }: { name: string; initial: number | stri
     e.currentTarget.value = String(initial);
   }} /></label>;
 }
-export function DeskPatch({ rig, save, fail, locked, select, ids }: DeskEdit & DeskSelection) {
+export function DeskPatch({ rig, save, fail, locked, select, ids, children }: DeskEdit & DeskSelection & { children?: React.ReactNode }) {
   const [index, setIndex] = useState(3), [count, setCount] = useState(1), [u, domain] = useState(1), [addr, setAddr] = useState(1), [group, setGroup] = useState('顶光');
   const profile = rig.profiles[index] ?? rig.profiles[0]!;
   const change = (f: DeskFixture, patch: Partial<DeskFixture>) => save({ ...rig, fixtures: rig.fixtures.map(g => f === g ? { ...f, ...patch } : g) });
-  return <fieldset className="dmx-list" disabled={locked}><div className="dmx-row">
+  return <fieldset className="dmx-list" disabled={locked}>{children}<div className="dmx-row">
     <Field name="舞台宽度 m" initial={rig.width} commit={v => save({ ...rig, width: Number(v) })} />
     <Field name="舞台进深 m" initial={rig.depth} commit={v => save({ ...rig, depth: Number(v) })} />
     <span>域 1–32 · 每域 512 个地址</span>

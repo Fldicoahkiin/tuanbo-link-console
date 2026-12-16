@@ -299,6 +299,10 @@
     flex-wrap: nowrap;
     width: max-content;
   }
+  .dmx-stage-map {
+    max-height: 24vh;
+    overflow: auto;
+  }
   .dmx-list .dmx-row {
     margin-bottom: var(--space-1);
   }

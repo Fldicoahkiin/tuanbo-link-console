@@ -9,6 +9,7 @@ import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-vie
 import { Button, Select } from '../ui';
 import { DeskStage, monitorName } from './DeskStage';
 import { DeskLibrary, DeskPatch, DeskPlot, type DeskEdit, type DeskSelection } from './DeskPatch';
+import { DeskStageImport } from './DeskStageImport';
 import { DeskOutputPanel } from './DeskOutput';
 import { DeskProgrammer, DeskScenes } from './DeskScenes';
 import { DeskTimeline } from './DeskTimeline';
@@ -126,9 +127,10 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
       if (sending) throw new Error('请先停止实灯输出再修改配灯和节目');
       const checked = lightingDeskSchema.safeParse(next);
       if (!checked.success) throw new Error(checked.error.issues[0]?.message);
-      if (!project) { setSample(checked.data); return; }
+      if (!project) { setSample(checked.data); return true; }
       useDocumentStore.getState().execute(deskEditCommand(next, track && item ? { id: item.id, track } : undefined));
-    } catch (e) { fail(e); }
+      return true;
+    } catch (e) { fail(e); return false; }
   };
   const props = { rig, save, fail, locked, live, mix, ids: ids.filter(id => rig.fixtures.some(f => f.id === id)), select };
   const position = cursor.id === item?.id ? cursor.at : item?.playback?.startMs ?? 0;
@@ -158,7 +160,12 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
       {(viewport || monitor) && <Preview {...props} page={page} player={player} track={item?.deskTrack} position={position} output={sending} monitor={monitor} />}
       {board && <DeskScenes {...props} />}
       {(board || page === '平面图') && <DeskProgrammer {...props} />}
-      {page === '配接' && <DeskPatch {...props} />}
+      {page === '配接' && <DeskPatch {...props}>{project && <DeskStageImport {...props} sample={!project.desk} accept={(next, lamps) => {
+        if (!save(next)) return false;
+        select(lamps); mix(deskIdle);
+        notify('已导入 ' + lamps.length + ' 台灯，请在灯库核对新灯型。');
+        return true;
+      }} />}</DeskPatch>}
       {page === '灯库' && <DeskLibrary {...props} />}
       {page === '输出' && <DeskOutputPanel {...props} control={control} status={status} />}
       {page === '节目单' && (project ? timeline : <p>请先新建或打开工程，再导入音乐和编排节目。</p>)}

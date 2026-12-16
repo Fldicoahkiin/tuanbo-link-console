@@ -1,6 +1,7 @@
 import { usePhosphorTimelineDrop } from './usePhosphorTimelineDrop';
 import { stageTimelineDrop, type StageClipPlacement } from './stage-file-drop';
 import { useWorkspaceTimeline } from './workspace-timeline-scope';
+import { DeskCueLane } from './DeskCueLane';
 import { PixelLane } from './PixelLane';
 import './editor-timeline.css';
 import { useAutomaticMusicAnalysis } from '../runtime/use-automatic-music-analysis';
@@ -278,7 +279,8 @@ export function ReferenceTimeline(source: Props): JSX.Element {
   const musicRow = props.workspaceMode !== 'stage' && musicDisplay.sections && beatSegments.points.length > 0;
   const { sectionRow, rulerHeight } = timelineMusicLayout({ ...props, musicRow }, musicDisplay);
   const cuePoints = useTimelineCuePoints(props);
-  const { showAudioTracks, order, positions, audioTop, contentStyle, headingStyle, visualTracks } = timelineLayout({ ...props, sectionRow, musicRow, pixelRow: Boolean(props.onPixelSelect && (props.showPixelLane || props.musicItem?.pixelTrack?.cues.length)) }, viewport.contentWidth, viewport.pixelsPerSecond, viewport.gridSize);
+  const desk = props.workspaceMode === 'visual' || props.lightingWorkspace ? props.musicItem?.deskTrack : undefined;
+  const { showAudioTracks, order, positions, audioTop, contentStyle, headingStyle, visualTracks } = timelineLayout({ ...props, sectionRow, musicRow, deskRow: Boolean(desk?.cues.length), pixelRow: Boolean(props.onPixelSelect && (props.showPixelLane || props.musicItem?.pixelTrack?.cues.length)) }, viewport.contentWidth, viewport.pixelsPerSecond, viewport.gridSize);
   // The playhead line, the time above it and the page turning while playing follow the playhead straight into the DOM.
   const playheadLine = useRef<HTMLSpanElement>(null);
   const playheadTime = useRef<HTMLElement>(null);
@@ -368,6 +370,7 @@ export function ReferenceTimeline(source: Props): JSX.Element {
           {props.audioEditor?.tracks.length ? props.audioEditor.tracks.map(track => <div className="track-heading" key={track.id}><Music2 /><span>{track.title}</span></div>) : <div className="track-heading"><Music2 /><span>歌曲音频</span></div>}
           {props.lighting && <LightingHeadings {...props.lighting} durationMs={props.durationMs} />}
         </> : <EditorTrackHeadings editor={props} trackScroller={viewport.trackScroller} order={order} positions={positions} />}
+        {!!desk?.cues.length && <div className="track-heading desk-cue-heading">软件控台</div>}
         {pixels?.heading}
         <div className="timeline-new-layer-heading">{props.workspaceMode === 'stage' && !props.layers.length && <span className="track-heading">VJ</span>}</div>
       </div></div>
@@ -386,6 +389,7 @@ export function ReferenceTimeline(source: Props): JSX.Element {
             {waveform.waveform && !waveform.error ? null : <span className={waveform.error ? 'timeline-lane-error' : 'timeline-lane-empty'}>{waveform.error ?? (props.referenceAudio ? '正在生成歌曲音频波形…' : '当前节目还没添加音频')}</span>}
             {props.audioEditor ? <AudioTimelineSegments readOnly={readOnlyAudio} playhead={props.playhead} editor={props.audioEditor} waveform={waveform.waveform} display="waveform" view={viewport.view} scroll={scroll} pixelsPerSecond={viewport.pixelsPerSecond} onSelect={(id) => props.onSelectAudio?.(id)} onSeek={(ms) => seekTo(ms, true)} /> : null}
           </div>)}
+          {!!desk?.cues.length && <DeskCueLane track={desk} view={viewport.view} scale={pixelsPerSecond} playing={props.playing} duration={props.durationMs} seek={ms => seekTo(ms, true, false)} />}
           {pixels?.lane}
           {props.audioEditor && !readOnlyAudio ? <SongPaddingHandles padding={props.audioEditor.padding} pixelsPerSecond={viewport.pixelsPerSecond} contentWidth={viewport.contentWidth} viewport={viewport} top={audioTop} height={props.audioRowHeight ?? 76} /> : null}
           {props.lightingWorkspace ? null : <ContentTracks renderPictures={blocks ? newLayer => <PictureLanes newLayer={newLayer} panel={blocks} positions={positions} scale={pixelsPerSecond} rate={frameRate} view={viewport.view}

@@ -208,6 +208,10 @@ export function deskToggle(live: DmxLive, slot: number): DmxLive {
     overlays: live.overlays.includes(slot) ? live.overlays.filter((s) => s !== slot) : [...live.overlays, slot]
   };
 }
+export function deskCueTime(track: DeskTrack, cue: DeskTrack['cues'][number]) {
+  return cue.at + track.delay;
+}
+
 export function deskPoint(track: DeskTrack | undefined, ms: number) {
   const cues = track?.cues ?? [],
     at = ms - (track?.delay ?? 0);
@@ -215,11 +219,11 @@ export function deskPoint(track: DeskTrack | undefined, ms: number) {
     hi = cues.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (cues[mid]!.at <= at) lo = mid + 1;
+    if (track && deskCueTime(track, cues[mid]!) <= ms) lo = mid + 1;
     else hi = mid;
   }
   const cue = cues[lo - 1];
-  return { cue, previous: cues[lo - 2], next: cues[lo], at, mix: cue?.fade ? Math.min(1, (at - cue.at) / cue.fade) : 1 };
+  return { index: lo - 1, cue, previous: cues[lo - 2], next: cues[lo], at, mix: cue?.fade ? Math.min(1, (at - cue.at) / cue.fade) : 1 };
 }
 export type DeskLamp = { fixture: DeskFixture; profile: DeskProfile; values: DeskValues; white: number };
 export type DeskFrame = { lamps: DeskLamp[]; universes: Map<number, Uint8Array>; slot: number | null };

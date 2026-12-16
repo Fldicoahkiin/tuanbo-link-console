@@ -1,4 +1,4 @@
-import { deskStatusSchema, deskNodesSchema, deskPlanSchema, deskNotesSchema } from '@tb/schema';
+import { deskStageSnapshotSchema, deskStatusSchema, deskNodesSchema, deskPlanSchema, deskNotesSchema } from '@tb/schema';
 import { effectLibrarySchema, effectCoverageSchema, effectRequirementsSchema, obsProjectorDisplaysSchema, obsProjectorSelectionSchema } from '@tb/schema';
 import { vjDeckSchema, vjDeckStateSchema, vjFrameTargetSchema, vjGeometryDragResultSchema, vjGeometryDragSchema, vjGroupLaunchSchema, vjLaunchSchema, vjMapOutputSchema, vjMixSchema, vjTestPatternSchema } from '@tb/schema';
 import { lightingModelStatusSchema, stageMaterialPlaybackSchema } from '@tb/schema';
@@ -161,6 +161,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
     return () => ipcRenderer.removeListener('link:obs-media-preparation', receive);
   },
   getNativePlaybackDevices: async (scope = 'all', recheck = false) => nativePlaybackDevicesSchema.parse(await invoke('link:native-player-devices', { version: 1, scope, recheck })),
+  readDeskStage: async input => deskStageSnapshotSchema.parse(await invoke('link:desk-stage', input)),
   controlDesk: async input => deskStatusSchema.parse(await invoke('link:desk-control', input)),
   discoverDesk: async input => deskNodesSchema.parse(await invoke('link:desk-nodes', input)),
   listenDesk: async input => deskNotesSchema.parse(await invoke('link:desk-listen', input)),

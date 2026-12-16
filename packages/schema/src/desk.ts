@@ -55,6 +55,7 @@ export const deskFixtureSchema = z
   .object({
     id: label,
     group: label,
+    otherGroups: z.array(label).max(512).optional(),
     profile: label,
     universe: unit,
     address,
