@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { rcedit } from 'rcedit'
+import { verifyPhosphorRelease } from '../../../tools/phosphor-host/release-pin.mjs'
 import verifyMusicResources from './verify-music-resources.mjs'
 
 export default async function editWindowsExecutable(context) {
@@ -7,6 +8,7 @@ export default async function editWindowsExecutable(context) {
     return
   }
   await verifyMusicResources(context)
+  await verifyPhosphorRelease(join(context.appOutDir, 'resources/phosphor-host/Phosphor'))
 
   const executablePath = join(
     context.appOutDir,

@@ -34,6 +34,8 @@
       "out/preload/**",
       "out/renderer/**",
       "!out/**/*.map",
+      "!out/renderer/assets/pixel-preview.worker-*.js",
+      "!out/renderer/assets/madrix-setup.worker-*.js",
       "build/icon.ico",
       "package.json"
     ],
@@ -115,7 +117,7 @@
         "to": "phosphor-host/tblink-phosphor-host.exe"
       },
       {
-        "from": "../../tools/phosphor-host/bin/Phosphor",
+        "from": "../../artifacts/phosphor",
         "to": "phosphor-host/Phosphor"
       },
       {

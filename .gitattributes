@@ -2,3 +2,4 @@
 apps/licensing-server/web/media/*.vtt text eol=lf
 tools/obs/media-source/exact-seek.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
 patches/app-builder-lib@26.15.3.patch text eol=lf
+tools/phosphor-host/timeline-v0.5.43.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

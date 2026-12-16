@@ -39,7 +39,7 @@ import { installObsPlugins } from './link/obs-live-install';
 import { obsPluginFiles } from './link/obs-plugin-files';
 import { portablePluginEnvironment } from './link/obs-portable-plugins';
 import { existsSync } from 'node:fs';
-import { phosphorTargetSchema, vjEditorBoundsSchema } from '@tb/schema';
+import { phosphorPanelSchema, phosphorTargetSchema, vjEditorBoundsSchema } from '@tb/schema';
 import { PhosphorDropBridge } from './link/phosphor-drop';
 import { PhosphorColumns } from './link/phosphor-columns';
 import { installQlc } from './link/qlc-install';
@@ -2804,6 +2804,13 @@ function registerIpc(
     const pt = screen.screenToDipPoint(offer), bounds = mainWindow.getContentBounds(), zoom = mainWindow.webContents.getZoomFactor();
     sendToRenderer('link:phosphor-drop', { id: offer.id, x: (pt.x - bounds.x) / zoom, y: (pt.y - bounds.y) / zoom });
   }, error => { void logger.record({ level: 'error', category: 'device', device: 'VJ', message: error.message }); });
+  handle('link:phosphor-panel', async (_event, title: unknown) => {
+    try { await drops.showPanel(phosphorPanelSchema.parse(title)); }
+    catch (error) {
+      await logger.record({ level: 'error', category: 'device', device: 'VJ', message: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+  });
   handle('link:phosphor-drop-accept', (_event, id: unknown) => drops.accept(z.string().uuid().parse(id)));
   phosphorWorkspace = new NativeEditorWorkspace(editorHost, join(app.getPath('userData'), 'phosphor-runtime.json'),
     message => sendToRenderer('link:phosphor-closed', message), 'Phosphor', drops);

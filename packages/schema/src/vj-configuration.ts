@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 export const phosphorLayerSchema = z.string().regex(/^[1-9][0-9]{0,19}$/);
+export const phosphorPanelSchema = z.enum(['Presets', 'Media', 'Inputs', 'Online', 'Effects', 'LFOs & Modulators', 'Designer', 'Shader Editor', 'Preview', 'Stack', 'Layers', 'Clips', 'Inspector', 'Mixer', 'Layer Windows', 'Scopes', 'Timeline', 'Cues', 'Set List', 'Audio', 'MIDI / OSC', 'Control Surface', 'Notes', 'Mapping', 'Mapping Studio', 'Stage', 'Devices', 'Lasers', 'Output & Stats', 'Session', 'Stream & Record', 'Account']);
+export type PhosphorPanel = z.infer<typeof phosphorPanelSchema>;
 export const phosphorDropOfferSchema = z.object({ id: z.string().uuid(), x: z.number().finite(), y: z.number().finite() });
 export type PhosphorDropOffer = z.infer<typeof phosphorDropOfferSchema>;
 export const phosphorColumnSchema = z.number().int().min(1).max(65535);

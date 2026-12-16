@@ -3,6 +3,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { developmentAccessIn, readAsarFile, validatePackagedUpdateConfig, validateReleaseVersion } from './release-config.mjs';
 
+import { verifyPhosphorRelease } from '../tools/phosphor-host/release-pin.mjs';
+
 const requireDist = process.argv.includes('--dist');
 const root = process.cwd();
 const desktopPackage = JSON.parse(readFileSync(join(root, 'apps/desktop/package.json'), 'utf8'));
@@ -11,6 +13,7 @@ const requiredBuildFiles = [
   'apps/desktop/out/main/index.cjs',
   'apps/desktop/out/preload/index.cjs',
   'apps/desktop/out/renderer/index.html',
+  'tools/phosphor-host/bin/tblink-phosphor-host.exe',
   'tools/midi-probe/bin/tblink-midi-probe.exe',
   'tools/process-identity/bin/tblink-process-identity.exe',
   'tools/ibt/bin/ibt.exe',
@@ -56,7 +59,12 @@ if (requireDist) {
   const packagedIdentity = packagedAppBytes ? JSON.parse(readAsarFile(packagedApp, 'package.json').toString('utf8')) : undefined;
   const installerVersionInfo = installer ? readWindowsVersionInfo(installer) : undefined;
   const appVersionInfo = unpackedExecutable ? readWindowsVersionInfo(unpackedExecutable) : undefined;
+  const editorRoot = join(distDirectory, 'win-unpacked/resources/phosphor-host');
+  const editor = await verifyPhosphorRelease(join(editorRoot, 'Phosphor'));
+  const packagedHost = join(editorRoot, 'tblink-phosphor-host.exe');
   checks.push(
+    { name: 'bundled-phosphor-editor', ok: existsSync(packagedHost) && readFileSync(packagedHost).equals(readFileSync(join(root, 'tools/phosphor-host/bin/tblink-phosphor-host.exe'))),
+      detail: 'VJ editor, runtime and sources verified (' + editor.files + ' files), checking window host' },
     { name: 'bundled-midi-driver-probe', ok: existsSync(join(distDirectory, 'win-unpacked/resources/midi/tblink-midi-probe.exe')) && readFileSync(join(distDirectory, 'win-unpacked/resources/midi/tblink-midi-probe.exe')).equals(readFileSync(join(root, 'tools/midi-probe/bin/tblink-midi-probe.exe'))), detail: 'isolated MIDI driver probe matches this build' },
     { name: 'bundled-process-identity', ok: existsSync(join(distDirectory, 'win-unpacked/resources/process-identity/tblink-process-identity.exe')) && readFileSync(join(distDirectory, 'win-unpacked/resources/process-identity/tblink-process-identity.exe')).equals(readFileSync(join(root, 'tools/process-identity/bin/tblink-process-identity.exe'))), detail: 'process identity reader for administrator programs matches this build' },
     { name: 'bundled-ibt-engine-and-source', ok: ['ibt.exe', 'COPYING', 'marsyas-source.zip', 'build.mjs', 'README.md', 'build.json'].every(file => {

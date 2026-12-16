@@ -18,8 +18,11 @@
   .stage-bar, .stage-actions, .stage-library-title, .stage-source > header, .stage-console .vj-stage-panel > header, .stage-console .vj-output-strip {
     display: flex; align-items: center; gap: var(--space-1);
   }
-  .stage-bar { min-height: var(--space-4); padding-inline: var(--space-1); }
-  .stage-bar > select { width: auto; max-width: 28%; }
+  .stage-bar { min-height: var(--space-4); padding-inline: var(--space-1); flex-wrap: wrap; }
+  .stage-bar > select, .stage-bar > .ui-select { width: auto; max-width: 18%; min-width: 0; }
+  .stage-bar > .ui-button { flex-shrink: 0; }
+  .stage-bar > time { white-space: nowrap; }
+  .stage-console[data-settings="false"] .stage-actions .ui-button { min-width: 0; padding-inline: var(--space-half); }
   .stage-bar time { font-variant-numeric: tabular-nums; }
   .stage-status { margin-inline-end: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-text-secondary); font-size: var(--type-caption); }
   .stage-console { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); min-height: 0; flex: 1; }
@@ -40,7 +43,28 @@
   .stage-actions, .stage-console .vj-output-strip { min-height: var(--space-4); justify-content: space-between; }
   .stage-console .vj-crossfader { flex: 1; }
   .stage-library { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; min-height: 0; padding: var(--space-1); overflow: auto; }
-  .stage-library-title { justify-content: space-between; }
+  .sidebar-editor:has(> .stage-return) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); row-gap: var(--space-1); }
+  .sidebar-editor:has(> .stage-return) .stage-return { grid-row: 1; }
+  .sidebar-editor:has(> .stage-return) .editor-resource-sidebar { grid-row: 2; }
+  .stage-library-tabs { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); padding: var(--space-half); gap: var(--space-half); background: var(--color-surface); border-radius: var(--radius-sm); }
+  .stage-library-tabs .ui-button { min-width: 0; padding-inline: var(--space-half); }
+  .stage-library-tabs .ui-button[aria-pressed="true"] { color: var(--color-text); background: var(--color-selection); box-shadow: inset 0 0 0 1px var(--color-selection-border); }
+  .stage-effects label, .stage-effect-columns, .stage-program-list { display: grid; gap: var(--space-1); min-width: 0; }
+  .stage-effects label, .stage-effects summary { font-size: var(--type-control); }
+  .stage-effects :is(input, select, .ui-button) { min-width: 0; width: 100%; }
+  .stage-effects p, .stage-program-list p { overflow-wrap: anywhere; line-height: 1.5; }
+  .stage-effects p[role="alert"] { color: var(--color-danger); }
+  .stage-effects summary { padding-block: var(--space-1); cursor: pointer; }
+  .stage-program-list .ui-button { display: grid; grid-template-columns: 1fr auto; text-align: start; height: auto; gap: var(--space-half); background: var(--color-surface-raised); padding: var(--space-1); min-width: 0; }
+  .stage-program-list .ui-button:disabled { opacity: 1; color: var(--color-text); }
+  .stage-program-list .ui-button:enabled:hover { background: var(--color-surface-hover); }
+  .stage-program-list time { font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+  .stage-program-list :is(strong,span) { grid-column: 1 / -1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .stage-program-list strong { font-weight: 500; }
+  .stage-program-list span { font-size: var(--type-caption); color: var(--color-text-secondary); }
+  .stage-still, .stage-still .media-thumbnail { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; height: 100%; max-height: none; pointer-events: none; }
+  .stage-still img { position: absolute; width: 100%; height: 100%; object-fit: contain; }
+  .stage-library :is(button, summary):focus-visible { outline: 2px solid var(--color-selection-border); outline-offset: -2px; }
   .stage-library small, .stage-library p, .stage-source p, .stage-controls p { margin: 0; color: var(--color-text-secondary); font-size: var(--type-caption); }
   .stage-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 82px), 1fr)); align-content: start; gap: var(--space-half); }
   .stage-cards button {
@@ -138,5 +162,7 @@
     .stage-workspace[data-tab="desk"] { flex-basis: 65%; }
     .stage-bank-grid { grid-auto-rows: minmax(36px,1fr); }
     .stage-console[data-settings="false"] .stage-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .stage-actions .ui-button svg { display: none; }
+    .stage-actions .ui-button:nth-child(3) { grid-column: 1 / -1; }
   }
 }

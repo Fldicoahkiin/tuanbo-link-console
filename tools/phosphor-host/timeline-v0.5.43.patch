@@ -1,57 +1,319 @@
 diff --git a/crates/phosphor/src/app/frame.rs b/crates/phosphor/src/app/frame.rs
-index c1cce36..cdd2409 100644
+index c1cce36..6f3d9c9 100644
 --- a/crates/phosphor/src/app/frame.rs
 +++ b/crates/phosphor/src/app/frame.rs
-@@ -90,6 +90,8 @@ impl PhosphorApp {
-         crate::panels::packs_window(&ctx, &mut self.state);
+@@ -91,4 +91,17 @@ impl PhosphorApp {
          crate::panels::modulator_windows(&ctx, &mut self.state);
          crate::panels::drag_ghost(&ctx, &self.state);
 +        #[cfg(windows)]
 +        crate::tblink_timeline::frame(&ctx, &mut self.state);
++        #[cfg(windows)]
++        if let Some(request) = crate::tblink_timeline::panel_request(&ctx) {
++            let mut visible = false;
++            if !self.lock.active && let Some(tab) = crate::panels::Tab::ALL.into_iter()
++                .find(|tab| *tab != crate::panels::Tab::Leds && tab.title() == request.title) {
++                self.show_tab_anywhere(tab);
++                visible = self.dock.find_tab(&tab).is_some_and(|path|
++                    self.dock[path.surface][path.node].get_leaf().is_some_and(|leaf| leaf.active == path.tab));
++            }
++            if request.result.send(visible).is_err() { log::warn!("VJ panel request expired"); }
++        }
          #[cfg(not(target_arch = "wasm32"))]
          crate::panels::online_poll(&ctx, &mut self.state);
+diff --git a/crates/phosphor/src/app/init.rs b/crates/phosphor/src/app/init.rs
+index 0e0d31c..d9e8bbd 100644
+--- a/crates/phosphor/src/app/init.rs
++++ b/crates/phosphor/src/app/init.rs
+@@ -50,5 +50,5 @@ impl PhosphorApp {
+         let lang = std::env::var("PHOSPHOR_LANG").ok().or_else(|| stored(KEY_LANGUAGE)).map_or(crate::i18n::Lang::Auto, |c| crate::i18n::Lang::from_code(&c));
+         crate::i18n::set_language(&cc.egui_ctx, lang);
+-        let accent = stored(KEY_ACCENT).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
++        let accent = stored(KEY_ACCENT).and_then(|s| s.parse::<usize>().ok()).unwrap_or(5);
          #[cfg(not(target_arch = "wasm32"))]
+         let snapshot = if bench.is_none() { crate::recovery::begin_session() } else { None };
+diff --git a/crates/phosphor/src/gdrop.rs b/crates/phosphor/src/gdrop.rs
+index d68fbeb..a222301 100644
+--- a/crates/phosphor/src/gdrop.rs
++++ b/crates/phosphor/src/gdrop.rs
+@@ -23,5 +23,5 @@ pub fn presets() -> impl Iterator<Item = &'static str> {
+ /// A layer source for one preset; `None` = changes preset by itself.
+ pub fn source(preset: Option<&str>) -> SourceSpec {
+-    let name = preset.map_or_else(|| "G-Drop (changing)".to_string(), |p| format!("G-Drop · {p}"));
++    let name = preset.map_or_else(|| "G-Drop (changing)".to_string(), |p| format!("G-Drop · {}", crate::i18n::tr(p)));
+     SourceSpec::Live { name, format: FORMAT.into(), url: preset.unwrap_or_default().into() }
+ }
+diff --git a/crates/phosphor/src/isf_lib.rs b/crates/phosphor/src/isf_lib.rs
+index cce3988..34fc4d3 100644
+--- a/crates/phosphor/src/isf_lib.rs
++++ b/crates/phosphor/src/isf_lib.rs
+@@ -455,5 +455,5 @@ impl IsfLibrary {
+                         result
+                     };
+-                    tx.send(Found::New(found)).map_err(|_| ())
++                    tx.send(Found::New(found.map_err(|cause| format!("{}: {cause}", path.display())))).map_err(|_| ())
+                 };
+                 for dir in &dirs {
+@@ -529,5 +529,5 @@ impl IsfLibrary {
+                     self.loaded += 1;
+                 }
+-                Ok(Found::New(Err(_))) => self.skipped += 1,
++                Ok(Found::New(Err(cause))) => { log::warn!("ISF: {cause}"); self.skipped += 1; },
+                 Ok(Found::ScanDone) => self.scanning = false,
+                 Ok(Found::Changed(name, Ok(l))) => {
 diff --git a/crates/phosphor/src/main.rs b/crates/phosphor/src/main.rs
-index 5e0d2b7..4793015 100644
+index 5e0d2b7..99e30cd 100644
 --- a/crates/phosphor/src/main.rs
 +++ b/crates/phosphor/src/main.rs
-@@ -12,6 +12,8 @@ mod i18n;
- #[cfg(target_arch = "wasm32")]
+@@ -13,4 +13,8 @@ mod i18n;
  mod web_files;
  mod app;
 +#[cfg(windows)]
 +mod tblink_timeline;
++#[cfg(windows)]
++mod tblink_presets;
  mod audio;
  mod bench;
- mod clock;
 diff --git a/crates/phosphor/src/panels/clip_grid.rs b/crates/phosphor/src/panels/clip_grid.rs
 index 0af9b7f..1e528ba 100644
 --- a/crates/phosphor/src/panels/clip_grid.rs
 +++ b/crates/phosphor/src/panels/clip_grid.rs
-@@ -262,6 +262,8 @@ pub(crate) fn column_headers(ui: &mut egui::Ui, grid: &Grid, head_w: f32, out: &
-                 command_sized(ui, text, egui::vec2(grid.cell.x, CONTROL_H))
+@@ -263,4 +263,6 @@ pub(crate) fn column_headers(ui: &mut egui::Ui, grid: &Grid, head_w: f32, out: &
              }
              .on_hover_text(tip);
 +            #[cfg(windows)]
 +            let head = crate::tblink_timeline::column(&head, c);
              if Some(c) == first_live {
                  in_sight = ui.clip_rect().contains_rect(head.rect);
-                 if scroll {
-@@ -286,6 +288,8 @@ pub(crate) fn clip_cells(ui: &mut egui::Ui, grid: &Grid, cx: &mut CellCtx, layer
-         if ui.is_rect_visible(rect) {
+@@ -287,4 +289,6 @@ pub(crate) fn clip_cells(ui: &mut egui::Ui, grid: &Grid, cx: &mut CellCtx, layer
              cx.clip_cells.push((rect, layer.id, c));
          }
 +        #[cfg(windows)]
 +        let resp = crate::tblink_timeline::clip(&resp, layer.id, c, clip.filter(|k| !k.is_empty()).map(|k| k.id));
          let active = clip.is_some_and(|k| !k.is_empty() && layer.active_clip == Some(k.id));
          // An effect tile needs a clip to go on; a source tile can fill an empty cell.
-         let takes = |d: &crate::explorer::PaletteDrag| d.generator.is_some() || clip.is_some_and(|k| !k.is_empty());
+diff --git a/crates/phosphor/src/panels/inputs.rs b/crates/phosphor/src/panels/inputs.rs
+index 31ba6c5..6151dcb 100644
+--- a/crates/phosphor/src/panels/inputs.rs
++++ b/crates/phosphor/src/panels/inputs.rs
+@@ -71,6 +71,7 @@ fn live_inputs(ui: &mut egui::Ui, st: &mut State) {
+             for p in crate::gdrop::presets() {
+                 let source = crate::gdrop::source(Some(p));
+-                if let Some(to) = input_row(ui, p, &source, icon::WAVEFORM, selected, "") {
+-                    put = Some((to, p.to_string(), source));
++                let label = crate::i18n::tr(p);
++                if let Some(to) = input_row(ui, &label, &source, icon::WAVEFORM, selected, "") {
++                    put = Some((to, label, source));
+                 }
+             }
+diff --git a/crates/phosphor/src/panels/layers.rs b/crates/phosphor/src/panels/layers.rs
+index 2837b92..ef0c6b0 100644
+--- a/crates/phosphor/src/panels/layers.rs
++++ b/crates/phosphor/src/panels/layers.rs
+@@ -701,5 +701,5 @@ pub(crate) fn source_picker(ui: &mut egui::Ui, layer: &mut LayerState, feeds: &[
+                 }
+                 for p in crate::gdrop::presets() {
+-                    if crate::ui::pick_item(ui, now.as_deref() == Some(p), p).clicked() {
++                    if crate::ui::pick_item(ui, now.as_deref() == Some(p), crate::i18n::tr(p)).clicked() {
+                         layer.source = crate::gdrop::source(Some(p));
+                         ui.close();
+diff --git a/crates/phosphor/src/panels/preset_list.rs b/crates/phosphor/src/panels/preset_list.rs
+index c138b91..1178431 100644
+--- a/crates/phosphor/src/panels/preset_list.rs
++++ b/crates/phosphor/src/panels/preset_list.rs
+@@ -13,4 +13,6 @@ pub(crate) fn presets(ui: &mut egui::Ui, st: &mut State) {
+     let (mut look, mut layer_pick, mut chain_pick) = (None, None, None);
+     crate::ui::column_scroll(ui).auto_shrink(false).show(ui, |ui| {
++        #[cfg(windows)]
++        crate::tblink_presets::gallery(ui, st);
+         let State { presets, preset_name, layer_presets, layer_preset_name, chain_presets, chain_preset_name, comp, .. } = &mut *st;
+         crate::ui::section_help(ui, "presets_Looks", "Looks", Some("The whole project: layers, effects, mapping."), true, |ui| {
+diff --git a/crates/phosphor/src/tblink_presets.rs b/crates/phosphor/src/tblink_presets.rs
+new file mode 100644
+index 0000000..763a034
+--- /dev/null
++++ b/crates/phosphor/src/tblink_presets.rs
+@@ -0,0 +1,175 @@
++//! Search the engine's own preset tables. Only create an idle clip, never launch it.
++use crate::{app::State, i18n::tr};
++use eframe::egui;
++use phosphor_engine::{Composition, SourceSpec, ShaderPreset, builtin_presets, shaders};
++
++#[derive(Clone)]
++enum Kind {
++    Audio(&'static str),
++    Shader(&'static shaders::ShaderDesc, ShaderPreset, bool),
++}
++#[derive(Clone)]
++pub struct Entry {
++    kind: Kind,
++    name: String,
++    section: &'static str,
++    label: String,
++    search: String,
++}
++
++fn catalog() -> Vec<Entry> {
++    let mut entries = Vec::new();
++    let mut push = |kind, section, source: &str, name: &str| {
++        let label = format!("{} · {}", tr(name), tr(source));
++        let search = format!("{label} {name} {source}").to_lowercase();
++        entries.push(Entry { kind, name: tr(name), section, label, search });
++    };
++    for (items, generator, group) in [(shaders::GENERATORS, true, "生成器"), (shaders::EFFECTS, false, "图层效果")] {
++        for desc in items {
++            for preset in builtin_presets(desc) {
++                let name = preset.name.clone();
++                push(Kind::Shader(desc, preset, generator), group, desc.name, &name);
++            }
++        }
++    }
++    for name in crate::gdrop::presets() {
++        push(Kind::Audio(name), "音乐可视化", "G-Drop", name);
++    }
++    entries
++}
++
++impl Entry {
++    pub fn place(&self, comp: &mut Composition, layer: Option<u64>) -> Result<(u64, usize), String> {
++        let selected = match layer {
++            Some(id) => Some(comp.layer(id).filter(|l| comp.in_open_comp(l)).ok_or("原图层已切换，请重新选择。")?),
++            None => None,
++        };
++        let slot = selected.map_or(0, |l| l.clips.iter().position(|k| k.is_empty()).unwrap_or(l.clips.len()));
++        if slot >= 65535 { return Err("当前图层的片段格已满。".into()) }
++        let (mut values, mut mods, mut fx) = (Vec::new(), Vec::new(), None);
++        let source = match &self.kind {
++            Kind::Audio(name) => crate::gdrop::source(Some(name)),
++            Kind::Shader(desc, preset, true) => {
++                preset.apply(desc, &mut values, &mut mods, |_| false);
++                SourceSpec::Generator(preset.shader.clone())
++            }
++            Kind::Shader(desc, preset, false) => {
++                let l = selected.filter(|l| l.source != SourceSpec::None).ok_or("先选一个正在显示素材的图层，再添加效果预设。")?;
++                let source = l.source.clone();
++                values = l.generator_values.clone();
++                mods = l.generator_mods.clone();
++                let mut effect = comp.new_effect(desc.id).ok_or("找不到原效果。")?;
++                preset.apply(desc, &mut effect.values, &mut effect.mods, |_| false);
++                effect.mix = preset.mix;
++                effect.blend = preset.blend;
++                fx = Some(effect);
++                source
++            }
++        };
++        let layer = layer.unwrap_or_else(|| comp.add_layer().id);
++        if comp.place_clips(layer, slot, vec![(self.name.clone(), source)]) != 1 {
++            return Err("添加预设失败，请检查图层和空格。".into());
++        }
++        let clip = comp.layer_mut(layer).ok_or("找不到目标图层。")?.clip_slot_mut(slot);
++        clip.generator_values = values;
++        clip.mods = mods;
++        if let Some(effect) = fx { clip.effects.push(effect); }
++        Ok((layer, slot))
++    }
++}
++
++pub fn gallery(ui: &mut egui::Ui, st: &mut State) {
++    use std::sync::OnceLock;
++    static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
++    let entries = ENTRIES.get_or_init(catalog);
++    crate::ui::section(ui, "tblink_presets", format!("节目预设 · {}", entries.len()), false, |ui| {
++        let id = ui.make_persistent_id("tblink_preset_search");
++        let mut query: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
++        if crate::ui::text_field(ui, &mut query, "搜中文名、原名或效果名", None).changed() {
++            ui.ctx().data_mut(|d| d.insert_temp(id, query.clone()));
++        }
++        ui.small("拖到节目时间线，或点名称放进空格。效果会沿用所选图层的来源。");
++        let filter = query.trim().to_lowercase();
++        let mut found = false;
++        for group in ["生成器", "图层效果", "音乐可视化"] {
++            let list = entries.iter().filter(|p| p.section == group && p.search.contains(&filter));
++            let count = list.clone().count();
++            if count == 0 { continue }
++            found = true;
++            crate::ui::section(ui, ("tblink_group", group, !filter.is_empty()), format!("{group} · {count}"), !filter.is_empty(), |ui| {
++                for entry in list {
++                    let r = ui.add(egui::Label::new(&entry.label).truncate().sense(egui::Sense::click_and_drag()));
++                    r.dnd_set_drag_payload(entry.clone());
++                    if r.clicked() {
++                        let target = st.selected.filter(|id| st.comp.layer(*id).is_some());
++                        match entry.place(&mut st.comp, target) {
++                            Ok((layer, slot)) => {
++                                st.selected = Some(layer);
++                                st.selected_clip = Some((layer, slot));
++                                st.notice = Some(format!("已将「{}」放入第 {} 列，尚未播放。", entry.name, slot + 1));
++                            }
++                            Err(e) => st.notice = Some(crate::ui::notice::failure(e)),
++                        }
++                    }
++                }
++            });
++        }
++        if !found { ui.small("没有找到预设，请换个词试试。"); }
++    });
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn tblink_presets_do_not_replace_a_clip_or_guess_an_effect_layer() {
++        let mut comp = Composition::default();
++        let entries = catalog();
++        let effect = entries.iter().find(|e| matches!(e.kind, Kind::Shader(_, _, false))).unwrap();
++        let audio = entries.iter().find(|e| matches!(e.kind, Kind::Audio(_))).unwrap();
++        let before = comp.to_json();
++        assert!(effect.place(&mut comp, None).is_err());
++        assert_eq!(before, comp.to_json());
++        let (layer, first) = audio.place(&mut comp, None).unwrap();
++        let saved = comp.layer(layer).unwrap().clips[first].clone();
++        assert_eq!(audio.place(&mut comp, Some(layer)).unwrap(), (layer, first + 1));
++        assert_eq!(comp.layer(layer).unwrap().clips[first], saved);
++    }
++
++    #[test]
++    fn tblink_presets_roundtrip() {
++        let mut comp = Composition::default();
++        let layer = comp.add_layer();
++        let id = layer.id;
++        layer.source = SourceSpec::Generator(shaders::GENERATORS[0].id.to_string());
++        let source = layer.source.clone();
++        let entries = catalog();
++        assert_eq!(entries.len(), 123);
++        for (idx, entry) in entries.iter().enumerate() {
++            assert_eq!(entry.place(&mut comp, Some(id)).unwrap(), (id, idx));
++        }
++        let saved = Composition::from_json(&comp.to_json()).unwrap();
++        let layer = saved.layer(id).unwrap();
++        assert_eq!(layer.source, source);
++        for (idx, entry) in entries.iter().enumerate() {
++            let clip = &layer.clips[idx];
++            assert_eq!(clip.name, entry.name);
++            match &entry.kind {
++                Kind::Audio(name) => assert_eq!(clip.source, crate::gdrop::source(Some(name))),
++                Kind::Shader(desc, preset, generator) => {
++                    let (mut v, mut m) = (Vec::new(), Vec::new());
++                    preset.apply(desc, &mut v, &mut m, |_| false);
++                    if *generator {
++                        assert_eq!(clip.source, SourceSpec::Generator(preset.shader.clone()));
++                        assert_eq!((&clip.generator_values, &clip.mods), (&v, &m));
++                    } else {
++                        assert_eq!(clip.source, source);
++                        let effect = clip.effects.last().unwrap();
++                        assert_eq!(effect.effect, preset.shader);
++                        assert_eq!((&effect.values, &effect.mods), (&v, &m));
++                    }
++                }
++            }
++        }
++    }
++}
 diff --git a/crates/phosphor/src/tblink_timeline.rs b/crates/phosphor/src/tblink_timeline.rs
 new file mode 100644
-index 0000000..598bb5f
+index 0000000..835f8dd
 --- /dev/null
 +++ b/crates/phosphor/src/tblink_timeline.rs
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,219 @@
 +//! Windows embedding. Only an explicit drop on the host timeline may create a clip.
 +use crate::{app::State, explorer::PaletteDrag, panels::{MediaDrag, SourceDrag}};
 +use eframe::egui::{self, DragAndDrop};
@@ -69,6 +331,7 @@ index 0000000..598bb5f
 +
 +#[derive(Clone)]
 +enum Source {
++    Preset(crate::tblink_presets::Entry),
 +    Column(usize),
 +    Clip(u64, usize, u64),
 +    Material(String, SourceSpec),
@@ -106,6 +369,7 @@ index 0000000..598bb5f
 +
 +fn captured(ctx: &egui::Context, st: &State) -> Option<Source> {
 +    if let Some(s) = DragAndDrop::payload::<Source>(ctx) { return Some((*s).clone()) }
++    if let Some(p) = DragAndDrop::payload::<crate::tblink_presets::Entry>(ctx) { return Some(Source::Preset((*p).clone())) }
 +    if let Some(m) = DragAndDrop::payload::<MediaDrag>(ctx) {
 +        let media = st.comp.media_bin.get(m.0)?;
 +        return Some(Source::Material(media.name.clone(), crate::media::spec_for_path(&media.path)))
@@ -148,6 +412,7 @@ index 0000000..598bb5f
 +fn prepare(ctx: &egui::Context, st: &mut State, held: Held) -> Result<Value, String> {
 +    if st.project_path != held.path || st.comp.open_comp != held.comp { return Err("Phosphor 工程已切换。".into()) }
 +    let (layer, slot) = match held.source {
++        Source::Preset(entry) => entry.place(&mut st.comp, held.layer)?,
 +        Source::Column(c) => {
 +            if !st.comp.layers.iter().filter(|l| st.comp.in_open_comp(l)).any(|l| l.clips.get(c).is_some_and(|k| !k.is_empty())) {
 +                return Err("这一列还没有素材。".into())
@@ -207,9 +472,14 @@ index 0000000..598bb5f
 +        if cancel { gesture.cancelled = true; gesture.held = None; }
 +        if gesture.cancelled { gesture.cancelled = down; return }
 +        if down && gesture.held.is_none() && let Some(source) = captured(ctx, st) {
-+            gesture.held = Some(Held { owner: unsafe { GetForegroundWindow() } as usize, source, path:st.project_path.clone(), comp:st.comp.open_comp,
-+                layer:st.selected.filter(|id| st.comp.layer(*id).is_some_and(|l| st.comp.in_open_comp(l)))
-+                    .or_else(|| st.comp.layers.iter().find(|l| st.comp.in_open_comp(l)).map(|l|l.id)) });
++            let selected = st.selected.filter(|id| st.comp.layer(*id).is_some_and(|l| st.comp.in_open_comp(l)));
++            let layer = if matches!(&source, Source::Preset(_)) {
++                selected
++            } else {
++                selected.or_else(|| st.comp.layers.iter().find(|l| st.comp.in_open_comp(l)).map(|l|l.id))
++            };
++            gesture.held = Some(Held { owner: unsafe { GetForegroundWindow() } as usize, source,
++                path: st.project_path.clone(), comp: st.comp.open_comp, layer });
 +        }
 +        if !down && let Some(held) = gesture.held.take() && released && let Some(p) = drop_point(held.owner) && gesture.waiting.is_none() {
 +            let (tx, rx) = mpsc::channel();
@@ -226,3 +496,56 @@ index 0000000..598bb5f
 +        }
 +    });
 +}
++
++// A separate connection on the host's per-window pipe only selects a panel.
++// No playback, output, project, or control action is accepted here.
++pub(crate) struct PanelRequest {
++    pub title: String,
++    pub result: mpsc::Sender<bool>,
++}
++
++pub(crate) fn panel_request(ctx: &egui::Context) -> Option<PanelRequest> {
++    let path = pipe()?;
++    static REQUESTS: OnceLock<std::sync::Mutex<mpsc::Receiver<PanelRequest>>> = OnceLock::new();
++    let rx = REQUESTS.get_or_init(|| {
++        let (tx, rx) = mpsc::channel::<PanelRequest>();
++        let wake = ctx.clone();
++        thread::spawn(move || {
++            let stream = OpenOptions::new().read(true).write(true).open(path);
++            let mut stream = match stream {
++                Ok(stream) => BufReader::new(stream),
++                Err(error) => { log::error!("VJ panel connection: {error}"); return; }
++            };
++            if writeln!(stream.get_mut(), "{}", json!({"panels":1})).is_err() { return; }
++            loop {
++                let mut line = String::new();
++                if !matches!(stream.read_line(&mut line), Ok(1..)) || line.len() > 512 { break; }
++                let Ok(request) = serde_json::from_str::<Value>(&line) else { break };
++                let (Some(id), Some(title)) = (request["id"].as_str(), request["title"].as_str()) else { break };
++                let (result, confirmed) = mpsc::channel();
++                if tx.send(PanelRequest { title: title.to_owned(), result }).is_err() { break; }
++                wake.request_repaint();
++                let Ok(visible) = confirmed.recv_timeout(std::time::Duration::from_secs(4)) else { break };
++                if writeln!(stream.get_mut(), "{}", json!({"id":id, "title":title, "visible":visible})).is_err() { break; }
++            }
++        });
++        std::sync::Mutex::new(rx)
++    });
++    rx.lock().ok()?.try_recv().ok()
++}
+diff --git a/crates/phosphor/src/theme.rs b/crates/phosphor/src/theme.rs
+index 8b4ce3c..1006171 100644
+--- a/crates/phosphor/src/theme.rs
++++ b/crates/phosphor/src/theme.rs
+@@ -143,5 +143,5 @@ static ACCENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
+ /// The accent colors to choose from: (name, on dark backgrounds, on light ones). Gold means "mapped" and orange
+ /// "warning", so neither is offered.
+-pub const ACCENTS: [(&str, [u8; 3], [u8; 3]); 5] = [
++pub const ACCENTS: [(&str, [u8; 3], [u8; 3]); 6] = [
+     ("Green", [120, 255, 170], [16, 138, 74]),
+     ("Cyan", [90, 225, 255], [0, 118, 150]),
+@@ -149,3 +149,4 @@ pub const ACCENTS: [(&str, [u8; 3], [u8; 3]); 5] = [
+     ("Pink", [255, 140, 200], [176, 40, 110]),
+     ("Ice", [200, 230, 255], [60, 100, 150]),
++    ("Blue", [78, 164, 255], [0, 102, 204]),
+ ];

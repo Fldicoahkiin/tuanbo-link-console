@@ -169,7 +169,7 @@ export function TimelineToolbar(props: Props): JSX.Element {
     </div>
   );
   return <div className="timeline-toolbar" onClick={giveKeysBack}>
-    {!props.stage && <div className="timeline-edit-controls" role="group" aria-label="时间线剪辑工具">
+    <div className="timeline-edit-controls" role="group" aria-label="时间线剪辑工具">
       {props.stampControls}
       {props.lightingControls}
       {props.edits}
@@ -179,7 +179,7 @@ export function TimelineToolbar(props: Props): JSX.Element {
           <MenuItem icon={ArrowRightToLine} shortcut={commandKeyLabel('transport.nextEditPoint', 'timeline')} onSelect={() => { close(); seekTo(nextEditPoint(props.editPoints, playhead.read(), props.frameRate, props.durationMs)); }}>下一剪辑点</MenuItem>
           <MenuNote>{keyNote(transport)}</MenuNote>
         </>}</MenuButton></>}
-    </div>}
+    </div>
 
     {props.transportHost ? createPortal(controls, props.transportHost) : controls}
 

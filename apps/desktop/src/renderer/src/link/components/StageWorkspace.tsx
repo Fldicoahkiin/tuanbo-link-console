@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { FolderOpen, MonitorPlay, ListPlus, RotateCcw, SlidersHorizontal, Monitor, Film, Image as ImageIcon, Layers } from 'lucide-react';
+import { ListVideo, WandSparkles, FolderOpen, MonitorPlay, ListPlus, RotateCcw, SlidersHorizontal, Monitor, Film, Image as ImageIcon, Layers } from 'lucide-react';
 import { DEFAULT_VJ_CONFIGURATION, type LinkProject, type LinkMediaAsset, type VjConfiguration, type VjDeck, vjDeckSchema } from '@tb/schema';
 import { setVjConfigurationCommand, vjGroupMedia, vjClipSpeed, vjTimelineCues, type LinkObsInventory, type VjTimelineAction } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
@@ -9,6 +9,7 @@ import { Button, Select, TextInput } from '../ui';
 import { AssetThumbnail } from './AssetThumbnail';
 import { StageClipGrid } from './StageClipGrid';
 import { StageCanvas } from './StageCanvas';
+import { VjEffectPanel, VjProgramList } from './VjProgramPanel';
 import { PhosphorEditor } from './PhosphorEditor';
 import { StageOutputButton } from './StageOutputButton';
 import { VjOutputStage } from './VjStage';
@@ -45,35 +46,33 @@ type Props = {
   project: LinkProject; path: string | null; itemId: string | null; mixer: ReturnType<typeof useVjMixer>;
   tab: StageTab; changeTab: (tab: StageTab) => void; sidebar: HTMLElement | null; lowPower: boolean;
   inventory: LinkObsInventory | null; playhead: EditorPlayhead; midi: ReactNode; locked: boolean;
-  schedule: (action: VjTimelineAction) => boolean; importFiles: (files: File[], place?: (id: string) => void) => void;
+  editProgram: () => void; addPicture: (assetId: string) => void;
+  seek: ((ms: number) => void) | undefined; schedule: (action: VjTimelineAction) => boolean; importFiles: (files: File[], place?: (id: string) => void) => void;
   importedAssetId?: string | null; inspect: (id: string | null) => void; details: ReactNode; notify: (message: string, tone?: 'info' | 'error') => void;
 };
 
-export function StageWorkspace(props: Props) {
-  if (props.tab === 'phosphor') return <>
-    <PhosphorEditor />
-    {props.sidebar && createPortal(<PhosphorSongPanel {...props} />, props.sidebar)}
-  </>;
-  return <ObsStageWorkspace {...props} />;
+function useStageSelection(assets: LinkMediaAsset[], config: VjConfiguration, library: boolean, picked: VjTimelineAction | null,
+  importedAssetId: string | null | undefined, targetDeck: VjDeck) {
+  const cards = useMemo(() => {
+    const clips = assets.filter(asset => asset.kind !== 'audio').map((asset): VjTimelineAction => ({
+      id: asset.id, kind: 'vj.launch', label: asset.name, assetId: asset.id, deck: 'A', loop: true, take: true
+    }));
+    return [...clips, ...config.groups.map((group): VjTimelineAction => ({
+      id: group.id, kind: 'vj.group', label: group.name, groupId: group.id
+    }))];
+  }, [assets, config.groups]);
+  const card = cards.find(action => action.id === (picked?.id ?? importedAssetId)) ?? cards[0];
+  const selected = card?.kind === 'vj.launch' && library ? { ...card, deck: targetDeck, loop: picked?.kind === 'vj.launch' && picked.id === card.id ? picked.loop : card.loop } : card;
+  const assetFor = (action: VjTimelineAction | undefined) => {
+    const group = action?.kind === 'vj.group' ? config.groups.find(group => group.id === action.groupId) : undefined;
+    const id = action?.kind === 'vj.launch' ? action.assetId : group?.slots[0]?.assetId ?? group?.screens?.flatMap(screen =>
+      screen.regions.flatMap(region => region.source?.kind === 'asset' ? [region.source.assetId] : []))[0];
+    return assets.find(asset => asset.id === id);
+  };
+  return { cards, selected, assetFor };
 }
 
-function PhosphorSongPanel({ project, itemId, locked, changeTab, notify }: Props) {
-  const [, selectSong] = useSelectedProgram(notify);
-  return <section className="stage-library" aria-label="VJ 节目编排">
-    <label>当前节目<Select value={itemId ?? ''} disabled={locked} onChange={event => selectSong(event.currentTarget.value)}>
-      {!itemId && <option value="">选择节目</option>}
-      {project.rundown.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-    </Select></label>
-    <p>把 Phosphor 的素材、片段或列标题直接拖到底部 VJ 轨道。</p>
-    <details><summary>效果全黑或画面拖不动？</summary>
-      <p>先把「来源」或「媒体」拖到片段空格，点该格播放。在「效果」的「显示在」中选有画面的图层，点「实时」刷新卡片。</p>
-      <p>要拖动画面，给该图层最后添加 Layer Position，选中该层，点亮中央预览下方的鼠标图标，再在画面内拖动。</p>
-    </details>
-    <Button size="sm" variant="secondary" onClick={() => changeTab('desk')}>OBS 编排</Button>
-  </section>;
-}
-
-function ObsStageWorkspace({ project, path, itemId, mixer, tab, changeTab, sidebar, lowPower, inventory, playhead, midi, locked, schedule, importedAssetId, importFiles, notify, inspect, details }: Props) {
+export function StageWorkspace({ project, path, itemId, mixer, tab, changeTab, sidebar, lowPower, inventory, playhead, midi, locked, editProgram, addPicture, seek, schedule, importedAssetId, importFiles, notify, inspect, details }: Props) {
   const [, selectSong] = useSelectedProgram(notify);
   const [picked, pick] = useState<VjTimelineAction | null>(null);
   const [library, setLibrary] = useState(true);
@@ -95,23 +94,7 @@ function ObsStageWorkspace({ project, path, itemId, mixer, tab, changeTab, sideb
   const songId = song?.itemId ?? itemId;
   const cues = useMemo(() => songId ? vjTimelineCues(project, songId) : [], [project, songId]);
   const assets = project.mediaAssets;
-  const cards = useMemo(() => {
-    if (cues.length && !library) return cues.map(cue => cue.action);
-    const clips = assets.filter(asset => asset.kind !== 'audio').map((asset): VjTimelineAction => ({
-      id: asset.id, kind: 'vj.launch', label: asset.name, assetId: asset.id, deck: 'A', loop: true, take: true
-    }));
-    return [...clips, ...config.groups.map((group): VjTimelineAction => ({
-      id: group.id, kind: 'vj.group', label: group.name, groupId: group.id
-    }))];
-  }, [assets, config.groups, cues, library]);
-  const card = cards.find(action => action.id === (picked?.id ?? importedAssetId)) ?? cards[0];
-  const selected = card?.kind === 'vj.launch' && library ? { ...card, deck: targetDeck, loop: picked?.kind === 'vj.launch' && picked.id === card.id ? picked.loop : card.loop } : card;
-  const assetFor = (action: VjTimelineAction | undefined) => {
-    const group = action?.kind === 'vj.group' ? config.groups.find(group => group.id === action.groupId) : undefined;
-    const id = action?.kind === 'vj.launch' ? action.assetId : group?.slots[0]?.assetId ?? group?.screens?.flatMap(screen =>
-      screen.regions.flatMap(region => region.source?.kind === 'asset' ? [region.source.assetId] : []))[0];
-    return assets.find(asset => asset.id === id);
-  };
+  const { cards, selected, assetFor } = useStageSelection(assets, config, library, picked, importedAssetId, targetDeck);
   const previewAsset = assetFor(selected);
   const deckLabel = (deck: VjDeck) => {
     const label = mixer.state.loaded?.find(slot => slot.deck === deck)?.label ?? (deck === 'A' || deck === 'B' ? mixer.state[deck] : null);
@@ -145,6 +128,12 @@ function ObsStageWorkspace({ project, path, itemId, mixer, tab, changeTab, sideb
   };
   const status = mixer.state.manual ? '手动接管' : song ? '跟歌中' : '等待节目播放';
   const settings = tab === 'screen';
+  const program = { cues, position: (song?.second ?? editPosition) * 1000, seek: locked || song || settings ? undefined : seek };
+  if (tab === 'phosphor') return <>
+    <PhosphorEditor />
+    {sidebar && createPortal(<VjEffectPanel {...program} project={project} itemId={itemId} locked={locked || Boolean(song)}
+      back={() => changeTab('desk')} notify={notify} schedule={schedule} />, sidebar)}
+  </>;
   return <section className="stage-workspace" aria-label="VJ" data-tab={tab} data-file-over={fileOver}
     onDragOverCapture={event => {
       if (event.target instanceof Element && event.target.closest('.stage-bank-pad, .stage-composition')) return;
@@ -160,8 +149,9 @@ function ObsStageWorkspace({ project, path, itemId, mixer, tab, changeTab, sideb
       addFiles(Array.from(event.dataTransfer.files));
     }}>
     <nav className="stage-bar" aria-label="VJ 工作台">
-      <Button size="sm" variant="secondary" onClick={() => changeTab('phosphor')}>返回 Phosphor</Button>
-      <Select aria-label="选择编排的歌曲" value={songId ?? ''} disabled={locked || Boolean(song)}
+      <Button size="sm" variant="secondary" icon={ListVideo} onClick={editProgram}>节目时间线</Button>
+      <Button size="sm" variant="secondary" icon={WandSparkles} onClick={() => changeTab('phosphor')}>高级特效</Button>
+      <Select width="auto" aria-label="选择编排的歌曲" value={songId ?? ''} disabled={locked || Boolean(song)}
         onChange={event => { pick(null); selectSong(event.currentTarget.value); }}>{project.rundown.map(item =>
           <option key={item.id} value={item.id}>{item.title}</option>)}</Select>
       <time>{formatMilliseconds((song?.second ?? editPosition) * 1000).slice(0, 5)}</time>
@@ -171,8 +161,8 @@ function ObsStageWorkspace({ project, path, itemId, mixer, tab, changeTab, sideb
       <Button size="sm" variant={settings ? 'primary' : 'secondary'} icon={Monitor} aria-pressed={settings}
         onClick={() => changeTab(settings ? 'desk' : 'screen')}>{settings ? '返回工作台' : '屏幕设置'}</Button>
     </nav>
-    {sidebar && createPortal(<StageLibrary cards={cards} selectedId={selected?.id} hasCues={cues.length > 0} library={library}
-      toggle={() => { setLibrary(!library); pick(null); }} assetFor={assetFor} path={path} lowPower={lowPower} fileOver={fileOver}
+    {sidebar && createPortal(<StageLibrary cards={cards} selectedId={selected?.id} program={<VjProgramList {...program} />} library={library || settings}
+      toggle={settings ? undefined : () => setLibrary(!library)} assetFor={assetFor} path={path} lowPower={lowPower} fileOver={fileOver}
       query={query} setQuery={setQuery} select={select} setDraggingCard={setDraggingCard} addFiles={addFiles} />, sidebar)}
     <div className="stage-console" data-tools={!settings && (toolsOpen || Boolean(details))} data-settings={settings}
       data-card-drag={draggingCard}
@@ -207,10 +197,13 @@ function ObsStageWorkspace({ project, path, itemId, mixer, tab, changeTab, sideb
           } }}
         save={save} importFiles={importFiles} />}
       {settings ? <VjOutputStage mixer={mixer} lowPower={lowPower} mappingPreview /> : <>
-        <StageCanvas key={path ?? 'new'} mixer={mixer} deck={targetDeck} selectDeck={selectLayer} assets={assets} config={config} ratio={preview.width / preview.height}
+        <StageCanvas key={path ?? 'new'} still={path && previewAsset && !lowPower ? { path, asset: previewAsset } : null} mixer={mixer} deck={targetDeck} selectDeck={selectLayer} assets={assets} config={config} ratio={preview.width / preview.height}
           lowPower={lowPower} save={save} load={chooseAsset} importFiles={importFiles} />
         <div className="stage-actions">
-          <Button size="sm" variant="secondary" icon={ListPlus} disabled={locked || !selected || !itemId} onClick={() => selected && schedule({ ...selected, id: crypto.randomUUID() })}>加到播放头</Button>
+          <Button size="sm" variant="secondary" icon={ListPlus} title="在当前节目的播放头添加大屏触发点" disabled={locked || !selected || !itemId || !library || songId !== itemId} onClick={() => selected && schedule({ ...selected, id: crypto.randomUUID() })}>加入大屏轨</Button>
+          <Button size="sm" variant="secondary" icon={ListVideo} title="在当前节目的播放头添加静音画面片段，可继续剪辑"
+            disabled={locked || !library || !itemId || songId !== itemId || selected?.kind !== 'vj.launch' || !previewAsset}
+            onClick={() => selected?.kind === 'vj.launch' && addPicture(selected.assetId)}>加入节目画面</Button>
           {mixer.state.manual && <Button size="sm" variant="ghost" icon={RotateCcw} onClick={() => void mixer.resume()}>恢复跟歌</Button>}
         </div></>}
       {(settings || toolsOpen || details) && <aside className="stage-controls">
@@ -233,27 +226,32 @@ function ObsStageWorkspace({ project, path, itemId, mixer, tab, changeTab, sideb
   </section>;
 }
 
-function StageLibrary({ cards, selectedId, hasCues, library, toggle, assetFor, path, lowPower, fileOver, query, setQuery, select, setDraggingCard, addFiles }: {
-  cards: VjTimelineAction[]; selectedId: string | undefined; hasCues: boolean; library: boolean; toggle: () => void;
+function StageLibrary({ cards, selectedId, program, library, toggle, assetFor, path, lowPower, fileOver, query, setQuery, select, setDraggingCard, addFiles }: {
+  cards: VjTimelineAction[]; selectedId: string | undefined; program: ReactNode; library: boolean; toggle: (() => void) | undefined;
   assetFor: (action: VjTimelineAction) => LinkMediaAsset | undefined; path: string | null; lowPower: boolean; fileOver: boolean;
   query: string; setQuery: (query: string) => void; select: (action: VjTimelineAction) => void; setDraggingCard: (active: boolean) => void; addFiles: (files: File[]) => void;
 }) {
   const file = useRef<HTMLInputElement>(null);
+  const visible = cards.filter(action => action.label.toLowerCase().includes(query.trim().toLowerCase()));
   return <section className="stage-library" aria-label="大屏素材">
-      <div className="stage-library-title"><strong>素材库</strong><small>{cards.length}</small></div>
+      {toggle && <div className="stage-library-tabs" role="group" aria-label="浏览画面">
+        <Button type="button" size="sm" variant="ghost" aria-pressed={library} onClick={() => !library && toggle()}>素材库</Button>
+        <Button type="button" size="sm" variant="ghost" aria-pressed={!library} onClick={() => library && toggle()}>本首编排</Button>
+      </div>}
+      {library ? <>
       <Button variant="secondary" icon={FolderOpen} onClick={() => file.current?.click()}>导入素材</Button>
       <input hidden ref={file} type="file" accept="image/*,video/*,.mkv,.mov" multiple onChange={event => {
         addFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = '';
       }} />
-      {hasCues && <Button variant="ghost" onClick={toggle}>{library ? '显示本首歌画面' : '浏览全部素材'}</Button>}
       <TextInput aria-label="搜索画面" placeholder="搜索画面" value={query} onChange={event => setQuery(event.currentTarget.value)} />
-      <div className="stage-cards">{cards.filter(action => action.label.toLowerCase().includes(query.trim().toLowerCase())).map(action => {
+      <div className="stage-cards">{visible.map(action => {
         const asset = assetFor(action);
         return <button type="button" key={action.id} aria-label={action.label} aria-pressed={selectedId === action.id} draggable={action.kind === 'vj.launch'}
           onDragEnd={() => setDraggingCard(false)} onDragStart={event => { setDraggingCard(true); event.dataTransfer.effectAllowed = 'copy'; if (action.kind === 'vj.launch') setMediaDrag(event.dataTransfer, action.assetId, true); }}
           onClick={() => select(action)}><span className="stage-tile-picture">{!lowPower && path && asset
             ? <AssetThumbnail asset={asset} projectPath={path} /> : <MonitorPlay />}</span>
           <span className="stage-tile-name">{action.kind === 'vj.group' ? <Layers /> : asset?.kind === 'image' ? <ImageIcon /> : <Film />}{action.label}</span></button>; })}</div>
-      {fileOver ? <p role="status">松开以导入素材</p> : !cards.length && <p>从文件夹拖入视频或图片，或点「导入素材」。</p>}
+      {fileOver ? <p role="status">松开以导入素材</p> : !visible.length && <p role="status">{cards.length ? '没有匹配的画面，换个名称搜索。' : '从文件夹拖入视频或图片，或点「导入素材」。'}</p>}
+      </> : program}
     </section>;
 }

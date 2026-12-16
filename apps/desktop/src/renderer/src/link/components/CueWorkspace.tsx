@@ -90,7 +90,8 @@ import { usePixelMaterialDraft } from '../stores/pixel-material-draft';
 import { EditorPictureRow } from './EditorPictureRow';
 import { resourceLibraryCommands } from './resource-library-commands';
 import { createCommandRunner, timelineClipHandlers } from './workspace-timeline-handlers';
-import { StageWorkspace, type StageTab } from './StageWorkspace';
+import { StageWorkspace } from './StageWorkspace';
+import { useWorkspacePanels } from './useWorkspacePanels';
 
 type Props = {
   pixelView?: PixelDeskView;
@@ -213,11 +214,6 @@ function TimelineHeightSplitter({ layout }: { layout: ReturnType<typeof useWorks
 
 const SongLightWorkspace = includesAiLighting ? lazy(async () => ({ default: (await import('./SongLightWorkspace')).SongLightWorkspace })) : null;
 
-function workspacePanels(workspace: Props['workspace'], view: PixelDeskView) {
-  const pixelOpen = includesPixelDesk && workspace === 'pixel';
-  return { pixelOpen, lampDesk: pixelOpen && view !== 'edit', dedicatedStage: workspace === 'stage', lightingWorkspace: workspace === 'lighting' };
-}
-
 function usePixelWorkspace(item: LinkProject['rundown'][number] | null, openPixel: (() => void) | undefined, locked: boolean,
   showProperties: () => void, notify: Props['notify']) {
   const [pixelId, setPixelId] = useState<string | null>(null);
@@ -231,9 +227,9 @@ function usePixelWorkspace(item: LinkProject['rundown'][number] | null, openPixe
   return { pixelId, setPixelId, pixelInspector, setPixelInspector, pixelLibraryHost, setPixelLibraryHost, pixelActions };
 }
 
-export function CueWorkspace({ resourceMenu, pixelView = 'mix', workspace = 'visual', onIndependent, onOpenProject, onShowProject, syncHost, player, playbackProject, sidebarHost, toolbarHost, coordinator, notify, documentActions }: Props): JSX.Element {
-  const { dedicatedStage, lightingWorkspace, pixelOpen, lampDesk } = workspacePanels(workspace, pixelView);
-  const [stageTab, changeStageTab] = useState<StageTab>('phosphor');
+export function CueWorkspace({ resourceMenu, pixelView = 'mix', workspace: requestedWorkspace = 'visual', onIndependent, onOpenProject, onShowProject, syncHost, player, playbackProject, sidebarHost, toolbarHost, coordinator, notify, documentActions }: Props): JSX.Element {
+  const { workspace, dedicatedStage, lightingWorkspace, pixelOpen, lampDesk, stageTab, changeStageTab,
+    stageActions, backToStage } = useWorkspacePanels(requestedWorkspace, pixelView);
   const librarySplit = useLightingLibrarySplit();
   // Low power only unloads the video editor's preview; the lighting workbench keeps its full timeline layout.
   const lowPower = useDisplayPreferences((state) => state.lowPower) && !lightingWorkspace;
@@ -331,6 +327,7 @@ export function CueWorkspace({ resourceMenu, pixelView = 'mix', workspace = 'vis
     {lightingWorkspace && syncHost ? createPortal(<Ma2PendingChanges key={item?.id} lighting={lightingDocument} selectedEvent={lightingSelection?.eventId} notify={notify} {...sidebarPlayback} />, syncHost) : null}
     <div className={`cue-studio-grid${lightingSelection ? ' has-lighting-editor' : ''}`} style={workspaceLayout.style}>
       {sidebarHost && pixelOpen && !lampDesk && createPortal(<div className="editor-resource-sidebar"><div className="pixel-library-host" ref={setPixelLibraryHost} /></div>, sidebarHost)}
+      {sidebarHost && backToStage && createPortal(backToStage, sidebarHost)}
       {sidebarHost && workspace === 'visual' ? createPortal(<ResourceLibrary section={resourceMenu?.section ?? 'local'} onSection={resourceMenu?.select}
         folders={project.mediaFolders} assets={project.mediaAssets}
         assetAvailability={assetAvailability} projectPath={projectPath}
@@ -352,7 +349,8 @@ export function CueWorkspace({ resourceMenu, pixelView = 'mix', workspace = 'vis
         {lightingWorkspace && !pictureLayout ? librarySplit.separator : null}
         {dedicatedStage && <StageWorkspace key={documentId} importedAssetId={selectedAssetId} project={project} path={projectPath} itemId={currentItemId} inspect={setSelectedCueId} details={cue ? inspector : null} mixer={vjMixer}
           playhead={playhead} tab={stageTab} changeTab={changeStageTab} sidebar={sidebarHost} inventory={inventory} lowPower={lowPower}
-          locked={stageEditingLocked} schedule={workspaceActions.addVjCue}
+          {...stageActions(addAssetClip, playhead)}
+          locked={stageEditingLocked} seek={playing || preparing ? undefined : setPlayheadMs} schedule={workspaceActions.addVjCue}
           importFiles={(files, place) => void importMedia(files, null, 'vj-library', place)} notify={notify}
           midi={<VjMidiTrigger onAdd={item ? workspaceActions.addMidiCue : undefined} onSend={coordinator ? action => coordinator.testAction(action) : undefined} />} />}
         <Suspense fallback={null}>{lampPanel}</Suspense>{pixelOpen && lampEditor}

@@ -3,6 +3,7 @@ import { Maximize, RotateCcw, SlidersHorizontal, Play, Pause } from 'lucide-reac
 import { DEFAULT_VJ_CONFIGURATION, type LinkMediaAsset, type VjConfiguration, type VjDeck, type VjEffect, type VjMix } from '@tb/schema';
 import { vjFaderWeight, vjLayerOrder, vjLayerSettings, withVjLayerSettings } from '@tb/core/link';
 import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
+import { AssetThumbnail } from './AssetThumbnail';
 import { Button, IconButton } from '../ui';
 import { ownKeys } from '../keys/key-owner';
 import { chordOf } from '../keys/key-chord';
@@ -17,6 +18,7 @@ type Placement = NonNullable<VjEffect['placement']>;
 const centered: Placement = { x: 0, y: 0, scale: 100 };
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 type Props = {
+  still: { path: string; asset: LinkMediaAsset } | null;
   mixer: Mixer; deck: VjDeck; selectDeck: (deck: VjDeck) => void; assets: LinkMediaAsset[]; config: VjConfiguration; ratio: number; lowPower: boolean;
   save: (next: VjConfiguration) => boolean; load: (assetId: string, deck: VjDeck, loop: boolean) => void;
   importFiles: (files: File[], place: (id: string) => void) => void;
@@ -64,7 +66,7 @@ function MixPicture({ active, lowPower }: { active: boolean; lowPower: boolean }
       <Button size="sm" onClick={() => setAttempt(value => value + 1)}>重新读取画面</Button></div>}</>;
 }
 
-export function StageCanvas({ mixer, deck, selectDeck, assets, config, ratio, lowPower, save, load, importFiles }: Props) {
+export function StageCanvas({ still, mixer, deck, selectDeck, assets, config, ratio, lowPower, save, load, importFiles }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const grab = useRef<{ layer: VjDeck; pointer: number; initialSettings: VjEffect; startX: number; startY: number; initial: Placement; corner: string | undefined; width: number; height: number } | null>(null);
   const draft = useRef<VjEffect | null>(null);
@@ -85,7 +87,8 @@ export function StageCanvas({ mixer, deck, selectDeck, assets, config, ratio, lo
   const { A, B, loaded } = mixer.state;
   const titleFor = (layer: VjDeck) => loaded?.find(entry => entry.deck === layer)?.label ?? (layer === 'A' ? A : layer === 'B' ? B : null);
   const label = titleFor(deck);
-  const active = Boolean(A || B || loaded?.length);
+  const active = mixer.connected && Boolean(A || B || loaded?.length);
+  const offline = !mixer.connected && still;
   const assetFor = (title: string | null) => assets.find(entry => entry.name === title || entry.relativePath.split(/[\\/]/).pop() === title);
   const asset = assetFor(label);
   const fit = (source: LinkMediaAsset | undefined) => {
@@ -146,14 +149,15 @@ export function StageCanvas({ mixer, deck, selectDeck, assets, config, ratio, lo
           importFiles(Array.from(event.dataTransfer.files), id => { const layer = decks[next++]; if (layer) load(id, layer, true); });
         }
       }}>
-      <header><strong>混合画布</strong><Button size="sm" variant="ghost" icon={mixer.state.canvasPlaying ? Pause : Play}
+      <header><strong>{offline ? '素材缩略图 · 未连接 OBS' : '混合画布'}</strong><Button size="sm" variant="ghost" icon={mixer.state.canvasPlaying ? Pause : Play}
         disabled={!vjLayerOrder(mix).some(layer => titleFor(layer) && assetFor(titleFor(layer))?.kind !== 'image') ||
           !mixer.connected || mixer.busy || mixer.launchPending || Boolean(mixer.state.song && !mixer.state.manual)}
         onClick={() => void mixer.canvasTransport(mixer.state.canvasPlaying ? 'pause' : 'play')}>{mixer.state.canvasPlaying ? '暂停预览' : '播放预览'}</Button></header>
       <div className="stage-canvas-viewport"><div ref={surface} className="stage-canvas-frame" style={{ '--stage-aspect': ratio } as CSSProperties}>
         <MixPicture active={mixer.connected && active} lowPower={lowPower} />
-        {!active && <p className="stage-canvas-message">{mixer.connected ? '从素材库或文件夹拖入视频、图片' : '连接本机 OBS 后即可预览混合画面'}</p>}
-        {vjLayerOrder(mix).map(layer => {
+        {offline && <span className="stage-still"><AssetThumbnail key={offline.asset.id} asset={offline.asset} projectPath={offline.path} /></span>}
+        {!active && !offline && <p className="stage-canvas-message">{mixer.connected ? '从素材库或文件夹拖入视频、图片' : '连接本机 OBS 后即可预览混合画面'}</p>}
+        {active && vjLayerOrder(mix).map(layer => {
           const title = titleFor(layer);
           if (!title) return null;
           const selected = deck === layer;

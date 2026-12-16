@@ -484,6 +484,7 @@ export type LinkDesktopApi = {
   onQlcClosed(listener: (message: string) => void): () => void;
   onMadrixClosed(listener: (message: string) => void): () => void;
   positionPhosphor(bounds: import('@tb/schema').VjEditorBounds | null): Promise<void>;
+  showPhosphorPanel(title: import('@tb/schema').PhosphorPanel): Promise<void>;
   choosePhosphor(): Promise<boolean>;
   readPhosphorColumns(): Promise<number[]>;
   onPhosphorDrop(listener: (offer: import('@tb/schema').PhosphorDropOffer) => void): () => void;

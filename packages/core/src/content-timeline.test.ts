@@ -843,3 +843,19 @@ it('雪花跨机位和图片切点，手动裁幅只在指定时段生效', () =
   expect(output.at(180).media[0]?.transform?.particles).toBe('snow');
   expect(output.at(210).media).toHaveLength(0);
 });
+
+it('同一首的 VJ 和机位互拖时分轨，互不接管输出，重新读取无需再拆轨', () => {
+  const origin = camera('cam', 30, 30, 'camera');
+  const stage = { ...instant('stage', 0, 'wall'), actions: [{ id: 'fx', kind: 'vj.phosphorColumn' as const, column: 3, label: '开场' }] };
+  const source = project({ visualLayers: ['camera', 'wall'].map(id => ({ id, name: id, visible: true, locked: false })), cues: [origin] });
+  source.schemaVersion = 15;
+  song(source).cues.push(stage);
+  const checked = parseLinkProject(source);
+  for (const [id, track] of [['stage', 'camera'], ['cam', 'wall']] as const) {
+    const changed = moveContentCommand('song', { kind: 'cue', id }, 2000, { track }).execute(checked);
+    const item = song(changed);
+    expect(new Set(item.cues.map(cue => cue.layerId)).size).toBe(2);
+    expect(item.cues.find(cue => cue.id === id)?.timecode.seconds).toBe(2);
+    expect(normalizeContentTimeline(changed)).toBe(changed);
+  }
+});

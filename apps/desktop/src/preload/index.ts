@@ -11,7 +11,7 @@ import { ma2RangeSourceSchema, ma2TimecodeRangesSchema, ma2SongCheckRequestSchem
 import { songStageSourceSchema, songStageSnapshotSchema, lightingSongSourceSchema, songLightMaterialSchema, liveRigSchema, rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, presetMaterialReceiptSchema, selectedLightRequestSchema, selectedLightPreviewSchema, selectedCueSaveSchema, selectedCueReceiptSchema } from '@tb/schema';
 import { lightingDecisionSchema, lightingBriefSchema, stageSaveResultSchema, stageSessionSchema, stageSaveSchema, stageCalibrationSchema, stageIdentifySchema, stageIdentifyReceiptSchema, stageIdentifyStateSchema, stageStopResultSchema } from '@tb/schema';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { phosphorDropOfferSchema, phosphorDropResultSchema, phosphorTargetSchema, phosphorColumnSchema, vjEditorBoundsSchema } from '@tb/schema';
+import { phosphorPanelSchema, phosphorDropOfferSchema, phosphorDropResultSchema, phosphorTargetSchema, phosphorColumnSchema, vjEditorBoundsSchema } from '@tb/schema';
 import { z } from 'zod';
 import { deskRequestSchema, deskResultSchema } from '@tb/schema';
 import { ma2RenameRequestSchema, ma2RenameResultSchema } from '@tb/schema';
@@ -442,6 +442,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
     return () => ipcRenderer.removeListener('link:madrix-closed', wrapped);
   },
   positionPhosphor: bounds => invoke('link:phosphor-position', vjEditorBoundsSchema.nullable().parse(bounds)),
+  showPhosphorPanel: title => invoke('link:phosphor-panel', phosphorPanelSchema.parse(title)),
   choosePhosphor: async () => z.boolean().parse(await invoke('link:phosphor-choose')),
   readPhosphorColumns: async () => z.array(phosphorColumnSchema).parse(await invoke('link:phosphor-columns')),
   onPhosphorDrop: listener => {

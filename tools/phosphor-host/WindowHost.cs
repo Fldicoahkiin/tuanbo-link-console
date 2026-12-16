@@ -154,6 +154,7 @@ internal static class WindowHost {
             } else {
                 info.EnvironmentVariables["PHOSPHOR_PROFILE"] = "tblink-vj";
                 info.EnvironmentVariables["PHOSPHOR_LANG"] = "zh-CN";
+                info.EnvironmentVariables["PHOSPHOR_NO_UPDATE_CHECK"] = "1";
             }
             using (var process = Process.Start(info)) {
                 var window = FindEditor(process, product);

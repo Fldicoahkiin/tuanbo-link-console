@@ -150,11 +150,14 @@ export function placementTrack(item: RundownItem, target: ContentTrackTarget): V
 /** The track `span` goes on, creating it when needed (see ContentTrackTarget). */
 function claimTrack(item: RundownItem, frameRate: MtcFrameRate, span: Omit<Span, 'layerId' | 'key'>, target: ContentTrackTarget, instant: boolean, stage = false): string {
   if (target !== 'top' && 'newTrack' in target) return insertTrack(item, span.ref, target.newTrack === 'top' ? 0 : item.visualLayers.length, undefined, stage);
-  const stageLayers = target === 'top' ? vjTrackIds(item.cues) : null;
-  const layer = target === 'top' ? item.visualLayers.find(candidate => stageLayers?.has(candidate.id) === stage) : requireTrack(item, target.track);
+  const stageLayers = vjTrackIds(item.cues);
+  const layer = target === 'top' ? item.visualLayers.find(candidate => stageLayers.has(candidate.id) === stage) : requireTrack(item, target.track);
   if (!layer) return insertTrack(item, span.ref, 0, undefined, stage);
   if (layer.locked) throw new Error(`轨道“${layer.name}”已锁定，先解锁再放`);
-  return !instant && takenOn(item, frameRate, layer.id, span) ? insertTrack(item, span.ref, item.visualLayers.indexOf(layer), layer) : layer.id;
+  // A drag between the stage and live picture must never merge their routing or visibility.
+  if (stageLayers.has(layer.id) !== stage && (stageLayers.has(layer.id) || item.referenceMediaClips.some(clip => clip.layerId === layer.id)
+    || item.cues.some(cue => cue.layerId === layer.id))) return insertTrack(item, span.ref, item.visualLayers.indexOf(layer), undefined, stage);
+  return !instant && takenOn(item, frameRate, layer.id, span) ? insertTrack(item, span.ref, item.visualLayers.indexOf(layer), layer, stage) : layer.id;
 }
 
 /** Whether another part on `layerId` overlaps `span`. */
@@ -739,6 +742,7 @@ export function placeClipBundleCommand(itemId: string, bundle: ClipBundle, at: n
     }
     // Rebuild missing rows from bottom to top, directly above the closest surviving lower layer.
     const layers = new Map(item.visualLayers.map(layer => [layer.id, layer]));
+    const vjLayers = vjTrackIds(item.cues);
     let below: string | undefined;
     for (const id of [...bundle.layers].reverse()) {
       const row = rows.get(id);
@@ -750,7 +754,7 @@ export function placeClipBundleCommand(itemId: string, bundle: ClipBundle, at: n
       if (ranges.some((span, i) => i > 0 && overlaps(ranges[i - 1]!, span))) throw new Error('选中的片段有重叠，请重新选择');
       const taken = ranges.some(span => index.between(span.start, span.end).some(other => overlaps(other, span)));
       const anchor = layer?.id ?? below;
-      const target = layer && !taken ? id : insertTrack(item, ranges[0]!.ref,
+      const target = layer && !taken && !vjLayers.has(id) ? id : insertTrack(item, ranges[0]!.ref,
         anchor ? item.visualLayers.findIndex(entry => entry.id === anchor) : item.visualLayers.length, layer);
       for (const copy of row) item.referenceMediaClips.push({ ...copy, layerId: target });
       rows.delete(id);

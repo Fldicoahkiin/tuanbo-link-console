@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { GalleryHorizontalEnd, Lightbulb, Music2, Sparkles, Video, MonitorPlay, Image } from 'lucide-react';
-import { trackLayoutCommand, togglePictureTrackCommand, type EditorTracks, type LinkCommand } from '@tb/core/link';
+import { vjTrackIds, trackLayoutCommand, togglePictureTrackCommand, type EditorTracks, type LinkCommand } from '@tb/core/link';
 import type { LinkMediaAsset, RundownItem, VisualLayer } from '@tb/schema';
 import { Button } from '../ui';
 import { LightingHeadings, type LightingTimelineProps } from './LightingTimeline';
@@ -40,6 +40,7 @@ export function EditorTrackHeadings({ editor, order, positions, trackScroller }:
       onTrackCommand(trackLayoutCommand(item.id, next));
     }
   });
+  const stage = useMemo(() => vjTrackIds(item?.cues ?? []), [item?.cues]);
   const media = useMemo(() => {
     const assets = new Map(editor.assets.map(asset => [asset.id, asset.kind]));
     const kinds = new Map<string, LinkMediaAsset['kind']>();
@@ -73,14 +74,14 @@ export function EditorTrackHeadings({ editor, order, positions, trackScroller }:
     </div>}
     {editor.layers.map((layer, index) => {
       const id = 'v:' + layer.id, kind = media.get(layer.id);
-      const label = (kind === 'video' ? '视频' : kind === 'image' ? '图片' : kind === 'audio' ? '声音' : '机位') + '轨 ' + (index + 1);
+      const label = stage.has(layer.id) ? 'VJ 大屏 · ' + layer.name : (kind === 'video' ? '视频' : kind === 'image' ? '图片' : kind === 'audio' ? '声音' : '机位') + '轨 ' + (index + 1);
       const control = (field: 'locked' | 'visible' | 'muted' | 'solo') => ({
         value: !!layer[field], disabled: field !== 'locked' && layer.locked,
         change: () => editor.onUpdateLayer({ ...layer, [field]: !layer[field],
           ...(field === 'solo' && !layer.solo && { visible: true }), ...(field === 'visible' && layer.visible && layer.solo && { solo: false }) })
       });
       return <TimelineLayerHeading {...common(id)} key={id} className="visual-layer-heading" grip="layer-name"
-        label={label} icon={kind === 'video' ? MonitorPlay : kind === 'image' ? Image : kind === 'audio' ? Music2 : Video}
+        label={label} icon={stage.has(layer.id) || kind === 'video' ? MonitorPlay : kind === 'image' ? Image : kind === 'audio' ? Music2 : Video}
         remove={() => editor.onDeleteLayer(layer.id)} lock={control('locked')} show={control('visible')} solo={control('solo')}
         mute={kind === 'video' || kind === 'audio' ? control('muted') : undefined} />;
     })}

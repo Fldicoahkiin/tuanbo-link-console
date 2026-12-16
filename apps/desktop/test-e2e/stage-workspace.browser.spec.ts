@@ -29,6 +29,7 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
     Object.assign(desktop, {
       readVjEngine: async () => state, onVjEngineState: listener => { publish=listener; return () => {}; },
       readVjFrame: async index => { frames.push(index); return null; },
+      showPhosphorPanel: async title => { calls.push('面板 ' + title); },
       readPhosphorColumns: async () => [1, 3],
       positionPhosphor: async bounds => { calls.push(bounds ? '显示原版工作区' : '收起原版工作区'); },
       onPhosphorClosed: () => () => {},
@@ -67,7 +68,15 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
   await expect(page.getByLabel('Phosphor VJ 编辑器')).toHaveAttribute('data-ready', 'true');
   await expect.poll(() => page.evaluate('window.stageCalls.at(-1)')).toBe('显示原版工作区');
   await expect(button('读取素材列')).toHaveCount(0);
-  await button('OBS 编排').click();
+  await button('预设库').click();
+  await page.getByRole('combobox', { name: '打开 VJ 面板' }).selectOption('Designer');
+  await expect.poll(() => page.evaluate('window.stageCalls.includes("面板 Presets") && window.stageCalls.includes("面板 Designer")')).toBe(true);
+  await button('读取特效列').click();
+  await page.getByRole('combobox', { name: '特效列' }).selectOption('3');
+  await page.getByRole('textbox', { name: '时间线名称' }).fill('入场光束');
+  await button('加到播放头').click();
+  await expect.poll(() => page.evaluate('window.stageCalls.includes("编排入场光束")')).toBe(true);
+  await button('返回编排台').click();
   const canvas = page.getByRole('region', { name: 'VJ 混合画布' });
   await expect(canvas).toBeVisible();
   await expect(button('输出到大屏')).toBeDisabled();
@@ -104,7 +113,7 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
   const alpha = page.getByRole('slider', { name: /不透明度/ });
   await alpha.focus(); await alpha.press('ArrowLeft');
   await expect(alpha).toHaveValue('99');
-  await button('加到播放头').click();
+  await button('加入大屏轨').click();
   await expect.poll(() => page.evaluate('window.stageCalls.includes("编排从文件夹拖入.mp4")')).toBe(true);
   await alpha.focus();
   await page.keyboard.press('Delete');
@@ -135,7 +144,7 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
     dialog.hidden = true;
     document.body.append(dialog);
   });
-  await button('返回 Phosphor').click();
+  await button('高级特效').click();
   await expect(page.getByLabel('Phosphor VJ 编辑器')).toHaveAttribute('data-ready', 'true');
   await page.evaluate(() => { document.querySelector<HTMLElement>('section[role="dialog"][hidden]')!.hidden = false; });
   await expect.poll(() => page.evaluate('window.stageCalls.at(-1)')).toBe('收起原版工作区');

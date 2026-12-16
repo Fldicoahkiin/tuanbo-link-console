@@ -12,7 +12,8 @@ export function useWorkspaceTimeline(source: ReferenceTimelineProps): ReferenceT
 
 type Tracks = Pick<ReferenceTimelineProps, 'cues' | 'layers' | 'clips' | 'geometry'>;
 function scopeWorkspaceTracks(mode: ReferenceTimelineProps['workspaceMode'], input: Tracks): Tracks {
-  if (!mode) return input;
+  // The normal editor shows the song's VJ tracks alongside pictures. The VJ desk isolates them for live work.
+  if (!mode || mode === 'visual') return input;
   const stage = mode === 'stage', pixel = mode === 'pixel';
   const stageLayers = vjTrackIds(input.cues);
   return {

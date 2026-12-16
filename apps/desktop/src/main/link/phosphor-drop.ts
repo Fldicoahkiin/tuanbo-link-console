@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
 import { z } from 'zod';
-import { phosphorDropResultSchema, type PhosphorDropOffer, type PhosphorDropResult } from '@tb/schema';
+import { phosphorPanelSchema, type PhosphorPanel, phosphorDropResultSchema, type PhosphorDropOffer, type PhosphorDropResult } from '@tb/schema';
 
+const panelReady = z.strictObject({ panels: z.literal(1) });
+const panelReply = z.strictObject({ id: z.string().uuid(), title: phosphorPanelSchema, visible: z.boolean() });
 const point = z.object({ x: z.number().int(), y: z.number().int() });
 const reply = z.union([phosphorDropResultSchema, z.object({ error: z.string().min(1) })]);
 
@@ -12,6 +14,26 @@ export class PhosphorDropBridge {
   private server: Server | undefined;
   private offers = new Map<string, () => Promise<PhosphorDropResult>>();
   private clients = new Set<Socket>();
+  private panels: Socket | null = null;
+  private pendingPanel: { id: string; title: PhosphorPanel; finish: (error?: Error) => void } | null = null;
+
+  showPanel(title: PhosphorPanel): Promise<void> {
+    const socket = this.panels;
+    if (!socket || socket.destroyed) throw new Error('编辑器还未就绪。请等画面出现，或检查是否使用了联动台配套的编辑器。');
+    if (this.pendingPanel) throw new Error('正在切换面板，请稍候。');
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => finish(new Error('未能确认面板是否已打开，请查看编辑器。')), 4000);
+      const finish = (error?: Error) => {
+        if (this.pendingPanel?.id !== id) return;
+        this.pendingPanel = null;
+        clearTimeout(timer);
+        if (error) reject(error); else resolve();
+      };
+      this.pendingPanel = { id, title, finish };
+      socket.write(JSON.stringify({ id, title }) + '\n', error => { if (error) finish(error); });
+    });
+  }
 
   constructor(private offer: (value: PhosphorDropOffer) => void, private failed: (error: Error) => void) {}
 
@@ -45,6 +67,10 @@ export class PhosphorDropBridge {
     });
     socket.on('error', this.failed);
     socket.on('close', () => {
+      if (socket === this.panels) {
+        this.panels = null;
+        this.pendingPanel?.finish(new Error('编辑器已断开，请重新打开高级特效。'));
+      }
       this.offers.delete(id);
       this.clients.delete(socket);
       finish?.(new Error('Phosphor 拖放连接已关闭。'));
@@ -57,6 +83,18 @@ export class PhosphorDropBridge {
       try {
         const value: unknown = JSON.parse(buffer.slice(0, end));
         buffer = buffer.slice(end + 1);
+        if (this.panels === socket) {
+          const ack = panelReply.parse(value);
+          if (this.pendingPanel?.id === ack.id && this.pendingPanel.title === ack.title) {
+            this.pendingPanel.finish(ack.visible ? undefined : new Error('面板没有打开，请检查编辑器是否已锁定或面板已移到其他窗口。'));
+          }
+          return;
+        }
+        if (!offered && !this.panels && panelReady.safeParse(value).success) {
+          socket.setTimeout(0);
+          this.panels = socket;
+          return;
+        }
         if (!offered) {
           const position = point.parse(value);
           offered = true;

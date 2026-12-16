@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "outputs": {
+    "files": 597,
+    "bytes": 276246113,
+    "sha256": "7cf81981f7d619f1247f68a33ba3ee1d68cf1beefff5331cdcca9bbecbc5a32e"
+  },
+  "provenance": {
+    "upstream": "https://github.com/fillinthe/phosphor",
+    "version": "0.5.43",
+    "commit": "f1681ed15bd02b693fe493dcb3ae7ac3c7293a0a",
+    "patch": "timeline-v0.5.43.patch"
+  }
+}

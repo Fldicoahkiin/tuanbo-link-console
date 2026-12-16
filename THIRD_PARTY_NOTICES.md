@@ -1,5 +1,9 @@
 # 第三方组件声明
 
+## Phosphor VJ
+
+Windows 版随附 [Phosphor v0.5.43](https://github.com/fillinthe/phosphor/tree/v0.5.43) 和联动台的中文界面、预设搜索、节目拖放和面板定位修改。安装目录的 `resources/phosphor-host/Phosphor` 内含授权文件 `LICENSE`、原始源码 `phosphor-v0.5.43-source.zip`、改动 `timeline-v0.5.43.patch` 、补充翻译 `zh-CN-extra.json`、语言包处理脚本 `localize-editor.mjs` 和构建脚本 `build-editor.ps1`。亮度转场 `luma.glsl` 保留 gre 的 MIT 声明，改用淡出画面的亮度作为遮罩。
+
 ## Windows 打包链 ZIP 防护
 
 开发及打包依赖 `extract-zip` 2.0.1 使用仓库补丁 `patches/extract-zip@2.0.1.patch`。

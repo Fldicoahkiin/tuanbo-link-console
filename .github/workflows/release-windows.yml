@@ -157,13 +157,15 @@ jobs:
           node scripts/verify-release-version.mjs --release "$env:RELEASE_TAG"
           if ($LASTEXITCODE -ne 0) { throw 'Release version check failed' }
 
-      - name: Fetch the pinned music-analysis runtime
+      - name: Fetch pinned music analysis and VJ runtimes
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           node scripts/build-assets.mjs fetch music-analysis
           if ($LASTEXITCODE -ne 0) { throw 'Music-analysis assets failed' }
+          node scripts/build-assets.mjs fetch phosphor
+          if ($LASTEXITCODE -ne 0) { throw 'Phosphor assets failed' }
 
       - name: Package and check
         shell: pwsh

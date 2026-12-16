@@ -1,4 +1,4 @@
-// The pinned music-analysis runtime is not in git. It lives once in a GitHub release of its own,
+// Each pinned runtime lives once in a GitHub release of its own,
 // build-assets-<kind>-<first 12 of its pin>, as a gzip tar split into parts below GitHub's 2 GiB asset limit and a
 // build-assets.json that lists them. The cloud build fetches them into artifacts/; afterPack then checks the files
 // against release-pin.json, so a wrong upload fails the build.
@@ -14,9 +14,13 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { REPOSITORY, downloadAsset, github, uploadAsset } from './github-releases.mjs';
 
+import { verifyMusicRelease } from '../tools/music-analysis/release-pin.mjs';
+import { verifyPhosphorRelease } from '../tools/phosphor-host/release-pin.mjs';
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const ASSETS = {
-  'music-analysis': { pin: 'tools/music-analysis/release-pin.json', target: 'artifacts/music-analysis' }
+  'music-analysis': { pin: 'tools/music-analysis/release-pin.json', target: 'artifacts/music-analysis', verify: verifyMusicRelease },
+  phosphor: { pin: 'tools/phosphor-host/release-pin.json', target: 'artifacts/phosphor', verify: verifyPhosphorRelease }
 };
 const PART_BYTES = 1900 * 1024 * 1024;
 
@@ -55,6 +59,7 @@ export function checkDescriptor(descriptor, kind, pin) {
 
 async function pack(kind, directory, out) {
   const pin = await pinOf(kind);
+  await ASSETS[kind].verify(directory);
   await mkdir(out, { recursive: true });
   const archive = join(out, `${kind}.tar.gz`);
   const tar = spawnSync('tar', ['-czf', archive, '-C', directory, '.'], { stdio: 'inherit', windowsHide: true, timeout: 60 * 60_000 });
@@ -122,6 +127,7 @@ async function fetchAssets(kind) {
   tar.stdin.end();
   const code = await exited;
   if (code !== 0) throw new Error(`解开 ${tag} 失败（tar 退出码 ${code}）`);
+  await ASSETS[kind].verify(target);
   console.log(`${kind} 已解到 ${ASSETS[kind].target}，afterPack 会再按 release-pin.json 核对每个文件`);
 }
 
