@@ -1,13 +1,27 @@
+import { importLampSource } from '../view-models/pixel-source-file';
 import type { DragEvent } from 'react';
-import { editPixelCue, emptyPixelTrack, pixelCueSeekPosition, placePixelCue, programTimecodeOrigin, setPixelTrackCommand, type PixelTimelineChange } from '@tb/core/link';
-import type { PixelCue, PixelMaterial, PixelTrack, RundownItem } from '@tb/schema';
+import { needsPixelEntryHit, resolvePixelStage, setPixelStageCommand, editPixelCue, emptyPixelTrack, pixelCueSeekPosition, placePixelCue, programTimecodeOrigin, setPixelTrackCommand, type PixelTimelineChange } from '@tb/core/link';
+import type { PixelStage, PixelCue, PixelMaterial, PixelTrack, RundownItem } from '@tb/schema';
 import { assertDocumentSession, useDocumentStore } from '../stores/document-store';
 import { useRuntimeStore } from '../stores/runtime-store';
 import { usePixelMaterialDraft } from '../stores/pixel-material-draft';
 import { pixelMaterialLibrary } from '../stores/pixel-material-library';
-import { materialFromCue, pixelPresetCatalog } from '../view-models/pixel-materials';
+import { materialFromCue, pixelSongExample, pixelPresetCatalog } from '../view-models/pixel-materials';
 
 export const pixelDragType = 'application/x-tblink-lamp-material';
+let dragged: { key: string; material: PixelMaterial } | undefined;
+export function deskMaterialDrag(material: () => PixelMaterial) {
+  return {
+    draggable: true,
+    title: '拖到下方灯箱轨道，在目标时间松开',
+    onDragStart(event: DragEvent) {
+      const key = 'desk:' + crypto.randomUUID();
+      dragged = { key, material: material() };
+      dragPixelMaterial(event, key);
+    },
+    onDragEnd() { dragged = undefined; }
+  };
+}
 export function dragPixelMaterial(event: DragEvent, key: string): void {
   event.dataTransfer.setData(pixelDragType, key);
   event.dataTransfer.effectAllowed = 'copy';
@@ -15,28 +29,52 @@ export function dragPixelMaterial(event: DragEvent, key: string): void {
 
 export function pixelTimelineActions(item: RundownItem, locked: boolean, select: (id: string | null) => void, notify: (message: string, tone: 'info' | 'error') => void) {
   const { documentId: doc, project } = useDocumentStore.getState();
-  const track = item.pixelTrack ?? emptyPixelTrack;
+  const track = item.pixelTrack ?? (project?.pixelStage ? { ...emptyPixelTrack, useStage: true as const } : emptyPixelTrack);
   function load(cue: PixelCue): void {
     usePixelMaterialDraft.getState().choose(materialFromCue(cue), 'timeline:' + cue.id);
     select(cue.id);
   }
-  function save(next: PixelTrack): void {
+  function currentDocument() {
     if (locked || useRuntimeStore.getState().state !== 'idle') throw new Error('请先停止播放再编排灯箱');
     const state = assertDocumentSession(doc);
     const current = state.project?.rundown.find(value => value.id === item.id);
     if (!current || current.pixelTrack !== item.pixelTrack) throw new Error('灯箱轨道已变化，请重新选择片段');
-    state.executeForDocument(doc, setPixelTrackCommand(item.id, next));
+    return state;
   }
-  function place(material: PixelMaterial, ms: number, replace?: PixelCue): void {
+  function save(next: PixelTrack): void {
+    currentDocument().executeForDocument(doc, setPixelTrackCommand(item.id, next));
+  }
+  function place(material: PixelMaterial, ms: number, replace?: PixelCue, openEditor = true): void {
+    if (material.targetGroup && (!track.useStage || !project?.pixelStage?.groups.some(group => group.id === material.targetGroup))) throw new Error('请先为这个灯效选择本舞台的灯组');
     const cue = { ...material, id: replace?.id ?? crypto.randomUUID(), startMs: Math.round(ms) };
     save(placePixelCue(track, cue, replace?.id));
-    load(cue);
+    if (openEditor) load(cue);
   }
   return {
     pixelLocked: locked,
+    saveStage(stage: PixelStage, original: PixelStage | undefined): void {
+      const state = currentDocument();
+      if (state.project?.pixelStage !== original) throw new Error('舞台配灯已变化，请重新打开');
+      state.executeForDocument(doc, setPixelStageCommand(item.id, stage));
+    },
+    addExample(): void {
+      if (track.cues.length) throw new Error('请在空灯箱轨上添加示例');
+      const cues = pixelSongExample(item);
+      save({ ...track, cues }); load(cues[0]!);
+    },
+    placePixelSequence(entries: { offset: number; material: PixelMaterial }[], at: number): void {
+      if (!entries.length) throw new Error('没有可以放入时间线的场景');
+      currentDocument();
+      const cues = entries.map(({ offset, material }) => ({ ...material, id: crypto.randomUUID(), startMs: Math.round(at) + offset }));
+      save(placePixelCue(track, cues));
+    },
+    savePixelArrangement(material: PixelMaterial, at: number, previous?: PixelCue): void {
+      if (previous && !track.cues.includes(previous)) throw new Error('这个编排已经变化，请重新打开');
+      save(placePixelCue(track, { ...material, id: previous?.id ?? crypto.randomUUID(), startMs: at }, previous?.id));
+    },
     placePixelMaterial: place,
     applyPixelPatch(width: number, height: number, patch: Pick<PixelTrack, 'depth' | 'sliceOrder' | 'points'>): void {
-      save({ ...track, width, height, ...patch });
+      save({ ...track, useStage: undefined, width, height, ...patch });
     },
     onPixelSelect(index: number, seek?: (ms: number) => void): void {
       const cue = item.pixelTrack?.cues[index];
@@ -68,10 +106,30 @@ export function pixelTimelineActions(item: RundownItem, locked: boolean, select:
         place(source, at);
       } catch (reason) { notify(reason instanceof Error ? reason.message : String(reason), 'error'); }
     },
-    async onPixelDrop(key: string, ms: number, active: () => boolean): Promise<void> {
+    async onPixelDrop(key: string | File[], ms: number, active: () => boolean): Promise<void> {
       try {
+        if (Array.isArray(key)) {
+          currentDocument();
+          const size = resolvePixelStage(track,project?.pixelStage);
+          const cues: PixelCue[] = [];
+          let at = Math.round(ms);
+          for (const file of key) {
+            if (!active()) throw new Error('时间线已变化，请重新拖入素材');
+            currentDocument();
+            const media = await importLampSource(file,size.width,size.height);
+            if (media.targetGroup && (!track.useStage || !project?.pixelStage?.groups.some(group=>group.id===media.targetGroup))) throw new Error('请先为这个灯效选择本舞台的灯组');
+            cues.push({...media,id:crypto.randomUUID(),startMs:at});
+            at += media.durationMs;
+          }
+          if (!active()) throw new Error('时间线已变化，请重新拖入素材');
+          if (cues.length) { save(placePixelCue(track,cues)); select(cues[0]!.id); }
+          return;
+        }
         let material: PixelMaterial | undefined;
-        if (key === 'draft') {
+        if (key.startsWith('desk:')) {
+          if (!active() || dragged?.key !== key) throw new Error('素材已变化，请重新拖入');
+          material = dragged.material;
+        } else if (key === 'draft') {
           material = usePixelMaterialDraft.getState().draft;
         } else if (key.startsWith('preset:')) {
           const saved = await pixelMaterialLibrary.list();
@@ -81,7 +139,8 @@ export function pixelTimelineActions(item: RundownItem, locked: boolean, select:
         }
         if (!material) throw new Error('找不到拖入的灯箱素材');
         if (!active()) throw new Error('时间线已变化，请重新拖入素材');
-        place(material, ms);
+        place(material, ms, undefined, !key.startsWith('desk:') && !key.startsWith('mix:'));
+        if (needsPixelEntryHit(material)) notify('片段已放入。点选这个片段，在灯箱属性里选「片段开头触发」。', 'info');
       } catch (reason) { notify(reason instanceof Error ? reason.message : String(reason), 'error'); }
     }
   };

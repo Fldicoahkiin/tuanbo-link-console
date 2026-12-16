@@ -16,7 +16,7 @@ export const SETTINGS_GROUPS = [
 /** machine: saved on this computer. project: saved in the project file. help: support tools. */
 export type SettingsScope = 'machine' | 'project' | 'help';
 
-export const SETTINGS_SECTIONS = [
+const allSections = [
   { id: 'audio', group: 'devices', scope: 'machine', name: '音频与 MIDI', detail: '声音从哪个设备放出来，时间码和 MIDI 走哪个接口', icon: AudioLines },
   { id: 'obs', group: 'devices', scope: 'machine', name: 'OBS Studio', detail: '连接 OBS，控制节目画面与声音', icon: Monitor },
   { id: 'ma2', group: 'devices', scope: 'machine', name: 'MA2 控台', detail: '连接灯光控台，读取和同步节目 Cue', icon: SlidersHorizontal },
@@ -36,7 +36,8 @@ export const SETTINGS_SECTIONS = [
   { id: 'feedback', group: 'support', scope: 'help', name: '问题反馈', detail: '写下看到的现象，连同诊断包一起发给售后', icon: MessageSquareWarning },
   { id: 'logs', group: 'support', scope: 'help', name: '运行日志', detail: '查看记录、打开日志文件夹、导出诊断包', icon: FileText }
 ] as const satisfies readonly { id: string; group: (typeof SETTINGS_GROUPS)[number]['id']; scope: SettingsScope; name: string; detail: string; icon: LucideIcon }[];
-export type SettingsCategory = (typeof SETTINGS_SECTIONS)[number]['id'];
+export type SettingsCategory = (typeof allSections)[number]['id'];
+export const SETTINGS_SECTIONS: readonly (typeof allSections)[number][] = allSections.filter(entry => entry.id !== 'pixel');
 export type SettingsFocus = 'audio-output' | 'lighting-mtc' | 'lighting-actions' | 'obs-connection' | 'ma2-connection';
 export type SettingsLocation = { category: SettingsCategory; focus?: SettingsFocus };
 

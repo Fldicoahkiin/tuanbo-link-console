@@ -59,11 +59,14 @@ export function songPaddingLimits(item: RundownItem, frameRate: MtcFrameRate): S
   const content = contentTimeRange(item, frameRate);
   const lighting = item.lighting ? lightingTimeRanges(item.lighting) : {};
   const songMs = songDurationMs(audio);
+  const desk = item.deskTrack, last = desk?.cues.at(-1);
+  // The edited marker cannot move before zero. At the tail keep the actual delayed output and its fade.
+  const deskEnd = last && desk ? last.at + desk.delay + Math.max(1, last.fade) : undefined;
   const leadBlank = songLeadBlankMs(audio), tailBlank = songTailBlankMs(audio);
-  const lead = nearest([['music', leadBlank], ['content', content?.startMs], ['point', lighting.point?.startMs], ['marker', lighting.marker?.startMs],
+  const lead = nearest([['music', leadBlank], ['content', content?.startMs], ['point', lighting.point?.startMs], ['point', desk?.cues[0]?.at], ['marker', lighting.marker?.startMs],
     ['section', lighting.section?.startMs], ['first-beat', lighting['first-beat']?.startMs]]);
   const after = (end: number | undefined): number | undefined => end === undefined ? undefined : songMs - end;
-  const tail = nearest([['music', tailBlank], ['content', after(content?.endMs)], ['point', after(lighting.point?.endMs)], ['marker', after(lighting.marker?.endMs)],
+  const tail = nearest([['music', tailBlank], ['content', after(content?.endMs)], ['point', after(lighting.point?.endMs)], ['point', after(deskEnd)], ['marker', after(lighting.marker?.endMs)],
     ['section', after(lighting.section?.endMs)], ['first-beat', after(lighting['first-beat']?.endMs)]]);
   return {
     lead: { blankMs: leadBlank, maxRemoveMs: wholeFramesDown(lead.ms, frameRate), stop: lead.stop },
@@ -200,6 +203,13 @@ export function padSongCommand(itemId: string, input: PadSongInput, now: () => s
         ...shiftContent(item, frames, frameRate),
         referenceAudio: rendered,
         ...(item.lighting ? { lighting: shiftLightingDocument(item.lighting, deltaMs) } : {}),
+        ...(item.deskTrack ? { deskTrack: {
+          ...item.deskTrack,
+          cues: item.deskTrack.cues.map(cue => ({ ...cue, at: cue.at + deltaMs })),
+          ...(item.deskTrack.analysis ? { analysis: item.deskTrack.analysis
+            .map(part => ({ ...part, start: Math.max(0, part.start + deltaMs), end: Math.min(songMs, part.end + deltaMs) }))
+            .filter(part => part.start < part.end) } : {})
+        } } : {}),
         ...(item.playback ? { playback: shiftedPlayback(item.playback, deltaMs, songMs) } : {})
       };
       const rundown = project.rundown.map(entry => entry === item ? next : entry);

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
-import type { ResolvedTimelineState, TimelineStateIndex } from '@tb/core/link';
+import { timelineSegmentAt as segmentAt, type ResolvedTimelineState, type TimelineStateIndex } from '@tb/core/link';
 
 type FrameListener = (positionMs: number) => void;
 
@@ -67,14 +67,7 @@ export function playheadBoundaries(points: Iterable<number>): number[] {
 
 /** Which stretch between the boundaries `positionMs` is in: 0 before the first
  * boundary, k from `boundaries[k - 1]` (inclusive) to the next one. */
-export function segmentAt(boundaries: readonly number[], positionMs: number): number {
-  let low = 0, high = boundaries.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (boundaries[middle]! <= positionMs) low = middle + 1; else high = middle;
-  }
-  return low;
-}
+export { segmentAt };
 
 /** A time inside the stretch `segment`: its start, or 0 before the first boundary. */
 export function segmentStartMs(boundaries: readonly number[], segment: number): number {
@@ -104,10 +97,10 @@ export function usePlayheadSegment(playhead: EditorPlayhead, boundaries: readonl
 /** The timeline state at the playhead, worked out again only when the playhead crosses a
  * clip's or camera's start or end (`TimelineStateIndex.boundariesMs`, start inclusive, end
  * exclusive). Its `playheadMs` is the start of that stretch. */
-export function useTimelineSegment(playhead: EditorPlayhead, index: TimelineStateIndex | null): ResolvedTimelineState | null {
-  const boundaries = useMemo(() => index ? playheadBoundaries(index.boundariesMs()) : [], [index]);
+export function useTimelineSegment(playhead: EditorPlayhead, index: TimelineStateIndex | null, upcoming: readonly string[]): ResolvedTimelineState | null {
+  const boundaries = useMemo(() => index?.boundariesMs() ?? [], [index]);
   const segment = usePlayheadSegment(playhead, boundaries);
-  return useMemo(() => index?.at(segmentStartMs(boundaries, segment)) ?? null, [boundaries, index, segment]);
+  return useMemo(() => index?.previewAt(segmentStartMs(boundaries, segment), upcoming) ?? null, [boundaries, index, segment, upcoming]);
 }
 
 /** Writes the playhead into the DOM before the frame paints: on every move, and again

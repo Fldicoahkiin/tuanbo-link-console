@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react';
 import { useIntegrationStore } from '../stores/integration-store';
 import { createDefaultIntegrationProfile } from '../view-models/local-integration-profile';
+import { VJ_MIDI_OUTPUT } from '../view-models/vj-midi';
 import { Disclosure, Field, Select, TextInput } from '../ui';
 
 type Notify = (message: string, tone?: 'info' | 'error') => void;
-export type LightingPortId = 'p1-mtc' | 'lighting-events-output' | 'lighting-record-input';
+type MidiPortId = 'p1-mtc' | 'lighting-events-output' | 'lighting-record-input' | typeof VJ_MIDI_OUTPUT;
 
-const ports: Record<LightingPortId, { label: string; name: string; direction: 'input' | 'output'; help: string }> = {
+const ports: Record<MidiPortId, { label: string; name: string; direction: 'input' | 'output'; help: string }> = {
   'p1-mtc': { label: 'MIDI 输入（来自 P1）', name: 'P1 时间码输入', direction: 'input', help: '跟随 P1 时，从这个接口接收 P1 发来的时间码' },
+  [VJ_MIDI_OUTPUT]: { label: 'VJ 动作输出', name: 'VJ 动作输出', direction: 'output', help: '节目触发 Resolume 片段时，从这里发送音符' },
   'lighting-events-output': { label: '灯光动作输出', name: '灯光事件输出端口', direction: 'output', help: '时间线上的 MIDI 灯光动作从这里发给控台' },
   'lighting-record-input': { label: '操作录制输入', name: '灯光录制反馈端口', direction: 'input', help: '录制控台推杆和按键时，从这里接收' }
 };
 
-/** One of the lighting MIDI ports, saved on this computer when chosen. */
-export function LightingPortField({ id, disabled, notify, onBusy }: { id: LightingPortId; disabled: boolean; notify: Notify; onBusy: (busy: boolean) => void }): JSX.Element {
+/** A MIDI port assignment, saved on this computer when chosen. */
+export function MidiPortField({ id, disabled, notify, onBusy }: { id: MidiPortId; disabled: boolean; notify: Notify; onBusy: (busy: boolean) => void }): JSX.Element {
   const profile = useIntegrationStore(state => state.profile);
   const available = useIntegrationStore(state => state.midiPorts);
   const [saving, setSaving] = useState(false);

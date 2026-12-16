@@ -93,6 +93,7 @@ export function runLinkPreflight(context: PreflightContext): PreflightReport {
   // not block it. P1/session preflight continues to inspect the whole rundown.
   if (context.mtcRequirement === 'internal') project = { ...project, rundown: currentItem ? [currentItem] : [] };
 
+  const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
   for (const item of project.rundown.filter((candidate) => candidate.enabled)) {
     const expectedShows = expectedMa2Shows(project, item.id);
     if (context.ma2Show !== undefined && expectedShows.length) {
@@ -108,7 +109,7 @@ export function runLinkPreflight(context: PreflightContext): PreflightReport {
       ? blocking(`obs.sceneMode.${item.id}`, `完整场景模式：${item.title}`, `动作“${incompatible.label}”和完整场景模式冲突。请在这个节目的 Cue 编排里删掉这个动作，或停用它所在的 Cue；需要切换画面时，改用“切换完整场景”动作。`)
       : passed(`obs.sceneMode.${item.id}`, `完整场景模式：${item.title}`, '沿用 OBS 场景里的位置、裁剪和滤镜；本地画面素材只用来预览'));
     try {
-      const timeline = compileManagedMediaTimeline(project, item.id);
+      const timeline = compileManagedMediaTimeline(project, item.id, assets);
       checks.push(passed(`media.timeline.${item.id}`, `媒体时间线：${item.title}`, `${timeline.events.length / 2} 个 OBS 媒体片段`));
     } catch (error) {
       checks.push(blocking(`media.timeline.${item.id}`, `媒体时间线：${item.title}`, toErrorMessage(error)));
@@ -132,7 +133,7 @@ export function runLinkPreflight(context: PreflightContext): PreflightReport {
         ? warning(`asset.waveform.${item.id}`, `波形缓存：${item.title}`, '波形缓存不见了；不影响播放，可以在编辑器里重新生成')
         : blocking(`asset.waveform.${item.id}`, `波形缓存：${item.title}`, '波形缓存不见了，上场前必须重新生成'));
     for (const clip of item.referenceMediaClips) {
-      const asset = project.mediaAssets.find((candidate) => candidate.id === clip.assetId);
+      const asset = assets.get(clip.assetId);
       if (!asset) continue;
       // Only a clip whose look the project sends to OBS is sized by it; the others show as OBS has them (E16).
       // A mirror is a negative scale; a crop does not change how much the picture is enlarged (E17).
@@ -167,12 +168,13 @@ export function runLinkPreflight(context: PreflightContext): PreflightReport {
   }
 
   if (context.obs.authenticated) {
+    const targets = obsTargets(context.obs);
     for (const item of project.rundown) {
       if (!item.enabled) continue;
       for (const cue of item.cues) {
         if (!cue.enabled) continue;
         for (const action of cue.actions) {
-          const missing = missingObsTarget(action, context.obs);
+          const missing = missingObsTarget(action, targets);
           if (missing) checks.push(blocking(`target.${action.id}`, `动作目标：${action.label}`, missing));
         }
       }
@@ -271,38 +273,69 @@ function validateP1StartTrigger(
   return passed('p1.startTrigger', 'P1 播放触发', `${trigger.label} · ${trigger.kind}`);
 }
 
-function missingObsTarget(action: LinkAction, obs: PreflightContext['obs']): string | null {
+/** Scope all name lookups to this inventory. Only index a scene's items or
+ * filters when a cue actually needs that list. */
+function obsTargets(obs: PreflightContext['obs']) {
+  const indexed = (lists: Record<string, string[]>) => {
+    const sets = new Map<string, Set<string>>();
+    return (key: string): ReadonlySet<string> => {
+      let set = sets.get(key);
+      if (!set) {
+        set = new Set(Object.hasOwn(lists, key) ? lists[key] : []);
+        sets.set(key, set);
+      }
+      return set;
+    };
+  };
+  let sources: Set<string> | undefined;
+  return {
+    scenes: new Set(obs.scenes), inputs: new Set(obs.inputs), transitions: new Set(obs.transitions),
+    sceneItems: indexed(obs.sceneItems), filters: indexed(obs.filters),
+    hasSceneSource(name: string): boolean {
+      if (!sources) {
+        sources = new Set();
+        for (const items of Object.values(obs.sceneItems)) for (const source of items) sources.add(source);
+      }
+      return sources.has(name);
+    }
+  };
+}
+
+function missingObsTarget(action: LinkAction, obs: ReturnType<typeof obsTargets>): string | null {
   switch (action.kind) {
     case 'obs.setProgramScene':
-      if (!obs.scenes.includes(action.sceneName)) return `OBS 场景不存在：${action.sceneName}`;
-      return action.transition && !obs.transitions.includes(action.transition.name) ? `OBS 转场不存在：${action.transition.name}` : null;
+      if (!obs.scenes.has(action.sceneName)) return `OBS 场景不存在：${action.sceneName}`;
+      return action.transition && !obs.transitions.has(action.transition.name) ? `OBS 转场不存在：${action.transition.name}` : null;
     case 'obs.setSceneItemEnabled':
     case 'obs.setSceneItemTransform':
     case 'obs.setSceneItemIndex':
       if (action.sceneName === '团播联动台输出') {
-        return obs.inputs.includes(action.sourceName) || obs.scenes.includes(action.sourceName)
+        return obs.inputs.has(action.sourceName) || obs.scenes.has(action.sourceName)
           ? null
           : `要加入联动台画面的 OBS 来源不存在：${action.sourceName}`;
       }
-      if (!obs.scenes.includes(action.sceneName)) return `OBS 场景不存在：${action.sceneName}`;
-      return obs.sceneItems[action.sceneName]?.includes(action.sourceName)
+      if (!obs.scenes.has(action.sceneName)) return `OBS 场景不存在：${action.sceneName}`;
+      return obs.sceneItems(action.sceneName).has(action.sourceName)
         ? null
         : `场景项不存在：${action.sceneName} / ${action.sourceName}`;
     case 'obs.setSourceFilterEnabled':
-      if (!obs.inputs.includes(action.sourceName)) return `OBS 来源不存在：${action.sourceName}`;
-      return obs.filters[action.sourceName]?.includes(action.filterName)
+      if (!obs.inputs.has(action.sourceName)) return `OBS 来源不存在：${action.sourceName}`;
+      return obs.filters(action.sourceName).has(action.filterName)
         ? null
         : `滤镜不存在：${action.sourceName} / ${action.filterName}`;
     case 'obs.setInputMute':
     case 'obs.setInputVolume':
     case 'obs.mediaAction':
-      return obs.inputs.includes(action.inputName) ? null : `OBS 输入不存在：${action.inputName}`;
+      return obs.inputs.has(action.inputName) ? null : `OBS 输入不存在：${action.inputName}`;
     case 'obs.setTransition':
-      return obs.transitions.includes(action.transitionName) ? null : `OBS 转场不存在：${action.transitionName}`;
+      return obs.transitions.has(action.transitionName) ? null : `OBS 转场不存在：${action.transitionName}`;
     case 'obs.saveSourceScreenshot':
-      return obs.inputs.includes(action.sourceName) || Object.values(obs.sceneItems).some((items) => items.includes(action.sourceName))
+      return obs.inputs.has(action.sourceName) || obs.hasSceneSource(action.sourceName)
         ? null
         : `OBS 来源不存在：${action.sourceName}`;
+    case 'vj.phosphorColumn':
+    case 'vj.launch':
+    case 'vj.group':
     case 'midi.noteOn':
     case 'midi.noteOff':
     case 'midi.controlChange':
@@ -337,6 +370,8 @@ export function collectCueMidiOutputProfileIds(project: LinkProject): string[] {
           case 'obs.mediaAction':
           case 'obs.setTransition':
           case 'obs.saveSourceScreenshot':
+          case 'vj.launch':
+          case 'vj.group':
             break;
         }
       }

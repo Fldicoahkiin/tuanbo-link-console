@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bold, Italic, Trash2 } from 'lucide-react';
 import { pixelCaptionRect } from '@tb/core/link';
 import { pixelCanvasRectLimit, type PixelCaption, type PixelTrack } from '@tb/schema';
-import { encodePixelBytes } from '../view-models/pixel-materials';
+import { rasterize } from '../view-models/pixel-lettering';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { Button, IconButton, Select, TextInput } from '../ui';
 
@@ -10,28 +10,6 @@ type CanvasSize = Pick<PixelTrack, 'width' | 'height'>;
 type Lettering = Pick<PixelCaption, 'text' | 'fontFamily' | 'fontWeight' | 'fontStyle'>;
 const commonFonts = ['Microsoft YaHei', 'SimHei', 'SimSun', 'KaiTi', 'Arial', 'Arial Black', 'Impact', 'Times New Roman'];
 const fontNames: Record<string, string> = { 'Microsoft YaHei': '微软雅黑', SimHei: '黑体', SimSun: '宋体', KaiTi: '楷体' };
-
-function rasterize(style: Lettering, matrixHeight: number): Pick<PixelCaption, 'width' | 'height' | 'alpha'> {
-  const canvas = new OffscreenCanvas(1, 1);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('无法生成灯箱文字');
-  const font = (style.fontStyle ?? 'normal') + ' ' + (style.fontWeight ?? 'normal') + ' ' + Math.min(512, Math.max(64, matrixHeight * 2)) + 'px ' + JSON.stringify(style.fontFamily ?? commonFonts[0]) + ', sans-serif';
-  ctx.font = font;
-  const metrics = ctx.measureText(style.text);
-  const left = Math.max(0, Math.ceil(metrics.actualBoundingBoxLeft));
-  const ascent = Math.max(1, Math.ceil(metrics.actualBoundingBoxAscent));
-  const glyphWidth = left + Math.max(1, Math.ceil(Math.max(metrics.width, metrics.actualBoundingBoxRight)));
-  const glyphHeight = ascent + Math.max(0, Math.ceil(metrics.actualBoundingBoxDescent));
-  const scale = Math.min(1, 8192 / glyphWidth, 512 / glyphHeight, Math.sqrt(500000 / (glyphWidth * glyphHeight)));
-  const width = Math.max(1, Math.ceil(glyphWidth * scale)), height = Math.max(1, Math.ceil(glyphHeight * scale));
-  canvas.width = width; canvas.height = height;
-  ctx.scale(scale, scale); ctx.font = font;
-  ctx.fillText(style.text, left, ascent);
-  const rgba = ctx.getImageData(0, 0, width, height).data;
-  const alpha = new Uint8Array(width * height);
-  for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3]!;
-  return { width, height, alpha: encodePixelBytes(alpha) };
-}
 
 export function createPixelCaption(track: CanvasSize): PixelCaption {
   const style = { text: '文字', fontFamily: 'Microsoft YaHei', fontWeight: 'bold' as const };

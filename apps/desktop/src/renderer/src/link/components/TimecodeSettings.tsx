@@ -4,7 +4,7 @@ import { setProjectFrameRateCommand } from '@tb/core/link';
 import { mtcFrameRateSchema, type MtcFrameRate } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { Button, Card, Dialog, Field, Notice, Select } from '../ui';
-import { LightingPortField } from './LightingMidiSettings';
+import { MidiPortField } from './LightingMidiSettings';
 import { ScopeTag } from './SettingsPage';
 import { SongMtcStart } from './SongMtcStart';
 import { SongMtcStartInput } from './SongPlaybackProperties';
@@ -74,7 +74,7 @@ export function TimecodeSettings({ internal, disabled, notify, onBusy, onCreate,
       {connections.error ? <p className="settings-error" role="alert">{connections.error}</p> : null}
       <p>在「设备连接」的 MA2 控台设置里点「检查版本和时码槽」，可以看到这台控台将 MIDI 接到了哪个槽。播放后先看联动台的 MTC 发送计数，再看控台对应槽的时间是否前进。打开当前节目的 Timecode，核对执行器是否切到下一步 Cue。</p>
     </Card> : <Card title="接收" description="选择联动台接收 P1 时间码的端口。控台也要接收同一条时间码。" actions={<ScopeTag scope="machine" />}>
-      <LightingPortField id="p1-mtc" disabled={disabled} notify={notify} onBusy={onBusy} />
+      <MidiPortField id="p1-mtc" disabled={disabled} notify={notify} onBusy={onBusy} />
     </Card>}
     {project ? <Card title="每首歌的起始时间码" description="歌曲与对应控台时间线使用相同的起点。按回车保存，Esc 撤销。">
       {songs.length ? <table className="settings-table settings-song-starts">

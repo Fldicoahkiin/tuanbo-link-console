@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>现场遥控</title>
+<style>body{background:#0e0e11;color:#e8e9ec;font:16px system-ui;margin:16px auto;max-width:600px;padding:0 12px}button,input,select{background:#25252d;color:inherit;border:0;padding:12px;border-radius:8px;font:inherit;margin:4px;max-width:100%}button:active,.active{background:#0066cc}section{position:sticky;top:0;background:#0e0e11;padding:8px 0}strong{display:block;margin:8px 4px}p{white-space:pre-wrap;line-height:1.7}aside,output{color:#ffbf69}article button{display:block;width:98%;text-align:left}</style>
+<section><strong id="status">连接中</strong><div id="controls"></div><output id="msg" role="alert"></output></section>
+<label>分组<select id="group"></select></label><label>播完后<select id="mode"><option value="stop">停止</option><option value="loop">循环</option><option value="next">下一首</option></select></label>
+<details><summary>手机传文件</summary><input type="file" accept="audio/*,video/*" id="file"><progress id="progress" value="0"></progress><button id="cancel">取消上传</button></details>
+<details open><summary>主持稿与舞台提示</summary><div id="scripts"></div></details><article id="cards"></article>
+<script>
+const el=id=>document.getElementById(id),token=location.hash.slice(1);let pin='',last='',volume=0;
+const auth=()=>({'Authorization':'Bearer '+token,'X-Desk-Pin':encodeURIComponent(pin)});
+async function call(route,body){
+ const r=await fetch('/'+route,{method:body?'POST':'GET',headers:auth(),body});
+ if(r.status===401&&!pin){pin=prompt('请输入遥控密码')||'';if(pin)return call(route,body)}
+ if(!r.ok)throw Error('请检查密码或重新扫码');return r.json();
+}
+function fail(e){el('msg').textContent=e.message}
+function send(op,id,value,mode){el('msg').textContent='';call('control',JSON.stringify({op,id,value,mode})).catch(fail)}
+function btn(node,text,act){let b=document.createElement('button');b.textContent=text;b.onclick=act;node.append(b);return b}
+for(const [op,label] of [['previous','上一首'],['pause','暂停'],['resume','继续'],['stop','停止'],['next','下一首'],['duck','闪避'],['mute','静音']])btn(el('controls'),label,()=>send(op));
+for(const n of [-10,10])btn(el('controls'),n<0?'音量 −':'音量 +',()=>send('volume',undefined,volume+n));
+el('mode').onchange=e=>send('mode',undefined,undefined,e.target.value);
+el('group').onchange=()=>{last=''};
+async function update(){
+ try{
+ const s=await call('state');volume=s.volume;el('status').textContent=s.status;
+ let mark=JSON.stringify([s.cards,s.scripts,s.groups,s.current]);if(last!==mark){last=mark;
+ const group=el('group'),old=group.value;group.replaceChildren(new Option('全部',''));for(const g of s.groups)group.add(new Option(g.name,g.id));group.value=old;
+ el('cards').replaceChildren();el('scripts').replaceChildren();
+ const add=(node,c)=>{if(!c)return;const b=btn(node,c.name,()=>send('play',c.id));b.disabled=c.disabled;b.classList.toggle('active',c.id===s.current);if(c.id===s.current)el('mode').value=c.after};
+ for(const c of s.cards)if(!group.value||group.value===c.group)add(el('cards'),c);
+ for(const t of s.scripts){for(const [tag,str] of [['strong',t.name],['p',t.body],['aside',t.prompt]]){let e=document.createElement(tag);e.textContent=str;el('scripts').append(e)}for(const id of t.cards)add(el('scripts'),s.cards.find(c=>c.id===id))}
+ }}catch(e){fail(e);el('status').textContent='遥控已断开，请重新扫码';return}
+ setTimeout(update,800)
+}
+el('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const x=new XMLHttpRequest();x.open('POST','/upload');
+ for(const [key,v] of Object.entries(auth()))x.setRequestHeader(key,v);x.setRequestHeader('X-Desk-Name',encodeURIComponent(f.name));
+ x.upload.onprogress=e=>el('progress').value=e.loaded/e.total;x.onload=()=>el('msg').textContent=x.status===200?'已发送，请在电脑添加到分组':'传输失败，请检查文件';
+ x.onerror=()=>el('msg').textContent='传输中断，请重传';el('cancel').onclick=()=>{x.abort();el('msg').textContent='已取消'};x.send(f)};
+update();
+</script></html>

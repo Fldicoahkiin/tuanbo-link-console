@@ -13,13 +13,13 @@ function rows(material: PixelMaterial, elapsed: number): string[] {
 
 describe('灯箱几何预设', () => {
   it('纯色和三项几何动作可通过素材文件读回，旧自定义槽位保留自己的名字、颜色和效果', () => {
-    expect([...pixelPresetCatalog.values()].map(material => material.name)).toEqual(['纯色', '左右滑动', '上下对开', '从下填满']);
+    expect([...pixelPresetCatalog.values()].map(material => material.name)).toEqual(['纯色', '左右滑动', '上下对开', '从下填满', '双色渐变', '单向追逐', '左右对开', '中心汇聚', '上下扫光', '分区交替', '呼吸', '按拍脉冲', '低频光柱']);
     for (const material of pixelPresetCatalog.values()) {
       expect(pixelMaterialFileSchema.parse({ version: 1, material }).material).toEqual(material);
     }
     const saved = { ...plainPixelMaterial, name: '我的声场', effect: 'rings' as const, color: '#00ff77' };
     const tiles = pixelPresetTiles(new Map([['preset:4', saved], ['preset:0', saved]]));
-    expect(tiles.map(tile => tile.key)).toEqual(['preset:0', 'preset:16', 'preset:17', 'preset:18', 'preset:4']);
+    expect(tiles.map(tile => tile.key)).toEqual([...pixelPresetCatalog.keys(), 'preset:4']);
     expect(tiles[0]!.material).toBe(saved);
     expect(tiles.at(-1)!.material).toBe(saved);
     expect(matchesPixelPreset(saved, '扩散光环')).toBe(true);

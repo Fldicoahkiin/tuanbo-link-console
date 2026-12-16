@@ -1,5 +1,6 @@
 import type { ObsLiveScene, ObsLiveEdit, AudioBeatAnalysis, AudioSegment, AudioTrack } from '@tb/schema';
-import type { ObsSourceDraft, ObsSourceKind, ObsSourceOption, ObsSourceSettings } from '@tb/schema';
+import type { ObsProjectorDisplays, ObsProjectorSelection, ObsSourceDraft, ObsSourceKind, ObsSourceOption, ObsSourceSettings } from '@tb/schema';
+import type { VjDeck, VjDeckState, VjFrameTarget, VjGeometryDrag, VjGroupLaunch, VjLaunch, VjMapOutput, VjMix, VjRegion, VjTestPattern } from '@tb/schema';
 import type {
   IntegrationProfile,
   LocalMidiWiring,
@@ -204,6 +205,10 @@ export type LinkDesktopApi = {
   onNativeObsStatus(listener: (status: import('@tb/schema').NativeObsStatus) => void): () => void;
   onObsMediaPreparation(listener: (progress: import('@tb/schema').ObsMediaPreparation) => void): () => void;
   getNativePlaybackDevices(scope?: import('@tb/schema').NativeDeviceQueryRequest['scope'], recheck?: boolean): Promise<import('@tb/schema').NativePlaybackDevices>;
+  controlDesk(input: import('@tb/schema').DmxRequest): Promise<import('@tb/schema').DeskStatus>;
+  discoverDesk(input: import('@tb/schema').DeskNodeRequest): Promise<import('@tb/schema').DeskNodes>;
+  listenDesk(input: import('@tb/schema').DeskListen): Promise<import('@tb/schema').DeskNotes>;
+  planDesk(input: import('@tb/schema').DeskAi): Promise<import('@tb/schema').DeskPlan>;
   startPixelRelay(): Promise<import('@tb/schema').PixelRelayStatus>;
   stopPixelRelay(): Promise<import('@tb/schema').PixelRelayStatus>;
   readPixelRelay(): Promise<import('@tb/schema').PixelRelayStatus>;
@@ -242,7 +247,7 @@ export type LinkDesktopApi = {
   openPurchasePayment(localId: string): Promise<void>;
   copyPurchaseCode(localId: string, licenseId: string): Promise<void>;
   requireOutputLicense(): Promise<void>;
-  exportMa2Plugin: () => Promise<string | null>;
+  exportMa2Plugin: (target?: import('@tb/schema').Ma2PluginInstall) => Promise<string | null>;
   /** The local onPC data directory the main process recorded; only the folder dialog or detection set it. */
   getMa2DataDirectory(): Promise<string | null>;
   pickMa2DataDirectory(): Promise<string | null>;
@@ -458,11 +463,43 @@ export type LinkDesktopApi = {
   applyObsSource(payload: { inputName: string; settings: ObsSourceSettings; projectAsset?: { projectPath: string; relativePath: string } }): Promise<void>;
   cancelObsSource(inputName: string): Promise<void>;
   readObsInventory(): Promise<LinkObsInventory>;
+  readObsProjectorDisplays(): Promise<ObsProjectorDisplays>;
+  openObsProjector(selection: ObsProjectorSelection): Promise<void>;
+  setVjBlackout(enabled: boolean): Promise<VjDeckState>;
+  resumeVjFollow(): Promise<VjDeckState>;
+  readVjEngine(): Promise<VjDeckState>;
+  positionQlc(bounds: import('@tb/schema').VjEditorBounds | null): Promise<void>;
+  chooseQlc(): Promise<boolean>;
+  installQlc(): Promise<void>;
+  positionMadrix(bounds: import('@tb/schema').VjEditorBounds | null): Promise<void>;
+  chooseMadrix(): Promise<boolean>;
+  downloadMadrix(): Promise<void>;
+  onQlcClosed(listener: (message: string) => void): () => void;
+  onMadrixClosed(listener: (message: string) => void): () => void;
+  positionPhosphor(bounds: import('@tb/schema').VjEditorBounds | null): Promise<void>;
+  choosePhosphor(): Promise<boolean>;
+  readPhosphorColumns(): Promise<number[]>;
+  onPhosphorDrop(listener: (offer: import('@tb/schema').PhosphorDropOffer) => void): () => void;
+  acceptPhosphorDrop(id: string): Promise<import('@tb/schema').PhosphorDropResult>;
+  triggerPhosphorColumn(column: number, layer?: string): Promise<void>;
+  onPhosphorClosed(listener: (message: string) => void): () => void;
+  onVjEngineState(listener: (state: VjDeckState) => void): () => void;
+  readVjFrame(target: VjFrameTarget): Promise<string | null>;
+  launchVjClip(payload: VjLaunch): Promise<VjDeckState>;
+  launchVjGroup(payload: VjGroupLaunch, editing?: boolean): Promise<VjDeckState>;
+  setVjMix(payload: VjMix): Promise<VjDeckState>;
+  controlVjCanvas(action: 'prepare' | 'play' | 'pause'): Promise<VjDeckState>;
+  ejectVjDeck(deck: VjDeck): Promise<VjDeckState>;
+  mapVjOutput(payload: VjMapOutput): Promise<void>;
+  dragVjGeometry(payload: VjGeometryDrag): Promise<VjRegion[] | null>;
+  setVjTestPattern(payload: VjTestPattern): Promise<void>;
   prepareObsMediaScenes(projectPath: string, project: LinkProject, preciseSeeking: boolean): Promise<void>;
   readObsOutputStatus(): Promise<{ streaming: boolean; recording: boolean }>;
   readObsLiveScene(): Promise<ObsLiveScene>;
   editObsLiveScene(edit: ObsLiveEdit): Promise<void>;
   onObsLiveChanged(listener: () => void): () => void;
+  audioDesk(request: import('@tb/schema').DeskRequest): Promise<import('@tb/schema').DeskResult>;
+  onAudioDesk(listener: (result: import('@tb/schema').DeskResult) => void): () => void;
   getWindowVisible(): Promise<boolean>;
   onWindowVisibilityChanged(listener: (visible: boolean) => void): () => void;
   getObsLiveFrame(): Promise<{ width: number; height: number; sequence: number; timestampNs: string; rgba: Uint8Array }>;

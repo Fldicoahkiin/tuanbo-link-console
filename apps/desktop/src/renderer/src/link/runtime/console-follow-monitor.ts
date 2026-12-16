@@ -1,5 +1,5 @@
 import { consoleFollowTarget, consoleFollowVerdict, consoleTriggers, nextConsoleFollow, toUserErrorMessage,
-  type ConsoleFollow, type ConsoleTrigger } from '@tb/core/link';
+  type ConsoleFollow, ConsoleTriggerIndex } from '@tb/core/link';
 import type { LinkProject, Ma2ExecutorObservation, Ma2ExecutorObserveRequest } from '@tb/schema';
 import type { Ma2ConnectionMethod } from '../stores/ma2-mode-store';
 
@@ -19,7 +19,7 @@ type Dependencies = {
   log(level: 'info' | 'warning', message: string, itemId: string): void;
 };
 
-type Run = { itemId: string; sinceMs: number; triggers: readonly ConsoleTrigger[] | null; endMs: number | null; stopped: boolean; follow: ConsoleFollow; logged: ConsoleFollow | null };
+type Run = { itemId: string; sinceMs: number; triggers: ConsoleTriggerIndex | null; endMs: number | null; stopped: boolean; follow: ConsoleFollow; logged: ConsoleFollow | null };
 
 /**
  * Reads back, about once a second while a song plays, the executor its timecode last triggered, and
@@ -82,7 +82,7 @@ export class ConsoleFollowMonitor {
     if (!run.triggers) {
       const found = consoleTriggers(project, run.itemId);
       if ('reason' in found) return this.stop(run, found.reason);
-      run.triggers = found.triggers;
+      run.triggers = new ConsoleTriggerIndex(found.triggers);
       run.endMs = found.endMs ?? null;
     }
     if (run.endMs !== null && clock.positionMs >= run.endMs) {

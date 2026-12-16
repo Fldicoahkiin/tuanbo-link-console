@@ -1,3 +1,4 @@
+import { Ma2MidiLine } from './ma2-midi-line';
 import { randomBytes } from 'node:crypto';
 import { ma2ExecutorFunctions } from '@tb/core/link';
 import { ma2ExecutorInputSchema, type Ma2ExecutorInput } from '@tb/schema';
@@ -40,7 +41,9 @@ export class Ma2ExecutorInputService {
       key.leaseEndsAt = Math.max(key.leaseEndsAt, request.deadlineAt + 2000);
       this.held.set(request.sessionId, key);
     }
-    const result = Buffer.byteLength(line) < 900
+    const result = connection instanceof Ma2MidiLine
+      ? await connection.button(request, code, beforeSend)
+      : Buffer.byteLength(line) < 900
       ? await connection.command(line, text => ma2ResponseLine(text, `TBLINK_EXEC_${token}:`), beforeSend, request.pressed ? 'playback' : 'stop')
       : await runMa2GuardedLua({ command: (command, match, guard) => connection.command(command, match, guard, request.pressed ? 'playback' : 'stop') }, body, beforeSend);
     if (result.startsWith('ERR:')) {

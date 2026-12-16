@@ -11,6 +11,101 @@ import { NativeObsHost } from './native-obs-host';
 import type { ObsEditorPreview } from './obs-editor-preview';
 
 describe('ObsWebSocketAdapter', () => {
+  it('读回时 OBS 更换场景集合，不能把前一个集合的节目场景算作仍在跟随', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    const send = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementationOnce(async (type, data) => {
+      const reply = await send(type, data);
+      client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '新集合' });
+      return reply;
+    });
+    await expect(adapter.readPicture([])).rejects.toThrow('已作废');
+    client.calls.length = 0;
+    client.emit('CurrentSceneCollectionChanging', { sceneCollectionName: '备用' });
+    await expect(adapter.readPicture([])).rejects.toThrow('正在切换');
+    expect(client.calls).toHaveLength(0);
+    client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '备用' });
+    await expect(adapter.readPicture([])).resolves.toMatchObject({ kind: 'read' });
+  });
+  it('准备期间复用场景清单，场景变动和读取中途的通知都会要求下次重新核对', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    client.responses.set('GetSceneList', { scenes: [{ sceneName: '团播联动台输出', sceneUuid: 'managed' }] });
+    client.calls.length = 0;
+    const send = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementationOnce(async (type, data) => {
+      const reply = await send(type, data);
+      client.emit('SceneListChanged', {});
+      return reply;
+    });
+    const check = () => adapter.mediaScenes.ensureOutput();
+    await check();
+    await check();
+    await check();
+    expect(client.calls.map(([request]) => request)).toEqual(['GetSceneList', 'GetSceneList']);
+    for (const event of ['SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged']) {
+      client.calls.length = 0;
+      client.emit(event, { oldSceneName: '未使用', sceneName: '备用' });
+      await check();
+      await check();
+      expect(client.calls.map(([request]) => request)).toEqual(['GetSceneList']);
+    }
+  });
+  it('切场景指令已发出但回执晚于集合更换，旧回执不能被当成新画面成功', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    const send = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementationOnce(async (type, data) => {
+      const result = await send(type, data);
+      client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '备用' });
+      return result;
+    });
+    await expect(adapter.mediaScenes.switchScene('旧机位')).rejects.toThrow('已作废');
+    await adapter.mediaScenes.switchScene('新机位');
+  });
+  it('切换场景集合期间拒绝切画面，集合就绪后只接受新指令', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    await adapter.connect('ws://localhost:4455', '');
+    client.calls.length = 0;
+    client.emit('CurrentSceneCollectionChanging', { sceneCollectionName: '备用' });
+    await expect(adapter.mediaScenes.switchScene('旧机位')).rejects.toThrow('正在切换');
+    expect(client.calls).toHaveLength(0);
+    client.emit('CurrentSceneCollectionChanged', { sceneCollectionName: '备用' });
+    await adapter.mediaScenes.switchScene('新机位');
+    expect(client.calls).toEqual([['SetCurrentProgramScene', { sceneName: '新机位' }]]);
+  });
+  it('VJ 大屏投影独立场景，保持直播输出，显示器变更或重连后需要重选', async () => {
+    const client = fakeObsClient();
+    const adapter = new ObsWebSocketAdapter(tmpdir(), client as unknown as OBSWebSocket);
+    const connect = () => adapter.connect('ws://127.0.0.1:4455', '');
+    await connect();
+    const monitor = { monitorIndex: 1, monitorName: 'LED (1)', monitorWidth: 1920, monitorHeight: 1080, monitorPositionX: 1920, monitorPositionY: 0 };
+    client.responses.set('GetMonitorList', { monitors: [{ ...monitor, monitorIndex: 0, monitorName: '操作屏', monitorPositionX: 0 }, monitor] });
+    const { connection } = await adapter.readProjectorDisplays();
+    client.calls.length = 0;
+    client.responses.set('GetSceneList', { scenes: [{ sceneName: 'VJ' }] });
+    await adapter.openProjector({ connection, monitor, sceneName: 'VJ' });
+    expect(client.calls).toEqual([['GetMonitorList', undefined], ['GetSceneList', undefined],
+      ['OpenSourceProjector', { sourceName: 'VJ', monitorIndex: 1 }]]);
+    client.calls.length = 0;
+    await expect(adapter.openProjector({ connection, monitor, sceneName: '已删除' })).rejects.toThrow('找不到');
+    expect(client.calls.some(([name]) => name === 'OpenSourceProjector')).toBe(false);
+    client.responses.set('GetMonitorList', { monitors: [{ ...monitor, monitorName: '操作屏' }] });
+    await expect(adapter.openProjector({ connection, monitor, sceneName: 'VJ' })).rejects.toThrow('重新选择');
+    client.responses.set('GetMonitorList', { monitors: [monitor] });
+    await expect(adapter.openProjector({ connection, monitor, sceneName: 'VJ' })).rejects.toThrow('连接大屏');
+    await adapter.disconnect();
+    await connect();
+    await expect(adapter.openProjector({ connection, monitor, sceneName: 'VJ' })).rejects.toThrow('重新选择');
+    await expect(adapter.openProjector({ connection: adapter.getSnapshot().connection, monitor, sceneName: '团播联动台输出' }))
+      .rejects.toThrow('给 VJ 大屏用的 OBS 场景');
+    expect(client.calls.every(([name]) => !['OpenSourceProjector', 'OpenVideoMixProjector', 'SetCurrentProgramScene'].includes(name))).toBe(true);
+  });
   it('OBS 已监听但仍在启动：同一次认证只等 GetVersion 就绪，再公布已连接', async () => {
     const client = fakeObsClient();
     const connect = vi.spyOn(client, 'connect');

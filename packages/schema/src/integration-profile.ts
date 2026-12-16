@@ -18,10 +18,19 @@ const pixelAddress = z.ipv4().refine(value => {
   return octets[0]! > 0 && octets[0]! < 224;
 }, '请输入灯箱接收器的单播 IPv4 地址');
 
-export const pixelChannelOrders = ['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR', 'RGBW', 'RGWB', 'RBGW', 'RBWG', 'RWGB', 'RWBG', 'GRBW', 'GRWB', 'GBRW', 'GBWR', 'GWRB', 'GWBR', 'BRGW', 'BRWG', 'BGRW', 'BGWR', 'BWRG', 'BWGR', 'WRGB', 'WRBG', 'WGRB', 'WGBR', 'WBRG', 'WBGR'] as const;
+import { pixelChannelOrders } from './pixel-stage';
+export function sacnMulticastAddress(universe: number) {
+  return '239.255.' + (universe >> 8) + '.' + (universe & 255);
+}
+const receiverAddress = z.union([pixelAddress, z.ipv4().refine(address => address.startsWith('239.255.'))]);
 export const pixelDestinationSchema = z.object({
-  address: pixelAddress,
+  address: receiverAddress,
   viaRelay: z.literal(true).optional(),
+  localAddress: pixelAddress.optional(),
+  artNetAddress: z.number().int().min(0).max(32767).optional(),
+  bindings: z.array(z.object({ port: z.number().int().min(2).max(256), address: receiverAddress, artNetAddress: z.number().int().min(0).max(32767).optional(),
+    universe: z.number().int().min(1).max(63999), universes: z.number().int().min(1).max(63999)
+  }).strict()).min(1).max(255).optional(),
   universe: z.number().int().min(1).max(63999),
   universes: z.number().int().min(1).max(63999),
   layout: z.enum(['rows', 'snakeRows', 'columns', 'snakeColumns']).optional(),
@@ -29,7 +38,28 @@ export const pixelDestinationSchema = z.object({
   channels: z.enum(pixelChannelOrders).optional(),
   whiteMix: z.number().min(0).max(1).optional(),
   cid: z.uuid()
-}).strict().refine(value => value.universe + value.universes - 1 <= 63999, '灯箱输出范围超过 63999');
+}).strict().refine(value => value.universe + value.universes - 1 <= 63999, '灯箱输出范围超过 63999').superRefine((value, ctx) => {
+  const ports = new Set([1]);
+  const routes = [value, ...(value.bindings ?? [])];
+  for (const route of routes) {
+    if (route.address.startsWith('239.255.') && (value.viaRelay || route.artNetAddress !== undefined || route.address !== sacnMulticastAddress(route.universe))) {
+      ctx.addIssue({ code: 'custom', message: 'sACN 组播地址必须对应起始域，只能直连' });
+    }
+    if (route.artNetAddress !== undefined && (value.viaRelay || route.artNetAddress + route.universes > 32768)) {
+      ctx.addIssue({ code: 'custom', message: 'Art-Net 需要直连，输出地址范围为 0 至 32767' });
+    }
+  }
+  for (const [index, binding] of (value.bindings ?? []).entries()) {
+    const last = binding.universe + binding.universes - 1;
+    if (value.viaRelay || ports.has(binding.port) || last > 63999 || routes.slice(0, index + 1).some(other =>
+      (other.address === binding.address || (other.address.startsWith('239.255.') && binding.address.startsWith('239.255.'))) && (other.artNetAddress === undefined) === (binding.artNetAddress === undefined)
+      && (other.artNetAddress ?? other.universe) < (binding.artNetAddress ?? binding.universe) + binding.universes
+      && (binding.artNetAddress ?? binding.universe) < (other.artNetAddress ?? other.universe) + other.universes)) {
+      ctx.addIssue({ code: 'custom', message: '请核对直连端口、接收器和专用域范围是否重复或越界' });
+    }
+    ports.add(binding.port);
+  }
+});
 export const pixelRelayConfigSchema = z.object({
   source: pixelAddress, receiver: pixelAddress,
   universe: z.number().int().min(1).max(63999), universes: z.number().int().min(1).max(63999)
@@ -45,6 +75,7 @@ export const pixelRelayStatusSchema = pixelRelayCountsSchema.extend({
 export type PixelRelayStatus = z.infer<typeof pixelRelayStatusSchema>;
 export const pixelRouteSchema = z.object({
   address: z.ipv4(), localAddress: z.ipv4(),
+  bindings: z.array(z.object({ port: z.number().int().min(2).max(256), localAddress: z.ipv4(), address: z.ipv4() }).strict()).max(255).optional(),
   relay: pixelRelayCountsSchema.extend({ receiver: pixelAddress }).strict().optional()
 }).strict();
 export type PixelRoute = z.infer<typeof pixelRouteSchema>;

@@ -211,6 +211,23 @@ describe('三方合并到 MA2 原生写入', () => {
     event.at = 3000;
     expect(compile()).toBe(90);
   });
+  it('末步有配对松键时仍保留人为设的结束时间和后续 Off', () => {
+    const release = '<Event index="2" time="50" command="Goto" pressed="false" step="2"><Cue name="Cue 7.5"><No>1</No><No>9901</No><No>2</No></Cue></Event>';
+    const source = xml.replace('slot="TC Slot 1"', 'slot="TC Slot 2" lenght="100"').replace('</SubTrack>', release + '</SubTrack>');
+    const { document, preview } = fixture(source);
+    document.ma2Bindings![0]!.nativeEvents = preview.unconverted;
+    const clip = document.tracks[0]!.clips[0]!;
+    const cue = clip.events[1]!;
+    if (cue.kind !== 'ma2') throw new Error('样例事件无效');
+    clip.duration = 10000;
+    const compile = () => prepareMa2MergedEvents(document, 'binding', preview, new Map(), [sequence]).editedEndCueTick;
+    cue.at = 2000;
+    expect(compile()).toBeUndefined();
+    cue.at = 5000;
+    expect(compile()).toBe(155);
+    clip.events.push({ ...cue, id: 'end-off', at: 6000, action: 'off', cue: undefined, sequence: undefined });
+    expect(compile()).toBeUndefined();
+  });
   it('节目标注不改控台名称，新点按真实 Cue 名称编译并确认', () => {
     const { document, preview } = fixture();
     document.tracks[0]!.name = '副歌灯光';

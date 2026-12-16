@@ -317,7 +317,7 @@ test('新建 MA2 Timecode 关联当前节目并保存，失败不产生虚假绑
   await addEmptyProgram();
   await closeLightingTools(); await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
-  await openSettingsSection('MA2 控台'); await page.getByLabel('MA2 连接方式').selectOption('local');
+  await openSettingsSection('MA2 控台'); await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
   await chooseMa2DataDirectory('C:\\MA2-Test');
   await openLightingTools('节目同步');
@@ -386,7 +386,7 @@ test('节目轨道可明确关联 MA2、取消和撤销，并保存待同步绑�
   await application.evaluate(({ ipcMain }, result) => { ipcMain.removeHandler('link:ma2-preview'); ipcMain.handle('link:ma2-preview', () => result); }, preview);
   await closeLightingTools(); await navigation.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
-  await openSettingsSection('MA2 控台'); await page.getByLabel('MA2 连接方式').selectOption('local');
+  await openSettingsSection('MA2 控台'); await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
   await chooseMa2DataDirectory('C:\\MA2-Test');
   await openLightingTools('节目同步');
@@ -464,7 +464,7 @@ test('MA2 读取预览加入节目、撤销和保存基线完整，列出未支�
   }, preview);
   await closeLightingTools(); await navigation.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
-  await openSettingsSection('MA2 控台'); await page.getByLabel('MA2 连接方式').selectOption('local');
+  await openSettingsSection('MA2 控台'); await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
   await chooseMa2DataDirectory('C:\\MA2-Test');
   await openLightingTools('节目同步');
@@ -612,7 +612,7 @@ test('MA2 重复 Cue 两次触发都挪了：自动按时间先后对上，不�
   await application.evaluate(({ ipcMain }, result) => { ipcMain.removeHandler('link:ma2-preview'); ipcMain.handle('link:ma2-preview', () => result); }, preview);
   await closeLightingTools(); await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
-  await openSettingsSection('MA2 控台'); await page.getByLabel('MA2 连接方式').selectOption('local');
+  await openSettingsSection('MA2 控台'); await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
   await chooseMa2DataDirectory('C:\\MA2-Test');
   await openLightingTools('节目同步');
@@ -1385,7 +1385,7 @@ test('设置分类清晰，首页无重复入口，场景在原编辑器编排',
   const submenu = await page.locator('.settings-submenus').boundingBox();
   expect(submenu!.x).toBeGreaterThanOrEqual(sidebar!.x);
   expect(submenu!.x + submenu!.width).toBeLessThanOrEqual(sidebar!.x + sidebar!.width);
-  await expect(page.getByRole('navigation', { name: '主要工作区' }).getByRole('button')).toHaveText(['节目单', '编辑器', '灯光工作台', '设置']);
+  await expect(page.getByRole('navigation', { name: '主要工作区' }).getByRole('button')).toHaveText(['节目单', '编辑器', 'VJ', '灯箱', '灯光工作台', '设置']);
   await page.screenshot({ path: testInfo.outputPath('settings-devices.png') });
   await closeSettingsDialog();
   await addEmptyProgram();
@@ -3176,7 +3176,7 @@ test('MA2 预览与冲突显示主推杆百分比，合并结果不误报关闭�
   await closeLightingTools(); await navigation.getByRole('button', { name: '设置', exact: true }).click();
   const devices = page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true });
   await devices.click();
-  await openSettingsSection('MA2 控台'); await page.getByLabel('MA2 连接方式').selectOption('local');
+  await openSettingsSection('MA2 控台'); await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
   await chooseMa2DataDirectory('C:\\MA2-Test');
   await openLightingTools('节目同步');
@@ -3394,7 +3394,7 @@ test('MA2 网络设置通过真实 IPC 连接双端口，保存重启自动连�
   const navigate = async (): Promise<void> => {
     await closeLightingTools(); await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
-    await openSettingsSection('MA2 控台'); await page.getByLabel('MA2 连接方式').selectOption('network');
+    await openSettingsSection('MA2 控台'); await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
   };
   try {
     await navigate(); await openMa2ManualSettings(); await expect(page.getByLabel('MA2 控台 IP')).toBeEnabled();
@@ -3425,7 +3425,7 @@ test('MA2 网络设置通过真实 IPC 连接双端口，保存重启自动连�
     const destination = testInfo.outputPath('plugin-export'); await mkdir(destination, { recursive: true });
     await application.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [directory] }); }, destination);
     await page.getByRole('button', { name: '连接与试听', exact: true }).click();
-    await page.getByLabel('MA2 连接方式').selectOption('local');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
     await page.getByRole('button', { name: '程序与维护', exact: true }).click();
     await page.getByRole('button', { name: '导出控台插件', exact: true }).click();
     await expect.poll(async () => (await readdir(destination)).length).toBe(1);
@@ -3434,7 +3434,7 @@ test('MA2 网络设置通过真实 IPC 连接双端口，保存重启自动连�
     expect(await readFile(join(destination, folder, 'tblink_bridge.lua'), 'utf8')).toBe(await readFile(join(process.cwd(), '../../tools/ma2/tblink_bridge.lua'), 'utf8'));
     await page.screenshot({ path: testInfo.outputPath('ma2-maintenance.png') });
     await page.getByRole('button', { name: '连接与试听', exact: true }).click();
-    await page.getByLabel('MA2 连接方式').selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     await openMa2ManualSettings();
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
     await page.screenshot({ path: testInfo.outputPath('ma2-network-settings.png') });
@@ -3469,7 +3469,7 @@ test('设备连接三种尺寸、跨页草稿与搜索目标隔离', async ({}, 
   const menu = page.getByRole('navigation', { name: '设置子菜单' });
   await openSettingsSection('播放主控'); await page.getByRole('radio', { name: /联动台播放/ }).check();
   await menu.getByRole('button', { name: '设备连接', exact: true }).click();
-  await openSettingsSection('MA2 控台'); await page.getByLabel('MA2 连接方式').selectOption('network');
+  await openSettingsSection('MA2 控台'); await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
   await openMa2ManualSettings();
   await page.getByLabel('MA2 控台 IP').fill('192.168.1.50'); await page.getByLabel('MA2 登录用户').fill('operator'); await page.getByLabel('MA2 登录密码').fill('draft-only');
   const section = page.getByRole('navigation', { name: '设置子子菜单' });
@@ -3540,7 +3540,7 @@ test('无灯光轨道的节目可以从节目同步导入并撤销', async ({}, 
   await page.getByRole('button', { name: '打开工程', exact: true }).click();
   await closeLightingTools(); await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
   const menu = page.getByRole('navigation', { name: '设置子菜单' });
-  await menu.getByRole('button', { name: '设备连接', exact: true }).click(); await openSettingsSection('MA2 控台'); await page.getByLabel('MA2 连接方式').selectOption('local');
+  await menu.getByRole('button', { name: '设备连接', exact: true }).click(); await openSettingsSection('MA2 控台'); await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
   await menu.getByRole('button', { name: '设备连接', exact: true }).click(); await chooseMa2DataDirectory('C:/MA2-Test');
   await openLightingTools('节目同步');
   await expect(page.getByRole('dialog', { name: '节目同步' })).toContainText('未编排节目');
@@ -3600,7 +3600,7 @@ test('维护合并设备连接，外观和更新同页，移除诊断日志入�
   await expect(menu.locator('.settings-nav-group > button')).toHaveText(['设备连接', '当前工程', '播放', '画面', '外观与更新', '帮助与反馈']);
   const section = page.getByRole('navigation', { name: '设置子子菜单' });
   await section.getByRole('button', { name: 'MA2 控台', exact: true }).click();
-  await page.getByLabel('MA2 连接方式').selectOption('network');
+  await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
   await expect(page.getByLabel('MA2 控台设置').getByLabel('MA2 远程端口')).toHaveCount(1);
   await openMa2ManualSettings();
   await page.getByLabel('MA2 控台 IP').fill('192.168.1.50');

@@ -1,9 +1,9 @@
-import { renderPixelFrame, withPixelCueGeometry } from '@tb/core/link';
-import type { PixelCue, PixelCueGeometry, PixelTrack } from '@tb/schema';
+import { pixelVariesBySlice, renderPixelFrame, withPixelCueGeometry } from '@tb/core/link';
+import type { PixelMusicFrame, PixelOutputTrack, PixelCue, PixelCueGeometry, PixelTrack } from '@tb/schema';
 
-export type PixelPreviewRequest = { ms: number; slice: number; level: number; depth: number; pixels: ArrayBuffer; video?: Parameters<typeof renderPixelFrame>[4]; cue?: PixelCue | null; geometry?: PixelCueGeometry; setup?: { width: number; height: number; volume: boolean; points: PixelTrack['points']; cue: PixelCue | null } };
+export type PixelPreviewRequest = { ms: number; music?: PixelMusicFrame | undefined; slice: number; level: number; depth: number; pixels: ArrayBuffer; video?: Parameters<typeof renderPixelFrame>[4]; cue?: PixelCue | null; geometry?: PixelCueGeometry; setup?: { width: number; height: number; volume: boolean; points: PixelTrack['points']; groups: PixelOutputTrack['groups']; cue: PixelCue | null } };
 
-let track: PixelTrack | undefined, cue: PixelCue | null = null;
+let track: PixelOutputTrack | undefined, cue: PixelCue | null = null;
 type Dot = { src: number; x: number; y: number };
 let patched: Uint8Array | null = null;
 let dots: Dot[][] | null = null, plane = new Uint8ClampedArray(0);
@@ -30,7 +30,7 @@ function project(track: PixelTrack): Dot[][] {
 self.onmessage = (event: MessageEvent<PixelPreviewRequest>) => {
   const { setup, ms, pixels } = event.data;
   if (setup) {
-    track = { width: setup.width, height: setup.height, depth: event.data.depth, points: setup.points, cues: [] };
+    track = { width: setup.width, height: setup.height, depth: event.data.depth, points: setup.points, groups: setup.groups, cues: [] };
     dots = setup.volume ? project(track) : null;
     patched = null;
     if (!setup.volume && track.points) {
@@ -48,11 +48,11 @@ self.onmessage = (event: MessageEvent<PixelPreviewRequest>) => {
     target.fill(0);
     for (let i = 3; i < target.length; i += 4) target[i] = 255;
     const size = Math.max(1, Math.min(5, Math.floor(95 / Math.max(track.height, track.width / 2))));
-    const varies = cue?.effect === 'depthChase' || cue?.layers?.some(layer => layer.effect === 'depthChase') || cue?.script?.some(op => op.op === 'pixel');
+    const varies = pixelVariesBySlice(cue);
     let drawn = false;
     for (let z = dots.length - 1; z >= 0; z--) {
       if (!dots[z]!.length) continue;
-      if (!drawn || varies) renderPixelFrame(track, cue, ms, plane, event.data.video, z, event.data.level);
+      if (!drawn || varies) renderPixelFrame(track, cue, ms, plane, event.data.video, z, event.data.level, event.data.music);
       drawn = true;
       for (const dot of dots[z]!) for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) {
         const at = 4 * ((dot.y + dy) * 256 + dot.x + dx);
@@ -60,7 +60,7 @@ self.onmessage = (event: MessageEvent<PixelPreviewRequest>) => {
       }
     }
   } else {
-    renderPixelFrame(track, cue, ms, target, event.data.video, event.data.slice, event.data.level);
+    renderPixelFrame(track, cue, ms, target, event.data.video, event.data.slice, event.data.level, event.data.music);
     if (patched) {
       const start = track.width * track.height * event.data.slice;
       for (let i = 0; i < target.length; i += 4) if (!patched[start + i / 4]) target[i] = target[i + 1] = target[i + 2] = 0;

@@ -65,6 +65,8 @@ it.skipIf(process.env.TBLINK_NATIVE_ENGINE_TEST !== '1')('增长中的 PCM 跨�
       midiDevice: null, startMs: 3600250, endMs: 3603000, pcmBaseMs: 3600000, streaming: true, offsetMs: 480000, volume: 1 });
     await client.command({ protocol: 4, requestId: 2, generation: 2, kind: 'play' });
     await expect.poll(() => client.clock?.positionMs).toBeGreaterThan(3600800);
+    expect(client.clock?.analysis?.waveLine).toEqual(Array<number>(64).fill(128));
+    expect(client.clock?.analysis?.envelope).toEqual(Array<number>(32).fill(0));
     await appendFile(path, Buffer.alloc(48000 * 4));
     await expect.poll(() => client.clock?.positionMs, { timeout: 4000 }).toBe(3603000);
     expect(client.clock).toMatchObject({ state: 'ended', audioError: 0, underruns: 0 });

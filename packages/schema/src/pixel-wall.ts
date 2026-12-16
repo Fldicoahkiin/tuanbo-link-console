@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { pixelCanvasRectSchema, pixelCueSchema, pixelTrackSchema } from './pixel-track';
+import { pixelMusicFrameSchema, pixelCanvasRectSchema, pixelCueSchema, pixelTrackSchema } from './pixel-track';
+
+import { pixelGroupSchema } from './pixel-stage';
+import type { PixelTrack } from './pixel-track';
+import type { PixelGroup } from './pixel-stage';
+export type PixelOutputTrack = PixelTrack & { groups?: PixelGroup[] | undefined };
+export const pixelOutputTrackSchema = pixelTrackSchema.safeExtend({ groups: z.array(pixelGroupSchema).min(1).max(512).optional() });
 
 const lease = z.uuid();
 export const pixelCueGeometrySchema = z.union([
@@ -12,8 +18,8 @@ export const pixelWallControlSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('stop'), lease }).strict(),
   z.object({
     action: z.literal('frame'), lease, ms: z.number().int().min(0).max(86_400_000),
-    level: z.number().min(0).max(1),
-    layout: pixelTrackSchema.refine(value => value.cues.length === 0).optional(),
+    music: pixelMusicFrameSchema.optional(), level: z.number().min(0).max(1),
+    layout: pixelOutputTrackSchema.refine(value => value.cues.length === 0).optional(),
     cue: pixelCueSchema.nullable().optional(), geometry: pixelCueGeometrySchema.optional()
   }).strict()
 ]);

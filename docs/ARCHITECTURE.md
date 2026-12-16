@@ -1,5 +1,7 @@
 # 团播联动台 · 架构说明
 
+双向 MIDI 编辑试用复用 Ma2NetworkManager、Ma2OnpcBridge、原有逐首同步和播放门禁。只有 MidiPortBroker 打开专用接口。Ma2MidiLine 只转发插件约定的操作，禁止将控台命令文本或 Lua 代码经 MIDI 执行。端口只存在本机连接配置，工程不保存端口名。见 [灯光工作流](./LIGHTING_WORKFLOW.md) 和 [安装说明](../tools/ma2/README.md)。
+
 2026-11-12 按 0.5.9 的代码整理。这是一张地图：软件由哪几部分组成，一首歌从按下播放到出声、出画面、出灯走哪条路，每件事归谁管，改代码时按什么步骤来。
 
 规则本身不在这里：最高规范是 [AGENTS.md](../AGENTS.md)，灯光、MA2、时间码和播放以 [LIGHTING_WORKFLOW.md](./LIGHTING_WORKFLOW.md) 为准。这份文档和它们冲突时以它们为准，并把这里改对。
@@ -57,6 +59,8 @@ packages/schema  ←  packages/core  ←  主进程（main/link）
 `stores/`、`view-models/`、`runtime/`、`keys/`、`ui/` 不引用 `components/` 里的东西。`ui/` 也不读 `stores/`、`runtime/` 和 `../registry/`；`../registry/` 不引用上面任何一层。
 
 这一节的方向都有自动检查：规则写在根目录 `eslint.config.mjs` 的 `LAYER_RULES`，`pnpm lint` 会拦越界的引用；`apps/desktop/src/main/link/layer-rules.test.ts` 在 `pnpm test` 里用同一份规则把源码扫一遍，并且一条一条证明规则真的会报。要改方向先问用户，不要为了让引用通过去放宽规则。
+
+2026-12-16 增加[独立播放](./AUDIO_DESK.md)。本机演出资料与联动工程分开存储。主进程管理播放、定时、WASAPI 录音和可选的局域网服务，继续使用原生播放引擎和既有授权入口。入口和职责见[独立播放规则](./ONE_PLACE_PLAYBACK.md#独立播放)。
 
 ## 3. 一首歌从按下播放到各路输出（联动台播放）
 

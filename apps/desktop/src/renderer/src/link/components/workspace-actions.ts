@@ -7,12 +7,17 @@ import {
   materialSceneTargets,
   moveContentCommand,
   placeContentCommand,
+  placeRepeatedVideoCommand,
   quantizeTimelineRange,
   removeContentCommand,
   replaceReferenceMediaClipCommand,
   splitContentCommand,
   timecodeToMilliseconds,
   trimContentCommand,
+  vjTimelineMedia,
+  vjGroupMedia,
+  isVjTimelineAction, vjTrackIds,
+  type VjTimelineAction,
   type ContentRef,
   type ContentTrackTarget
 } from '@tb/core/link';
@@ -28,7 +33,7 @@ import type { LinkRuntimeCoordinator } from '../runtime/link-runtime-coordinator
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { formatMilliseconds } from './media-utils';
 import type { ObsResource } from './ResourceLibrary';
-import { actionsFromObsResource, importWorkspaceMedia } from './workspace-action-helpers';
+import { actionsFromObsResource, importWorkspaceMedia, placeVjFiles, type WorkspaceMediaImportMode } from './workspace-action-helpers';
 import { importVideoAudio } from './video-audio-import';
 
 export type WorkspaceActionsInput = {
@@ -60,44 +65,50 @@ export function useWorkspaceActions(input: Omit<WorkspaceActionsInput, 'project'
 
 export function createWorkspaceActions(input: WorkspaceActionsInput) {
   const mediaActions = createMediaActions(input);
+  const cueActions = createCueActions(input, mediaActions.addAssetClip);
   return {
+    importVjToTimeline: (files: File[], at: number, layerId?: string | null) =>
+      mediaActions.importMedia(files, null, 'vj-library', placeVjFiles(input, cueActions.addVjCue, at, layerId)),
     ...mediaActions,
     ...createClipActions(input),
-    ...createCueActions(input, mediaActions.addAssetClip),
+    ...cueActions,
     ...createIntegrationActions(input)
   };
 }
 
 function createMediaActions(input: WorkspaceActionsInput) {
-  const importMedia = async (files: File[], folderId: string | null, pictureOnly = false): Promise<void> => {
+  const importMedia = async (files: File[], folderId: string | null, mode: WorkspaceMediaImportMode = 'library', place?: (assetId: string, name: string) => void): Promise<void> => {
     if (!input.projectPath) {
       input.notify('请先保存工程，再导入本地素材。', 'error');
       return;
     }
-    if (pictureOnly && !input.item) { input.notify('请先选择节目，再导入 VJ 画面。', 'error'); return; }
+    if (mode === 'vj-at-playhead' && !input.item) { input.notify('请先选择节目，再导入 VJ 画面。', 'error'); return; }
     const position = input.playheadMs;
     await importWorkspaceMedia({
-      pictureOnly,
+      mode,
       projectPath: input.projectPath,
       files,
       folderId,
       documentId: input.documentId,
       execute: input.execute,
       addAsset: addMediaAssetCommand,
-      onImported: (assetId, assetName) => {
+      onImported: (assetId, assetName, existing) => {
         input.setSelectedAssetId(assetId);
-        if (pictureOnly) {
+        if (place) { place(assetId, assetName); return; }
+        if (existing) { input.notify(`素材库已有「${assetName}」，已选中。`); return; }
+        if (mode === 'vj-at-playhead') {
           const document = useDocumentStore.getState();
           if (document.documentId !== input.documentId || !document.project) throw new Error('工程已经切换');
-          addAssetClip(assetId, position, undefined, true, document.project);
+          addAssetClip(assetId, position, undefined, true, { project: document.project });
           return;
         }
-        input.notify(`已导入参考素材：${assetName}`);
+        input.notify(mode === 'vj-library' ? `已导入 VJ 素材：${assetName}` : `已导入参考素材：${assetName}`);
       },
       notify: input.notify
     });
   };
-  const addAssetClip = (assetId: string, startMs: number, layerId?: string | null, pictureOnly = false, project = input.project): boolean => {
+  const addAssetClip = (assetId: string, startMs: number, layerId?: string | null, pictureOnly = false,
+    { project = input.project, repeat = 1, stillDurationMs }: { project?: LinkProject; repeat?: number; stillDurationMs?: number | undefined } = {}): boolean => {
     if (!input.item) {
       input.notify('请先选择当前节目。', 'error');
       return false;
@@ -105,7 +116,9 @@ function createMediaActions(input: WorkspaceActionsInput) {
     const item = input.item;
     return runMutation(input, () => {
       const asset = requireAsset(project, assetId);
-      const requestedDurationMs = asset.durationMs ?? 5_000;
+      if (pictureOnly && asset.kind === 'audio') throw new Error('请选择视频或图片作为 VJ 素材');
+      const customStill = asset.kind === 'image' ? stillDurationMs : undefined;
+      const requestedDurationMs = customStill ?? asset.durationMs ?? 5_000;
       const quantizedStartMs = timecodeToMilliseconds(timecodeAt(input, startMs), input.project.timebase.frameRate);
       const maximumEndMs = asset.durationMs === undefined ? undefined : quantizedStartMs + asset.durationMs;
       const range = quantizeTimelineRange(startMs, requestedDurationMs, input.project.timebase.frameRate, maximumEndMs);
@@ -118,7 +131,10 @@ function createMediaActions(input: WorkspaceActionsInput) {
         durationMs: range.durationMs,
         canvasTransform: DEFAULT_REFERENCE_CANVAS_TRANSFORM
       };
-      const target = trackTarget(layerId, 'top');
+      const topVisible = pictureOnly && layerId === undefined ? item.visualLayers.find(layer => layer.visible && !layer.locked) : undefined;
+      const target = pictureOnly && layerId === undefined
+        ? topVisible ? { track: topVisible.id } : { newTrack: 'top' as const }
+        : trackTarget(layerId, 'top');
       if (asset.kind === 'video' && !pictureOnly) {
         const video = { ...next, embeddedAudioEnabled: false };
         const command = placeContentCommand(item.id, { clip: video }, target, '添加视频');
@@ -127,14 +143,16 @@ function createMediaActions(input: WorkspaceActionsInput) {
         void importVideoAudio(input, asset, video, range.startMs, command);
         return;
       }
-      const clip = pictureOnly ? { ...next, embeddedAudioEnabled: false } : next;
-      input.execute(placeContentCommand(item.id, { clip }, target, pictureOnly ? '添加 VJ 画面' : '添加素材'));
+      const clip = pictureOnly && asset.kind === 'video' ? { ...next, embeddedAudioEnabled: false } : next;
+      input.execute(repeat === 1 ? placeContentCommand(item.id, { clip }, target, pictureOnly ? '添加 VJ 画面' : '添加素材')
+        : placeRepeatedVideoCommand(item.id, clip, repeat, target));
       input.setSelectedClipId(next.id);
       input.setSelectedAssetId(asset.id);
       input.setSelectedCueId(null);
     });
   };
-  return { importMedia, addAssetClip };
+  return { importMedia, addAssetClip, addVjMaterial: (assetId: string, count: number, stillDurationMs?: number) =>
+    addAssetClip(assetId, input.playheadMs, undefined, true, { repeat: count, stillDurationMs }) };
 }
 
 function createClipActions(input: WorkspaceActionsInput) {
@@ -240,14 +258,13 @@ function createClipActions(input: WorkspaceActionsInput) {
 }
 
 function createCueActions(input: WorkspaceActionsInput, addAssetClip: (assetId: string, startMs: number, layerId?: string | null) => boolean) {
-  const addCue = (): void => {
-    if (!input.item) return;
+  const insertCue = (actions: LinkAction[], label: string, target: ContentTrackTarget = 'top', select = true, at = input.playheadMs): boolean => {
     const item = input.item;
-    runMutation(input, () => {
-      const next = { ...createCue(input, input.playheadMs, []), name: `Cue ${item.cues.length + 1}` };
-      input.execute(placeContentCommand(item.id, { cue: next }, 'top', '添加 Cue'));
-      input.setSelectedCueId(next.id);
-      input.setSelectedClipId(null);
+    if (!item) return false;
+    return runMutation(input, () => {
+      const next = createCue(input, at, actions);
+      input.execute(placeContentCommand(item.id, { cue: next }, target, label));
+      if (select) { input.setSelectedCueId(next.id); input.setSelectedClipId(null); }
     });
   };
   const addObsResource = (resource: ObsResource, milliseconds = input.playheadMs, layerId?: string | null): boolean => {
@@ -293,7 +310,14 @@ function createCueActions(input: WorkspaceActionsInput, addAssetClip: (assetId: 
       input.setSelectedClipId(null);
     });
   };
-  return { addCue, addObsResource, moveCue, removeCue, duplicateCue };
+  const addTrigger = (action: Extract<LinkAction, { kind: 'midi.noteOn' }> | VjTimelineAction, at = input.playheadMs, layerId?: string | null): boolean => {
+    const item = useDocumentStore.getState().project?.rundown.find(song => song.id === input.item?.id);
+    const stageLayers = vjTrackIds(item?.cues ?? []);
+    const layer = item?.visualLayers.find(layer => stageLayers.has(layer.id) && layer.visible && !layer.locked);
+    return insertCue([action], '添加 VJ 触发点', layerId && stageLayers.has(layerId) ? { track: layerId } : layerId !== null && layer ? { track: layer.id } : { newTrack: 'bottom' }, !isVjTimelineAction(action), at);
+  };
+  return { addCue: () => insertCue([], '添加 Cue'), addMidiCue: addTrigger, addVjCue: addTrigger,
+    addObsResource, moveCue, removeCue, duplicateCue };
 }
 
 function createIntegrationActions(input: WorkspaceActionsInput) {
@@ -307,9 +331,18 @@ function createIntegrationActions(input: WorkspaceActionsInput) {
     }
   };
   const testAction = async (action: LinkAction): Promise<void> => {
-    if (!input.coordinator) return;
+    if (!input.coordinator && !isVjTimelineAction(action)) return;
     try {
-      await input.coordinator.testAction(action);
+      if (isVjTimelineAction(action)) {
+        if (!input.projectPath) throw new Error('请先保存工程，再触发 VJ 素材');
+        if (action.kind === 'vj.phosphorColumn') {
+          await linkDesktopViewModel.triggerPhosphorColumn(action.column, action.layer);
+          input.notify(`已发送：${action.label}`);
+          return;
+        }
+        if (action.kind === 'vj.launch') await linkDesktopViewModel.launchVjClip(vjTimelineMedia(input.project, input.projectPath, action));
+        else await linkDesktopViewModel.launchVjGroup(vjGroupMedia(input.project, input.projectPath, action.groupId));
+      } else await input.coordinator?.testAction(action);
       input.notify(`测试成功：${action.label}`);
     } catch (error) {
       input.notify(toMessage(error), 'error');

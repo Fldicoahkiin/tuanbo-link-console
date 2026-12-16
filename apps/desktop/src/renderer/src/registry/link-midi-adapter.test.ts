@@ -58,6 +58,21 @@ describe('LinkMidiAdapter', () => {
     expect(hasConnectedProfilePort(profile, 'in', [portSnapshot('input-a', 'P1 MTC', 'connected')])).toBe(true);
   });
 
+  it('首次单步测试只借用选中的端口，Note Off 没有送达时报告失败并释放', async () => {
+    const access = midiAccess([]);
+    installAccess(access);
+    const port = access.outputs.get('output')!;
+    port.connection = 'closed';
+    const send = vi.spyOn(port, 'sendWithReceipt').mockResolvedValueOnce().mockRejectedValueOnce(new Error('接口断开'));
+    const adapter = new LinkMidiAdapter(resolveProfile, vi.fn());
+    await expect(adapter.execute({ id: 'learn', label: 'VJ', kind: 'midi.noteOn', portProfileId: 'out',
+      channel: 2, note: 70, velocity: 127, durationMs: 20 })).rejects.toThrow('接口断开');
+    expect(send.mock.calls).toEqual([[[0x91, 70, 127]], [[0x81, 70, 0]]]);
+    expect(port.open).toHaveBeenCalledOnce();
+    expect(port.close).toHaveBeenCalledOnce();
+    expect(access.inputs.get('input')?.open).not.toHaveBeenCalled();
+  });
+
   it('并发初始化只申请一次系统 MIDI 权限并共享最新端口', async () => {
     const access = midiAccess([]);
     installAccess(access);
@@ -307,6 +322,7 @@ class FakePort implements MidiInput, MidiOutput {
   constructor(readonly id: string, readonly name: string, readonly type: 'input' | 'output', private readonly access: FakeAccess,
     private readonly sent: number[][] = []) {}
   send(data: readonly number[]): void { this.sent.push([...data]); }
+  sendWithReceipt(data: readonly number[]): Promise<void> { this.send(data); return Promise.resolve(); }
   onMessage(listener: (message: MidiMessage) => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   onStateChange(listener: () => void): () => void { return this.access.onStateChange(listener); }
   emit(bytes: number[], receivedAt: number): void { for (const listener of [...this.listeners]) listener({ data: Uint8Array.from(bytes), receivedAt }); }

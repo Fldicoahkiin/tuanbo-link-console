@@ -27,6 +27,14 @@ afterEach(() => {
   useShortcutStore.setState({ loaded: false, settings: { keys: {}, stop: null }, switchesOff: new Set(), error: null });
 });
 
+it('界面读取快捷键时不会修改设置状态或触发迁移', () => {
+  storage.set('tblink.timeline-shortcuts', JSON.stringify(V1_DEFAULTS));
+  const initial = state();
+  expect(commandKeyLabel('lighting.stamp', 'lighting')).toBe('M');
+  expect(state()).toBe(initial);
+  expect(writes).toEqual([]);
+});
+
 describe('旧的灯光快捷键（0.5.8）搬到新格式', () => {
   it('和默认一样的不写；改过的写成灯光工作台的键；旧的键名原样留着，以后也不写', () => {
     const old = JSON.stringify(V1_DEFAULTS.map(binding => binding.action === 'next' ? { ...binding, key: 'Period' } : binding));

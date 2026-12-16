@@ -97,7 +97,7 @@ test('纯 MIDI 无网络前置：裁剪 P1 导入、保存重开、未启动 P1 
   try {
     await pick(path); await page.getByRole('button', { name: '打开工程', exact: true }).click();
     await settings();
-    await expect(page.getByLabel('MA2 连接方式')).toHaveValue('midi');
+    await expect(page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: 'MIDI（默认）' })).toBeChecked();
     await expect(page.getByLabel('MA2 控台 IP')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '扫描控台全部时间线', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: '详细', exact: true }).click();
@@ -106,7 +106,7 @@ test('纯 MIDI 无网络前置：裁剪 P1 导入、保存重开、未启动 P1 
     // The panel lies over the page; Escape closes it before working on the settings underneath.
     await page.keyboard.press('Escape');
     await expect(page.getByLabel('全部连接状态')).toHaveCount(0);
-    await page.getByLabel('MA2 连接方式').selectOption('local');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
     await pick(info.outputDir);
     await page.getByRole('button', { name: '程序与维护', exact: true }).click();
     await page.getByRole('button', { name: '导出控台插件', exact: true }).click();
@@ -115,7 +115,7 @@ test('纯 MIDI 无网络前置：裁剪 P1 导入、保存重开、未启动 P1 
     await expect.poll(async () => (await readdir(join(info.outputDir, pluginDirectory))).length).toBe(3);
     expect(await readFile(join(info.outputDir, pluginDirectory, 'tblink_bridge.lua'), 'utf8')).toBe(await readFile(join(process.cwd(), '../../tools/ma2/tblink_bridge.lua'), 'utf8'));
     await page.getByRole('button', { name: '连接与试听', exact: true }).click();
-    await page.getByLabel('MA2 连接方式').selectOption('midi');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: 'MIDI（默认）' }).check();
     await page.getByRole('button', { name: '程序与维护', exact: true }).click();
     await page.getByLabel('MA2 MSC 设备号').fill('5'); await page.getByLabel('MA2 MSC 设备号').press('Tab');
     await expect(page.getByLabel('MA2 MSC 设备号')).toHaveValue('5');

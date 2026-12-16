@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, latestSchemaVersion, legacyReadableSchemaVersion, linkActionSchema, linkProjectSchema, p1StartTriggerSchema, parseLinkProject, requiredSchemaVersion, schemaVersion3Reasons, serializeLinkProject } from './link-project';
 import { createLightingDocument, lightingEventSchema, lightingMa2EventMappingSchema } from './lighting';
+import { DEFAULT_VJ_CONFIGURATION, DEFAULT_VJ_SOURCE_LOOK, FULL_VJ_SLICE, type VjConfiguration } from './vj-configuration';
 
 describe('link project schema', () => {
   it('执行器动作无需伪造 Cue 并可保存重开，指定 Cue 仍严格要求引用', () => {
@@ -24,7 +25,7 @@ describe('link project schema', () => {
     expect(parseLinkProject(JSON.parse(serializeLinkProject(project)))).toEqual(project);
   });
 
-  it('认 1 到 9 版；比这一版新的和低于内容需要的都拒绝', () => {
+  it('读取第 1 至 20 版，拒绝未知版本和低于内容要求的版本', () => {
     const empty = createEmptyLinkProject('版本');
     const lit = { ...empty, rundown: [{ id: 'item', title: '节目', enabled: true, notes: '', cues: [], visualLayers: [], referenceMediaClips: [], lighting: createLightingDocument() }] };
     const structure = { version: 1, algorithm: 'music-structure-1', sourceSha256: 'a'.repeat(64), durationMs: 4000, taskId: 'task', state: 'ready', bpm: 120, beatsPerBar: 4,
@@ -35,16 +36,72 @@ describe('link project schema', () => {
     expect(requiredSchemaVersion(empty)).toBe(1);
     expect(requiredSchemaVersion(lit)).toBe(2);
     expect(requiredSchemaVersion(beat)).toBe(3);
-    expect(latestSchemaVersion).toBe(9);
+    expect(latestSchemaVersion).toBe(20);
+    const deskTrack = { bpm: 120, delay: 0, cues: [] };
+    const withTrack = { ...beat, rundown: [{ ...beat.rundown[0]!, deskTrack }] };
+    expect(requiredSchemaVersion(withTrack)).toBe(20);
+    expect(linkProjectSchema.safeParse({ ...withTrack, schemaVersion: 19 }).success).toBe(false);
+    expect(parseLinkProject({ ...withTrack, schemaVersion: 20 }).rundown[0]?.deskTrack).toEqual(deskTrack);
     expect(legacyReadableSchemaVersion).toBe(2);
     expect(parseLinkProject({ ...empty, schemaVersion: 3 }).schemaVersion).toBe(3);
     expect(beat.rundown[0]?.music).toEqual(music);
     expect(() => parseLinkProject({ ...beat, schemaVersion: 2 })).toThrow('必须使用 schema 3');
-    expect(linkProjectSchema.safeParse({ ...empty, schemaVersion: 10 }).success).toBe(false);
+    expect(linkProjectSchema.safeParse({ ...empty, schemaVersion: latestSchemaVersion + 1 }).success).toBe(false);
     expect(linkProjectSchema.safeParse({ ...lit, schemaVersion: 1 }).success).toBe(false);
-    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7, 8, 9] as const) {
+    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] as const) {
       expect(parseLinkProject(JSON.parse(serializeLinkProject({ ...empty, schemaVersion }))).schemaVersion).toBe(schemaVersion);
     }
+  });
+
+  it('VJ 工程使用 10 版保护混合设置和屏幕配置', () => {
+    const empty = createEmptyLinkProject('VJ 演出');
+    const config = { ...DEFAULT_VJ_CONFIGURATION, tempo: 127 };
+    expect(requiredSchemaVersion({ ...empty, vj: config })).toBe(10);
+    expect(() => parseLinkProject({ ...empty, schemaVersion: 9, vj: config })).toThrow('必须使用 schema 10');
+    const project = parseLinkProject({ ...empty, schemaVersion: 10, vj: config });
+    expect(parseLinkProject(JSON.parse(serializeLinkProject(project))).vj).toEqual(config);
+  });
+
+  it('VJ 画布图层位置和缩放在工程往返后保留', () => {
+    const mix = { ...DEFAULT_VJ_CONFIGURATION.mix, B: { ...DEFAULT_VJ_CONFIGURATION.mix.B, placement: { x: -12, y: 16, scale: 75 } } };
+    const project = parseLinkProject({ ...createEmptyLinkProject('VJ 画布'), schemaVersion: 14, vj: { ...DEFAULT_VJ_CONFIGURATION, mix } });
+    expect(parseLinkProject(JSON.parse(serializeLinkProject(project))).vj?.mix.B.placement).toEqual(mix.B.placement);
+    expect(() => parseLinkProject({ ...project, schemaVersion: 13 })).toThrow('必须使用 schema 14');
+  });
+
+  it('按节目保存 Phosphor 列，旧版拒绝打开，停用点仍保留列号', () => {
+    const action = { id: 'open', kind: 'vj.phosphorColumn', label: '开场', column: 2 };
+    const cue = { id: 'one', name: '开场', enabled: false, timecode: { hours: 0, minutes: 0, seconds: 1, frames: 0 }, actions: [action] };
+    const project = parseLinkProject({ ...createEmptyLinkProject('列触发'), schemaVersion: 15, rundown: [{ id: 'song', title: '节目', cues: [cue] }] });
+    expect(parseLinkProject(JSON.parse(serializeLinkProject(project))).rundown[0]?.cues[0]?.actions).toEqual([action]);
+    expect(() => parseLinkProject({ ...project, schemaVersion: 14 })).toThrow('必须使用 schema 15');
+    expect(linkActionSchema.safeParse({ ...action, column: 0 }).success).toBe(false);
+    const single = { ...project, rundown: [{ ...project.rundown[0], cues: [{ ...cue, actions: [{ ...action, layer: '54' }] }] }] };
+    expect(() => parseLinkProject(single)).toThrow('必须使用 schema 18');
+    expect(parseLinkProject({ ...single, schemaVersion: 18 }).rundown[0]?.cues[0]?.actions[0]).toEqual({ ...action, layer: '54' });
+  });
+
+  it('矩阵列号随换场保存，旧版拒绝覆盖固定列的工程', () => {
+    const group = { id: '212afa32-db4b-49ea-a952-f4d3804a4aaf', name: '副歌', column: 5, slots: [{ deck: 'B', assetId: 'clip', loop: true }] };
+    const project = parseLinkProject({ ...createEmptyLinkProject('矩阵'), schemaVersion: 13, vj: { ...DEFAULT_VJ_CONFIGURATION, groups: [group] },
+      mediaAssets: [{ id: 'clip', kind: 'image', name: '副歌', relativePath: 'assets/still.png', sha256: 'a'.repeat(64), byteLength: 48, width: 1280, height: 720 }] });
+    expect(parseLinkProject(JSON.parse(serializeLinkProject(project))).vj?.groups[0]).toEqual(group);
+    expect(() => parseLinkProject({ ...project, schemaVersion: 12 })).toThrow('必须使用 schema 13');
+  });
+
+  it('换场区域独立保留素材、轴向镜像和坐标，缺失素材拒绝保存', () => {
+    const empty = createEmptyLinkProject('VJ 区域');
+    const screen = { index: 0, regions: [{ id: '9449010c-b08b-4d03-8e31-7abbf52eb0ea', name: '左区', slice: FULL_VJ_SLICE,
+      destination: { left: 0, top: 0, right: 100, bottom: 100 }, source: { kind: 'asset' as const, assetId: 'still', loop: false },
+      look: { ...DEFAULT_VJ_SOURCE_LOOK, flipX: true, x: -20, scaleY: 150, rotation: 45 } }] };
+    const vj: VjConfiguration = { ...DEFAULT_VJ_CONFIGURATION, groups: [{ id: '212afa32-db4b-49ea-a952-f4d3804a4aaf', name: '入场', slots: [], screens: [screen] }] };
+    const mediaAssets = [{ id: 'still', kind: 'image', name: '入场.png', relativePath: 'assets/intro.png', sha256: 'a'.repeat(64), byteLength: 48, width: 1280, height: 720 }];
+    const project = parseLinkProject({ ...empty, schemaVersion: 11, mediaAssets, vj });
+    expect(requiredSchemaVersion(project)).toBe(11);
+    expect(parseLinkProject(JSON.parse(serializeLinkProject(project))).vj?.groups[0]?.screens?.[0]?.regions[0]?.look)
+      .toEqual(screen.regions[0]!.look);
+    expect(() => parseLinkProject({ ...project, schemaVersion: 10 })).toThrow('必须使用 schema 11');
+    expect(() => parseLinkProject({ ...project, mediaAssets: [] })).toThrow('大屏区域「左区」的素材已移除');
   });
 
   it('3 版里节拍只存一份：旧格式的节拍字段只在 1、2 版里认', () => {

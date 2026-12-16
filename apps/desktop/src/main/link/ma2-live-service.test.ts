@@ -92,7 +92,7 @@ it('checks source, saves credentials separately and refuses empty, stale and unr
   const { service, secrets } = await setup();
   try {
     expect(secrets.saveCredential).toHaveBeenCalledWith(expect.stringMatching(/^ma2-web-/), 'test-secret');
-    service.input({ ...readRequest, slot: 1, deadlineAt: Date.now() + 500, action: { kind: 'fader', value: 0.5 } });
+    await service.input({ ...readRequest, slot: 1, deadlineAt: Date.now() + 500, action: { kind: 'fader', value: 0.5 } });
     expect(mock.input).toHaveBeenCalledWith(1000, 1, { kind: 'fader', value: 0.5 });
     expect(() => service.input({ ...readRequest, slot: 2, deadlineAt: Date.now() + 500, action: { kind: 'fader', value: 0.5 } })).toThrow('没有可操作');
     expect(() => service.input({ ...readRequest, slot: 1, deadlineAt: Date.now() - 1, action: { kind: 'fader', value: 0.5 } })).toThrow('过期');
@@ -103,15 +103,15 @@ it('releases held buttons once on blur, page change or shutdown; duplicate relea
   const { service } = await setup();
   try {
     const input = { ...readRequest, slot: 1, deadlineAt: Date.now() + 500, action: { kind: 'button' as const, id: 0, pressed: true } };
-    service.input(input); service.release(); service.release();
-    service.input({ ...input, action: { ...input.action, pressed: false } });
+    await service.input(input); service.release(); service.release();
+    await service.input({ ...input, action: { ...input.action, pressed: false } });
     expect(mock.input.mock.calls).toEqual([[1000, 1, { kind: 'button', id: 0, pressed: true }], [1000, 1, { kind: 'button', id: 0, pressed: false }]]);
   } finally { service.close(); }
 });
 it('a missing renderer heartbeat releases a held button and blocks later writes without replay', async () => {
   const { service } = await setup(); vi.useFakeTimers();
   try {
-    service.input({ ...readRequest, slot: 1, deadlineAt: Date.now() + 500, action: { kind: 'button', id: 0, pressed: true } });
+    await service.input({ ...readRequest, slot: 1, deadlineAt: Date.now() + 500, action: { kind: 'button', id: 0, pressed: true } });
     await vi.advanceTimersByTimeAsync(1501);
     expect(mock.input).toHaveBeenLastCalledWith(1000, 1, { kind: 'button', id: 0, pressed: false });
     await expect(service.read(readRequest)).rejects.toThrow('已停止');
@@ -146,7 +146,7 @@ it('uses the reported fader range for speed and special masters instead of assum
     const speed = snapshot(); speed.items[0]!.blocks[0]!.fader = { value: 120, min: 0, max: 240, name: 'Speed', text: '120 BPM' };
     mock.read.mockResolvedValue(speed);
     await service.read(readRequest);
-    service.input({ ...readRequest, slot: 1, deadlineAt: Date.now() + 500, action: { kind: 'fader', value: 150 } });
+    await service.input({ ...readRequest, slot: 1, deadlineAt: Date.now() + 500, action: { kind: 'fader', value: 150 } });
     expect(mock.input).toHaveBeenLastCalledWith(1000, 1, { kind: 'fader', value: 150 });
     expect(() => service.input({ ...readRequest, slot: 1, deadlineAt: Date.now() + 500, action: { kind: 'fader', value: 241 } })).toThrow('超出');
   } finally { service.close(); }

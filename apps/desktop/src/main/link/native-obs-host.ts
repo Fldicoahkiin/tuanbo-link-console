@@ -23,7 +23,8 @@ type Outputs = Omit<ObsProgramSessionDependencies, 'state' | 'cueReport' | 'medi
  * and `nextTask` is the one preparation of them in flight. `repreparing`: the song is being prepared again (`prepareAgain`),
  * whose outputs and session are of one snapshot; `wanted`: the newest version that arrived meanwhile, handed to the new
  * session once it is up (0.5.9 R9). */
-type Entry = { request: NativeObsPrepare; project: LinkProject; session: ObsProgramSession; state: NativeObsStatus; awaitingPause: boolean; ended: boolean; filesStarted: boolean;
+type PictureClock = Omit<ProgramClock, 'source'> & { source: ProgramClock['source'] | 'preview' };
+type Entry = { pendingClock?: PictureClock; request: NativeObsPrepare; project: LinkProject; session: ObsProgramSession; state: NativeObsStatus; awaitingPause: boolean; ended: boolean; filesStarted: boolean;
   now: () => number; restoreScenes: Outputs['restoreScenes']; cleanup: Promise<void> | null; leftover: ObsPictureLeftover | null;
   connection: ObsPictureItem | null; parts: ObsPictureItem[]; counts: NonNullable<NativeObsStatus['recoveries']>; restores: OutputRecovery;
   lost: boolean; rejoin: Rejoin | null; outputs: Outputs; started: boolean; released: Promise<void> | null;
@@ -504,10 +505,14 @@ export class NativeObsHost {
   }
 
   /** The admitted audio, P1 or editor clock advances only its own picture. */
-  observe(clock: Omit<ProgramClock, 'source'> & { source: ProgramClock['source'] | 'preview' }): void {
+  observe(clock: PictureClock): void {
     if (clock.source === 'internal' && (clock.state !== 'running' || clock.observedAtMs !== null)) {
       this.lastAudioClock = clock.state === 'running' ? { ...clock, source: 'internal' } : null;
     }
+    this.observePicture(clock, false);
+  }
+
+  private observePicture(clock: PictureClock, flush: boolean): void {
     const entry = this.entry, pending = this.preparing;
     if (pending && entry?.request !== pending.request) {
       if (clock.source === (pending.source ? pending.source.kind ?? 'p1' : 'internal')
@@ -536,6 +541,7 @@ export class NativeObsHost {
       void this.stop().catch(error => this.dependencies.error(String(error))); return;
     }
     if (clock.generation < entry.state.generation) return;
+    if (entry.pendingClock && (clock.state !== 'running' || clock.generation !== entry.state.generation)) delete entry.pendingClock;
     if (clock.state === 'stopped') {
       void this.stop().catch(error => this.dependencies.error(String(error))); return;
     }
@@ -563,6 +569,21 @@ export class NativeObsHost {
       // Preserve its age through pipe batching instead of restarting the deadline
       // at receive time. No wall clock or renderer clock participates here.
       const ageMs = Number(process.hrtime.bigint()) / 1e6 - clock.observedAtMs;
+      // After the main thread stalls, a pipe read may contain a whole sequence of
+      // stale positions. Keep the latest device observation, without waiting on
+      // normal clocks, startup, resume or other clock sources.
+      if (!flush && clock.source === 'internal' && clock.state === 'running' && entry.state.state === 'running'
+        && entry.started && !entry.rejoin && clock.generation === entry.state.generation && ageMs > ObsProgramSession.observationGapMs) {
+        if (!entry.pendingClock) setImmediate(() => {
+          const pending = entry.pendingClock;
+          delete entry.pendingClock;
+          if (pending && this.entry === entry && entry.state.state === 'running' && !entry.lost && !entry.rejoin
+            && !entry.awaitingPause && !entry.ended) this.observePicture(pending, true);
+        });
+        entry.pendingClock = clock;
+        return;
+      }
+      if (entry.pendingClock) delete entry.pendingClock;
       // Prepared where the music no longer was: it starts where the music is now, and the picture is rebuilt there.
       const rejoin = clock.state === 'running' ? entry.rejoin : null;
       if (rejoin) { entry.rejoin = null; entry.session.joinNextClock(); }

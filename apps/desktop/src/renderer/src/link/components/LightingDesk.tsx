@@ -1,0 +1,166 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Box, Grid2X2, ListMusic, MapPin, MonitorPlay, Network, SlidersHorizontal, SquareLibrary, Save } from 'lucide-react';
+import { deskEditCommand, demoDesk, deskIdle, renderDesk, type DeskFrame } from '@tb/core/link';
+import { lightingDeskSchema, type DeskStatus, type DeskTrack, type DmxRequest, type DmxLive, type LightingDesk as Rig } from '@tb/schema';
+import { useSelectedProgram } from '../useSelectedProgram';
+import { useDocumentStore } from '../stores/document-store';
+import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-view-model';
+import { Button, Select } from '../ui';
+import { DeskStage, monitorName } from './DeskStage';
+import { DeskLibrary, DeskPatch, DeskPlot, type DeskEdit, type DeskSelection } from './DeskPatch';
+import { DeskOutputPanel } from './DeskOutput';
+import { DeskProgrammer, DeskScenes } from './DeskScenes';
+import { DeskTimeline } from './DeskTimeline';
+import type { ProjectPlayer } from './ProjectPlayerControls';
+
+const pages = [['控台', SlidersHorizontal], ['场景', Grid2X2], ['平面图', MapPin], ['3D 舞台', Box], ['节目单', ListMusic], ['配接', Network], ['灯库', SquareLibrary], ['输出', MonitorPlay]] as const;
+type Page = typeof pages[number][0];
+type Props = { player: ProjectPlayer; sidebar: HTMLElement | null; create: () => void; open: () => void; write: () => void; notify: (message: string, tone?: 'error' | 'info') => void };
+const initial: DeskStatus = { active: false, blackout: false, error: '', message: '离线预演', sent: 0 };
+
+function DMX({ frame, full }: { frame: DeskFrame; full: boolean }) {
+  const [domain, pick] = useState(1), [offset, change] = useState(0);
+  const data = frame.universes.get(domain);
+  return <div className="dmx-readout"><div className="dmx-row"><strong>DMX</strong>
+    <Select aria-label="监视域" width="auto" value={domain} onChange={e => pick(+e.target.value)}>
+      {Array.from({ length: 32 }, (_, i) => <option value={i + 1} key={i}>域 {i + 1}</option>)}
+    </Select>
+    {!full && <Select width="auto" aria-label="监视地址" value={offset} onChange={e => change(+e.target.value)}>
+      {Array.from({ length: 32 }, (_, i) => <option value={i * 16} key={i}>{i * 16 + 1}–{i * 16 + 16}</option>)}</Select>}
+    {!data && <span>未配灯</span>}</div>
+    <div className="dmx-bytes">{Array.from({ length: full ? 512 : 16 }, (_, i) => {
+      const at = i + (full ? 0 : offset), v = data?.[at] ?? 0;
+      return <span key={i} data-lit={v > 0}><small>{at + 1}</small>{v}</span>;
+    })}</div></div>;
+}
+function Preview({ page, player, live, track, position, output, monitor, ...props }: DeskEdit & DeskSelection & {
+  player: ProjectPlayer; page: Page; live: DmxLive; track: DeskTrack | undefined; position: number; output: boolean; monitor: boolean;
+}) {
+  const { rig } = props;
+  const [tick, set] = useState(() => performance.now());
+  const channel = useRef<BroadcastChannel>();
+  useEffect(() => {
+    const timer = setInterval(() => set(performance.now()), 1000 / 30);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!monitor) return;
+    const bus = new BroadcastChannel(monitorName); channel.current = bus;
+    return () => { bus.close(); channel.current = undefined; };
+  }, [monitor]);
+  const moving = player.state.status === 'playing' || player.state.status === 'paused';
+  const ms = live.follow && moving ? player.view.readClock().positionMs : live.follow && !output ? position : performance.timeOrigin + tick;
+  const frame = renderDesk(rig, live, ms, !output || moving ? track : undefined);
+  const data = { lamps: frame.lamps, ms, width: rig.width, depth: rig.depth };
+  useEffect(() => { channel.current?.postMessage(data); });
+  const plot = <DeskPlot {...props} frame={frame} />;
+  const stage = <DeskStage data={data} />;
+  if (page === '输出') return <DMX frame={frame} full />;
+  if (page === '平面图') return plot;
+  if (page === '3D 舞台') return stage;
+  if (page !== '控台' && page !== '场景') return null;
+  return <div className="dmx-preview">
+    <div className="dmx-split">{page === '控台' && plot}{stage}</div>
+    <DMX frame={frame} full={false} />
+  </div>;
+}
+export default function LightingDesk({ player, sidebar, create, open, write, notify }: Props) {
+  const project = useDocumentStore(s => s.project);
+  const [sample, setSample] = useState(demoDesk);
+  const rig = project?.desk ?? sample;
+  const [page, show] = useState<Page>('控台');
+  const [ids, select] = useState<string[]>(() => rig.fixtures.map(f => f.id));
+  const [live, update] = useState<DmxLive>({ ...deskIdle, follow: !!project?.desk, base: project?.desk ? null : 0 });
+  const [status, report] = useState(initial), [monitor, watch] = useState(false);
+  const [selected, choose] = useSelectedProgram(notify);
+  const command = useRef(0);
+  const [cursor, seek] = useState({ id: '', at: 0 });
+  const held = player.state.status === 'playing' || player.state.status === 'paused';
+  const item = project?.rundown.find(s => s.id === (held ? player.state.itemId : selected)) ?? null;
+  const [opening, setOpening] = useState(false);
+  const locked = status.active || opening;
+  const fail = (error: unknown) => notify(error instanceof Error ? error.message : String(error), 'error');
+  const control = async (req: DmxRequest): Promise<void> => {
+    const ticket = req.kind === 'monitor' ? command.current : ++command.current;
+    if (req.kind === 'start') setOpening(true);
+    try {
+      const result = await desktop.controlDesk(req);
+      if (req.kind === 'monitor') { watch(req.open); return; }
+      if (ticket === command.current) report(result);
+      if (result.error) fail(result.error);
+    } catch (e) {
+      fail(e);
+      if (req.kind === 'mix' && ticket === command.current) {
+        update(prev => ({ ...prev, blackout: true }));
+        await control({ kind: 'stop' });
+      }
+    } finally { if (req.kind === 'start') setOpening(false); }
+  };
+  useEffect(() => {
+    if (!status.active) return;
+    let gone = false;
+    const timer = setInterval(() => {
+      const ticket = command.current;
+      void desktop.controlDesk({ kind: 'status' }).then(next => {
+        if (gone || ticket !== command.current) return;
+        report(next); if (next.error) notify(next.error, 'error');
+      }).catch((e: unknown) => { clearInterval(timer); notify(String(e), 'error'); });
+    }, 500);
+    return () => { gone = true; clearInterval(timer); };
+  }, [status.active, notify]);
+  useEffect(() => () => {
+    void desktop.controlDesk({ kind: 'stop' }).then(s => { if (s.error) notify(s.error, 'error'); }).catch((e: unknown) => notify(String(e), 'error'));
+    void desktop.controlDesk({ kind: 'monitor', open: false }).catch((e: unknown) => notify(String(e), 'error'));
+  }, [notify]);
+  const mix = (next: DmxLive) => {
+    update(next);
+    if (opening) { void control({ kind: 'stop' }); return; }
+    if (status.active) void control(!live.blackout && next.blackout ? { kind: 'blackout' } : { kind: 'mix', live: next });
+  };
+  const save = (next: Rig, track?: DeskTrack) => {
+    try {
+      if (project !== useDocumentStore.getState().project) throw new Error('工程已经修改，请重新操作');
+      if (locked) throw new Error('请先停止实灯输出再修改配灯和节目');
+      const checked = lightingDeskSchema.safeParse(next);
+      if (!checked.success) throw new Error(checked.error.issues[0]?.message);
+      if (!project) { setSample(checked.data); return; }
+      useDocumentStore.getState().execute(deskEditCommand(next, track && item ? { id: item.id, track } : undefined));
+    } catch (e) { fail(e); }
+  };
+  const props = { rig, save, fail, locked, live, mix, ids: ids.filter(id => rig.fixtures.some(f => f.id === id)), select };
+  const position = cursor.id === item?.id ? cursor.at : 0;
+  const tools = (node: ReactNode) => sidebar ? createPortal(node, sidebar) : node;
+  const board = page === '控台' || page === '场景';
+  const viewport = board || page === '平面图' || page === '3D 舞台' || page === '输出';
+  const timeline = <DeskTimeline {...props} key={item?.id} player={player} item={item} notify={notify} expanded={page === '节目单'} position={position}
+    seek={at => seek({ id: item?.id ?? '', at })} commit={track => save(rig, track)} />;
+  return <section className="dmx" aria-label="软件控台工作区">
+    {tools(<nav className="dmx-nav">{pages.map(([name, icon]) =>
+      <Button variant="ghost" key={name} icon={icon} aria-current={name === page ? 'page' : undefined} onClick={() => show(name)}>{name}</Button>)}
+      <div className="dmx-songs">{project?.rundown.map(s => <Button variant="ghost" key={s.id} title={s.title} aria-pressed={selected === s.id} onClick={() => choose(s.id)}>{s.title}</Button>)}</div>
+    </nav>)}
+    <header className="dmx-row">
+      <span data-active={status.active}>{opening ? '正在开启，调整灯光会取消' : status.active ? '实灯输出 · ' + status.sent + ' 帧' : project?.desk ? '离线预演' : project ? '示例舞台' : '示例舞台 · 未保存'}</span>
+      {!project ? <><Button size="sm" variant="secondary" onClick={create}>新建工程</Button><Button size="sm" variant="secondary" onClick={open}>打开工程</Button></> :
+        !project.desk ? <><Button size="sm" variant="secondary" onClick={() => save(rig)}>采用示例舞台</Button>
+          <Button size="sm" variant="secondary" onClick={() => { save({ ...rig, scenes: [], fixtures: [] }); select([]); mix(deskIdle); show('配接'); }}>空白配灯</Button></> :
+          <Button size="sm" variant="secondary" icon={Save} onClick={write}>保存工程</Button>}
+      <Button variant="secondary" size="sm" onClick={() => void control({ kind: 'monitor', open: !monitor })}>{monitor ? '关闭独立窗' : '独立 3D 窗'}</Button>
+      <label>总控<input type="range" min="0" max="1" step=".01" value={live.master} onChange={e => mix({ ...live, master: +e.target.value })} />{Math.round(live.master * 100)}%</label>
+      <Button size="sm" variant={live.blackout ? 'danger' : 'secondary'} aria-pressed={live.blackout} onClick={() => mix({ ...live, blackout: !live.blackout })}>{live.blackout ? '恢复亮灯' : '黑场'}</Button>
+      {locked && <Button size="sm" variant="danger" onClick={() => void control({ kind: 'stop' })}>{opening ? '取消开启' : '停止输出'}</Button>}
+    </header>
+    {status.error && <span role="alert">{status.error}</span>}
+    <div className="dmx-main" data-page={page}>
+      {(viewport || monitor) && <Preview {...props} page={page} player={player} track={item?.deskTrack} position={position} output={locked} monitor={monitor} />}
+      {board && <DeskScenes {...props} />}
+      {(board || page === '平面图') && <DeskProgrammer {...props} />}
+      {page === '配接' && <DeskPatch {...props} />}
+      {page === '灯库' && <DeskLibrary {...props} />}
+      {page === '输出' && <DeskOutputPanel {...props} control={control} status={status} />}
+      {page === '节目单' && (project ? timeline : <p>请先新建或打开工程，再导入音乐和编排节目。</p>)}
+    </div>
+    {page !== '节目单' && project && timeline}
+  </section>;
+}

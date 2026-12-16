@@ -1,0 +1,150 @@
+import { expect, test } from '@playwright/test';
+import { zipSync } from 'fflate';
+import { build } from 'esbuild';
+import { resolve } from 'node:path';
+
+test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', async ({ page }, info) => {
+  const bundle = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+      contents: `
+    import { createRoot } from 'react-dom/client';
+    import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
+    import { useDocumentStore } from './src/renderer/src/link/stores/document-store';
+    import { PlayerViewStore } from './src/renderer/src/link/stores/player-view-store';
+
+    import './src/renderer/src/styles/layers.css';
+    import './src/renderer/src/styles/tokens.css';
+    import './src/renderer/src/link/ui/ui.css';
+    import './src/renderer/src/link/link.css';
+    import './src/renderer/src/link/appearance.css';
+    import './src/renderer/src/link/interface.css';
+    import LightingDesk from './src/renderer/src/link/components/LightingDesk';
+    import { acceptMusicStructure } from '@tb/core/link';
+    const view=new PlayerViewStore();
+    const referenceAudio={assetId:'music',relativePath:'song.wav',sha256:'a'.repeat(64),durationMs:20000};
+    const music=acceptMusicStructure({},referenceAudio,{sourceSha256:referenceAudio.sha256,durationMs:20000,bpm:120,items:[
+      ...Array.from({length:40},(_,i)=>({id:'b'+i,kind:'beat',name:'拍点',startMs:i*500,endMs:null})),
+      ...Array.from({length:10},(_,i)=>({id:'d'+i,kind:'downbeat',name:'强拍',startMs:i*2000,endMs:null}))
+    ]},'test');
+    useDocumentStore.getState().setProject(parseLinkProject({...createEmptyLinkProject('舞台'),playbackSource:'internal',
+      schemaVersion:3, rundown:[{ id: 'item', title:'演出音乐', referenceAudio, music }]}), 'test.tblink');
+    createRoot(document.getElementById('app')).render(<LightingDesk sidebar={document.getElementById('side')}
+      player={{view,state:view.readControl(),controller:null}} notify={msg=>document.getElementById('notice').textContent=msg}/>);
+    `
+    },
+    bundle: true,
+    write: false,
+    outfile: 'desk.js',
+    jsx: 'automatic',
+    platform: 'browser',
+    define: { 'import.meta.hot': 'undefined', 'import.meta.url': JSON.stringify('http://127.0.0.1/desk') },
+    alias: {
+      '@tb/schema': resolve('../../packages/schema/src/index.ts'),
+      '@tb/core/link': resolve('../../packages/core/src/link-public.ts')
+    }
+  });
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.route('http://127.0.0.1/desk', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<meta charset="UTF-8">
+    <div style="height:655px;display:grid;grid-template-columns:220px 1fr"><aside id="side"></aside><main style="min-height:0" id="app"></main></div><p id="notice"></p>
+    <script>window.tbLink={getAutomaticMusicStatus:async()=>({jobs:[]}),onAutomaticMusicJob:()=>()=>{},
+      resolveReferenceAudioUrl:async()=> 'song.wav',
+      generateWaveform:async()=>({state:'verified',waveform:{sampleRate:1000,sampleCount:20000,spectrum:null,levels:[
+        {samplesPerBucket:20,rhythm:null,wave:Int16Array.from({length:2000},(_,i)=>{
+           const level=(i<400? .35 : i<800 ? .7 : i<1000 ? 0 : i<1600 ? 1 : .45);
+           return (i%2?1:-1)*Math.floor(23000*level*(.3+.55*Math.abs(Math.cos(i*.064))+.15*Math.sin(i*1.65)));
+        })}]}}),
+      listenDesk:async({analysis})=>analysis.map((_,index)=>({index,feeling:'紧张',rhythm:'强拍',texture:'低频重'})),
+      planDesk:async({analysis})=>analysis.map((_,index)=>({index,slot:index%2})),
+      controlDesk:async()=>({active:false})}</script>`
+    })
+  );
+  await page.goto('http://127.0.0.1/desk');
+  await page.addStyleTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.css'))!.text });
+  await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js'))!.text });
+  const btn = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(btn('采用示例舞台'))
+    .toBeVisible({ timeout: 4500 })
+    .catch((e) => {
+      throw new Error(String(e) + ' ' + errors.join());
+    });
+  await btn('采用示例舞台').click();
+  await expect(btn('保存工程')).toBeVisible();
+  await expect(page.locator('.dmx-grid button')).toHaveCount(24);
+  await page.locator('.dmx-grid button').nth(1).click();
+  await expect(page.locator('.dmx-grid button').nth(1)).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.locator('.dmx-plot svg').evaluate((e) => e.clientWidth)).toBeGreaterThan(200);
+  await expect(page.locator('.dmx-wave canvas')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('desk.png') });
+  expect(errors).toEqual([]);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByLabel('场景名称').fill('测试光幕');
+  await btn('改名').click();
+  await expect(page.locator('.dmx-grid button').nth(1)).toContainText('测试光幕');
+  await btn('黑场').click();
+  await btn('恢复亮灯').click();
+  await btn('叠加区').click();
+  await page.locator('.dmx-grid button').first().click();
+  await btn('灯库').click();
+  await page.getByLabel('灯库文件').setInputFiles({
+    name: 'Test.qxf',
+    mimeType: 'text/xml',
+    buffer: Buffer.from(
+      '<FixtureDefinition><Model>测试</Model><Mode Name="3色"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel><Channel Number="2">Blue</Channel></Mode></FixtureDefinition>'
+    )
+  });
+  await btn('确认映射与锁定值').click();
+  const checkProfile = async (name: string, data: string, coarse: string) => {
+    const file = Buffer.from(data);
+    const buffer = name.endsWith('.gdtf') ? Buffer.from(zipSync({ 'description.xml': file })) : file;
+    await page.getByLabel('灯库文件').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
+    await expect(btn('确认映射与锁定值')).toBeVisible();
+    await expect(page.getByLabel('地址用途 1', { exact: true })).toHaveValue(coarse);
+    await expect(page.getByLabel('地址用途 2', { exact: true })).toHaveValue(coarse + 'Fine');
+    await btn('确认映射与锁定值').click();
+  };
+  await checkProfile('Spot.r20', 'DMX\r\n3 61 s 1 100 1N E 1 "Pan" 127 0 0\r\n0 0 L 2 100 1N E 1 "Pan Low" 0 0 0\r\nEND', 'pan');
+  await checkProfile('Wash.xml', '<FixtureType><ChannelType attribute="COLORRGB1" coarse="1" fine="2"/></FixtureType>', 'red');
+  await checkProfile(
+    'LED.gdtf',
+    '<GDTF><DMXMode Name="LED"><DMXChannel Offset="1,2"><LogicalChannel Attribute="ColorAdd_G"/></DMXChannel></DMXMode></GDTF>',
+    'green'
+  );
+  await checkProfile(
+    'Beam.d4',
+    '<Fixture><Mode Name="Beam"><Attribute Name="Tilt" ChannelOffset="1" Fine="2"/></Mode></Fixture>',
+    'tilt'
+  );
+  await btn('配接').click();
+  await btn('连续配接').click();
+  await expect(page.locator('#notice')).toContainText('重叠');
+  await btn('节目单').click();
+  await btn('加 Cue').click();
+  await expect(page.locator('.dmx-wave b')).toHaveCount(1);
+  await btn('+10 ms').click();
+  await expect(page.locator('.dmx-wave b')).toHaveAttribute('data-at', '10');
+  const wave = page.locator('.dmx-wave');
+  const box = (await wave.boundingBox())!;
+  await page.locator('.dmx-wave b').dragTo(wave, { targetPosition: { x: Math.floor(box.width / 2), y: 35 } });
+  await expect.poll(async () => Number(await page.locator('.dmx-wave b').getAttribute('data-at'))).toBeGreaterThan(9000);
+  await btn('删除点').click();
+  await expect(page.locator('.dmx-wave b')).toHaveCount(0);
+  await btn('一键编排').click();
+  await expect(page.locator('.dmx-wave b').first()).toBeVisible();
+  const count = await page.locator('.dmx-wave b').count();
+  expect(count).toBeGreaterThanOrEqual(3);
+  await btn('AI 分析乐句').click();
+  await expect(page.getByText(/乐句分析 ·/)).toBeVisible();
+  await btn('AI 编排').click();
+  await expect(page.locator('.dmx-wave b')).toHaveCount(count);
+  await btn('输出').click();
+  await expect(page.locator('.dmx-bytes span')).toHaveCount(512);
+  await expect(btn('开启实灯输出')).toBeVisible();
+  expect(errors).toEqual([]);
+});

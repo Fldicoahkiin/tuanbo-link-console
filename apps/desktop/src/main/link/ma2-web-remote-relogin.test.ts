@@ -75,7 +75,7 @@ describe('网页遥控断了自动重新登录（C2）', () => {
     try {
       await f.connect();
       fake();
-      f.live.input({ network, expectedSource: f.scope.expectedSource, page: 1000, start: 1, slot: 1, action: { kind: 'fader', value: 0.5 }, deadlineAt: Date.now() + 500 });
+      await f.live.input({ network, expectedSource: f.scope.expectedSource, page: 1000, start: 1, slot: 1, action: { kind: 'fader', value: 0.5 }, deadlineAt: Date.now() + 500 });
       const inputs = f.ma2.inputs.length;
       expect(inputs).toBe(1);
       f.ma2.unreachable = true;

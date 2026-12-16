@@ -79,6 +79,7 @@ apps/desktop/.local-test-access
 tools/ibt/bin/
 tools/midi-probe/bin/
 tools/process-identity/bin/
+tools/phosphor-host/bin/
 tools/playback-engine/bin/
 
 apps/desktop/dist-internal/

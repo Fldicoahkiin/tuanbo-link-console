@@ -4,6 +4,7 @@ import type { Ma2SongCheckRequest } from '@tb/schema';
 import { ma2SongCheckRequestSchema } from '@tb/schema';
 import type { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import type { Ma2Telnet } from './ma2-telnet';
+import { Ma2MidiLine } from './ma2-midi-line';
 import { ma2ExchangePath, ma2LuaString, runMa2GuardedLua } from './ma2-lua-command';
 import { inspectMa2ExecutorXml } from './ma2-timecode-xml';
 import { holdForShow, type ShowGateReader } from '@tb/core/link';
@@ -34,7 +35,9 @@ export class Ma2SongWatch {
         if (this.bundledBridge && cached.revision === request.revision && (!timecode ||
           cached.timecode?.number === timecode.number && cached.timecode.revision === timecode.revision)) {
           const nonce = randomBytes(12).toString('hex');
-          const result = await runMa2GuardedLua(connection, `${this.guard(request)}return TBLINK_SONG_MATCH('${file}',${request.sequence},'${request.executor ?? ''}',${timecode?.number ?? 0},'${nonce}')`, stopped);
+          const result = connection instanceof Ma2MidiLine
+            ? await connection.work(request.expectedSource, ['match', file.slice(13), request.sequence, request.executor ?? '', timecode?.number ?? 0], stopped)
+            : await runMa2GuardedLua(connection, `${this.guard(request)}return TBLINK_SONG_MATCH('${file}',${request.sequence},'${request.executor ?? ''}',${timecode?.number ?? 0},'${nonce}')`, stopped);
           if (result === 'true') return false;
           if (result !== 'false') throw new Error('控台没有确认这首歌的检查结果');
           this.snapshots.delete(key);
@@ -75,7 +78,9 @@ export class Ma2SongWatch {
       this.remember(key, { file: snapshot.file, revision: snapshot.revision });
       return true;
     }
-    const exported = await runMa2GuardedLua(connection, `${this.guard(request)}if not gma.show.getobj.handle('Timecode ${show.number}') then return 'missing' end;gma.cmd('Export Timecode ${show.number} ${snapshot.file}_tc /o'..${ma2ExchangePath});return 'captured'`, stopped);
+    const exported = connection instanceof Ma2MidiLine
+      ? await connection.work(request.expectedSource, ['clock', snapshot.file.slice(13), show.number], stopped)
+      : await runMa2GuardedLua(connection, `${this.guard(request)}if not gma.show.getobj.handle('Timecode ${show.number}') then return 'missing' end;gma.cmd('Export Timecode ${show.number} ${snapshot.file}_tc /o'..${ma2ExchangePath});return 'captured'`, stopped);
     if (exported === 'missing') return true;
     const xml = await bridge.request('READ', show.number);
     // Read-only race, as for the Sequence: the show changed between the export and the read.
@@ -85,6 +90,7 @@ export class Ma2SongWatch {
     return revision !== show.revision;
   }
   private async sameTimecode(connection: Pick<Ma2Telnet, 'command'>, request: Ma2SongCheckRequest, number: number, file: string, stopped: () => void): Promise<boolean> {
+    if (connection instanceof Ma2MidiLine) return await connection.work(request.expectedSource, ['clockmatch', file.slice(13), number], stopped) === 'true';
     const read = `local function r(n,x)local p=gma.show.getvar('PATH')..'/importexport/${file}'..n..'.xml';local f=assert(io.open(p,'rb'));local s=f:read('*a');f:close();if x then os.remove(p)end;return s:gsub('<Info.-/>',''):gsub('>[%s]+<','><')end;`;
     return await runMa2GuardedLua(connection, `${this.guard(request)}if not gma.show.getobj.handle('Timecode ${number}') then return 'missing' end;gma.cmd('Export Timecode ${number} ${file}_check_tc /o'..${ma2ExchangePath});${read}return r('_tc')==r('_check_tc',1)`, stopped) === 'true';
   }
@@ -123,7 +129,9 @@ export class Ma2SongWatch {
     const file = this.snapshots.get(key)?.file ?? this.file(request);
     try {
       const exportExecutor = request.executor ? `assert(gma.show.getobj.handle('Executor ${request.executor}'),'Song position missing');gma.cmd('Export Executor ${request.executor} ${file}_exec /o'..${ma2ExchangePath});` : '';
-      await runMa2GuardedLua(connection, `${this.guard(request)}local p=gma.show.getvar('PATH')..'/importexport/';os.remove(p..'${file}.xml');assert(os.rename(p..'${exportFile}.xml',p..'${file}.xml'));${exportExecutor}return 'adopted'`, stopped);
+      if (connection instanceof Ma2MidiLine) {
+        await connection.work(request.expectedSource, ['adopt', file.slice(13), request.sequence, request.executor ?? '', exportFile.slice(15)], stopped);
+      } else await runMa2GuardedLua(connection, `${this.guard(request)}local p=gma.show.getvar('PATH')..'/importexport/';os.remove(p..'${file}.xml');assert(os.rename(p..'${exportFile}.xml',p..'${file}.xml'));${exportExecutor}return 'adopted'`, stopped);
       if (await this.same(connection, request, file, stopped)) this.remember(key, { file, revision: request.revision });
       else this.snapshots.delete(key);
       return true;
@@ -148,12 +156,14 @@ export class Ma2SongWatch {
   }
   /** False, exporting nothing, when the song's Sequence or executor is no longer on the console. */
   private async capture(connection: Pick<Ma2Telnet, 'command'>, request: Ma2SongCheckRequest, file: string, suffix: string, stopped: () => void): Promise<boolean> {
+    if (connection instanceof Ma2MidiLine) return await connection.work(request.expectedSource, ['capture', file.slice(13), request.sequence, request.executor ?? ''], stopped) === 'captured';
     const objects = [[`Sequence ${request.sequence}`, `${file}${suffix}`], ...request.executor ? [[`Executor ${request.executor}`, `${file}${suffix}_exec`]] : []];
     const present = objects.map(([object]) => `gma.show.getobj.handle('${object}')`).join(' and ');
     const exports = objects.map(([object, name]) => `gma.cmd('Export ${object} ${name} /o'..${ma2ExchangePath});`).join('');
     return await runMa2GuardedLua(connection, `${this.guard(request)}if not (${present}) then return 'missing' end;${exports}return 'captured'`, stopped) !== 'missing';
   }
   private async same(connection: Pick<Ma2Telnet, 'command'>, request: Ma2SongCheckRequest, file: string, stopped: () => void): Promise<boolean> {
+    if (connection instanceof Ma2MidiLine) return await connection.work(request.expectedSource, ['match', file.slice(13), request.sequence, request.executor ?? '', 0], stopped) === 'true';
     if (!await this.capture(connection, request, file, '_check', stopped)) return false;
     // No $, ^ or |: the native command line consumes them and forces the multi-line chunked path.
     // r(name, 1) also removes the file once read: the baseline export stays for the next check.

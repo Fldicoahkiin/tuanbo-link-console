@@ -278,6 +278,12 @@ export class NativeProgramService {
   owner(): string | null {
     return this.current && !this.current.orphaned ? this.current.request.ownerId : null;
   }
+  /** Direct DMX follows only a watched internal project. */
+  deskSource() {
+    const entry = this.current;
+    if (!entry || entry.cancelled || entry.orphaned || !entry.project.desk) return null;
+    return { project: entry.project, version: entry.version, state: entry.state };
+  }
   /** The open program, also while it plays on with no window; null when none is open. */
   snapshot(): NativeProgramSnapshot | null {
     const entry = this.current;

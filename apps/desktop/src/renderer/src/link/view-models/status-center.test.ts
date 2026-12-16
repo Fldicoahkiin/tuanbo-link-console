@@ -98,6 +98,16 @@ function live(value: StatusCenterInput, checks: Record<string, ConnectionCheck>,
 }
 const bridgeRow = (value: StatusCenterInput) => statusCenter(value).rows.find(row => row.id === 'bridge')!;
 const editing = (value: StatusCenterInput) => statusCenter(value).overview.find(entry => entry.name === '编辑灯光')!.status!;
+it('MIDI 编辑连接在顶栏和设备列表都不显示网线登录', () => {
+  const state = input();
+  const settings = { host: 'midi', port: 30000, monitorPort: 30001, username: 'port', autoConnect: false, midi: { input: 'in', output: 'out' } };
+  const result = statusCenter({ ...state, network: { ...state.network!, settings } });
+  const editingStatus = result.overview.find(item => item.name === '编辑灯光')?.status;
+  expect(editingStatus?.state).toBe('ready');
+  expect(editingStatus?.detail).toContain('MIDI');
+  expect(result.rows.find(item => item.id === 'ma2')?.name).toBe('MA2 双向 MIDI');
+});
+
 const consoleAt = (connection: number): Partial<StatusCenterInput> => ({ network: { state: 'connected', settings: null, passwordSaved: false, version: '3.3.4.3', error: null, connection } });
 
 it('S11：控台重新连接后，上一次连接的一键检查结果不再显示，顶栏按实时状态写', () => {

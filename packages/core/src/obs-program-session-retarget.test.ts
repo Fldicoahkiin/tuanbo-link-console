@@ -65,6 +65,40 @@ function setup(project: LinkProject, extra: Partial<ObsProgramSessionDependencie
 const sameNow = (test: ReturnType<typeof setup>) => test.actions.length + test.media.mock.calls.length;
 
 describe('R9 播放中改画面这一遍立即生效（2026-11-10 第 1 题）', () => {
+  it.each(['24', '25', '29.97df', '30'] as const)('%s 帧：未到切点不提前切，定位和连续播放在同一帧换机位', async rate => {
+    const project = cameras([camera(0), camera(1)]);
+    project.timebase.frameRate = rate;
+    const boundary = rate === '29.97df' ? 1001 : 1000;
+    const test = setup(project);
+    await test.session.prepare(0);
+    await test.advance(0, 900);
+    test.at(boundary - 1); test.session.clock(boundary - 1); await test.session.settled();
+    expect(test.scenes()).toEqual(['场景 0']);
+    test.at(boundary); test.session.clock(boundary); await test.session.settled();
+    expect(test.scenes()).toEqual(['场景 0', '场景 1']);
+    const located = setup(project);
+    await located.session.prepare(boundary - 1);
+    expect(located.scenes()).toEqual(['场景 0']);
+  });
+
+  it('同一帧内更新编排再收到时钟，画面继续跟随，下一帧的点动作只执行一次', async () => {
+    const point = { ...hide('next', 0), timecode: { ...at(0), frames: 1 } };
+    const test = setup(cameras([camera(0)]));
+    await test.session.prepare(0); await test.advance(0, 0);
+    test.session.retarget(cameras([camera(0), point]), 2); await test.session.settled();
+    for (const ms of [5, 10, 1000 / 30, 44]) {
+      test.at(ms); test.session.clock(ms); await test.session.settled();
+    }
+    expect(test.session.error).toBeNull();
+    expect(test.actions.filter(action => action.label === 'next')).toHaveLength(1);
+  });
+
+  it('中途接入按声卡的实际毫秒数定位，保留当前帧内的进度', async () => {
+    const test = setup(video({ startSeconds: 1 }));
+    await test.session.prepare(1050);
+    expect(test.dependencies.seekMedia).toHaveBeenCalledWith(expect.objectContaining({ sourceOffsetMs: 50 }));
+  });
+
   it('改了下一个机位：到点按新的切；改动不碰此刻的画面时一个请求也不发', async () => {
     const test = setup(cameras());
     await test.session.prepare(0); await test.advance(0, 500);

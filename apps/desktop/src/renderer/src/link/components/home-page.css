@@ -17,7 +17,8 @@
     & .p1-playlist-pane > button { margin-inline: var(--space-1); width: auto; }
     & .p1-playlist-pane > button[aria-pressed='true'][data-editable-playlist] { background: var(--color-accent-soft); color: var(--color-accent); }
   }
-  .content-scroll:has(> .workspace-page:not([hidden]) > .home-page) { padding: 0; }
+  .workspace-page > .project-programs {height:100%;min-height:0;}
+  .content-scroll:has(> .workspace-page:not([hidden]) > .project-programs:not([hidden]) > .home-page) { padding: 0; }
   .home-page {
     --home-side-width: clamp(17.5rem, 20vw, 22rem);
     display: grid; grid-template-rows: var(--workspace-nav-height) minmax(0, 1fr); width: 100%; height: 100%; min-height: 0;

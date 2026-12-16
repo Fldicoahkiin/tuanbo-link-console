@@ -1,4 +1,8 @@
+export * from './desk';
+export * from './desk-effects';
+export * from './desk-score';
 export * from './mtc-timecode';
+export * from './audio-desk';
 export * from './mtc-output';
 export * from './mtc-output-settings';
 export * from './p1-auto-follow';
@@ -17,11 +21,15 @@ export * from './link-desktop-contract';
 export * from './ma2-program-version';
 export * from './project-asset-files';
 export * from './pixel-track';
+export * from './pixel-stage';
 export * from './pixel-cue-frame-update';
 export * from './project-version-change';
 export * from './managed-media-timeline';
 export * from './media-obs-transform';
 export * from './content-timeline';
+export * from './vj-engine';
+export * from './vj-timeline';
+export * from './vj-track-layout';
 export * from './lighting-shift';
 export * from './song-padding';
 export * from './scene-output-timeline';
@@ -125,4 +133,4 @@ export * from './song-light-placement';
 
 export { includesAiLighting } from './ai-lighting-build';
 
-export { compilePixelScript, formatPixelScript } from './pixel-script';
+export { compilePixelMotion, compilePixelScript, formatPixelScript } from './pixel-script';

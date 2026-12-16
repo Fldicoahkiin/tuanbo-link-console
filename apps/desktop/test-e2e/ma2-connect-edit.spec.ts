@@ -45,7 +45,7 @@ test('软件流程：连接后自动配对，编辑后点击同步并应用已�
     const nav = page.getByRole('navigation', { name: '主要工作区' });
     await nav.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
-    await page.getByLabel('MA2 连接方式').selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     await page.getByRole('button', { name: /^(连接控台|读取 Cue)$/ }).click();
     await expect(page.getByText(/点“同步当前节目”可核对两边的改动/)).toBeVisible();
     await nav.getByRole('button', { name: '灯光工作台', exact: true }).click();

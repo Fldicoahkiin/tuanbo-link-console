@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEmptyLinkProject, parseLinkProject, type LinkProject, type NativeProgramDocument, type NativeProgramItemsChange, type NativeProgramOpen,
   type NativeProgramOperation, type NativeProgramEvent } from '@tb/schema';
-import { emptyInternalPlayerState, projectItemsChange, toUserErrorMessage, type InternalPlayerState, type PlaybackBoundary } from '@tb/core/link';
+import { demoDesk, emptyInternalPlayerState, projectItemsChange, toUserErrorMessage, type InternalPlayerState, type PlaybackBoundary } from '@tb/core/link';
 import { NativeProgramService } from './native-program-service';
 import { closedProgramFaultReporter } from './main-process-errors';
 import type { LinkLogInput } from './run-logger';
@@ -421,6 +421,27 @@ function documentOf(input: NativeProgramOpen, revision: number, patch: Record<st
   return { version: 1, ownerId: input.ownerId, key: { sessionId: input.sessionId, projectId: projectOf(input), projectPath: input.projectPath },
     revision, base: null, change: { kind: 'full', document: JSON.stringify(project) } };
 }
+
+it('软件控台只读已有节目会话和歌曲位置，窗口离开即失去直出来源，后台节目继续', async () => {
+  const output = host();
+  const create = vi.fn<ConstructorParameters<typeof NativeProgramService>[0]>(() => output);
+  const service = new NativeProgramService(create, vi.fn(), () => Promise.resolve(), unlicensed, quiet());
+  const a = request();
+  await service.open(a);
+  expect(service.deskSource()).toBeNull();
+  const next = { schemaVersion: 20, desk: demoDesk(), rundown: [{ id: 'song', title: '开场',
+    deskTrack: { bpm: 120, delay: 100, cues: [{ slot: 1, at: 300, fade: 0, auto: false }] } }] };
+  expect(await service.document(documentOf(a, 2, next), noFiles)).toMatchObject({ kind: 'applied', revision: 2 });
+  const callbacks = create.mock.calls[0]![2];
+  callbacks.changed({ ...emptyInternalPlayerState, itemId: 'song', status: 'playing', positionMs: 400, mtcPositionMs: 480400 });
+  expect(service.deskSource()).toMatchObject({ project: { rundown: next.rundown },
+    version: { revision: 2, sessionId: a.sessionId }, state: { itemId: 'song', positionMs: 400 } });
+  expect(await service.release()).toMatchObject({ status: 'playing' });
+  expect(service.deskSource()).toBeNull();
+  expect(output.close).not.toHaveBeenCalled();
+  expect(output.controller.stop).not.toHaveBeenCalled();
+  expect(create).toHaveBeenCalledOnce();
+});
 
 it('同一个工程的新一版只换节目手里的工程：不关、不重建、不再要授权，事件写明这一版', async () => {
   const output = host(), events: NativeProgramEvent[] = [], authorize = vi.fn(() => Promise.resolve());

@@ -80,7 +80,7 @@ it('发送失败时关闭该接口并归还', async () => {
   bridge.sendMidi.mockRejectedValueOnce(new Error('MIDI 接口已关闭，消息没有发出'));
   const port = [...(await midi.requestMidiAccess()).outputs.values()][0]!;
   await port.open();
-  port.send([0x90, 60, 100]);
+  await expect(port.sendWithReceipt([0x90, 60, 100])).rejects.toThrow('消息没有发出');
   await vi.waitFor(() => expect(port.connection).toBe('closed'));
   expect(port.closedReason).toBe('MIDI 接口已关闭，消息没有发出');
   expect(bridge.closeMidiPort).toHaveBeenCalledWith({ version: 1, handle: 1 });

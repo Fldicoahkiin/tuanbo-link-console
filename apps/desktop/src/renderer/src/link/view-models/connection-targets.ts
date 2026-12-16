@@ -1,6 +1,7 @@
 import type { IntegrationProfile, LinkProject } from '@tb/schema';
 import { collectCueMidiOutputProfileIds } from '@tb/core/link';
 import { projectOutputsMtc } from './internal-audio-engine';
+import { VJ_MIDI_OUTPUT } from './vj-midi';
 
 export type MidiConnectionTarget = { id: string; name: string; direction: 'input' | 'output'; required: boolean };
 
@@ -23,6 +24,7 @@ export function midiConnectionTargets(profile: IntegrationProfile | null, projec
   add(profile?.internalPlayer?.controlInputPortProfileId ?? 'internal-control-input', '播放控制输入', 'input', Boolean(internal && profile?.internalPlayer?.controlInputPortProfileId));
   // A clicked Cue auditions over MIDI here; a playing song's lighting only follows the timecode.
   add('lighting-events-output', '灯光 Cue 输出', 'output', false);
+  add(VJ_MIDI_OUTPUT, 'VJ 动作输出', 'output', false);
   if (project) {
     const referenced = new Set(collectCueMidiOutputProfileIds(project));
     for (const item of project.rundown.filter(item => item.enabled)) {
@@ -37,6 +39,8 @@ export function midiConnectionTargets(profile: IntegrationProfile | null, projec
   const otherModePorts = new Set(internal ? [profile?.p1.mtcInputPortProfileId, profile?.p1.controlOutputPortProfileId]
     : [profile?.internalPlayer?.mtcOutputPortProfileId, profile?.internalPlayer?.controlInputPortProfileId, profile?.p1.controlOutputPortProfileId]);
   for (const port of profile?.midiPortProfiles ?? []) {
+    // A saved Resolume cable is optional until this show schedules a VJ trigger.
+    if (port.id === VJ_MIDI_OUTPUT) continue;
     if (project && otherModePorts.has(port.id) && !targets.get(port.id)?.required) continue;
     if (!targets.has(port.id) && port.portName) add(port.id, `MIDI ${port.direction === 'input' ? '输入' : '输出'} · ${port.portName}`, port.direction, true);
     else if (port.portName && targets.has(port.id)) targets.set(port.id, { ...targets.get(port.id)!, required: true });

@@ -1,3 +1,4 @@
+import { Ma2MidiLine } from './ma2-midi-line';
 import { randomBytes } from 'node:crypto';
 import { MA2_SONG_TIMECODE_SLOT } from '@tb/core/link';
 import type { Ma2Capabilities } from '@tb/schema';
@@ -16,7 +17,7 @@ export const ma2MidiInputProbe = [
 export async function readMa2Capabilities(connection: Pick<Ma2Telnet, 'command'>, version: string): Promise<Ma2Capabilities> {
   const marker = `TBLINK_CAP_${randomBytes(16).toString('hex')}`;
   const fields = "tostring(_VERSION)..':'..tostring(type(TBLINK_NET)=='function')..':'..tostring(type(gma.show.getobj)=='table' and type(gma.show.getobj.handle)=='function')..':'..tostring(type(io)=='table' and type(io.open)=='function')..':'..slot";
-  const reply = await connection.command(`Lua "${ma2MidiInputProbe};gma.echo('${marker}:'..${fields})"`, text => ma2ResponseLine(text, `${marker}:`));
+  const reply = connection instanceof Ma2MidiLine ? await connection.direct('F') : await connection.command(`Lua "${ma2MidiInputProbe};gma.echo('${marker}:'..${fields})"`, text => ma2ResponseLine(text, `${marker}:`));
   const parts = reply.split(':');
   if (parts.length !== 5 || !parts.slice(1, 4).every(part => part === 'true' || part === 'false')) throw new Error('控台返回的功能信息无法识别');
   const plugin = parts[1] === 'true', objects = parts[2] === 'true', files = parts[3] === 'true';

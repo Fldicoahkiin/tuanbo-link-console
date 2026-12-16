@@ -144,7 +144,7 @@ input:disabled, textarea:disabled, select:disabled { opacity: .5; cursor: not-al
 }
 
 @layer pages {
-  .app-shell[data-workspace='cues'] .content-scroll { padding: 0; }
+  .app-shell:is([data-workspace='cues'], [data-workspace='pixel']) .content-scroll { padding: 0; }
   .cue-studio:not(.lighting-workbench) {
     gap: 0; height: 100%;
     & :is(.reference-stage, .cue-inspector, .reference-timeline, .studio-empty) {

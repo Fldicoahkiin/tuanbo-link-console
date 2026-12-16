@@ -3,6 +3,7 @@ import type { Ma2LayoutDirectoryRequest } from '@tb/schema';
 import type { Ma2Telnet } from './ma2-telnet';
 import type { Ma2OnpcBridge } from './ma2-onpc-bridge';
 import { listMa2ExecutorPages, readMa2ExecutorPage, readMa2ExecutorPageSnapshot } from './ma2-executor-page';
+import { Ma2MidiLine } from './ma2-midi-line';
 import { ma2ExchangePath, ma2LuaString, runMa2GuardedLua } from './ma2-lua-command';
 import { ma2ExecutorNativeBlocks } from './ma2-timecode-xml';
 import { holdForShow, type ShowGateReader } from '@tb/core/link';
@@ -64,7 +65,7 @@ export async function planMa2SongExecutor(bridge: Pick<Ma2OnpcBridge, 'request'>
  * page again first: the assignment itself refuses a slot or page that changed since, and the page is
  * read once afterwards to confirm it.
  */
-export async function assignMa2SongExecutor(connection: Pick<Ma2Telnet, 'command'>, bridge: Pick<Ma2OnpcBridge, 'request'>, source: Ma2LayoutDirectoryRequest, sequence: number, destination: Ma2SongExecutorPlan, show: ShowGateReader): Promise<string> {
+export async function assignMa2SongExecutor(connection: Pick<Ma2Telnet, 'command'>, bridge: Pick<Ma2OnpcBridge, 'request'>, source: Ma2LayoutDirectoryRequest, sequence: number, destination: Ma2SongExecutorPlan, show: ShowGateReader, signal?: AbortSignal): Promise<string> {
   const { address, slot, pageExists, assigned } = destination;
   if (assigned) return address;
   // The plan may have continued on a later page when the requested one was full.
@@ -80,7 +81,9 @@ export async function assignMa2SongExecutor(connection: Pick<Ma2Telnet, 'command
       + `gma.cmd('Export Executor ${address} ${file} /o'..${ma2ExchangePath});local path=gma.show.getvar('PATH')..'/importexport/${file}.xml';local f=assert(io.open(path,'rb'));local xml=f:read('*a');f:close();os.remove(path);`
       + `local block=xml:match('(<Exec%s[^>]*>.-</Exec>)');assert(block and block:gsub('>%s+<','><')==${ma2LuaString(destination.detachedBlock)},'Executor changed before write');`;
   }
-  await runMa2GuardedLua(connection, `${guard}assert(gma.show.getobj.handle('Sequence ${sequence}'),'Song Sequence missing');${createPage}${check}gma.cmd('Assign Sequence ${sequence} At Executor ${address} /nc');return 'assigned'`, stopped);
+  if (connection instanceof Ma2MidiLine) {
+    await connection.work(source.expectedSource, ['assign', sequence, address, pageExists ? 'existing' : 'new', destination.detachedBlock ?? ''], stopped, signal);
+  } else await runMa2GuardedLua(connection, `${guard}assert(gma.show.getobj.handle('Sequence ${sequence}'),'Song Sequence missing');${createPage}${check}gma.cmd('Assign Sequence ${sequence} At Executor ${address} /nc');return 'assigned'`, stopped);
   const after = await readMa2ExecutorPage(bridge, { network: source.network, expectedSource: source.expectedSource, page });
   if (!after.items.some(item => item.slot === slot && item.sequence === sequence)) throw new Error(`序列 ${sequence} 已保留，但 ${address} 的分配还没确认，请读取这一页检查`);
   return address;

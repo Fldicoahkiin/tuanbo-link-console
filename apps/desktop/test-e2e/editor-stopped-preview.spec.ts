@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import ffmpeg from 'ffmpeg-static';
 import OBSWebSocket from 'obs-websocket-js';
-import { materialSceneNames } from '@tb/core/link';
+import { MANAGED_OBS_SCENE_NAME, materialSceneNames } from '@tb/core/link';
 import { createEmptyLinkProject, parseLinkProject } from '@tb/schema';
 import { createDefaultIntegrationProfile } from '../src/renderer/src/link/view-models/local-integration-profile';
 import { closeDiscarding } from './save-questions';
@@ -25,7 +25,11 @@ test('停止时拖动黄线显示实际 OBS 视频帧，机位切回后定位正
       cues: [{ id: 'camera', name: '机位', layerId: 'camera-layer', timecode: { hours: 0, minutes: 0, seconds: 4, frames: 0 }, durationMs: 2000,
         actions: [{ id: 'scene', label: '机位', kind: 'obs.setProgramScene', sceneName: 'Bridge' }] }] }] });
   const file = info.outputPath('preview.tblink'); await writeFile(file, JSON.stringify(project));
-  const app = await electron.launch({ env: { ...process.env, TBLINK_LOCAL_TEST_ACCESS: '1' },
+  // OBS already serves frames. The editor must still work when plugin deployment cannot write here.
+  const programData = info.outputPath('program-data');
+  await mkdir(programData, { recursive: true });
+  await writeFile(join(programData, 'obs-studio'), 'unavailable for installation');
+  const app = await electron.launch({ env: { ...process.env, ProgramData: programData, TBLINK_LOCAL_TEST_ACCESS: '1' },
     args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
   const socket = new OBSWebSocket();
   try {
@@ -55,13 +59,13 @@ test('停止时拖动黄线显示实际 OBS 视频帧，机位切回后定位正
       await ruler.click({ position: { x: seconds * scale, y: 12 } });
     };
     await seek(2);
-    await expect.poll(async () => (await socket.call('GetCurrentProgramScene')).currentProgramSceneName, { timeout: 30000 }).toBe(names.sceneName);
+    await expect.poll(async () => (await socket.call('GetCurrentProgramScene')).currentProgramSceneName, { timeout: 30000 }).toBe(MANAGED_OBS_SCENE_NAME);
     await expect.poll(async () => (await socket.call('GetMediaInputStatus', { inputName: names.sourceName })).mediaState).toBe('OBS_MEDIA_STATE_PAUSED');
     const canvas = page.locator('canvas[aria-label="OBS 实时画面"]');
     const pixels = () => canvas.evaluate(element => { const target = element as HTMLCanvasElement; const context = target.getContext('2d')!; return Array.from(context.getImageData(target.width / 2 - 50, target.height / 2 - 50, 100, 100).data).filter((_, index) => index % 4 !== 3).reduce((sum, value) => sum + value, 0); });
     try { await expect.poll(pixels).toBeGreaterThan(1000); }
     catch (error) {
-      const screenshot = await socket.call('GetSourceScreenshot', { sourceName: names.sceneName, imageFormat: 'png', imageWidth: 360, imageHeight: 640 });
+      const screenshot = await socket.call('GetSourceScreenshot', { sourceName: MANAGED_OBS_SCENE_NAME, imageFormat: 'png', imageWidth: 360, imageHeight: 640 });
       await info.attach('OBS 节目画面', { body: Buffer.from(screenshot.imageData.split(',')[1]!, 'base64'), contentType: 'image/png' });
       await info.attach('编辑器画面', { body: await page.screenshot(), contentType: 'image/png' });
       const diagnostics = {
@@ -69,7 +73,7 @@ test('停止时拖动黄线显示实际 OBS 视频帧，机位切回后定位正
         frame: await canvas.evaluate(node => ({ width: (node as HTMLCanvasElement).width, height: (node as HTMLCanvasElement).height })),
         alerts: await page.locator('.stage-error, .obs-edit-notice, .toast').allTextContents(),
         media: await socket.call('GetMediaInputStatus', { inputName: names.sourceName }),
-        items: (await socket.call('GetSceneItemList', { sceneName: names.sceneName })).sceneItems.map(item => ({ name: item.sourceName, enabled: item.sceneItemEnabled }))
+        items: (await socket.call('GetSceneItemList', { sceneName: MANAGED_OBS_SCENE_NAME })).sceneItems.map(item => ({ name: item.sourceName, enabled: item.sceneItemEnabled }))
       };
       await info.attach('预览读回', { body: JSON.stringify(diagnostics), contentType: 'application/json' });
       throw error;
@@ -79,7 +83,7 @@ test('停止时拖动黄线显示实际 OBS 视频帧，机位切回后定位正
     await expect.poll(async () => (await socket.call('GetCurrentProgramScene')).currentProgramSceneName).toBe('Bridge');
     await seek(8);
     await expect.poll(async () => (await socket.call('GetMediaInputStatus', { inputName: names.sourceName })).mediaCursor).toBeGreaterThan(7800);
-    await expect.poll(async () => (await socket.call('GetCurrentProgramScene')).currentProgramSceneName).toBe(names.sceneName);
+    await expect.poll(async () => (await socket.call('GetCurrentProgramScene')).currentProgramSceneName).toBe(MANAGED_OBS_SCENE_NAME);
     await expect.poll(pixels).toBeGreaterThan(1000);
     expect((await canvas.screenshot()).equals(first)).toBe(false);
     const rulerBox = await ruler.boundingBox(); if (!rulerBox) throw new Error('缺少拖动标尺');

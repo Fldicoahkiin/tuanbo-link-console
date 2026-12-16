@@ -14,7 +14,7 @@ export type RuntimeStoreState = {
   lastMtcAt: number | null;
   currentCueId: string | null;
   nextCueId: string | null;
-  missedCueIds: string[];
+  missedCueIds: readonly string[];
   reason: string | null;
   preflight: PreflightReport | null;
   reports: CueExecutionReport[];

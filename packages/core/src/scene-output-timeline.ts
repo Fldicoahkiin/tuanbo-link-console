@@ -32,25 +32,45 @@ type SceneIndex = {
   showCues: ReadonlySet<string>;
 };
 
-/** Sorted starts plus prefix end bounds skip expired suffixes on arbitrary
- * seeks. Queries retain nested and overlapping finite intervals. */
+/** Each midpoint stores the latest end in its subtree. A long background
+ * clip cannot keep an entire prefix of expired short clips in the search. */
 export class IntervalIndex<T> {
   private readonly entries: { start: number; end: number; value: T }[];
-  private readonly starts: number[];
-  private readonly furthestEnds: number[];
+  private readonly furthestEnds: Float64Array;
   constructor(entries: { start: number; end: number; value: T }[]) {
     this.entries = entries.sort((a, b) => a.start - b.start);
-    this.starts = this.entries.map(entry => entry.start);
-    let furthest = -Infinity;
-    this.furthestEnds = this.entries.map(entry => (furthest = Math.max(furthest, entry.end)));
+    this.furthestEnds = new Float64Array(entries.length);
+    this.build(0, entries.length);
+  }
+  private build(low: number, high: number): number {
+    if (low >= high) return -Infinity;
+    const mid = (low + high) >>> 1;
+    const end = Math.max(this.entries[mid]!.end, this.build(low, mid), this.build(mid + 1, high));
+    this.furthestEnds[mid] = end;
+    return end;
   }
   at(frame: number): T[] {
     const result: T[] = [];
-    for (let index = firstAfter(this.starts, frame) - 1; index >= 0 && this.furthestEnds[index]! > frame; index--) {
-      const entry = this.entries[index]!;
-      if (entry.end > frame) result.push(entry.value);
-    }
+    this.collect(0, this.entries.length, frame, frame, false, result);
     return result;
+  }
+  /** Viewport edges include point cues and clips that just touch the window.
+   * Playback above still treats the end of a clip as exclusive. */
+  touching(from: number, through: number): T[] {
+    const result: T[] = [];
+    this.collect(0, this.entries.length, from, through, true, result);
+    return result;
+  }
+  private collect(low: number, high: number, from: number, through: number, inclusive: boolean, result: T[]): void {
+    if (low >= high) return;
+    const mid = (low + high) >>> 1, end = this.furthestEnds[mid]!;
+    if ((inclusive ? end < from : end <= from) || this.entries[low]!.start > through) return;
+    const entry = this.entries[mid]!;
+    if (entry.start <= through) {
+      this.collect(mid + 1, high, from, through, inclusive, result);
+      if (inclusive ? entry.end >= from : entry.end > from) result.push(entry.value);
+    }
+    this.collect(low, mid, from, through, inclusive, result);
   }
 }
 
@@ -114,9 +134,17 @@ export class SceneOutputTimeline {
       activeShows: new IntervalIndex(shows), showCues: new Set(shows.map(entry => entry.value.show.cueId)) };
   }
 
+  /** Resolve actions against this revision's cues, including on a live edit. */
+  cue(id: string): LinkCue | undefined { return this.index.cues.get(id); }
+
   /** The picture OBS should show at `frame`. Interval lookups only, so it can be asked every frame. */
-  pictureAt(frame: number): OnAirPicture {
+  pictureAt(frame: number, projection: 'airtime'): string[];
+  pictureAt(frame: number): OnAirPicture;
+  pictureAt(frame: number, projection?: 'airtime'): OnAirPicture | string[] {
     const { stack, covered, fallback } = stackAt(this.index, frame);
+    // The editor needs just the keys of playing parts, including sounds.
+    // A held camera is outside its span and is added only for actual output.
+    if (projection === 'airtime') return stack.map(entry => 'media' in entry ? `media:${entry.media.clipId}` : `cue:${entry.cue.id}`);
     const picture = stack.some(entry => !isSound(entry));
     // With no picture on any track the last scene stays on program; sound joins it.
     const layered = picture || !fallback ? stack : [...stack, fallback].sort(stackOrder);
@@ -157,7 +185,7 @@ export class SceneOutputTimeline {
       case 'scene':
       case 'hold': {
         // With no underlying clip, retain the last scene, without replaying its nonvisual actions.
-        const cue = target.cueId === null ? undefined : this.index.cues.get(target.cueId);
+        const cue = target.cueId === null ? undefined : this.cue(target.cueId);
         return { media: [], cues: cue ? [{ cue: { ...cue, actions: cue.actions.filter((action) => action.kind === 'obs.setProgramScene') }, scheduledFrame: frame, executionId: crypto.randomUUID() }] : [] };
       }
     }
@@ -166,7 +194,7 @@ export class SceneOutputTimeline {
   /** The preview drawn without OBS: the camera in the picture (or the one held), and every clip in it, top first. */
   picture(frame: number): ScenePicture {
     const { camera, clips, sounds } = this.pictureAt(frame);
-    return { camera: camera ? this.index.cues.get(camera.cueId) ?? null : null,
+    return { camera: camera ? this.cue(camera.cueId) ?? null : null,
       clipIds: this.inStackOrder([...clips, ...sounds]).map(event => event.clipId) };
   }
 
@@ -183,10 +211,7 @@ export class SceneOutputTimeline {
     for (const [order, start] of cuts.entries()) {
       const end = cuts[order + 1];
       if (end === undefined) break;
-      const { camera, clips, sounds } = this.pictureAt(start);
-      const keys = [...clips, ...sounds].map(clip => `media:${clip.clipId}`);
-      if (camera && !camera.held) keys.push(`cue:${camera.cueId}`);
-      for (const key of keys) {
+      for (const key of this.pictureAt(start, 'airtime')) {
         const ranges = result.get(key)!;
         const last = ranges.at(-1);
         if (last?.end === start) last.end = end;
@@ -196,15 +221,31 @@ export class SceneOutputTimeline {
     return result;
   }
 
+  /** Decoder positions at an arbitrary opening or reveal. Use the same offsets
+   * as pictureAt, without creating scene-switch actions for a preload. */
+  preloadAt(frame: number): ManagedMediaEvent[] {
+    const { clips, sounds, target } = this.pictureAt(frame);
+    const visible = clips.length && sounds.length ? [...clips, ...sounds].sort((a, b) =>
+      stackOrder(mediaEntry(this.index, this.event(a.clipId)), mediaEntry(this.index, this.event(b.clipId)))) : clips.length ? clips : sounds;
+    const result: ManagedMediaEvent[] = [];
+    for (const clip of visible) {
+      const event = this.event(clip.clipId);
+      if (event.assetKind === 'image') continue;
+      result.push({ ...event, frameNumber: frame, sourceOffsetMs: clip.offsetMs,
+        ...(target.kind === 'composition' ? { deferSceneSwitch: true } : {}) });
+    }
+    return result;
+  }
+
   /** Visible entries, including a camera's end revealing a clip midway. Built
    * once per playback snapshot; no hidden clip starts merely to be preloaded. */
   preloadEntries(): ManagedMediaEvent[] {
-    const boundaries = [...new Set([0, ...this.index.cuts])].sort((a, b) => a - b);
-    const entries: ManagedMediaEvent[] = []; let previous = new Set<string>();
-    for (const frame of boundaries) {
-      const visible = this.at(frame).media;
-      for (const event of visible) if (event.assetKind !== 'image' && !previous.has(event.clipId)) entries.push({ ...event, frameNumber: frame,
-        sourceOffsetMs: event.sourceOffsetMs + Math.round((frame - event.frameNumber) * 1000 / this.fps) });
+    if (!this.index.media.some(entry => entry.event.assetKind !== 'image')) return [];
+    const entries: ManagedMediaEvent[] = [];
+    let previous = new Set<string>();
+    for (const frame of this.index.cuts) {
+      const visible = this.preloadAt(frame);
+      for (const event of visible) if (!previous.has(event.clipId)) entries.push(event);
       previous = new Set(visible.map(event => event.clipId));
     }
     return entries;

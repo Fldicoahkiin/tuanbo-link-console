@@ -1,4 +1,4 @@
-import { pixelCueAt, pixelTimelinePosition, PixelSoundInput } from '@tb/core/link';
+import { pixelMusicFrame, usesPixelMusic, resolvePixelStage, pixelCueAt, pixelTimelinePosition, PixelSoundInput } from '@tb/core/link';
 import { NativeProgramPlayer, type InternalPlayerDependencies, type InternalPlayerState, type LinkDesktopApi, type ProgramClock, type ProgramLightingOutput,
   type ProgramNextApi } from '@tb/core/link';
 import type { LinkProject, NativeObsRetarget, NativePlayerControl, NativePlayerStatus } from '@tb/schema';
@@ -6,10 +6,16 @@ import { PixelProgramOutput } from './pixel-program-output';
 import type { PixelTrack } from '@tb/schema';
 import { NativeMidiHost, type ActionMidiRecovery, type NativeMidiChannelState } from './native-midi-host';
 import type { MidiClaim, MidiClaimOwner } from './midi-port-broker';
+import { VjTimelineOutput, type VjStageControl, type LaunchVjMedia, type TriggerPhosphorColumn } from './vj-timeline-output';
 
 type AudioApi = Pick<LinkDesktopApi, 'prepareNativePlayback' | 'controlNativePlayback' | 'getNativePlaybackDevices'
   | 'prepareNativeObs' | 'stopNativeObs' | 'onNativeObsStatus' | 'preloadNativeObs' | 'cancelNativeObsPreload'> & ProgramNextApi;
 type Dependencies = {
+  vjControl?: VjStageControl;
+  warmVj?: LaunchVjMedia;
+  phosphor?: TriggerPhosphorColumn;
+  launchVj?: LaunchVjMedia;
+  vjFault?(message: string): void;
   pixelVideoCache?: string;
   releasePixelAudition?(): Promise<void> | null;
   executable: string;
@@ -47,6 +53,7 @@ type Dependencies = {
 export class NativeProgramHost {
   readonly controller: NativeProgramPlayer;
   private readonly midi: NativeMidiHost;
+  private readonly vj: VjTimelineOutput | undefined;
   private pixels: PixelProgramOutput;
   private pixelRelease: Promise<void> | null = null;
   private pixelRevision = 0;
@@ -58,6 +65,13 @@ export class NativeProgramHost {
   constructor(project: LinkProject, private readonly path: string, revision: number, private readonly dependencies: Dependencies) {
     const error = (message: string) => this.controller.reportUnavailable(message);
     this.pixels = this.makePixels();
+    this.vj = dependencies.launchVj && new VjTimelineOutput(clock => this.controller.pixelProgram(clock.sessionId, clock.generation, clock.itemId), path,
+      dependencies.launchVj, (failure, itemId) => {
+        const message = `跟歌触发 VJ 失败：${failure instanceof Error ? failure.message : String(failure)}`;
+        dependencies.notice(message, itemId);
+        dependencies.vjFault?.(message);
+        this.controller.reportFault(message);
+      }, dependencies.vjControl, dependencies.warmVj, dependencies.phosphor);
     const claim = dependencies.claimMidiOutput;
     this.midi = new NativeMidiHost({ audio: () => dependencies.audio(), profile: () => dependencies.configuration().lightingProfile ?? null,
       executable: dependencies.executable, authorize: () => dependencies.authorize(), changed: state => dependencies.midiChanged(state), error,
@@ -129,6 +143,7 @@ export class NativeProgramHost {
   observe(status: NativePlayerStatus, clock: ProgramClock): void {
     if (this.disposed) return;
     this.midi.observe(clock);
+    this.vj?.observe(clock);
     for (const listener of this.listeners) listener(status);
     const destination = this.dependencies.configuration().lightingProfile?.pixelDestination;
     if (!destination || (clock.state !== 'running' && clock.state !== 'held')) {
@@ -142,14 +157,17 @@ export class NativeProgramHost {
     if (!project) return;
     const revision = ++this.pixelRevision;
     if (this.pixelItem?.project !== project || this.pixelItem.id !== clock.itemId) {
-      this.pixelItem = { project, id: clock.itemId, track: project.rundown.find(item => item.id === clock.itemId)?.pixelTrack };
+      const songTrack = project.rundown.find(item => item.id === clock.itemId)?.pixelTrack;
+      this.pixelItem = { project, id: clock.itemId, track: songTrack && resolvePixelStage(songTrack, project.pixelStage) };
     }
     const track = this.pixelItem.track;
     if (track?.cues.length) {
       const position = pixelTimelinePosition(clock.positionMs, project.timebase.frameRate, status.offsetMs);
-      const band = pixelCueAt(track, position)?.sound?.band;
+      const activeCue = pixelCueAt(track, position);
+      const band = activeCue?.sound?.band;
+      const music = usesPixelMusic(activeCue) && status.itemId === clock.itemId ? pixelMusicFrame(status.analysis,status.sampleRate) : undefined;
       const soundLevel = band ? this.pixelSound.read(status, clock.itemId, band) : 0;
-      const draw = (): void => this.pixels.draw({ ...(band ? { soundLevel } : {}), item: clock.itemId, track, destination, ms: clock.positionMs }, project.timebase.frameRate, status.offsetMs);
+      const draw = (): void => this.pixels.draw({ ...(music ? {music} : {}), ...(band ? { soundLevel } : {}), item: clock.itemId, track, destination, ms: clock.positionMs }, project.timebase.frameRate, status.offsetMs);
       const handoff = this.dependencies.releasePixelAudition?.() ?? this.pixelRelease;
       if (handoff) {
         const current = (): boolean => !this.disposed && this.pixelRevision === revision;
@@ -159,11 +177,15 @@ export class NativeProgramHost {
     } else this.pixels.stop();
   }
 
-  interrupt(request: NativePlayerControl): void { this.midi.interrupt(request); }
+  interrupt(request: NativePlayerControl): void {
+    this.midi.interrupt(request);
+    if (request.sessionId === this.controller.sessionId && ['pause', 'seek', 'stop'].includes(request.kind)) this.vj?.hold();
+  }
 
   close(): Promise<void> {
     if (this.closing) return this.closing;
     this.disposed = true;
+    this.vj?.hold();
     this.closing = Promise.allSettled([this.controller.dispose(), this.pixels.close(), this.pixelRelease]).then(results => {
       this.listeners.clear();
       for (const result of results) if (result.status === 'rejected') throw result.reason;

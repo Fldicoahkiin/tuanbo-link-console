@@ -1,0 +1,101 @@
+@layer pages {
+  .app-shell[data-native-lamp=true] { --workspace-sidebar-width: calc(18 * var(--space-1)); }
+  .app-shell[data-native-lamp=true] .lamp-empty-timeline { padding: var(--space-half) var(--space-1); gap: var(--space-1); }
+  :is(.lamp-mix-desk, .lamp-mix-scenes) [draggable=true] { -webkit-user-drag: element; user-select: none; cursor: grab; }
+  .lamp-scene-grid :is(small, i) { pointer-events: none; }
+  .lamp-workspace-select { min-width: 9em; }
+  .lamp-empty-workspace { display: grid; height: 100%; min-height: 0; grid-template-rows: minmax(0,1fr) auto; }
+  .lamp-empty-timeline { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2); border-block-start: 1px solid var(--color-separator); }
+  .lamp-empty-timeline h3, .lamp-empty-timeline p { margin: 0; font-size: var(--type-control); }
+  .lamp-empty-timeline p { color: var(--color-text-secondary); }
+  .lamp-mix-desk {
+    display: flex; flex-direction: column; gap: var(--space-half); padding: var(--space-half);
+    min-width: 0; min-height: 0; overflow: auto; container: lamp-desk / inline-size;
+    background: var(--color-surface); color: var(--color-text-strong);
+  }
+  .lamp-desk-bar, .lamp-desk-actions, .lamp-deck-actions, .lamp-colors, .lamp-desk-panel > header {
+    display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap;
+  }
+  .lamp-desk-bar h2 { margin: 0; font-size: var(--type-control); font-weight: 500; }
+  .lamp-desk-bar > button { margin-inline-start: auto; }
+  .lamp-desk-bar > span, .lamp-desk-panel > header > span, .lamp-deck-controls label {
+    color: var(--color-text-secondary); font-size: var(--type-caption);
+  }
+  .lamp-mix-scenes { display: grid; align-content: start; min-height: 0; gap: var(--space-1); padding: var(--space-1); overflow: auto; }
+  .lamp-mix-scenes h3 { margin: 0; font-size: var(--type-control); font-weight: 500; }
+  .lamp-mix-scenes form { display: grid; gap: var(--space-1); }
+  .lamp-mix-scenes button { justify-content: start; overflow-wrap: anywhere; }
+  .lamp-desk-panels { display: grid; flex: 1 1 0; min-height: 0; overflow: auto; gap: var(--space-1); grid-template-columns: minmax(0,1.25fr) minmax(0,0.95fr) minmax(0,1.25fr); }
+  .lamp-desk-panel {
+    min-width: 0; display: flex; flex-direction: column; gap: var(--space-half); padding: var(--space-half);
+    border: 1px solid var(--color-separator); border-radius: var(--radius-sm); background: var(--color-surface-raised);
+  }
+  .lamp-desk-panel > header { justify-content: space-between; }
+  .lamp-desk-panel strong { font-size: var(--type-control); font-weight: 500; }
+  .lamp-monitor-row { display: grid; grid-template-columns: minmax(0,1fr) var(--space-4); gap: var(--space-half); }
+  .lamp-monitor-fader { display: flex; align-items: center; flex-direction: column; min-height: 0; gap: var(--space-half);
+    color: var(--color-text-secondary); font-size: var(--type-caption); }
+  .lamp-monitor-fader input { writing-mode: vertical-lr; direction: rtl; flex: 1 1 0; min-height: 0; width: var(--space-2); margin: 0; accent-color: var(--color-accent); }
+  .lamp-monitor-fader output { font-variant-numeric: tabular-nums; }
+  .lamp-desk-monitor { container-type: size; display: grid; place-items: center; flex-shrink: 0; height: clamp(var(--space-6), calc(54vh - 19 * var(--space-2)), calc(6 * var(--space-6))); background: var(--color-canvas); }
+  .lamp-matrix-image { position: relative; width: min(100cqw, calc(100cqh * var(--lamp-ratio))); aspect-ratio: var(--lamp-ratio); }
+  .lamp-matrix-image canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+  .lamp-matrix-image::after { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0.5;
+    background-image: linear-gradient(to right, var(--color-canvas) 1px, transparent 1px), linear-gradient(to bottom, var(--color-canvas) 1px, transparent 1px);
+    background-size: calc(100% / var(--lamp-columns)) calc(100% / var(--lamp-rows)); }
+  .lamp-timing { display: flex; gap: var(--space-1); align-items: center; }
+  .lamp-timing label { flex: 1; min-width: 0; }
+  .lamp-desk-panels .ui-select > select { height: var(--space-3); min-height: var(--space-3); line-height: normal; padding-block: 0; }
+  .lamp-desk-panels .ui-button[data-size=sm] { min-height: var(--space-3); height: var(--space-3); padding-block: 0; }
+  .lamp-bank-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-half); min-height: var(--space-3); padding-inline: var(--space-half); border-bottom: 1px solid var(--color-separator); }
+  .lamp-scene-grid { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: var(--space-half); }
+  .lamp-scene-grid .ui-button[data-size=sm] { position: relative; min-width: 0; padding: 0; height: var(--space-3); border-radius: var(--radius-sm); }
+  .lamp-scene-grid .ui-button[data-filled=false] { background: var(--color-surface); color: var(--color-text-secondary); }
+  .lamp-scene-grid small { font-variant-numeric: tabular-nums; font-size: var(--type-caption); }
+  .lamp-scene-grid i { position: absolute; inset: auto 0 0; height: calc(var(--space-half) / 2); }
+  .lamp-mix-desk button[aria-pressed=true] { background: var(--color-accent-soft); border-color: var(--color-accent); color: var(--color-text-strong); }
+  .lamp-desk-panel > header { padding-inline: var(--space-half); min-height: var(--space-3); }
+  .lamp-desk-panel > [role=status] { font-size: var(--type-caption); color: var(--color-text-secondary); }
+  .lamp-deck-controls { padding: var(--space-half); }
+  .lamp-desk-master { background: var(--color-surface); }
+  @container lamp-desk (max-width: 54rem) { .lamp-scene-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+  .lamp-deck-controls { display: grid; align-content: start; gap: var(--space-1); }
+  .lamp-deck-controls label { display: flex; align-items: center; gap: var(--space-1); }
+  .lamp-deck-controls .ui-select { flex: 1; }
+  .lamp-deck-controls input[type=color] { width: var(--space-4); height: var(--space-3); padding: 0; }
+  .lamp-deck-controls input[type=range] { flex: 1; min-width: 0; accent-color: var(--color-accent); }
+  .lamp-deck-controls output { min-width: 4ch; text-align: end; }
+  .lamp-desk-actions, .lamp-desk-bar { flex-shrink: 0; }
+  .timeline-workbench[data-editor-picture=true]:has(> :is(.lamp-mix-desk,.lamp-native-workspace)) { display: grid; }
+  .lamp-desk-actions { padding-block: var(--space-half); }
+  .lamp-desk-actions [role=alert] { color: var(--color-danger); }
+  .timeline-workbench > :is(.lamp-mix-desk,.lamp-native-workspace) { grid-column: 1 / -1; grid-row: 1; min-height: 0; }
+  .cue-studio.low-power-workspace .timeline-workbench:has(> :is(.lamp-mix-desk,.lamp-native-workspace)) { grid-template-columns: minmax(0,1fr); }
+  .cue-studio.low-power-workspace .timeline-workbench:has(> :is(.lamp-mix-desk,.lamp-native-workspace)) > .reference-timeline { grid-area: 3 / 1; }
+  .lamp-desk-bar > button + button { margin-inline-start: 0; }
+  .lamp-deck-tabs { justify-content: flex-start; flex-wrap: wrap; }
+  .lamp-deck-tabs > button:last-child { margin-inline-start: auto; }
+  .lamp-library { display: grid; gap: var(--space-half); padding: var(--space-half); font-size: var(--type-caption); min-width: 0; }
+  .lamp-library-filter, .lamp-library label { display: flex; align-items: center; gap: var(--space-half); }
+  .lamp-library input[type=range] { flex: 1; accent-color: var(--color-accent); }
+  .lamp-library-filter input { flex: 1; min-width: 0; }
+  .lamp-library-filter .ui-select { flex-shrink: 0; }
+  .lamp-effect-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(calc(4 * var(--space-2)),1fr)); gap: var(--space-half); max-height: calc(8 * var(--space-3)); overflow: auto; }
+  .lamp-effect-grid .ui-button[data-size=sm] { height: auto; display: grid; gap: var(--space-half); padding: var(--space-half); font-size: var(--type-caption); }
+  .lamp-effect-grid canvas { width: 100%; height: var(--space-2); image-rendering: pixelated; }
+  .lamp-layer-list { display: grid; max-height: calc(5 * var(--space-3)); overflow: auto; }
+  .lamp-layer-list button { justify-content: start; }
+  @container lamp-desk (max-width: 44rem) {
+    .lamp-desk-panels { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .lamp-desk-master { grid-area: 2 / 1 / 3 / -1; }
+    .lamp-desk-master .lamp-desk-monitor { height: var(--space-6); }
+  }
+  @container lamp-desk (max-width: 25rem) { .lamp-desk-panels { display: flex; flex-direction: column; } }
+  .lamp-setup-import { display: grid; gap: var(--space-1); font-size: var(--type-control); }
+  .lamp-setup-import :is(p,table) { margin: 0; }
+  .lamp-setup-import :is(label,div) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+  .lamp-setup-import table { width: 100%; border-collapse: collapse; }
+  .lamp-setup-import :is(th,td) { text-align: start; padding: var(--space-half); border-bottom: 1px solid var(--color-separator); overflow-wrap: anywhere; }
+  .lamp-setup-import td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .lamp-library textarea { width: 100%; font-family: var(--font-mono); }
+}

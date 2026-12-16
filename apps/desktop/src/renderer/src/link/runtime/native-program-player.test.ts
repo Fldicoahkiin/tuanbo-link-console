@@ -55,6 +55,21 @@ function fixture() {
   return { player, project, deps, api, lighting, emit, state: () => state };
 }
 
+it('发码计数停住时已发送的读数留在最后一次发送的位置，恢复发码后跟进，换歌清空', async () => {
+  const f = fixture();
+  try {
+    await f.player.play('song-0');
+    f.emit({ positionMs: 2000, mtcSent: 40 });
+    expect(f.state().mtcSentPositionMs).toBe(482000);
+    f.emit({ positionMs: 3500, mtcSent: 40 });
+    expect(f.state().mtcSentPositionMs).toBe(482000);
+    f.emit({ positionMs: 3600, mtcSent: 48 });
+    expect(f.state().mtcSentPositionMs).toBe(483600);
+    await f.player.play('song-1');
+    expect(f.state().mtcSentPositionMs).toBeNull();
+  } finally { await f.player.dispose(); }
+});
+
 it('停止后立即播下一首，上一首的关灯回执不挡住音频和时间码', async () => {
   const f = fixture();
   let finish!: (outcome: LightingOffOutcome) => void;

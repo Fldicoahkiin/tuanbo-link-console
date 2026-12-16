@@ -1,5 +1,5 @@
 import { audioContainsMediaSource } from './audio-edit';
-import { SceneOutputTimeline } from './scene-output-timeline';
+import { IntervalIndex, SceneOutputTimeline } from './scene-output-timeline';
 import { collectManagedMediaTimeline } from './managed-media-timeline';
 import type {
   LinkAction,
@@ -15,6 +15,7 @@ import {
   frameNumberToTimecode,
   millisecondsToFrameNumber,
   playbackFramesPerSecond,
+  playbackTick,
   timecodeToFrameNumber,
   timecodeToMilliseconds
 } from './mtc-timecode';
@@ -76,6 +77,14 @@ export type ScheduledTimelineCue = {
   scheduledFrame: number;
 };
 
+/** Geometry is stable for a revision. Only on-air badges need the current frame. */
+export type TimelineTracks = {
+  itemId: string;
+  clips: readonly (TimelineSpan & { clip: ReferenceMediaClip })[];
+  visualObsCues: readonly (TimelineSpan & { cue: LinkCue })[];
+  shownAt(frame: number): readonly string[];
+};
+
 export function resolveTimelineState(
   project: LinkProject,
   item: RundownItem,
@@ -92,7 +101,8 @@ export function resolveTimelineState(
 export class TimelineStateIndex {
   private readonly clips: ResolvedTimelineClip[];
   private readonly visualObsCues: ResolvedTimelineObsCue[];
-  private readonly clipOrder: number[];
+  readonly tracks: TimelineTracks;
+  private previewIndex?: { clips: IntervalIndex<number>; cues: IntervalIndex<number>; byId: Map<string, number> };
   private previewStarts?: ResolvedTimelineClip[];
   private previewWindow?: { first: number; end: number; ids: readonly string[] };
   readonly output: SceneOutputTimeline;
@@ -154,16 +164,16 @@ export class TimelineStateIndex {
     });
     this.clips = clips;
     this.visualObsCues = visualObsCues;
-    this.clipOrder = clips.map((_, index) => index).sort((left, right) =>
-      (clips[left]!.layerIndex ?? Number.MAX_SAFE_INTEGER) - (clips[right]!.layerIndex ?? Number.MAX_SAFE_INTEGER));
     // The item may be an edited copy that is not in the project yet.
     const scoped = project.rundown.includes(item) ? project
       : { ...project, rundown: [...project.rundown.filter(entry => entry.id !== item.id), item] };
     // Clips the output cannot play (say a clip on no track) are not under the picture rule here: they
     // keep their own span, as before 0.5.9, and the preflight check tells the operator why they will not play.
-    const media = collectManagedMediaTimeline(scoped, item.id);
+    const media = collectManagedMediaTimeline(scoped, item.id, assetById);
     this.outsideOutput = new Set(media.refused.map(entry => entry.clipId));
     this.output = new SceneOutputTimeline(scoped, item.id, media.events);
+    this.tracks = { itemId: item.id, clips, visualObsCues, shownAt: frame =>
+      this.output.showCueIds().size ? this.output.pictureAt(frame).shows.map(show => show.cueId) : [] };
     const cutsMs = this.output.cutPoints().map(frame => frameToMilliseconds(frame, frameRate));
     this.boundaries = [...new Set([...clips, ...visualObsCues].flatMap(entry => [entry.startMs, entry.endMs]).concat(cutsMs))]
       .sort((left, right) => left - right);
@@ -180,7 +190,7 @@ export class TimelineStateIndex {
       let low = 0, high = starts.length;
       while (low < high) {
         const middle = Math.floor((low + high) / 2);
-        if (starts[middle]!.startMs <= ms) low = middle + 1;
+        if (playbackTick(starts[middle]!.startMs) <= playbackTick(ms)) low = middle + 1;
         else high = middle;
       }
       return low;
@@ -196,21 +206,38 @@ export class TimelineStateIndex {
    * so a query in the stretch last asked about reuses that answer. */
   at(playheadMs: number): ResolvedTimelineState {
     if (!Number.isFinite(playheadMs) || playheadMs < 0) throw new Error('播放头时间必须是非负有限毫秒数');
-    let low = 0, high = this.boundaries.length;
-    while (low < high) { const middle = (low + high) >>> 1; if (this.boundaries[middle]! <= playheadMs) low = middle + 1; else high = middle; }
+    const low = timelineSegmentAt(this.boundaries, playheadMs);
     const last = this.last;
     if (last?.stretch === low) return last.state.playheadMs === playheadMs ? last.state : { ...last.state, playheadMs };
-    const state = this.resolve(playheadMs);
+    const state = this.resolve(playheadMs, this.clips, this.visualObsCues);
     this.last = { stretch: low, state };
     return state;
   }
-  private resolve(playheadMs: number): ResolvedTimelineState {
+  /** The offline stage needs only active spans and the next decoders. Keep the
+   * original document order, including hidden tracks and clips under cameras. */
+  previewAt(playheadMs: number, upcoming: readonly string[]): ResolvedTimelineState {
+    if (!Number.isFinite(playheadMs) || playheadMs < 0) throw new Error('播放头时间必须是非负有限毫秒数');
+    const tick = playbackTick(playheadMs);
+    const span = (entry: TimelineSpan, value: number) => ({ start: playbackTick(entry.startMs), end: playbackTick(entry.endMs), value });
+    const index = this.previewIndex ??= {
+      clips: new IntervalIndex(this.clips.map(span)), cues: new IntervalIndex(this.visualObsCues.map(span)),
+      byId: new Map(this.clips.map((entry, i) => [entry.clip.id, i]))
+    };
+    const indices = new Set(index.clips.at(tick));
+    for (const id of upcoming) {
+      const i = index.byId.get(id);
+      if (i !== undefined) indices.add(i);
+    }
+    return this.resolve(playheadMs, [...indices].sort((a, b) => a - b).map(i => this.clips[i]!),
+      index.cues.at(tick).sort((a, b) => a - b).map(i => this.visualObsCues[i]!));
+  }
+  private resolve(playheadMs: number, clipSpans: ResolvedTimelineClip[], cueSpans: ResolvedTimelineObsCue[]): ResolvedTimelineState {
     const picture = this.output.pictureAt(frameAtMilliseconds(playheadMs, this.frameRate));
     const seen = new Set(picture.clips.map(clip => clip.clipId));
     const covered = new Set(picture.covered.map(clip => clip.clipId));
     const shown = new Set(picture.shows.map(show => show.cueId));
     // Written out field by field: this runs at every boundary the playhead crosses.
-    const clips = this.clips.map((entry): ResolvedTimelineClip => {
+    const clips = clipSpans.map((entry): ResolvedTimelineClip => {
       const active = isTimelineSpanActive(entry, playheadMs);
       const visual = entry.visual && (this.outsideOutput.has(entry.clip.id) ? active : seen.has(entry.clip.id));
       return { startMs: entry.startMs, endMs: entry.endMs, startFrame: entry.startFrame, endFrame: entry.endFrame, durationMs: entry.durationMs,
@@ -219,7 +246,7 @@ export class TimelineStateIndex {
         visible: entry.visual ? visual : active && entry.visible, visual,
         covered: covered.has(entry.clip.id), audible: active && entry.audible };
     });
-    const visualObsCues = this.visualObsCues.map((entry): ResolvedTimelineObsCue => ({
+    const visualObsCues = cueSpans.map((entry): ResolvedTimelineObsCue => ({
       startMs: entry.startMs, endMs: entry.endMs, startFrame: entry.startFrame, endFrame: entry.endFrame, durationMs: entry.durationMs,
       cue: entry.cue, showAction: entry.showAction, layer: entry.layer, layerIndex: entry.layerIndex,
       active: entry.active && isTimelineSpanActive(entry, playheadMs), visible: shown.has(entry.cue.id) }));
@@ -235,7 +262,8 @@ export class TimelineStateIndex {
     for (const entry of visualObsCues) {
       if (entry.visible) layers[entry.layerIndex]!.activeObsCues.push(entry);
     }
-    const topFirstClips = this.clipOrder.map(index => clips[index]!);
+    const topFirstClips = clips.filter(entry => entry.active)
+      .sort((a, b) => (a.layerIndex ?? Number.MAX_SAFE_INTEGER) - (b.layerIndex ?? Number.MAX_SAFE_INTEGER));
     return {
       itemId: this.item.id,
       playheadMs,
@@ -250,13 +278,24 @@ export class TimelineStateIndex {
   }
 }
 
+/** First boundary strictly after the playhead, shared by the editor and span cache. */
+export function timelineSegmentAt(boundaries: readonly number[], positionMs: number): number {
+  const tick = playbackTick(positionMs);
+  let low = 0, high = boundaries.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (playbackTick(boundaries[middle]!) <= tick) low = middle + 1; else high = middle;
+  }
+  return low;
+}
+
 /** The frame that holds `milliseconds`: the last frame starting at or before it, so a
  * span read in frames is the same half-open span `isTimelineSpanActive` reads in milliseconds. */
 export function frameAtMilliseconds(milliseconds: number, frameRate: MtcFrameRate): number {
-  let frame = Math.floor(milliseconds / 1_000 * playbackFramesPerSecond(frameRate));
-  while (frame > 0 && frameToMilliseconds(frame, frameRate) > milliseconds) frame -= 1;
-  while (frameToMilliseconds(frame + 1, frameRate) <= milliseconds) frame += 1;
-  return frame;
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) throw new Error('时间必须是非负有限毫秒数');
+  const fps = playbackFramesPerSecond(frameRate);
+  const nearest = Math.round(milliseconds / 1000 * fps);
+  return playbackTick(milliseconds) >= playbackTick(frameToMilliseconds(nearest, frameRate)) ? nearest : nearest - 1;
 }
 
 export function resolveTimelineClipSpan(clip: ReferenceMediaClip, frameRate: MtcFrameRate): TimelineSpan {
@@ -291,7 +330,8 @@ export function resolveTimelineSpan(
 }
 
 export function isTimelineSpanActive(span: Pick<TimelineSpan, 'startMs' | 'endMs'>, playheadMs: number): boolean {
-  return span.startMs <= playheadMs && playheadMs < span.endMs;
+  const tick = playbackTick(playheadMs);
+  return playbackTick(span.startMs) <= tick && tick < playbackTick(span.endMs);
 }
 
 export function findVisualObsShowAction(cue: LinkCue): VisualObsShowAction | null {
@@ -375,6 +415,6 @@ export function quantizeTimelineRange(
   };
 }
 
-function frameToMilliseconds(frame: number, frameRate: MtcFrameRate): number {
+export function frameToMilliseconds(frame: number, frameRate: MtcFrameRate): number {
   return frame / playbackFramesPerSecond(frameRate) * 1_000;
 }

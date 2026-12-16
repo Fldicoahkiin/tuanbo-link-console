@@ -1,3 +1,6 @@
+import { DeskOutput } from './link/desk-output';
+import { deskNodes } from './link/desk-nodes';
+import { arrangeWithModel, listenWithModel } from './link/desk-ai';
 import { pixelMaterialVideos } from '@tb/core/link';
 import { ma2TimelineEditRequestSchema, effectRequirementsSchema, ma2NetworkTargetSchema } from '@tb/schema';
 import { editMa2Timeline, readMa2MtcRanges } from './link/ma2-timeline-edit';
@@ -21,6 +24,7 @@ import { localTestAccessEnabled, localTestLicenseStatus } from './link/local-tes
 import licensePublicKeys from './link/license-public-keys.json';
 import releasePublicKeys from './link/release-public-keys.json';
 import licenseConfig from './link/license-config.json';
+import { AudioDeskService } from './link/audio-desk-service';
 import { LicenseAccess } from './link/license-access';
 import { authorizeRequest, programLicense, type LicenseGate } from './link/program-license';
 import { licenseRequestSchema } from '@tb/schema';
@@ -30,12 +34,22 @@ import { feedbackEnvironment, recentCrashDumps } from './link/diagnostic-environ
 import { feedbackCategoryLabels, linkFeedbackDraftSchema, type LinkFeedbackResult } from '@tb/schema';
 import { installObsLiveBridge } from './link/obs-live-install';
 import { existsSync } from 'node:fs';
+import { phosphorTargetSchema, vjEditorBoundsSchema } from '@tb/schema';
+import { PhosphorDropBridge } from './link/phosphor-drop';
+import { PhosphorColumns } from './link/phosphor-columns';
+import { installQlc } from './link/qlc-install';
+import { NativeEditorWorkspace } from './link/phosphor-workspace';
 import { elevateObsPluginInstall } from './link/obs-plugin-elevation';
 import { ObsBridgeSetup } from './link/obs-bridge-setup';
 import { prepareLocalObsConnection, readObsCommandLine } from './link/obs-local-connection';
 import { localObsConnectionResultSchema } from '@tb/schema';
 import { waitForObsEndpoint } from './link/obs-startup';
-import { obsLiveEditSchema, obsMediaPreparationSchema } from '@tb/schema';
+import { obsLiveEditSchema, obsMediaPreparationSchema, obsProjectorSelectionSchema } from '@tb/schema';
+import { vjDeckSchema, vjFrameTargetSchema, vjGeometryDragSchema, vjGroupLaunchSchema, vjLaunchSchema, vjMapOutputSchema, vjMixSchema, vjTestPatternSchema, type VjGroupLaunch, type VjDeck, type VjLaunch } from '@tb/schema';
+import { VjStageControl, type LaunchVjMedia } from './link/vj-timeline-output';
+import type { ResolvedVjRegionAsset } from './link/obs-vj-engine';
+import { vjScreenTarget } from '@tb/core/link';
+import type { VjRegionMedia } from '@tb/schema';
 import { ObsLivePreview } from './link/obs-live-preview';
 import { ObsNativeSeek } from './link/obs-native-seek';
 import { obsSourceCreateSchema, obsSourceNameSchema, obsSourceApplySchema, ma2BridgeRequestSchema, ma2PreviewRequestSchema, ma2CompareRequestSchema, ma2ApplyRequestSchema, ma2CreateRequestSchema } from '@tb/schema';
@@ -63,9 +77,13 @@ import { Ma2NetworkSetup } from './link/ma2-network-setup';
 import { ma2NetworkSetupRequestSchema } from '@tb/schema';
 import { Ma2NetworkManager } from './link/ma2-network-manager';
 import { Ma2ConsoleBackups } from './link/ma2-console-backups';
-import { ma2PlaybackRequestSchema, ma2NetworkSaveSchema, ma2LiveConnectSchema, ma2LiveInputSchema, ma2LiveRequestSchema, ma2ExecutorObserveRequestSchema, ma2ButtonLiveRequestSchema } from '@tb/schema';
+import { ma2PluginInstallSchema, ma2PlaybackRequestSchema, ma2NetworkSaveSchema, ma2LiveConnectSchema, ma2LiveInputSchema, ma2LiveRequestSchema, ma2ExecutorObserveRequestSchema, ma2ButtonLiveRequestSchema } from '@tb/schema';
 import { ma2CurrentCueRequestSchema } from '@tb/schema';
 import ma2PluginLua from '../../../../tools/ma2/tblink_bridge.lua?raw';
+import ma2MidiSetup from '../../../../tools/ma2/tblink_midi_setup.lua?raw';
+import ma2MidiLua from '../../../../tools/ma2/tblink_midi.lua?raw';
+import { installMidiPlugin } from './link/ma2-midi-install';
+import { ma2MidiFiles } from './link/ma2-midi-plugin';
 import ma2PluginXml from '../../../../tools/ma2/tblink_bridge.xml?raw';
 import ma2PluginInstructions from '../../../../tools/ma2/README.md?raw';
 import { assignMa2PoolSequence } from './link/ma2-pool-route';
@@ -96,6 +114,7 @@ import {
   Menu,
   protocol,
   safeStorage,
+  screen,
   shell,
   type IpcMainInvokeEvent
 } from 'electron';
@@ -232,6 +251,10 @@ if (process.platform === 'win32') app.disableHardwareAcceleration();
 crashReporter.start({ uploadToServer: false });
 
 let mainWindow: BrowserWindow | null = null;
+let audioDesk: AudioDeskService | null = null;
+let phosphorWorkspace: NativeEditorWorkspace | null = null;
+let qlcWorkspace: NativeEditorWorkspace | null = null;
+let madrixWorkspace: NativeEditorWorkspace | null = null;
 /** The open document as the window last reported it; the unsaved-changes guard reads it. */
 let documentState: LinkDocumentState = { version: 1, dirty: false, consoleSynced: false, name: null, projectPath: null, projectId: null };
 /** The operator chose 不保存 for this quit; its recovery copy goes once the quit completes. */
@@ -293,6 +316,23 @@ let showState: ShowStateService | null = null;
 /** The one list of lights-off still owed (design 01 R13): the program and the window's previews share it; the quit asks about it. */
 let lightingOff: LightingOffService | null = null;
 let nativeProgramHost: NativeProgramHost | null = null;
+let lightingDesk: DeskOutput | undefined;
+let deskMonitor: BrowserWindow | null = null;
+async function showDeskMonitor(open: boolean) {
+  if (!open) { deskMonitor?.close(); return; }
+  if (deskMonitor) { deskMonitor.focus(); return; }
+  const view = new BrowserWindow({ width: 900, height: 560, alwaysOnTop: true, autoHideMenuBar: true,
+    title: '软件控台 · 舞台预演', webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  deskMonitor = view;
+  view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  view.webContents.on('will-navigate', e => e.preventDefault());
+  view.once('closed', () => { if (deskMonitor === view) deskMonitor = null; });
+  const renderer = rendererSource(app.isPackaged, process.env.ELECTRON_RENDERER_URL);
+  try {
+    if (renderer.kind === 'url') await view.loadURL(new URL('#desk-monitor', renderer.url).href);
+    else await view.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'desk-monitor' });
+  } catch (error) { view.close(); throw error; }
+}
 let pixelWall: PixelWallAudition | null = null;
 /** Every MIDI port the window uses is opened here, in main, and only while it is in use. */
 let midiPorts: MidiPortBroker | null = null;
@@ -331,6 +371,8 @@ async function closeEngine(): Promise<void> {
  * returned; otherwise that program closes, then the audio and picture outputs and the runtime, unless the next page
  * opened a program meanwhile: that one keeps them (engine-shutdown.ts, 2026-11-10, 2026-11-11). */
 function releaseGonePage(): Promise<InternalPlayerState | null> {
+  void audioDesk?.pageGone().catch((error: unknown) => recordIpcFailure('link:audio-desk', 0, error));
+  void lightingDesk?.stop(); deskMonitor?.close();
   void pixelWall?.release('界面已关闭，实灯试调已停止');
   void editorPreviewPicture?.close().catch((error: unknown) => console.error('关闭试听画面失败', error));
   // The previews the page reported end with it; a P1 follow that runs a song and a program that plays on stay in the show
@@ -478,6 +520,10 @@ async function bootstrap(): Promise<void> {
   });
   runQuit = async (reason, finish) => {
     if (quitFlowRunning) { recordQuitStep('退出流程进行中，忽略重复请求', { reason }); return false; }
+    if (audioDesk?.active) {
+      dialog.showErrorBox('独立播放正在使用', '请先停止独立播放和录音，并等待文件处理完成');
+      return false;
+    }
     if (showRunning() || nativePlaybackActive()) {
       showRuntimeActiveExitWarning();
       return false;
@@ -498,6 +544,11 @@ async function bootstrap(): Promise<void> {
         const decision = mainWindow && !mainWindow.isDestroyed() ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
         if (decision.response !== 1) return false;
       }
+      await lightingDesk?.stop(); deskMonitor?.close();
+      await audioDesk?.close();
+      await qlcWorkspace?.close();
+      await madrixWorkspace?.close();
+      await phosphorWorkspace?.close();
       return await runQuitFlow(profileStore, processManager, obs, finish);
     } finally {
       quitFlowRunning = false;
@@ -558,7 +609,14 @@ function createMainWindow(obs: ObsWebSocketAdapter, logger: LinkRunLogger): void
   // The page may reload itself and nothing else; what it held is released once a new page replaced it (window-page.ts).
   followWindowPage(mainWindow.webContents, { releaseMidi: () => midiPorts?.releaseWindow() ?? Promise.resolve(),
     failSaves: message => rendererSaves.failAll(message), releaseProgram: releaseGonePage, record: entry => logger.record(entry) });
+  const hideNativeEditors = () => {
+    void qlcWorkspace?.position('0', null).catch((error: unknown) => console.error('隐藏 QLC+ 窗口失败', error));
+    void madrixWorkspace?.position('0', null).catch((error: unknown) => console.error('隐藏 MADRIX 窗口失败', error));
+    void phosphorWorkspace?.position('0', null).catch((error: unknown) => console.error('隐藏 Phosphor 窗口失败', error));
+  };
+  mainWindow.webContents.on('did-navigate', hideNativeEditors);
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    hideNativeEditors();
     void midiPorts?.releaseWindow();
     // Nothing can be saved from a window that exited: the recovery copy holds the
     // edits and is offered when the project opens again, so quitting does not ask.
@@ -609,7 +667,7 @@ function createMainWindow(obs: ObsWebSocketAdapter, logger: LinkRunLogger): void
       if (input.type !== 'keyDown' || input.shift || input.meta || input.alt === input.control || input.key.toLowerCase() !== 'r') return;
       event.preventDefault();
       if (input.isAutoRepeat) return;
-      if (runtimeActive) {
+      if (runtimeActive || audioDesk?.active) {
         dialog.showMessageBoxSync(mainWindow!, {
           type: 'info', title: '刷新开发界面',
           message: '停止播放后再按 Ctrl+R 刷新。',
@@ -644,6 +702,7 @@ function createMainWindow(obs: ObsWebSocketAdapter, logger: LinkRunLogger): void
     requestQuit();
   });
   mainWindow.on('closed', () => {
+    void lightingDesk?.stop(); deskMonitor?.close();
     void pixelWall?.release('窗口已关闭，实灯试调已停止');
     rendererSaves.failAll('界面已关闭，无法保存。未保存的修改已存进恢复副本，下次打开工程时可以恢复');
     mainWindow = null;
@@ -847,6 +906,12 @@ function registerIpc(
         changed: (status, qpc100ns) => {
           const clock = clockFromNativeStatus(status, qpc100ns);
           nativeObs?.observe(clock); nativeProgramHost?.observe(status, clock); nativePlayerUi.publish(status);
+          if (obs.getSnapshot().status === 'connected') obs.vj.observeAudio(status, error => {
+            const message = `VJ 声控未能更新：${toUserErrorReason(error)}`;
+            obs.vj.reportCueFault(message);
+            void logger.record({ level: 'error', category: 'device', device: 'VJ', message, result: 'failed' })
+              .catch((failure: unknown) => console.error('VJ 声控日志未能写入', failure));
+          });
           const readyBoundary = `${status.sessionId}:${status.generation}`;
           if (status.status === 'ready' && readyBoundary !== lastReadyBoundary) {
             lastReadyBoundary = readyBoundary;
@@ -918,6 +983,16 @@ function registerIpc(
   });
   let videoImport: AbortController | null = null;
   app.once('will-quit', () => videoImport?.abort());
+  lightingDesk = new DeskOutput({
+    read: () => nativeProgram?.deskSource() ?? null, gate: () => showGateNow('desk.configure'),
+    pixel: async () => (await requireProfile(profileStore)).pixelDestination,
+    monitor: showDeskMonitor,
+    log: (message, failed) => { void logger.record({ category: 'device', level: failed ? 'error' : 'info', device: '软件控台', message }).catch(console.error); }
+  });
+  handle('link:desk-control', (_event, input: unknown) => lightingDesk!.control(input, () => authorizeProduct('link:desk-control', input)), 'listener');
+  handle('link:desk-listen', (_event, input: unknown) => listenWithModel(input));
+  handle('link:desk-plan', (_event, input: unknown) => arrangeWithModel(input));
+  handle('link:desk-nodes', (_event, input: unknown) => lightingDesk!.withNodes(check => deskNodes(input, check)));
   handle('link:pixel-fonts', () => listPixelFonts());
   handle('link:pixel-video-cancel', () => videoImport?.abort());
   handle('link:pixel-video-import', async (_event, value: unknown) => {
@@ -1054,6 +1129,15 @@ function registerIpc(
   };
   authorizeProduct = (channel, value) => authorizeRequest(licenseGate, channel, value);
   handle('link:license-require-output', () => authorizeOutput());
+  const desk = new AudioDeskService({
+    root: join(app.getPath('userData'), 'audio-desk'), engine: engineExecutable, ports: midiPortBroker,
+    ffmpeg: ffmpegPath?.replace('app.asar', 'app.asar.unpacked') ?? '',
+    authorize: () => authorizeOutput(), check: () => holdForShow(showGateNow, 'editor.preview'),
+    emit: result => sendToRenderer('link:audio-desk-event', result),
+    log: message => recordIpcFailure('link:audio-desk', 0, new Error(message))
+  });
+  audioDesk = desk;
+  handle('link:audio-desk', (_event, value: unknown) => desk.request(value, request => authorizeProduct('link:audio-desk', request)), 'listener');
   const changeOnlineLicense = async (code?: string) => {
     if (showRunning() || licenseChanging) throw new Error('请先停止播放，并等上一个授权操作完成');
     licenseChanging = true;
@@ -1118,12 +1202,13 @@ function registerIpc(
     if (selected.canceled || !directory) return null;
     return recordMa2DataDirectory(directory, '选择');
   });
-  handle('link:detect-ma2-data-directory', async () => {
+  const detectOnpcDirectory = async (): Promise<string> => {
     const programData = process.env.ProgramData;
     if (!programData) throw new Error('无法读取 ProgramData 位置，请点“选择”手动指定 onPC 数据目录');
     const onpc = (await integrationDetector.detect()).applications.ma2;
-    return recordMa2DataDirectory(await detectMa2DataDirectory(join(programData, 'MA Lighting Technologies', 'grandma'), onpc?.version ?? null), '识别');
-  });
+    return detectMa2DataDirectory(join(programData, 'MA Lighting Technologies', 'grandma'), onpc?.version ?? null);
+  };
+  handle('link:detect-ma2-data-directory', async () => recordMa2DataDirectory(await detectOnpcDirectory(), '识别'));
   const loopMidiService = new LoopMidiService();
   // Changing a Windows adapter needs the operator's answer to the main process's own dialog.
   const ma2NetworkSetup = new Ma2NetworkSetup(join(app.getPath('userData'), 'ma2-network-addresses.json'), async change => {
@@ -1154,7 +1239,7 @@ function registerIpc(
       message: `MA2 onPC 远程端口 ${port} 已就绪`, details: { pid: selected.pid, waitedMs: Math.round(performance.now() - started) } });
   }, (level, message) => {
     void logger.record({ level, category: 'device', device: 'MA2', message }).catch((error: unknown) => console.error('MA2 连接提示日志未能保存', error));
-  });
+  }, undefined, midiPortBroker);
   const ma2Reads = new Map<string, { senderId: number; controller: AbortController; passive: boolean }>();
   const hasForegroundRead = (): boolean => Array.from(ma2Reads.values()).some(read => !read.passive);
   ma2Network.setCueDeletionProjectReader(path => projectService.open(path));
@@ -1385,6 +1470,109 @@ function registerIpc(
   app.once('will-quit', () => lightsOff.close());
   // Off only: never refused for license (license-access.ts publicCalls).
   handle('link:lighting-off', (_event, value: unknown) => lightsOff.receive(value));
+  const vjLaunchSequence = new Map<VjDeck, number>();
+  let vjIntent = 0;
+  const resolveVjClip = async <T extends Pick<VjLaunch, 'projectPath' | 'relativePath' | 'label'>>(asset: T): Promise<T & { path: string }> => {
+    await projectAccess.assetFiles(asset.projectPath, [asset.relativePath]);
+    const path = projectService.resolveMediaAsset(asset.projectPath, asset.relativePath);
+    if (!(await stat(path)).isFile()) throw new Error(`VJ 素材「${asset.label}」文件读不了，请在工程里找回素材`);
+    return { ...asset, path };
+  };
+  const resolveVjRegionAssets = async (media: readonly VjRegionMedia[] = []): Promise<Map<string, ResolvedVjRegionAsset>> =>
+    new Map((await Promise.all(media.map(resolveVjClip))).map(asset => [asset.assetId, asset]));
+  const ensureVjAccess = async (): Promise<void> => {
+    await authorizeOutput();
+    if (obs.getSnapshot().status !== 'connected') throw new Error('请先连接本机 OBS，再触发 VJ 素材');
+    const profile = await requireProfile(profileStore);
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(profile.obs.webSocketUrl).hostname)) throw new Error('播放工程素材需要连接同一台电脑的 OBS');
+  };
+  let displayRevision = 0;
+  const checkStageDisplays = (): void => {
+    const revision = ++displayRevision;
+    if (obs.getSnapshot().status !== 'connected' || !obs.vj.snapshot().outputs.some(output => output.confirmed)) return;
+    void obs.readProjectorDisplays().then(displays => {
+      if (revision === displayRevision) obs.vj.checkDisplays(displays);
+    }).catch((error: unknown) => {
+      if (revision === displayRevision) obs.vj.reportCueFault('无法核对舞台显示器：' + (error instanceof Error ? error.message : String(error)));
+    });
+  };
+  screen.on('display-removed', checkStageDisplays);
+  screen.on('display-added', checkStageDisplays);
+  screen.on('display-metrics-changed', checkStageDisplays);
+  app.once('will-quit', () => {
+    screen.off('display-removed', checkStageDisplays);
+    screen.off('display-added', checkStageDisplays);
+    screen.off('display-metrics-changed', checkStageDisplays);
+  });
+  const vjControl = new VjStageControl(manual => obs.vj.setManual(manual), song => obs.vj.setSong(song));
+  const phosphorData = join(app.getPath('appData'), 'Phosphor Profile tblink-vj/data');
+  const columns = new PhosphorColumns(join(phosphorData, 'ai-link.json'));
+  const phosphor = async (column: number, current: () => boolean, layer?: string) => {
+    await authorizeOutput();
+    await columns.trigger(column, current, layer);
+    if (current()) await logger.record({ level: 'info', category: 'device', device: 'VJ', message: '已向 Phosphor 发送第 ' + column + (layer ? ' 列片段触发，图层 ' + layer : ' 列触发') });
+  };
+  handle('link:phosphor-columns', async () => (await columns.inspect()).columns);
+  handle('link:phosphor-trigger', (_event, value: unknown) => {
+    const target = phosphorTargetSchema.parse(value);
+    return phosphor(target.column, () => true, target.layer);
+  });
+  const resolveVjGroup = async (launch: VjGroupLaunch) => {
+    const [assets, regionAssets, displays] = await Promise.all([
+      Promise.all(launch.clips.map(resolveVjClip)), resolveVjRegionAssets(launch.assets),
+      launch.screens?.length ? obs.readProjectorDisplays() : Promise.resolve(null)
+    ]);
+    const bindings = displays ? (await obs.vj.readSetup(() => Promise.resolve(displays))).outputs : [];
+    const outputs = displays ? launch.screens?.map(screen => ({ ...vjScreenTarget(screen, displays, bindings),
+      regionOffsets: launch.regionOffsets?.filter(offset => offset.screen === screen.index) })) : [];
+    return { assets, outputs, regionAssets };
+  };
+  const warmVj: LaunchVjMedia = async (launch, current) => {
+    if (!current()) return;
+    await ensureVjAccess();
+    if ('clips' in launch) {
+      const { assets, outputs, regionAssets } = await resolveVjGroup(launch);
+      if (current()) await obs.vj.warm(assets, launch.mix, current, outputs, regionAssets);
+    } else {
+      const asset = await resolveVjClip(launch);
+      if (current()) await obs.vj.warm([asset], undefined, current);
+    }
+  };
+  const switchVjMedia: LaunchVjMedia = async (launch, passIsCurrent, editCanvas = false) => {
+    if (!passIsCurrent()) return obs.vj.snapshot();
+    const intent = ++vjIntent;
+    if ('clips' in launch) {
+      vjLaunchSequence.clear();
+      const current = () => passIsCurrent() && intent === vjIntent;
+      await ensureVjAccess();
+      const { assets, outputs, regionAssets } = await resolveVjGroup(launch);
+      return obs.vj.launchGroup(assets, launch.mix, current, outputs, regionAssets, editCanvas);
+    }
+    vjLaunchSequence.set(launch.deck, intent);
+    const current = () => passIsCurrent() && vjLaunchSequence.get(launch.deck) === intent;
+    await ensureVjAccess();
+    return obs.vj.launch(await resolveVjClip(launch), current, editCanvas);
+  };
+  let switching: Promise<unknown> = Promise.resolve();
+  const launchVjMedia: LaunchVjMedia = async (launch, current, editCanvas) => {
+    const started = performance.now();
+    const label = 'clips' in launch ? launch.clips.map(clip => clip.label).join('、') || '屏幕布局' : launch.label;
+    const record = (message: string, failed: boolean) => {
+      void logger.record({ level: failed ? 'error' : 'info', category: 'device', device: 'VJ', message,
+        details: { elapsedMs: Math.round(performance.now() - started), label } })
+        .catch((error: unknown) => console.error('大屏切换日志写入失败', error));
+    };
+    try {
+      const operation = switching.then(() => switchVjMedia(launch, current, editCanvas));
+      switching = operation.then(() => undefined, () => undefined);
+      const state = await operation;
+      record(current() ? 'OBS 已处理舞台画面切换' : '较早的舞台切换已取消', false);
+      return state;
+    } catch (error) {
+      record('大屏切换失败：' + (error instanceof Error ? error.message : String(error)), true);
+      throw error;
+    }
+  };
   nativeProgram = new NativeProgramService((project, request, callbacks) => {
     // A channel that cannot join (OBS, timecode) repeats song after song until fixed: a warning the first time, then info.
     const notice = (message: string, itemId: string | null): void => {
@@ -1392,6 +1580,8 @@ function registerIpc(
         ...(itemId ? { itemId } : {}), message }).catch((error: unknown) => console.error('后台节目提示日志未能保存', error));
     };
     const host = new NativeProgramHost(project, request.projectPath, request.revision, {
+      vjControl, warmVj, phosphor, launchVj: launchVjMedia,
+      vjFault: message => obs.vj.reportCueFault(message),
       pixelVideoCache,
       releasePixelAudition: () => pixelWall?.release('节目已接管灯箱，实灯试调已停止') ?? null,
       executable: app.isPackaged ? join(process.resourcesPath, 'playback-engine/tblink-playback.exe')
@@ -1442,6 +1632,7 @@ function registerIpc(
     executable: engineExecutable, authorize: () => authorizeOutput(), midiOutputs: async () => (await player().devices('all', true)).midiOutputs,
     checkFiles: async (projectPath, project) => { await projectAccess.assetFiles(projectPath, projectFileReferences(project).map(file => file.relativePath)); },
     lights: lightsOff, faults: programFaults, record: entry => logger.record(entry), showChanged: () => showState?.p1Changed(),
+    vjControl, warmVj, phosphor, launchVj: launchVjMedia, vjFault: message => obs.vj.reportCueFault(message),
     running: running => programOutputs.followRunningChanged(running), pool: () => nativeObsPreload, picture: () => nativeObs });
   p1Follow = follow;
   showState.followP1({ input: () => follow.showInput() });
@@ -1462,12 +1653,34 @@ function registerIpc(
   handle('link:native-program-document', (_event, value: unknown) => nativeProgram!.document(value, async (projectPath, files) => {
     await projectAccess.assetFiles(projectPath, files);
   }), 'listener');
-  handle('link:ma2-export-plugin', async () => {
+  handle('link:ma2-export-plugin', async (_event, payload: unknown) => {
+    if (payload !== undefined) {
+      try {
+        const target = ma2PluginInstallSchema.parse(payload);
+        const result = await installMidiPlugin(target, ma2MidiFiles(ma2PluginLua, ma2PluginXml, ma2MidiLua, ma2MidiSetup), {
+          guard: () => holdForShow(showGateNow, 'ma2.connect'), manager: ma2Network, localDirectory: detectOnpcDirectory,
+          selectDrive: async () => {
+            const picked = await dialog.showOpenDialog({ title: '选择 U 盘最外层，将写入 gma2 下的 plugins 文件夹', properties: ['openDirectory'] });
+            return picked.canceled ? null : picked.filePaths[0] ?? null;
+          },
+          confirm: async message => (await dialog.showMessageBox(mainWindow!, {
+            type: 'warning', title: '安装 MIDI 插件到控台', message, noLink: true, defaultId: 0, cancelId: 0,
+            detail: '请确认控台已停播且打开的是测试副本。将写入插件文件并导入两个空闲插件位。不会运行插件、修改 MIDI Remote 或保存 Show。',
+            buttons: ['取消', '确认安装到此副本']
+          })).response === 1
+        });
+        if (result) await logger.record({ level: 'info', category: 'operator', device: 'MA2', message: result, result: 'succeeded' });
+        return result;
+      } catch (error) {
+        await logger.record({ level: 'error', category: 'device', device: 'MA2', message: '安装 MIDI 插件失败：' + String(error), result: 'failed' });
+        throw error;
+      }
+    }
     const selected = await dialog.showOpenDialog({ title: '选择 MA2 插件导出位置', properties: ['openDirectory', 'createDirectory'] });
     if (selected.canceled || !selected.filePaths[0]) return null;
     const directory = await mkdtemp(join(selected.filePaths[0], 'TBLINK-MA2-Bridge-'));
     try {
-      for (const [name, content] of [['tblink_bridge.lua', ma2PluginLua], ['tblink_bridge.xml', ma2PluginXml], ['安装说明.md', ma2PluginInstructions]]) {
+      for (const [name, content] of [['tblink_bridge.lua', ma2PluginLua], ['tblink_bridge.xml', ma2PluginXml], ['安装说明.md', ma2PluginInstructions], ...ma2MidiFiles(ma2PluginLua, ma2PluginXml, ma2MidiLua, ma2MidiSetup)]) {
         if (!name || content === undefined) throw new Error('MA2 插件文件缺失，请重新安装联动台');
         await writeFile(join(directory, name), content, { flag: 'wx' });
       }
@@ -1495,7 +1708,7 @@ function registerIpc(
       return status;
     };
     await logger.record({ level: 'info', category: 'device', device: 'MA2', message: '开始登录控台', details: { host: initial.settings?.host } });
-    const result = request ? await ma2NetworkSetup.connectFromForm(request, login,
+    const result = request && !initial.settings?.midi ? await ma2NetworkSetup.connectFromForm(request, login,
       () => { checkTarget(); holdForShow(showGateNow, 'ma2.networkSetup'); },
       async plan => { await logger.record({ level: 'info', category: 'device', device: 'MA2', message: '连接时准备电脑网卡', details: { host: plan.host, adapter: plan.adapter.name, address: plan.address, prefix: plan.prefix, needsChange: plan.needsChange, previousError: ma2Network.status().error } }); }
     ) : await login();
@@ -1662,7 +1875,7 @@ function registerIpc(
     catch (error) { await recordMa2Failure('读取执行器页面目录', `读取执行器页面目录失败：${String(error)}`, error); throw error; }
   });
   handle('link:ma2-live-connect', async (_event, value: unknown) => {
-    const request = ma2LiveConnectSchema.parse(value); knownSecrets.add(request.password);
+    const request = ma2LiveConnectSchema.parse(value); if (request.network.host !== 'midi') knownSecrets.add(request.password);
     try {
       const snapshot = await ma2Network.live().connect(request);
       const channel = ma2Network.live().buttonChannel(request);
@@ -1677,7 +1890,7 @@ function registerIpc(
     catch (error) { await logger.record({ level: 'error', category: 'device', device: 'MA2', message: `实时推杆读取失败：${String(error)}`, result: 'failed' }); throw error; }
   });
   handle('link:ma2-live-input', async (_event, value: unknown) => {
-    try { ma2Network.live().input(ma2LiveInputSchema.parse(value)); }
+    try { await ma2Network.live().input(ma2LiveInputSchema.parse(value)); }
     catch (error) { await logger.record({ level: 'error', category: 'device', device: 'MA2', message: `推杆操作未完成：${String(error)}`, result: 'failed' }); throw error; }
   });
   handle('link:ma2-live-release', () => ma2Network.live().release());
@@ -2478,6 +2691,84 @@ function registerIpc(
   });
   obs.liveEditor.subscribe(() => sendToRenderer('link:obs-live-changed', null));
   handle('link:obs-output-status', () => obs.readOutputStatus());
+  handle('link:obs-projector-displays', () => obs.readProjectorDisplays());
+  handle('link:obs-projector-open', (_event, value: unknown) => obs.openProjector(obsProjectorSelectionSchema.parse(value)));
+  const editorHost = app.isPackaged ? join(process.resourcesPath, 'phosphor-host/tblink-phosphor-host.exe')
+    : join(__dirname, '../../../../tools/phosphor-host/bin/tblink-phosphor-host.exe');
+  function lampWorkspace(id: 'qlc' | 'madrix', product: 'QLC+' | 'MADRIX 5', executable: string): NativeEditorWorkspace {
+    const workspace = new NativeEditorWorkspace(editorHost, join(app.getPath('userData'), id + '-runtime.json'),
+      message => sendToRenderer('link:' + id + '-closed', message), product);
+    handle('link:' + id + '-position', (_event, value: unknown) =>
+      workspace.position(mainWindow!.getNativeWindowHandle().readBigUInt64LE().toString(), vjEditorBoundsSchema.nullable().parse(value)));
+    handle('link:' + id + '-choose', async () => {
+      const choice = await dialog.showOpenDialog(mainWindow!, { title: '选择已安装的 ' + product + ' 主程序', properties: ['openFile'],
+        filters: [{ name: executable, extensions: ['exe'] }] });
+      if (choice.canceled || !choice.filePaths[0]) return false;
+      await workspace.select(choice.filePaths[0]);
+      return true;
+    });
+    return workspace;
+  }
+  qlcWorkspace = lampWorkspace('qlc', 'QLC+', 'qlcplus5.exe');
+  madrixWorkspace = lampWorkspace('madrix', 'MADRIX 5', 'MADRIX.exe');
+  let qlcInstallation: Promise<void> | null = null;
+  handle('link:qlc-install', () => {
+    if (!process.env.LOCALAPPDATA) throw new Error('无法确定本机的软件安装目录。');
+    qlcInstallation ??= installQlc(process.env.LOCALAPPDATA, fetch)
+      .then(executable => qlcWorkspace!.select(executable))
+      .finally(() => { qlcInstallation = null; });
+    return qlcInstallation;
+  });
+  handle('link:madrix-download', () => shell.openExternal('https://www.madrix.com/download/MADRIX_Full_Install.exe'));
+  const drops = new PhosphorDropBridge(offer => {
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+    const pt = screen.screenToDipPoint(offer), bounds = mainWindow.getContentBounds(), zoom = mainWindow.webContents.getZoomFactor();
+    sendToRenderer('link:phosphor-drop', { id: offer.id, x: (pt.x - bounds.x) / zoom, y: (pt.y - bounds.y) / zoom });
+  }, error => { void logger.record({ level: 'error', category: 'device', device: 'VJ', message: error.message }); });
+  handle('link:phosphor-drop-accept', (_event, id: unknown) => drops.accept(z.string().uuid().parse(id)));
+  phosphorWorkspace = new NativeEditorWorkspace(editorHost, join(app.getPath('userData'), 'phosphor-runtime.json'),
+    message => sendToRenderer('link:phosphor-closed', message), 'Phosphor', drops);
+  handle('link:phosphor-position', async (_event, value: unknown) => {
+    const bounds = vjEditorBoundsSchema.nullable().parse(value);
+    await phosphorWorkspace!.position(mainWindow!.getNativeWindowHandle().readBigUInt64LE().toString(), bounds);
+  });
+  handle('link:phosphor-choose', async () => {
+    const choice = await dialog.showOpenDialog(mainWindow!, { title: '选择 Phosphor 编辑器', properties: ['openFile'],
+      filters: [{ name: 'Phosphor.exe', extensions: ['exe'] }] });
+    if (choice.canceled || !choice.filePaths[0]) return false;
+    await phosphorWorkspace!.select(choice.filePaths[0]);
+    return true;
+  });
+  handle('link:vj-state', () => obs.getSnapshot().status === 'connected'
+    ? obs.vj.readSetup(() => obs.readProjectorDisplays()) : obs.vj.snapshot());
+  obs.vj.subscribe(state => sendToRenderer('link:vj-engine-state', state));
+  handle('link:vj-frame', (_event, target: unknown) => obs.readVjFrame(vjFrameTargetSchema.parse(target)));
+  handle('link:vj-resume', async () => { await vjControl.resume(); return obs.vj.snapshot(); });
+  handle('link:vj-canvas-transport', async (_event, value: unknown) => {
+    const action = z.enum(['prepare', 'play', 'pause']).parse(value);
+    if (action !== 'prepare') vjControl.take();
+    return obs.vj.canvasTransport(action);
+  });
+  handle('link:vj-launch', (_event, value: unknown) => {
+    const clip = vjLaunchSchema.parse(value);
+    return launchVjMedia(clip, vjControl.take(), Boolean(clip.canvasMix));
+  });
+  handle('link:vj-group', (_event, value: unknown, editing: unknown) => launchVjMedia(vjGroupLaunchSchema.parse(value), vjControl.take(), z.boolean().optional().parse(editing)));
+  handle('link:vj-blackout', (_event, value: unknown) => obs.vj.blackout(z.boolean().parse(value)));
+  handle('link:vj-mix', (_event, value: unknown) => obs.vj.mixTo(vjMixSchema.parse(value)));
+  handle('link:vj-eject', (_event, value: unknown) => {
+    const deck = vjDeckSchema.parse(value);
+    ++vjIntent;
+    vjLaunchSequence.delete(deck);
+    return obs.vj.eject(deck);
+  });
+  handle('link:vj-map-output', async (_event, value: unknown) => {
+    const output = vjMapOutputSchema.parse(value);
+    if (output.assets?.length) await ensureVjAccess();
+    await obs.vj.map(output, await resolveVjRegionAssets(output.assets));
+  });
+  handle('link:vj-test-pattern', (_event, value: unknown) => obs.vj.testPattern(vjTestPatternSchema.parse(value)));
+  handle('link:vj-drag-geometry', (_event, value: unknown) => obs.vj.dragGeometry(vjGeometryDragSchema.parse(value)));
   handle('link:obs-live-scene', () => obs.liveEditor.read());
   // A scene switched in OBS during a song: the song's picture decides whether it was taken over by hand (R8).
   obs.subscribeProgramScene(sceneName => nativeObs?.programSceneChanged(sceneName));
@@ -2558,20 +2849,6 @@ function registerIpc(
     localConnection ??= reconnector.manual(connectLocalObs).finally(() => { localConnection = undefined; });
     return localConnection;
   });
-  let liveBridgeInstalled = false;
-  let liveBridgeInstallation: Promise<'installed' | 'unchanged'> | null = null;
-  const ensureLiveBridge = async (): Promise<void> => {
-    if (liveBridgeInstalled) return;
-    liveBridgeInstallation ??= installObsLiveBridge(app.isPackaged
-      ? join(process.resourcesPath, 'obs/tblink-realtime-preview.dll')
-      : join(__dirname, '../../../../tools/obs/native-preview/tblink-realtime-preview.dll'));
-    try {
-      await liveBridgeInstallation;
-      liveBridgeInstalled = true;
-    } finally {
-      liveBridgeInstallation = null;
-    }
-  };
   let liveAddress: string | null = null;
   let bridgeMaintenance = false;
   let bridgeMaintenanceTask: Promise<void> | null = null;
@@ -2582,7 +2859,6 @@ function registerIpc(
         ? join(process.resourcesPath, 'obs/tblink-realtime-preview.dll')
         : join(__dirname, '../../../../tools/obs/native-preview/tblink-realtime-preview.dll'),
       allowElevation ? elevateObsPluginInstall : undefined);
-      liveBridgeInstalled = true;
       return result === 'installed';
     },
     process: async () => {
@@ -2632,7 +2908,7 @@ function registerIpc(
     if (showRunning()) throw new Error('请先停止播放，再修复 OBS 组件');
     if (bridgeMaintenance) throw new Error('正在修复 OBS 组件，请稍等');
     bridgeMaintenance = true;
-    livePreview.close(); liveAddress = null; liveBridgeInstalled = false;
+    livePreview.close(); liveAddress = null;
     try {
       await obsSetupLog.record({ level: 'info', category: 'device', device: 'obs', result: 'running', message: '开始检查 OBS 预览组件：安装、连接和画面验证' });
       bridgeMaintenanceTask = bridgeSetup.repair();
@@ -2648,7 +2924,6 @@ function registerIpc(
     if (bridgeMaintenanceTask) await bridgeMaintenanceTask;
     if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 未连接');
     try {
-      await ensureLiveBridge();
       liveAddress ??= (await requireProfile(profileStore)).obs.webSocketUrl;
       return await livePreview.next(liveAddress);
     }

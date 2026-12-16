@@ -4,6 +4,21 @@ import { CueRuntime, isMtcSampleContinuous } from './cue-runtime';
 import { frameNumberToTimecode, type MtcSample } from './mtc-timecode';
 
 describe('CueRuntime', () => {
+  it('从中途播放只记录一次跳过的 Cue，重新布防相同数量的另一批 Cue 不串歌', () => {
+    const value = project(), item = value.rundown[0]!;
+    value.rundown.push({ ...item, id: 'other', cues: item.cues.map(cue => ({ ...cue, id: 'other-' + cue.id })) });
+    const runtime = new CueRuntime(value);
+    for (const id of ['item', 'other']) {
+      runtime.selectItem(id);
+      runtime.beginPreflight('live');
+      const armed = runtime.arm(sample(30, 0));
+      expect(armed.missedCueIds).toEqual([id === 'item' ? 'cue-1' : 'other-cue-1']);
+      expect(runtime.ingest(sample(31, 33)).missedCueIds).toBe(armed.missedCueIds);
+      runtime.stop();
+      runtime.completeStop();
+    }
+  });
+
   it('后台观察模式不派发或认领执行结果，不能被通用 MIDI 绕过断流保护', () => {
     const value = { ...project(), playbackSource: 'internal' as const };
     const runtime = new CueRuntime(value); runtime.selectItem('item'); runtime.beginPreflight('live');

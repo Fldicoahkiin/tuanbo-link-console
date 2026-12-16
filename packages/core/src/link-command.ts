@@ -4,6 +4,7 @@ import {
   mtcFrameRateSchema,
   outputCanvasSchema,
   parseLinkProject,
+  requiredSchemaVersion,
   linkProjectSchema,
   validateItemRelations,
   p1StartTriggerSchema,
@@ -21,6 +22,7 @@ import {
   type LinkMediaFolder,
   type LinkMediaAsset,
   type LinkProject,
+  type VjConfiguration,
   type MtcFrameRate,
   type OutputCanvas,
   type P1StartTrigger,
@@ -412,10 +414,26 @@ export function removeMediaAssetCommand(assetId: string, now?: TimestampProvider
   return createCommand('删除媒体素材', (project) => {
     const index = project.mediaAssets.findIndex((asset) => asset.id === assetId);
     if (index < 0) throw new Error(`媒体素材不存在：${assetId}`);
-    const referencedBy = project.rundown.find((item) => item.referenceMediaClips.some((clip) => clip.assetId === assetId));
+    const referencedBy = project.rundown.find(item => item.referenceMediaClips.some(clip => clip.assetId === assetId)
+      || item.cues.some(cue => cue.actions.some(action => action.kind === 'vj.launch' && action.assetId === assetId)));
     if (referencedBy) throw new Error(`素材还在被节目「${referencedBy.title}」的时间线使用`);
+    const group = project.vj?.groups.find(group => group.slots.some(slot => slot.assetId === assetId));
+    if (group) throw new Error(`素材还在 VJ 换场「${group.name}」中，请先移除它`);
+    const screens = [...(project.vj?.screens ?? []), ...(project.vj?.groups.flatMap(group => group.screens ?? []) ?? [])];
+    if (screens.some(screen => screen.regions.some(region => region.source?.kind === 'asset' && region.source.assetId === assetId))) {
+      throw new Error('素材还在 VJ 大屏区域使用，请先更换区域来源');
+    }
+    if (project.vj) project.vj.clips = project.vj.clips.filter(clip => clip.assetId !== assetId);
     project.mediaAssets.splice(index, 1);
   }, now);
+}
+
+export function setVjConfigurationCommand(configuration: VjConfiguration): LinkCommand {
+  return createCommand('修改 VJ 配置', project => {
+    project.vj = structuredClone(configuration);
+    const version = requiredSchemaVersion(project);
+    if (project.schemaVersion < version) project.schemaVersion = version;
+  });
 }
 
 export function setReferenceAudioCommand(

@@ -27,8 +27,10 @@ export type MidiPort = {
   onStateChange(listener: () => void): () => void;
 };
 export type MidiOutput = MidiPort & {
-  /** Queued in order; a failure closes the port and is reported through `closedReason`. */
+  /** Queue in order without waiting. Clock ticks learn of failures through `closedReason`. */
   send(data: readonly number[]): void;
+  /** Resolves when main accepts the message. A failure also closes the port and sets `closedReason`. */
+  sendWithReceipt(data: readonly number[]): Promise<void>;
 };
 export type MidiInput = MidiPort & {
   onMessage(listener: (message: MidiMessage) => void): () => void;
@@ -162,11 +164,16 @@ class NativePort implements MidiInput, MidiOutput {
   }
 
   send(data: readonly number[]): void {
+    void this.sendWithReceipt(data);
+  }
+
+  sendWithReceipt(data: readonly number[]): Promise<void> {
     if (this.type !== 'output') throw new Error('MIDI 输入不能发送消息');
     const handle = this.handle;
     if (handle === null || this.connection !== 'open') throw new Error(this.closedReason ?? `MIDI 接口「${this.name}」还没打开`);
-    void this.service.bridge.sendMidi({ version: 1, handle, bytes: [...data] })
-      .catch((error: unknown) => this.lost(handle, error instanceof Error ? error.message : String(error), true));
+    const sent = this.service.bridge.sendMidi({ version: 1, handle, bytes: [...data] });
+    void sent.catch((error: unknown) => this.lost(handle, error instanceof Error ? error.message : String(error), true));
+    return sent;
   }
 
   onMessage(listener: (message: MidiMessage) => void): () => void {

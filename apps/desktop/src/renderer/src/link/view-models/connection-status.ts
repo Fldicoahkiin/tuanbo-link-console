@@ -9,6 +9,7 @@ export type ConnectionStatus = { state: 'ready' | 'warning' | 'error' | 'checkin
 export function ma2EditingConnectionStatus(input: {
   method: 'network' | 'local' | 'midi';
   network: Pick<Ma2NetworkStatus, 'state' | 'error' | 'relogin' | 'pluginWait'> | null;
+  midiEditor?: boolean;
   networkError: string | null;
   local: { status: 'disconnected' | 'connecting' | 'ready' | 'error'; error: string | null };
   bridge: ConnectionCheck | undefined;
@@ -20,6 +21,13 @@ export function ma2EditingConnectionStatus(input: {
     return { state: input.local.status === 'error' ? 'error' : 'idle', value: '未连接', detail: input.local.error ?? '还没连接本机控台' };
   }
   if (input.networkError) return { state: 'error', value: '连接异常', detail: input.networkError };
+  if (input.midiEditor) {
+    if (input.network?.state === 'connected') return input.bridge?.state === 'error'
+      ? { state: 'warning', value: '读写异常', detail: '控台已通过 MIDI 回复，读写检查失败。' + input.bridge.detail }
+      : { state: 'ready', value: '已连接', detail: input.bridge?.state === 'ready' ? 'MIDI 编辑连接正常，读写检查已通过' : '控台已通过 MIDI 回复，读写时会再次核对' };
+    if (input.network?.state === 'connecting' || input.network?.state === 'authenticating') return { state: 'checking', value: '连接中', detail: '正在等待控台 MIDI 回复' };
+    return { state: input.network?.error ? 'error' : 'idle', value: '未连接', detail: input.network?.error ?? '请连接 MIDI 编辑接口' };
+  }
   const waiting = ma2NetworkWaitStatus(input.network);
   if (waiting) return waiting;
   // The word and the colour say the same thing: a network login with a failed read/write check is not "connected".
@@ -68,7 +76,7 @@ export function midiConnectionStatus(input: {
   if (!portName) return { state: 'idle', value: '未配置', detail: '请在音频与 MIDI 中选择接口' };
   if (input.inventoryPending) return { state: 'checking', value: '检测中', detail: `正在读取 Windows 接口：${portName}` };
   // An open port says nothing about the console: "已连接" here read as "the lights will run" (2026-10-28, picture 3).
-  if (open) return { state: 'ready', value: '接口已打开', detail: `${portName}；接口已打开。控台有没有收到、在不在跑灯，要看控台的时间码窗口` };
+  if (open) return { state: 'ready', value: '接口已打开', detail: `接口「${portName}」已打开。请在相连的软件或设备中确认 MIDI 信号。` };
   if (check?.state === 'checking') return { state: 'checking', value: '连接中', detail: check.detail };
   if (check?.state === 'waiting' || check?.state === 'blocked') return { state: 'idle', value: check.state === 'waiting' ? '等待中' : '未执行', detail: check.detail };
   if (!available) return { state: 'error', value: '未连接', detail: `${portName}；找不到这个接口，或有重名接口` };

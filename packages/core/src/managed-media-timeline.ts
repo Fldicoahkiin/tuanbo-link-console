@@ -5,10 +5,10 @@ import type {
   ReferenceCanvasTransform,
   RundownItem
 } from '@tb/schema';
-import { frameNumberToTimecode, millisecondsToFrameNumber } from './mtc-timecode';
+import { frameNumberToTimecode } from './mtc-timecode';
 import { audioContainsMediaSource } from './audio-edit';
 import { clipObsTransform } from './media-obs-transform';
-import { resolveTimelineClipSpan } from './timeline-state';
+import { frameAtMilliseconds, resolveTimelineClipSpan } from './timeline-state';
 
 export const MANAGED_OBS_SCENE_NAME = '团播联动台输出';
 export const MANAGED_OBS_SOURCE_PREFIX = '团播联动台·';
@@ -55,8 +55,8 @@ export type RefusedMediaClip = { clipId: string; reason: string };
 
 /** The playback timeline: refuses the song when any clip cannot be played (preflight
  * reports the reason as a blocking check; playback never starts with it). */
-export function compileManagedMediaTimeline(project: LinkProject, itemId: string): ManagedMediaTimeline {
-  const { refused, ...timeline } = collectManagedMediaTimeline(project, itemId);
+export function compileManagedMediaTimeline(project: LinkProject, itemId: string, assets?: ReadonlyMap<string, LinkMediaAsset>): ManagedMediaTimeline {
+  const { refused, ...timeline } = collectManagedMediaTimeline(project, itemId, assets);
   const first = refused[0];
   if (first) throw new Error(first.reason);
   return timeline;
@@ -65,11 +65,11 @@ export function compileManagedMediaTimeline(project: LinkProject, itemId: string
 /** The one media timeline compiler. The clips the output can play become events; the
  * ones it cannot are listed in `refused` instead of failing the song, for a reader (the
  * editor) that must still show a project the schema accepts while preflight blocks it. */
-export function collectManagedMediaTimeline(project: LinkProject, itemId: string): ManagedMediaTimeline & { refused: RefusedMediaClip[] } {
+export function collectManagedMediaTimeline(project: LinkProject, itemId: string, indexed?: ReadonlyMap<string, LinkMediaAsset>): ManagedMediaTimeline & { refused: RefusedMediaClip[] } {
   const item = requireItem(project, itemId);
-  const assets = new Map(project.mediaAssets.map((asset) => [asset.id, asset]));
-  const scenes = materialSceneTargets(project, itemId);
-  const sceneByLayer = new Map(scenes.filter(target => target.layerId).map(target => [`${target.asset.id}:${target.layerId}`, target]));
+  if (!item.referenceMediaClips.length) return { itemId, frameRate: project.timebase.frameRate, events: [], refused: [] };
+  const assets = indexed ?? new Map(project.mediaAssets.map(asset => [asset.id, asset]));
+  const sceneFor = itemScenes(project.projectId, itemId);
   const layerIndices = new Map(item.visualLayers.map((layer, index) => [layer.id, index]));
   const refused: RefusedMediaClip[] = [];
   const refuse = (clipId: string, reason: string): [] => { refused.push({ clipId, reason }); return []; };
@@ -77,8 +77,8 @@ export function collectManagedMediaTimeline(project: LinkProject, itemId: string
     const asset = assets.get(clip.assetId);
     if (!asset) return refuse(clip.id, `媒体素材不存在：${clip.assetId}`);
     if (asset.kind === 'audio' && audioContainsMediaSource(item.referenceAudio, asset.id)) return [];
-    const scene = sceneByLayer.get(`${asset.id}:${clip.layerId}`) ?? materialSceneNames(project.projectId, asset);
     if (!clip.layerId) return refuse(clip.id, `素材片段“${clip.label}”还没分配视觉图层`);
+    const scene = sceneFor(asset, clip.layerId);
     const layerIndex = layerIndices.get(clip.layerId);
     if (layerIndex === undefined) return refuse(clip.id, `素材片段“${clip.label}”引用不存在的视觉图层`);
     if (!item.visualLayers[layerIndex]?.visible) return [];
@@ -117,27 +117,42 @@ export function materialSceneNames(projectId: string, asset: Pick<LinkMediaAsset
   return { sceneName, sourceName: `${sceneName}·来源` };
 }
 
+type MaterialTarget = { asset: LinkMediaAsset; sceneName: string; sourceName: string; layerId?: string };
+
+/** First track in document order owns the base decoder, even if hidden.
+ * Timeline compilation and OBS setup must assign exactly the same names. */
+function itemScenes(projectId: string, itemId: string, extra?: MaterialTarget[]) {
+  const tracks = new Map<string, Map<string, MaterialTarget>>();
+  return (asset: LinkMediaAsset, layerId: string): MaterialTarget => {
+    let layers = tracks.get(asset.id);
+    if (!layers) { layers = new Map(); tracks.set(asset.id, layers); }
+    const cached = layers.get(layerId);
+    if (cached) return cached;
+    const base = materialSceneNames(projectId, asset);
+    let target: MaterialTarget = { asset, ...base };
+    if (layers.size) {
+      const sceneName = `${base.sceneName}·轨道·${stableHash(`${itemId}:${layerId}`)}`;
+      target = { asset, layerId, sceneName, sourceName: `${sceneName}·来源` };
+      extra?.push(target);
+    }
+    layers.set(layerId, target);
+    return target;
+  };
+}
+
 /** Separate decoders for the same asset on different tracks; sequential clips
  * on one track retain the existing two-slot preloader and source presentation. */
-export function materialSceneTargets(project: LinkProject, itemId?: string): Array<{ asset: LinkMediaAsset; sceneName: string; sourceName: string; layerId?: string }> {
+export function materialSceneTargets(project: LinkProject, itemId?: string): MaterialTarget[] {
   const result: ReturnType<typeof materialSceneTargets> = project.mediaAssets.map(asset => ({ asset, ...materialSceneNames(project.projectId, asset) }));
   const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
   for (const item of project.rundown) {
     if (itemId && item.id !== itemId) continue;
-    const firstLayer = new Map<string, string>();
-    const seen = new Set<string>();
+    const sceneFor = itemScenes(project.projectId, item.id, result);
     for (const clip of item.referenceMediaClips) {
       if (!clip.layerId) continue;
       const asset = assets.get(clip.assetId);
       if (!asset) continue;
-      if (!firstLayer.has(asset.id)) firstLayer.set(asset.id, clip.layerId);
-      if (firstLayer.get(asset.id) === clip.layerId) continue;
-      const key = `${asset.id}:${clip.layerId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const base = materialSceneNames(project.projectId, asset);
-      const sceneName = `${base.sceneName}·轨道·${stableHash(`${item.id}:${clip.layerId}`)}`;
-      result.push({ asset, layerId: clip.layerId, sceneName, sourceName: `${sceneName}·来源` });
+      sceneFor(asset, clip.layerId);
     }
   }
   return result;
@@ -156,7 +171,7 @@ export function clipOfMaterialSource(project: LinkProject, itemId: string, sourc
   const clips = [...new Set(starts.map(event => event.clipId))];
   if (!clips.length) throw new Error('这个素材不在当前这首歌里，没有记下它的位置。请在这首歌的时间线上调整');
   // The live canvas shows the clip under the editor's playhead; then the selected one; then the only one.
-  const frame = playheadMs === null ? null : millisecondsToFrameNumber(playheadMs, project.timebase.frameRate);
+  const frame = playheadMs === null ? null : frameAtMilliseconds(playheadMs, project.timebase.frameRate);
   const underPlayhead = frame === null ? undefined : starts.find(event => event.frameNumber <= frame && frame < (ends.get(event.clipId) ?? Infinity))?.clipId;
   const chosen = underPlayhead ?? (selectedClipId && clips.includes(selectedClipId) ? selectedClipId : clips.length === 1 ? clips[0]! : null);
   if (!chosen) throw new Error('这个素材在这首歌里有好几段，每段的位置各记各的。请先在时间线上选中要改的那一段，再拖');
@@ -171,6 +186,17 @@ export function lockedLayerMessage(layer: { name: string }): string { return `�
 
 export function managedMediaEventTimecode(event: ManagedMediaEvent, frameRate: MtcFrameRate) {
   return frameNumberToTimecode(event.frameNumber, frameRate);
+}
+
+/** First event strictly after the frame. Equal-frame stops and starts stay together. */
+export function firstMediaAfter(events: readonly ManagedMediaEvent[], frame: number): number {
+  let low = 0, high = events.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (events[middle]!.frameNumber <= frame) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
 function compareManagedMediaEvents(left: ManagedMediaEvent, right: ManagedMediaEvent): number {

@@ -53,9 +53,9 @@ void acknowledge(UINT32 request, UINT32 generation, int32_t code) {
   fflush(stdout); LeaveCriticalSection(&engine.output_lock);
 }
 // Each bin fits in three decimal digits, plus a separator or the final terminator.
-static BOOL format_spectrum(char text[4 * ANALYSIS_BINS], const unsigned char bins[ANALYSIS_BINS]) {
+static BOOL format_bins(char *text, const unsigned char *bins, UINT32 count) {
   char *next = text;
-  for (UINT32 i = 0; i < ANALYSIS_BINS; i++) {
+  for (UINT32 i = 0; i < count; i++) {
     if (i) *next++ = ',';
     int digits = snprintf(next, 4, "%u", (unsigned)bins[i]);
     if (digits < 1 || digits > 3) return FALSE;
@@ -68,8 +68,10 @@ DWORD WINAPI telemetry_worker(void *unused) {
   const char *states[] = { "empty", "ready", "playing", "paused", "stopped", "ended", "error" };
   double previous[ANALYSIS_BINS] = {0}, peaks[2] = {0}; unsigned char bins[ANALYSIS_BINS] = {0};
   int16_t samples[ANALYSIS_FRAMES * 2]; UINT32 monitor_epoch = 0;
-  char spectrum[4 * ANALYSIS_BINS];
-  BOOL spectrum_valid = format_spectrum(spectrum, bins), monitor_playing = FALSE;
+  unsigned char scope[SCOPE_POINTS], levels[HISTORY_POINTS] = {0};
+  memset(scope, 128, sizeof(scope));
+  char spectrum[4 * ANALYSIS_BINS], scope_text[4 * SCOPE_POINTS], level_text[4 * HISTORY_POINTS];
+  BOOL spectrum_valid = format_bins(spectrum, bins, ANALYSIS_BINS) && format_bins(scope_text, scope, SCOPE_POINTS) && format_bins(level_text, levels, HISTORY_POINTS), monitor_playing = FALSE;
   ULONGLONG last_analysis = 0;
   UINT32 sent = 0, interruptions = 0, reopens = 0, transient = 0; int32_t midi_error = 0, interruption = 0, reopen_result = 0, transient_code = 0;
   double late = 0, wake_gap = 0, midi_lock_wait = 0, audio_lock_wait = 0, midi_send = 0;
@@ -95,13 +97,16 @@ DWORD WINAPI telemetry_worker(void *unused) {
     if (analyze) {
       if (epoch != monitor_epoch) memset(previous, 0, sizeof(previous));
       playback_analyze(samples, previous, bins, peaks);
+      // Summarize only sampled programme audio. A seek starts a fresh level history.
+      playback_wave(samples, peaks, epoch != monitor_epoch || !monitor_playing, scope, levels);
       last_analysis = now;
     } else if (monitor_playing && !playing) {
       memset(previous, 0, sizeof(previous));
       memset(bins, 0, sizeof(bins));
       memset(peaks, 0, sizeof(peaks));
+      memset(scope, 128, sizeof(scope)); memset(levels, 0, sizeof(levels));
     }
-    if (analyze || (monitor_playing && !playing)) spectrum_valid = format_spectrum(spectrum, bins);
+    if (analyze || (monitor_playing && !playing)) spectrum_valid = format_bins(spectrum, bins, ANALYSIS_BINS) && format_bins(scope_text, scope, SCOPE_POINTS) && format_bins(level_text, levels, HISTORY_POINTS);
     monitor_playing = playing; monitor_epoch = epoch;
     // A WinMM send can block for a second while Windows is still creating a port, and the MIDI worker
     // holds midi_lock while it sends. Position telemetry never waits for it: busy means the last values.
@@ -117,7 +122,7 @@ DWORD WINAPI telemetry_worker(void *unused) {
     BOOL valid = spectrum_valid && size > 0 && size < (int)TELEMETRY_BYTES;
     if (valid) {
       int written = snprintf(message.bytes + size, TELEMETRY_BYTES - (size_t)size,
-        "%s]},\"midiTiming\":{\"wakeGapMs\":%.6f,\"midiLockWaitMs\":%.6f,\"audioLockWaitMs\":%.6f,\"sendMs\":%.6f}}\n", spectrum, wake_gap, midi_lock_wait, audio_lock_wait, midi_send);
+        "%s],\"waveLine\":[%s],\"envelope\":[%s]},\"midiTiming\":{\"wakeGapMs\":%.6f,\"midiLockWaitMs\":%.6f,\"audioLockWaitMs\":%.6f,\"sendMs\":%.6f}}\n", spectrum, scope_text, level_text, wake_gap, midi_lock_wait, audio_lock_wait, midi_send);
       valid = written > 0 && written < (int)TELEMETRY_BYTES - size; size += written;
     }
     message.length = valid ? (size_t)size : 0;
@@ -132,7 +137,7 @@ static DWORD WINAPI commands(void *unused) {
     UINT32 length = read_u32(header + 4), request = read_u32(header + 8), generation = read_u32(header + 12);
     UINT32 op = read_u32(header + 16), bytes = read_u32(header + 72);
     UINT32 device_bytes = read_u32(header + 76), name_bytes = read_u32(header + 92);
-    if (read_u32(header) != 0x34504254 || bytes > PATH_BYTES || device_bytes > DEVICE_BYTES || name_bytes > PORT_NAME_BYTES || length != 96 + bytes + device_bytes + name_bytes || !request || !generation || op < 1 || op > 13 || (op != 1 && op != 11 && bytes) || (op != 1 && op != 9 && op != 10 && op != 12 && device_bytes) || (op != 1 && name_bytes)) break;
+    if (read_u32(header) != 0x34504254 || bytes > PATH_BYTES || device_bytes > DEVICE_BYTES || name_bytes > PORT_NAME_BYTES || length != 96 + bytes + device_bytes + name_bytes || !request || !generation || op < 1 || op > 15 || (op != 1 && op != 11 && bytes) || (op != 1 && op != 9 && op != 10 && op != 12 && device_bytes) || (op != 1 && name_bytes)) break;
     if (bytes && fread(path, 1, bytes, stdin) != bytes) break;
     path[bytes] = 0;
     if (device_bytes && fread(device_id, 1, device_bytes, stdin) != device_bytes) break;
@@ -147,8 +152,12 @@ static DWORD WINAPI commands(void *unused) {
     // Prepare flags: bit 0 the PCM is still being decoded, bit 1 timecode without Full Frame messages.
     double base = read_f64(header + 80); UINT32 flags = read_u32(header + 88);
     BOOL valid = op == 6 ? isfinite(duration) && duration >= 0 && duration <= 30000 : duration == 0;
-    if (op == 13) {
-      valid = valid && base == 0 && flags == 0 && isfinite(volume) && volume >= 0 && volume <= 1;
+    if (op == 15) {
+      acknowledge(request, generation, valid ? midi_locate_current() : (int32_t)E_INVALIDARG);
+      continue;
+    }
+    if (op == 13 || op == 14) {
+      valid = valid && base == 0 && flags == 0 && isfinite(volume) && volume >= 0 && volume <= (op == 14 ? 9 : 1);
       if (valid) {
         EnterCriticalSection(&engine.lock);
         engine.master_gain = volume;
@@ -259,6 +268,9 @@ static DWORD WINAPI commands(void *unused) {
   SetEvent(engine.quit); CoUninitialize(); return 0;
 }
 int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--microphones") == 0) return print_microphones();
+  if ((argc == 3 || argc == 5) && strcmp(argv[1], "--record") == 0)
+    return record_audio(argv[2], argc == 5 ? argv[3] : NULL, argc == 5 ? (float)atof(argv[4]) : 0);
   if (argc == 2 && strcmp(argv[1], "--devices") == 0) return print_devices();
   if (argc == 2 && strcmp(argv[1], "--device-service") == 0) return serve_devices(true);
   if (argc == 2 && strcmp(argv[1], "--audio-device-service") == 0) return serve_devices(false);

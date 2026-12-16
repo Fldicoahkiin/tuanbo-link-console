@@ -2308,7 +2308,7 @@ end
 local function hex(data) return (data:gsub('.', hex_bytes)) end
 -- These catalog pages only contain native reads. Source and directory are
 -- checked again by the caller after it has resolved the Cue references.
-local function catalog_reply(prefix, read_page)
+local function catalog_reply(prefix, read_page, direct)
   assert(type(prefix) == 'string' and prefix:match('^TBLINK_CUES_[a-f0-9]+:$') and #prefix == 45, 'Invalid catalog request')
   local show = gma.show.getvar('SHOWFILE')
   local ok, value = pcall(function()
@@ -2318,12 +2318,13 @@ local function catalog_reply(prefix, read_page)
     return result
   end)
   if not ok then value = 'error:' .. hex(tostring(value)) end
+  if direct then return value end
   for at=1,#value,700 do gma.echo(prefix .. at .. ':' .. value:sub(at,at+699)) end
   gma.echo(prefix .. 'END:' .. #value)
 end
 local catalog_xml_page
-_G.TBLINK_CATALOG_XML = function(prefix, numbers, previous)
-  catalog_reply(prefix, function()
+_G.TBLINK_CATALOG_XML = function(prefix, numbers, previous, direct)
+  return catalog_reply(prefix, function()
     assert(#numbers > 0 and #numbers <= 32, 'Invalid Timecode page')
     local rows, remaining = {}, 131072
     local show = gma.show.getvar('SHOWFILE')
@@ -2351,10 +2352,10 @@ _G.TBLINK_CATALOG_XML = function(prefix, numbers, previous)
     if not previous then catalog_xml_page={id=prefix,show=show,xml=saved}
     elseif prior then catalog_xml_page=nil end
     return table.concat(rows,'/')
-  end)
+  end, direct)
 end
-_G.TBLINK_CATALOG_CUES = function(prefix, numbers, offset, width)
-  catalog_reply(prefix, function()
+_G.TBLINK_CATALOG_CUES = function(prefix, numbers, offset, width, direct)
+  return catalog_reply(prefix, function()
     local obj=gma.show.getobj
     assert(#numbers>0 and #numbers<=96 and offset>=0 and width>=1 and width<=128,'Invalid Cue page')
     local function page(k)
@@ -2385,7 +2386,7 @@ _G.TBLINK_CATALOG_CUES = function(prefix, numbers, offset, width)
       if rows[i]~='large' and read_row(k)~=rows[i] then rows[i]='changed' end
     end
     return table.concat(rows,'/')
-  end)
+  end, direct)
 end
 local function clear_transfer(net, received)
   if net and net.job and net.job.close then net.job.close(); net.job.close = nil end

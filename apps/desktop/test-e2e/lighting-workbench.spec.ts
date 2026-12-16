@@ -28,7 +28,7 @@ test(`灯光工作台 ${playbackSource} 效果绑定、拖放打点与保存`, a
     await nav.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
-    await page.getByLabel('MA2 连接方式').selectOption('network');
+    await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' }).check();
     await nav.getByRole('button', { name: '灯光工作台', exact: true }).click();
     await expect(page.getByRole('heading', { name: '跟着音乐编灯' })).toHaveCount(0);
     await expect(page.getByRole('region', { name: '灯光素材库' })).toBeVisible();

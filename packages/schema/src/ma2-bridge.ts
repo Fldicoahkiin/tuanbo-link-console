@@ -1,13 +1,24 @@
 import { z } from 'zod';
 export const ma2TimecodeFrameFormatSchema = z.enum(['24 FPS', '25 FPS', '30 FPS']);
-export const ma2NetworkSettingsSchema = z.object({
-  host: z.ipv4(), port: z.number().int().min(1).max(65535).default(30000), monitorPort: z.number().int().min(1).max(65535).default(30001),
+const editPort = z.string().min(1).max(256).refine(name => !name.includes('\0'));
+const deskSettings = z.object({
+  midi: z.object({ input: editPort, output: editPort }).strict().optional(),
+  host: z.union([z.ipv4(), z.literal('midi')]), port: z.number().int().min(1).max(65535).default(30000), monitorPort: z.number().int().min(1).max(65535).default(30001),
   username: z.string().trim().min(1).max(256).regex(/^[^"\\\u0000-\u001f\u007f]+$/),
   autoConnect: z.boolean().default(false)
 }).strict();
+export const ma2NetworkSettingsSchema = deskSettings.refine(s => s.host === 'midi'
+  ? Boolean(s.midi) && z.uuid().safeParse(s.username).success && !s.autoConnect
+  : !s.midi, '请选择双向 MIDI 编辑接口或有效的网络地址');
 export type Ma2NetworkSettings = z.infer<typeof ma2NetworkSettingsSchema>;
-export const ma2NetworkTargetSchema = ma2NetworkSettingsSchema.pick({ host: true, port: true, monitorPort: true, username: true });
+export const ma2NetworkTargetSchema = deskSettings.pick({ host: true, port: true, monitorPort: true, username: true });
 export type Ma2NetworkTarget = z.infer<typeof ma2NetworkTargetSchema>;
+export const ma2PluginInstallSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('usb') }).strict(),
+  z.object({ kind: z.literal('onpc') }).strict(),
+  z.object({ kind: z.literal('console'), network: ma2NetworkTargetSchema.strict().extend({ host: z.ipv4() }), connection: z.number().int().nonnegative() }).strict()
+]);
+export type Ma2PluginInstall = z.infer<typeof ma2PluginInstallSchema>;
 /** The bridge's answer to ASSIGNSEQ: the executor a Sequence was placed on. */
 export const ma2SequenceAssignmentSchema = z.object({ sequence: z.number().int().min(1).max(99999), executor: z.string().regex(/^[1-9]\d*\.[1-9]\d*$/) }).strict();
 export const ma2NetworkSaveSchema = z.object({ settings: ma2NetworkSettingsSchema, password: z.string().max(256).regex(/^[^"\\\u0000-\u001f\u007f]*$/).optional() }).strict();

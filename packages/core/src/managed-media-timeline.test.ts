@@ -7,6 +7,14 @@ import { audioTracks, audioSegments } from './audio-edit';
 import { resolveTimelineState } from './timeline-state';
 
 describe('managed media timeline', () => {
+  it('当前节目只为引用的素材计算来源名，不读取库里其他素材的名称', () => {
+    const project = projectWithClips([clip('one', 'video', 'layer-top', 0, 1000)]);
+    let reads = 0;
+    project.mediaAssets.push({ ...project.mediaAssets[0]!, id: 'unused', get name() { reads++; return '其他节目'; } });
+    expect(compileManagedMediaTimeline(project, 'item').events).toHaveLength(2);
+    expect(reads).toBe(0);
+    expect(materialSceneTargets(project)).toHaveLength(2);
+  });
   it('同一素材跨轨叠加使用独立来源和播放位置，同轨分割继续复用自己的解码器', () => {
     const project = projectWithClips([clip('one', 'video', 'layer-top', 0, 1000)]);
     const item = project.rundown[0]!;

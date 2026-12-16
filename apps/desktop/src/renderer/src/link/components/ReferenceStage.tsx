@@ -1,7 +1,7 @@
 import { ObsLiveCanvas, type ObsLiveMaterialEdits } from './ObsLiveCanvas';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import { obsItemPicture } from './obs-live-geometry';
-import { canvasTransformFromObs, stagePlacement, type LinkObsInventory, type ResolvedTimelineClip, type ResolvedTimelineState, type TimelineStateIndex } from '@tb/core/link';
+import { canvasTransformFromObs, stagePlacement, type LinkObsInventory, type ResolvedTimelineClip, type TimelineStateIndex } from '@tb/core/link';
 import type { LinkMediaAsset, OutputCanvas, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
 import { Boxes, MonitorPlay, RadioTower, Volume2 } from 'lucide-react';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -12,19 +12,19 @@ import { ObsPreviewLayer } from './ObsPreviewLayer';
 import { StageMediaContextMenu } from './StageMediaContextMenu';
 import { usePreviewMediaLifecycle } from './usePreviewMediaLifecycle';
 import { useCapturedDrag } from './useCapturedDrag';
-import { usePlayheadEffect, usePlayheadValue, type EditorPlayhead } from './editor-playhead';
+import { usePlayheadEffect, usePlayheadValue, useTimelineSegment, type EditorPlayhead } from './editor-playhead';
 import './stage-media-look.css';
 
 const NO_UPCOMING_CLIPS: readonly string[] = [];
 
 type Props = {
+  showOutputLabel?: boolean;
   /** The clips the output shows; the camera, if any, lies beneath them. */
   activeMediaClipIds?: ReadonlySet<string> | null;
   scenePreview?: { cueId: string; sceneName: string } | null;
   mutePreviewAudio?: boolean;
   itemTitle: string | null;
-  timelineIndex: Pick<TimelineStateIndex, 'upcomingVisualIds'> | null;
-  timelineState: ResolvedTimelineState | null;
+  timelineIndex: TimelineStateIndex | null;
   outputCanvas: OutputCanvas;
   selectedAsset: LinkMediaAsset | null;
   selectedClipId: string | null;
@@ -50,7 +50,6 @@ type Props = {
 };
 
 export function ReferenceStage(props: Props): JSX.Element {
-  const aspect = props.outputCanvas.width > props.outputCanvas.height ? 'landscape' : 'portrait';
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [snapGuides, setSnapGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
   const [mediaContext, setMediaContext] = useState<{ clip: ReferenceMediaClip; asset: LinkMediaAsset; x: number; y: number } | null>(null);
@@ -84,30 +83,31 @@ export function ReferenceStage(props: Props): JSX.Element {
       const placed = canvasTransformFromObs({ ...obsItemPicture(transform), flipX: transform.scaleX < 0, flipY: transform.scaleY < 0,
         cropPixels: { top: transform.cropTop, right: transform.cropRight, bottom: transform.cropBottom, left: transform.cropLeft } },
         { width: transform.sourceWidth, height: transform.sourceHeight }, { width: scene.width, height: scene.height });
-      const opacity = latest.current.timelineState?.clips.find(entry => entry.clip.id === clipId)?.clip.canvasTransform.opacity;
+      const opacity = latest.current.timelineIndex?.tracks.clips.find(entry => entry.clip.id === clipId)?.clip.canvasTransform.opacity;
       latest.current.onTransformClip(clipId, opacity === undefined ? placed : { ...placed, opacity });
     }
   }), []);
   // Clips starting within 2 s are loaded ahead; the stage draws again only when that list changes.
   const upcoming = usePlayheadValue(props.playhead, positionMs => props.obsStatus === 'connected'
     ? NO_UPCOMING_CLIPS : props.timelineIndex?.upcomingVisualIds(positionMs, positionMs + 2000) ?? NO_UPCOMING_CLIPS);
+  const timelineState = useTimelineSegment(props.playhead, props.obsStatus === 'connected' ? null : props.timelineIndex, upcoming);
   // Clips under a camera stay loaded (hidden), so the camera's end reveals them without reloading.
   const byLayer = useMemo(() => {
     const groups = new Map<string, ResolvedTimelineClip[]>();
     if (props.obsStatus === 'connected') return groups;
     const preload = new Set(upcoming);
-    for (const entry of props.timelineState?.clips ?? []) {
+    for (const entry of timelineState?.clips ?? []) {
       if (!entry.layer || (!entry.visual && !entry.covered && !preload.has(entry.clip.id))) continue;
       const group = groups.get(entry.layer.id);
       if (group) group.push(entry);
       else groups.set(entry.layer.id, [entry]);
     }
     return groups;
-  }, [props.obsStatus, props.timelineState, upcoming]);
-  const activeClipCount = props.timelineState?.activeClipIds.length ?? 0;
+  }, [props.obsStatus, timelineState, upcoming]);
+  const activeClipCount = timelineState?.activeClipIds.length ?? 0;
   const onAir = (clipId: string): boolean => props.activeMediaClipIds?.has(clipId) === true;
-  const audibleClipIds = new Set(props.mutePreviewAudio ? [] : props.timelineState?.activeAudioClipIds.filter(onAir) ?? []);
-  const standaloneAudio = props.timelineState?.clips.filter((entry) => audibleClipIds.has(entry.clip.id) && entry.asset.kind === 'audio') ?? [];
+  const audibleClipIds = new Set(props.mutePreviewAudio ? [] : timelineState?.activeAudioClipIds.filter(onAir) ?? []);
+  const standaloneAudio = timelineState?.clips.filter((entry) => audibleClipIds.has(entry.clip.id) && entry.asset.kind === 'audio') ?? [];
   const canvas = props.outputCanvas;
   const obsCanvasMatches = props.obsInventory?.videoSettings?.baseWidth === canvas.width
     && props.obsInventory.videoSettings.baseHeight === canvas.height;
@@ -120,12 +120,14 @@ export function ReferenceStage(props: Props): JSX.Element {
     props.onDropObsResource(resource, props.playhead.read());
   };
 
-  if (props.obsStatus === 'connected') return <section className="reference-stage panel">
+  if (props.obsStatus === 'connected') return <section className="reference-stage panel" aria-label="直播输出画布">
+    {props.showOutputLabel && <span className="vj-center-caption">直播实时输出</span>}
     <div className="stage-canvas"><ObsLiveCanvas material={materialEdits} /></div>
   </section>;
   return <section className="reference-stage panel">
+    {props.showOutputLabel && <span className="vj-center-caption">节目预览</span>}
     <div
-      className={`stage-canvas ${aspect}`}
+      className={`stage-canvas ${canvas.width > canvas.height ? 'landscape' : 'portrait'}`}
       ref={stageRef}
       onDragOver={(event) => { if (event.dataTransfer.types.includes(OBS_DRAG_TYPE)) event.preventDefault(); }}
       onDrop={dropObs}
@@ -140,7 +142,7 @@ export function ReferenceStage(props: Props): JSX.Element {
           onContextMenu={(event) => event.preventDefault()}
           onTransform={() => { throw new Error('整个 OBS 场景的画面请在 OBS 里调整'); }}
         /> : null}
-        {[...(props.timelineState?.layers ?? [])].reverse().map((layerState, reverseIndex) => {
+        {[...(timelineState?.layers ?? [])].reverse().map((layerState, reverseIndex) => {
           const layer = layerState.layer;
           if (!layer.visible) return null;
           const zIndex = reverseIndex + 2;
@@ -190,7 +192,7 @@ export function ReferenceStage(props: Props): JSX.Element {
     </footer>
     {mediaContext ? <StageMediaContextMenu
       context={mediaContext}
-      topLayerId={props.timelineState?.layers[0]?.layer.id ?? null}
+      topLayerId={timelineState?.layers[0]?.layer.id ?? null}
       onClose={() => setMediaContext(null)}
       onTransform={(transform) => props.onTransformClip(mediaContext.clip.id, transform)}
       onMoveToTop={() => props.onMoveClipToTop(mediaContext.clip.id)}

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, type LinkCue } from '@tb/schema';
-import { emptyInternalPlayerState, type ResolvedTimelineState } from '@tb/core/link';
+import { emptyInternalPlayerState, type TimelineTracks } from '@tb/core/link';
 import { PlayerViewStore } from '../stores/player-view-store';
 import type { ProjectPlayer } from './ProjectPlayerControls';
 import type { EditorPlayhead } from './editor-playhead';
@@ -86,7 +86,7 @@ vi.stubGlobal('React', React);
 vi.mock('../view-models/link-desktop-view-model', () => ({ linkDesktopViewModel: {
   resolveReferenceAudioUrl: vi.fn(() => Promise.resolve('blob:audio')), inspectMediaAssets: vi.fn(() => Promise.resolve({}))
 } }));
-const seen = vi.hoisted(() => ({ states: [] as ResolvedTimelineState[], playhead: null as EditorPlayhead | null, scene: undefined as { cueId: string } | null | undefined }));
+const seen = vi.hoisted(() => ({ states: [] as TimelineTracks[], playhead: null as EditorPlayhead | null, scene: undefined as { cueId: string } | null | undefined }));
 type Timeline = React.ComponentProps<typeof ReferenceTimeline>;
 let timeline: Timeline;
 vi.mock('./ReferenceTimeline', () => ({ ReferenceTimeline: (props: Timeline) => {
@@ -183,6 +183,7 @@ describe('播放时编辑器不每帧重画（0.5.9 E2）', () => {
     const moves: number[] = [];
     seen.playhead?.subscribeFrame(positionMs => moves.push(positionMs));
 
+    const before = seen.states.at(-1);
     renders = 0;
     // 200 clock events 5 ms apart, one frame each: 1.5 s → 2.5 s, across camera a's start at 2 s.
     for (let step = 1; step <= 200; step += 1) {
@@ -197,5 +198,6 @@ describe('播放时编辑器不每帧重画（0.5.9 E2）', () => {
     expect(seen.playhead?.read()).toBe(2_500);
     expect(seen.scene?.cueId).toBe('a');
     expect(seen.states.at(-1)?.itemId).toBe('song');
+    expect(seen.states.at(-1)).toBe(before);
   });
 });

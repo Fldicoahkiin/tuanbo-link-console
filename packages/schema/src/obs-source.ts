@@ -26,3 +26,23 @@ export const obsSourceApplySchema = z.object({ inputName: obsSourceNameSchema, s
 export type ObsSourceSettings = z.infer<typeof obsSourceSettingsSchema>;
 export type ObsSourceDraft = { inputName: string; sceneName: string; sceneItemId: number; kind: ObsSourceKind };
 export type ObsSourceOption = { label: string; value: string; enabled: boolean };
+
+// GetMonitorList reports the layout of the OBS computer, which can be a different machine.
+export const obsProjectorMonitorSchema = z.object({
+  monitorIndex: z.number().int().nonnegative(),
+  monitorName: z.string().min(1),
+  monitorWidth: z.number().int().positive(),
+  monitorHeight: z.number().int().positive(),
+  monitorPositionX: z.number().int(),
+  monitorPositionY: z.number().int()
+});
+export const obsProjectorDisplaysSchema = z.object({
+  connection: z.number().int().positive(),
+  monitors: z.array(obsProjectorMonitorSchema)
+});
+export const obsProjectorSelectionSchema = obsProjectorDisplaysSchema.pick({ connection: true }).extend({
+  monitor: obsProjectorMonitorSchema,
+  sceneName: z.string().min(1)
+});
+export type ObsProjectorDisplays = z.infer<typeof obsProjectorDisplaysSchema>;
+export type ObsProjectorSelection = z.infer<typeof obsProjectorSelectionSchema>;

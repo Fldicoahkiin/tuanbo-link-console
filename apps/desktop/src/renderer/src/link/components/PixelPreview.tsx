@@ -5,65 +5,15 @@ import { pixelAuditionLevelPercent } from '../view-models/pixel-materials';
 import { Pause, Play } from 'lucide-react';
 import { Button, IconButton } from '../ui';
 import { useDisplayPreferences } from '../stores/display-preferences-store';
-import { PixelSoundInput, pixelCueAt, pixelCueFrameUpdate, pixelFrameKey, readPixelMaterialFrames, pixelTimelinePosition } from '@tb/core/link';
-import type { NativePlayerStatus, MtcFrameRate, PixelCue, PixelMaterial, PixelTrack } from '@tb/schema';
+import { pixelMusicFrame, usesPixelMusic, PixelSoundInput, pixelCueAt, pixelFrameKey, pixelTimelinePosition } from '@tb/core/link';
+import type { PixelOutputTrack, NativePlayerStatus, MtcFrameRate, PixelCue, PixelMaterial } from '@tb/schema';
 import { EditorPlayhead } from './editor-playhead';
 import type { CanvasObjectId } from './pixel-canvas-geometry';
 import { PixelCanvasEditor } from './PixelCanvasEditor';
 import { usePixelWallAudition } from './usePixelWallAudition';
-import type { PixelPreviewRequest } from './pixel-preview.worker';
+import { previewSurface } from './pixel-preview-surface';
 
-type Frame = { points: PixelTrack['points']; volume: boolean; cue: PixelCue | null; source: PixelMaterial | null; width: number; height: number; ms: number; slice: number; level: number; depth: number };
-/** A slow preview keeps only the newest pending position; it never queues work on the show clock. */
-function previewSurface(canvas: HTMLCanvasElement, fail: (error: string) => void) {
-  const ctx = canvas.getContext('2d', { alpha: false });
-  if (!ctx) throw new Error('无法打开灯箱预览画布');
-  const worker = new Worker(new URL('./pixel-preview.worker.ts', import.meta.url), { type: 'module' });
-  let sent: Frame | null = null, pending: Frame | null = null, busy = false, closed = false;
-  let buffer: ArrayBuffer | undefined;
-  let failedCue: PixelCue | undefined;
-  function dispatch(): void {
-    if (closed || busy || !pending) return;
-    const frame = pending; pending = null;
-    if (frame.cue && frame.cue === failedCue) return;
-    if (failedCue) { failedCue = undefined; fail(''); }
-    const setup = !sent || frame.width !== sent.width || frame.height !== sent.height || frame.volume !== sent.volume || frame.depth !== sent.depth || frame.points !== sent.points;
-    const update = !setup && sent && frame.cue !== sent.cue ? pixelCueFrameUpdate(sent.cue, frame.cue) : undefined;
-    const length = (frame.volume ? 256 * 128 : frame.width * frame.height) * 4;
-    const pixels = buffer?.byteLength === length ? buffer : new ArrayBuffer(length);
-    const request: PixelPreviewRequest = { ms: frame.ms, depth: frame.depth, slice: frame.slice, level: frame.level, pixels, ...(setup ? { setup: { width: frame.width, height: frame.height, volume: frame.volume, points: frame.points, cue: frame.cue } } : update) };
-    sent = frame; busy = true; buffer = undefined;
-    const cue = frame.cue;
-    const frames = readPixelMaterialFrames(cue, frame.ms, (asset, index) => linkDesktopViewModel.readPixelVideo(asset, index));
-    if (!frames) { worker.postMessage(request, [pixels]); return; }
-    void frames.then(video => {
-      if (closed) return;
-      const transfers = new Set<ArrayBuffer>([pixels]);
-      for (const frame of [video.legacy, ...Object.values(video.layers)]) {
-        if (frame?.buffer instanceof ArrayBuffer) transfers.add(frame.buffer);
-      }
-      worker.postMessage({ ...request, video }, [...transfers]);
-    }).catch((reason: unknown) => {
-      if (closed) return;
-      busy = false; buffer = pixels; sent = null; failedCue = cue ?? undefined;
-      ctx?.clearRect(0, 0, canvas.width, canvas.height); fail(String(reason)); dispatch();
-    });
-  }
-  worker.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-    buffer = event.data; busy = false;
-    if (!closed && sent && (!pending || (pending.source === sent.source && pending.width === sent.width && pending.height === sent.height && pending.volume === sent.volume && pending.depth === sent.depth && pending.points === sent.points))) {
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(buffer), sent.volume ? 256 : sent.width, sent.volume ? 128 : sent.height), 0, 0);
-    }
-    dispatch();
-  };
-  worker.onerror = event => { closed = true; worker.terminate(); fail('灯箱预览失败：' + event.message); };
-  return {
-    draw(frame: Frame): void { pending = frame; dispatch(); },
-    close(): void { closed = true; worker.terminate(); }
-  };
-}
-
-type PreviewProps = { itemId: string; sourceKey: string; frameRate: MtcFrameRate; offsetMs: number; track: PixelTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean; onCommit?: ((patch: Partial<PixelMaterial>) => void) | undefined; toolsHost?: HTMLElement | null | undefined; objectToolsHost?: HTMLElement | null | undefined; selected?: CanvasObjectId | null; onSelect?: (id: CanvasObjectId) => void };
+type PreviewProps = { allowWall?: boolean; itemId: string; sourceKey: string; frameRate: MtcFrameRate; offsetMs: number; track: PixelOutputTrack; playhead: EditorPlayhead; material: PixelMaterial | null; audition: boolean; onCommit?: ((patch: Partial<PixelMaterial>) => void) | undefined; toolsHost?: HTMLElement | null | undefined; objectToolsHost?: HTMLElement | null | undefined; selected?: CanvasObjectId | null; onSelect?: (id: CanvasObjectId) => void };
 
 export function PixelPreview(props: PreviewProps): JSX.Element {
   const lowPower = useDisplayPreferences(state => state.lowPower);
@@ -72,13 +22,12 @@ export function PixelPreview(props: PreviewProps): JSX.Element {
 
 function LowPowerPreview(props: PreviewProps): JSX.Element {
   const [enabled, setEnabled] = useState(false);
-  return <>{enabled && <PreviewCanvas {...props} />}
-    <Button size="sm" variant="secondary" aria-pressed={enabled} onClick={() => setEnabled(!enabled)}>
+  return <><Button className="pixel-preview-toggle" size="sm" variant="secondary" aria-pressed={enabled} onClick={() => setEnabled(!enabled)}>
       {enabled ? '暂停灯箱预览' : '开启灯箱预览'}
-    </Button></>;
+    </Button>{enabled && <PreviewCanvas {...props} />}</>;
 }
 
-function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead, material, audition, onCommit, toolsHost, objectToolsHost, selected, onSelect }: PreviewProps): JSX.Element {
+function PreviewCanvas({ allowWall = true, itemId, sourceKey, frameRate, offsetMs, track, playhead, material, audition, onCommit, toolsHost, objectToolsHost, selected, onSelect }: PreviewProps): JSX.Element {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const surface = useRef<ReturnType<typeof previewSurface> | null>(null);
   const [elapsed] = useState(() => new EditorPlayhead());
@@ -87,7 +36,7 @@ function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead
     setTransient(material && patch ? { base: material, material: { ...material, ...patch } } : null);
   }, [material]);
   const visible = transient && transient.base === material && audition ? transient.material : material;
-  const wall = usePixelWallAudition(itemId, audition && material !== null);
+  const wall = usePixelWallAudition(itemId, allowWall && audition && material !== null);
   const { active: wallActive, draw: drawWall } = wall;
   const [error, setError] = useState('');
   const [view, setView] = useState<'volume' | 'slice'>(onCommit ? 'slice' : 'volume');
@@ -96,8 +45,8 @@ function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead
   const [slice, setSlice] = useState(0), [testLevel, setTestLevel] = useState(pixelAuditionLevelPercent);
   const native = useRef<NativePlayerStatus | null>(null);
   const sound = useRef(new PixelSoundInput());
-  const trackUsesSound = useMemo(() => track.cues.some(cue => !!cue.sound), [track.cues]);
-  const needsSound = audition ? !!material?.sound : trackUsesSound;
+  const trackUsesSound = useMemo(() => track.cues.some(cue => !!cue.sound || usesPixelMusic(cue)), [track.cues]);
+  const needsSound = audition ? !!material?.sound || usesPixelMusic(material) : trackUsesSound;
   useEffect(() => {
     native.current = null;
     if (needsSound) return linkDesktopViewModel.onNativePlaybackStatus(status => { native.current = status; });
@@ -120,8 +69,10 @@ function PreviewCanvas({ itemId, sourceKey, frameRate, offsetMs, track, playhead
       if (last === cue && frame === next && lastLevel === level) return;
       lastLevel = level;
       elapsed.set(ms - (cue?.startMs ?? 0) + (cue?.sourceOffsetMs ?? 0));
-      if (wallActive) drawWall(track, cue, ms, level);
-      surface.current?.draw({ cue, source: audition ? material : cue, ms, points: audition && !volume && !patchedOnly ? undefined : track.points, volume, width: track.width, height: track.height, depth: track.depth ?? 1, slice: Math.min(slice, (track.depth ?? 1) - 1), level });
+      const player = native.current;
+      const music = usesPixelMusic(cue) && player?.itemId === itemId && player ? pixelMusicFrame(player.analysis, player.sampleRate) : undefined;
+      if (wallActive) drawWall(track, cue, ms, level, music);
+      surface.current?.draw({ cue, music, source: audition ? material : cue, ms, groups: track.groups, points: audition && !volume && !patchedOnly ? undefined : track.points, volume, width: track.width, height: track.height, depth: track.depth ?? 1, slice: Math.min(slice, (track.depth ?? 1) - 1), level });
       last = cue; frame = next;
     }
     if (!audition) {

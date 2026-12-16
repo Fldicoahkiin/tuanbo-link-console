@@ -1,5 +1,6 @@
+import { dmxRequestSchema } from '@tb/schema';
 import { linkActionSchema, linkManagedMediaExecutionPayloadSchema, ma2PlaybackRequestSchema, type LicenseStatus } from '@tb/schema';
-import { nativePlayerControlSchema, p1FollowRequestSchema } from '@tb/schema';
+import { deskRequestSchema, nativePlayerControlSchema, p1FollowRequestSchema, vjMixSchema } from '@tb/schema';
 
 const publicCalls = new Set([
   'link:ma2-stage-stop', 'link:ma2-audition-control', 'link:ma2-play-cancel',
@@ -12,6 +13,7 @@ const publicCalls = new Set([
   'link:purchase-copy-code',
   'link:app-info', 'link:update-status', 'link:update-check', 'link:process-stop', 'link:obs-disconnect', 'link:ma2-network-disconnect',
   'link:obs-source-cancel', 'link:obs-live-close', 'link:ma2-read-cancel',
+  'link:vj-state', 'link:vj-eject',
   'link:ma2-discovery-cancel', 'link:p1-import-cancel',
   // Protecting unsaved work never waits for a license: the save itself follows the save rule.
   'link:set-document-state', 'link:resolve-unsaved-changes', 'link:save-response',
@@ -32,7 +34,17 @@ const workspaceSaveCalls = new Set(['link:save-project', 'link:save-lighting-fil
  * docs/LICENSE_IMPLEMENTATION.md, license-rules.test.ts). Anything that starts output or sends new content stays licensed.
  * Action MIDI decides by the same rule in one place, midiMessageNeedsLicense (packages/core midi-program.ts). */
 export function needsProductLicense(channel: string, value: unknown): boolean {
+  if (channel === 'link:desk-control') {
+    const input = dmxRequestSchema.parse(value);
+    return input.kind !== 'stop' && input.kind !== 'blackout' && input.kind !== 'status' && !(input.kind === 'monitor' && !input.open);
+  }
   if (publicCalls.has(channel)) return false;
+  if (channel === 'link:audio-desk') {
+    const request = deskRequestSchema.parse(value);
+    if (request.kind === 'exit' || request.kind === 'finish') return false;
+    if (request.kind === 'control' && ['stop','stopAll','pause'].includes(request.control.op)) return false;
+  }
+  if (channel === 'link:phosphor-position' || channel === 'link:madrix-position' || channel === 'link:qlc-position') return value !== null;
   if (channel === 'link:native-player-control') {
     const control = nativePlayerControlSchema.parse(value);
     return control.kind !== 'stop' && control.kind !== 'pause' && control.kind !== 'stop-mtc';
@@ -44,6 +56,8 @@ export function needsProductLicense(channel: string, value: unknown): boolean {
   // follow that went on meanwhile starts nothing (P4).
   if (channel === 'link:p1-follow') { const kind = p1FollowRequestSchema.parse(value).command.kind; return kind !== 'stop' && kind !== 'close' && kind !== 'adopt'; }
   if (channel === 'link:obs-execute-managed-media') return linkManagedMediaExecutionPayloadSchema.parse(value).event.phase === 'start';
+  if (channel === 'link:vj-blackout') return value !== true;
+  if (channel === 'link:vj-mix') return !vjMixSchema.parse(value).blackout;
   if (channel === 'link:obs-execute') {
     const action = linkActionSchema.parse(value);
     return !(action.kind === 'obs.mediaAction' && (action.action === 'stop' || action.action === 'pause')

@@ -146,6 +146,32 @@ static void midi_send_failed(MMRESULT code, BOOL *running) {
   else { engine.midi_transient++; engine.midi_transient_code = (int32_t)code; }
   *running = FALSE;
 }
+/* Both automatic relocation and an operator's locate use the same WinMM header under midi_lock. */
+static MMRESULT send_full_locked(double frame_position) {
+  unsigned char time[4];
+  timecode_parts((UINT64)floor(frame_position), engine.fps, engine.drop_frame, time);
+  const unsigned char begin[] = { 0xf0, 0x7f, 0x7f, 1, 1 };
+  memcpy(engine.full_frame, begin, 5); memcpy(engine.full_frame + 5, time, 4); engine.full_frame[9] = 0xf7;
+  MMRESULT result = midiOutLongMsg(engine.midi, &engine.midi_header, sizeof(MIDIHDR));
+  if (result == MMSYSERR_NOERROR) engine.midi_sent++;
+  return result;
+}
+
+HRESULT midi_locate_current(void) {
+  HRESULT result = E_FAIL;
+  EnterCriticalSection(&engine.midi_lock);
+  if (engine.midi && !engine.midi_suspended && !engine.midi_error && !engine.quarter_frames_only &&
+      !(engine.midi_header.dwFlags & MHDR_INQUEUE)) {
+    EnterCriticalSection(&engine.lock);
+    double position = timecode_frame_position(engine.offset_ms, engine.position_ms, engine.fps, engine.drop_frame);
+    BOOL active = engine.state == PLAYING || engine.state == PAUSED;
+    LeaveCriticalSection(&engine.lock);
+    if (active && send_full_locked(position) == MMSYSERR_NOERROR) result = S_OK;
+  }
+  LeaveCriticalSection(&engine.midi_lock);
+  return result;
+}
+
 DWORD WINAPI midi_worker(void *unused) {
   (void)unused;
   DWORD task = 0; HANDLE priority = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
@@ -193,15 +219,11 @@ DWORD WINAPI midi_worker(void *unused) {
       // Quarter frames alone relocate the receiver too, two frames later, once it has all eight.
       if (!engine.quarter_frames_only) {
         if ((engine.midi_header.dwFlags & MHDR_INQUEUE) != 0) { LeaveCriticalSection(&engine.midi_lock); continue; }
-        timecode_parts((UINT64)floor(frame_position), engine.fps, engine.drop_frame, time);
-        const unsigned char begin[] = { 0xf0, 0x7f, 0x7f, 1, 1 };
-        memcpy(engine.full_frame, begin, 5); memcpy(engine.full_frame + 5, time, 4); engine.full_frame[9] = 0xf7;
-        MMRESULT relocated = midiOutLongMsg(engine.midi, &engine.midi_header, sizeof(MIDIHDR));
+        MMRESULT relocated = send_full_locked(frame_position);
         if (relocated != MMSYSERR_NOERROR) { midi_send_failed(relocated, &running); LeaveCriticalSection(&engine.midi_lock); continue; }
-        engine.midi_sent++;
       }
       generation = current_generation; epoch = current_epoch; running = TRUE; piece = 0;
-      quarter = (UINT64)ceil(frame_position) * 4;
+      quarter = timecode_first_quarter(frame_position);
     }
     double late = (frame_position - (double)quarter / 4.0) * frame_ms;
     if (late > engine.max_late) engine.max_late = late;

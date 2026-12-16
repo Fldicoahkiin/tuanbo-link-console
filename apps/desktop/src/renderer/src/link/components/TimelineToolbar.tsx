@@ -51,6 +51,7 @@ type Props = {
   outputControl?: ReactNode;
   displayControl?: ReactNode;
   compact?: boolean;
+  stage?: boolean;
   wheelSeek?: { speed: number; setSpeed: (speed: number) => void } | undefined;
   frameRate: MtcFrameRate;
   durationMs: number;
@@ -146,7 +147,7 @@ export function TimelineToolbar(props: Props): JSX.Element {
   const snapTitle = withKey(snapLabel, 'view.snap', 'timeline');
 
   return <div className="timeline-toolbar" onClick={giveKeysBack}>
-    <div className="timeline-edit-controls" role="group" aria-label="时间线剪辑工具">
+    {!props.stage && <div className="timeline-edit-controls" role="group" aria-label="时间线剪辑工具">
       {props.stampControls}
       {props.lightingControls}
       {props.tools ?? <>
@@ -155,28 +156,28 @@ export function TimelineToolbar(props: Props): JSX.Element {
           <MenuItem icon={ArrowRightToLine} shortcut={commandKeyLabel('transport.nextEditPoint', 'timeline')} onSelect={() => { close(); seekTo(nextEditPoint(props.editPoints, playhead.read(), props.frameRate, props.durationMs)); }}>下一剪辑点</MenuItem>
           <MenuNote>{keyNote(transport)}</MenuNote>
         </>}</MenuButton></>}
-    </div>
+    </div>}
 
     <div className="timeline-transport" role="group" aria-label="时间线播放控制">
       <IconButton label="回到时间线开头" title={withKey('回到开头', 'transport.start', transport)} icon={SkipBack} onClick={() => seekTo(0)} />
-      <IconButton label="上一帧" title={withKey('上一帧', 'transport.prevFrame', transport)} icon={StepBack} onClick={() => seekTo(playhead.read() - frameDurationMs)} />
+      {!props.stage && <IconButton label="上一帧" title={withKey('上一帧', 'transport.prevFrame', transport)} icon={StepBack} onClick={() => seekTo(playhead.read() - frameDurationMs)} />}
       <IconButton className="timeline-play-button" variant="primary" label={props.playing ? '暂停时间线' : '播放时间线'} title={withKey(props.playing ? '暂停' : '播放', 'transport.playPause', transport)} icon={props.playing ? Pause : Play} onClick={() => props.onPlayPause()} />
-      <IconButton label="下一帧" title={withKey('下一帧', 'transport.nextFrame', transport)} icon={StepForward} onClick={() => seekTo(playhead.read() + frameDurationMs)} />
-      <IconButton label="跳到时间线结尾" title={withKey('跳到结尾', 'transport.end', transport)} icon={SkipForward} onClick={() => seekTo(props.durationMs)} />
+      {!props.stage && <IconButton label="下一帧" title={withKey('下一帧', 'transport.nextFrame', transport)} icon={StepForward} onClick={() => seekTo(playhead.read() + frameDurationMs)} />}
+      {!props.stage && <IconButton label="跳到时间线结尾" title={withKey('跳到结尾', 'transport.end', transport)} icon={SkipForward} onClick={() => seekTo(props.durationMs)} />}
       {props.onStop ? <IconButton label="停止时间线" title={withKey('停止播放', 'transport.stop', 'global')} icon={Square} onClick={() => props.onStop?.()} /> : null}
       <code ref={readout} title="当前播放头时间码">{formatTimelineTimecode(playhead.read(), props.frameRate)}</code>
       {props.outputControl}
     </div>
 
     <div className="timeline-view-controls" role="group" aria-label="时间线视图">
-      {props.displayControl}
+      {!props.stage && props.displayControl}
       {props.wheelSeek ? <TimelinePanelButton label="时间线设置" icon={SlidersHorizontal}>
         <Field stacked label="滚轮移动速度">{(field) => <Select {...field} value={props.wheelSeek?.speed} onChange={event => props.wheelSeek?.setSpeed(Number(event.currentTarget.value))}>{[0.1, 0.25, 0.5, 1, 2].map(speed => <option key={speed} value={speed}>{speed}×</option>)}</Select>}</Field>
         <p className="timeline-panel-note">选中 Cue：滚轮移动 Cue<br />未选中：滚轮移动播放头<br />Shift + 滚轮：平移<br />Ctrl + 滚轮：缩放</p>
       </TimelinePanelButton> : null}
       {/* Icons only on both pages, so the editor's row keeps room for 音乐识别 at 1280×720 (0.5.9 E11). */}
       <IconButton className="timeline-snap-state" label={snapLabel} title={snapTitle} icon={Magnet} aria-pressed={props.snapEnabled} onClick={() => props.onSnapEnabledChange(!props.snapEnabled)} />
-      {!props.compact ? <Select width="auto" className="timeline-snap-distance" aria-label="吸附强度" title="片段两端、机位边缘和播放头之间的吸附距离" value={props.snapDistance} disabled={!props.snapEnabled} onChange={(event) => props.onSnapDistanceChange(Number(event.currentTarget.value))}><option value={8}>轻 · 8 px</option><option value={14}>标准 · 14 px</option><option value={22}>强 · 22 px</option></Select> : null}
+      {!props.compact && !props.stage ? <Select width="auto" className="timeline-snap-distance" aria-label="吸附强度" title="片段两端、机位边缘和播放头之间的吸附距离" value={props.snapDistance} disabled={!props.snapEnabled} onChange={(event) => props.onSnapDistanceChange(Number(event.currentTarget.value))}><option value={8}>轻 · 8 px</option><option value={14}>标准 · 14 px</option><option value={22}>强 · 22 px</option></Select> : null}
       <IconButton label="缩小时间线" title={withKey('缩小时间线', 'view.zoomOut', 'timeline')} icon={ZoomOut} onClick={() => props.onZoomOut()} />
       <IconButton className="timeline-fit-button" label="适合节目时长" title={withKey('缩放至全部节目内容', 'view.zoomFit', 'timeline')} icon={Maximize2} onClick={() => props.onFit()} />
       <IconButton label="放大时间线" title={withKey('放大时间线', 'view.zoomIn', 'timeline')} icon={ZoomIn} onClick={() => props.onZoomIn()} />

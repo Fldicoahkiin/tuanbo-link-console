@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
 
 test('预览超时时继续显示 OBS 场景，收到实时帧以后恢复画布', async ({ page }) => {
   const bundle = await build({
@@ -15,6 +16,10 @@ test('预览超时时继续显示 OBS 场景，收到实时帧以后恢复画布
   });
   await page.route('http://127.0.0.1/preview', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
   await page.goto('http://127.0.0.1/preview');
+  for (const sheet of ['styles/tokens.css', 'link/timeline-editing.css']) {
+    await page.addStyleTag({ content: await readFile(resolve('src/renderer/src', sheet), 'utf8') });
+  }
+  await page.addStyleTag({ content: '#root { width: 800px; height: 450px; }' });
   await page.evaluate(() => {
     const image = document.createElement('canvas').toDataURL();
     Object.defineProperty(window, 'tbLink', { value: {
@@ -34,6 +39,8 @@ test('预览超时时继续显示 OBS 场景，收到实时帧以后恢复画布
   });
   await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
   await expect(page.getByRole('img', { name: 'OBS 场景预览' })).toBeVisible();
+  // A transparent OBS snapshot must still have a visible output area on the editor desk.
+  await expect(page.locator('.obs-live-canvas')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.getByRole('button', { name: '重新连接预览' })).toHaveCount(0);
   await expect(page.getByText('等待 OBS 画面超时')).toHaveCount(0);
   await page.evaluate(() => { document.body.dataset.allowFrames = 'true'; });

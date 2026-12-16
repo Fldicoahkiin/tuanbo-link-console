@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { createEmptyLinkProject, type Ma2ApplyRequest } from '@tb/schema';
-import { MA2_BRIDGE_BUSY_BEFORE_REQUEST, bindMa2TrackCommand, LightingRecorder } from '@tb/core/link';
+import { MA2_BRIDGE_BUSY_BEFORE_REQUEST, bindMa2TrackCommand, LightingRecorder, ma2MtcRange, ma2MtcSelections, ma2MtcSelectionCommand } from '@tb/core/link';
 import { convertMa2Timecode } from './ma2-timecode-conversion';
 import { Ma2ApplyService } from './ma2-apply-service';
 import { Ma2BridgeFailure, Ma2OnpcBridge } from './ma2-onpc-bridge';
@@ -31,6 +31,81 @@ function setup(source = xml) {
   };
   return { request, bridge };
 }
+
+function songClock(original: string, length: string, last: string, nextStart?: number) {
+  const { request, bridge } = setup(original);
+  request.document.ma2Bindings![0]!.nativeEvents = request.readback.unconverted;
+  const source = { show: '现场', version: '3.3.4.3', generation: '本次' };
+  const entry = { target: 9902, name: request.readback.name, slot: 'TC Slot 2', frame: '30 FPS', offset: '0', length, last };
+  const entries = nextStart === undefined ? [entry] : [entry, { ...entry, target: 9903, offset: String(nextStart) }];
+  const service = new Ma2ApplyService({
+    ...bridge,
+    request: op => op === 'TCRANGES'
+      ? Promise.resolve(JSON.stringify({ show: source.show, generation: source.generation, entries }))
+      : bridge.request()
+  }, showStopped, { source: () => Promise.resolve(source), verify: vi.fn(), prepare: () => Promise.resolve(false) });
+  request.songEndTick = 900;
+  return { request, entry, service, bridge };
+}
+
+it.each([
+  { atMs: 15000, pressTick: 450, releaseTick: 455 },
+  { atMs: 1600, pressTick: 48, releaseTick: 53 }
+])('录自控台的末步 Goto 移到 $atMs 毫秒，按下或松开达到旧结尾时仅在曲尾选曲 Off', async ({ atMs, pressTick, releaseTick }) => {
+  const release = '<Event index="2" time="50" command="Goto" pressed="false" step="2"><Cue name="Cue 7.5"><No>1</No><No>9901</No><No>2</No></Cue></Event>';
+  const original = xml.replace('slot="TC Slot 1"', 'slot="TC Slot 2" lenght="51"').replace('</SubTrack>', release + '</SubTrack>');
+  const { request, service, entry } = songClock(original, '51', '50');
+  const clip = request.document.tracks[0]!.clips[0]!;
+  clip.duration = 30000;
+  clip.events[1]!.at = atMs;
+  const result = await service.apply(request);
+  if (result.status !== 'verified') throw new Error(result.message);
+  const timeline = inspectMa2TimecodeXml(result.confirmed.sourceXml).timecodes[0]!;
+  const events = timeline.tracks[0]!.subtracks[0]!.events;
+  expect(events.map(event => [Number(event.attributes.time ?? 0), event.attributes.pressed])).toEqual([[0, 'true'], [pressTick, 'true'], [releaseTick, 'false']]);
+  const range = ma2MtcRange({ ...entry, length: timeline.attributes.lenght!, last: events.at(-1)!.attributes.time! });
+  expect(ma2MtcSelections([range]).map(point => [point.at, ma2MtcSelectionCommand([9902], point.timecode)]))
+    .toEqual([[0, 'Go Timecode 9902'], [900, 'Off Timecode 9902']]);
+});
+
+it.each([
+  { muted: true, activeAt: 15000, secondAction: 'off' as const, end: 900 },
+  { muted: false, activeAt: 15000, secondAction: 'off' as const, end: 541 },
+  { muted: true, activeAt: 1500, secondAction: 'goto' as const, end: 541 },
+  { muted: true, activeAt: 15000, secondAction: 'off' as const, end: null }
+])('第二轨静音=$muted 时，核对曲尾和下一首的间隔（$activeAt / $secondAction / $end）', async ({ muted, activeAt, secondAction, end }) => {
+  const originalTrack = xml.match(/<Track\s[\s\S]*?<\/Track>/)![0];
+  const second = originalTrack.replace('Track index="0"', 'Track index="1"').replaceAll('99.219', '99.218').replace('<No>219</No>', '<No>218</No>');
+  const original = xml.replace('slot="TC Slot 1"', 'slot="TC Slot 2" lenght="46"').replace('</Timecode>', second + '</Timecode>');
+  // A 16-second song would fit before 18.5 s, but a stored muted event at 18 s leaves too little room.
+  const { request, service, entry, bridge } = songClock(original, '46', '45', end === null ? 555 : undefined);
+  if (end === null) request.songEndTick = 480;
+  const [first, other] = request.document.tracks;
+  const clip = other!.clips[0]!;
+  clip.duration = 30000;
+  first!.clips[0]!.duration = 30000;
+  first!.clips[0]!.events[1]!.at = activeAt;
+  other!.muted = muted;
+  const cue = clip.events[1]!;
+  if (cue.kind !== 'ma2') throw new Error('样例事件无效');
+  clip.events[1] = secondAction === 'off' ? { ...cue, at: 18000, action: 'off', sequence: undefined, cue: undefined } : { ...cue, at: 18000 };
+  const result = await service.apply(request);
+  if (end === null) {
+    if (result.status !== 'incomplete') throw new Error('检查间隔时意外写入了控台');
+    expect(result.mayHaveWritten).toBe(false);
+    expect(result.message).toContain('间隔不足');
+    expect(bridge.exchange).not.toHaveBeenCalled();
+    return;
+  }
+  if (result.status !== 'verified') throw new Error(result.message);
+  const timeline = inspectMa2TimecodeXml(result.confirmed.sourceXml).timecodes[0]!;
+  const track = timeline.tracks[1]!;
+  expect(track.attributes.muted === 'true').toBe(muted);
+  expect(track.subtracks[0]!.events.at(-1)?.attributes).toMatchObject({ time: '540', command: secondAction === 'off' ? 'Off' : 'Goto' });
+  const range = ma2MtcRange({ ...entry, length: timeline.attributes.lenght!, last: '540' });
+  expect(ma2MtcSelections([range]).map(point => [point.at, ma2MtcSelectionCommand([9902], point.timecode)]))
+    .toEqual([[0, 'Go Timecode 9902'], [end, 'Off Timecode 9902']]);
+});
 
 it('写入已被控台确认后的序列读取冲突保留备份，只核对结果', async () => {
   const { bridge, request } = setup();

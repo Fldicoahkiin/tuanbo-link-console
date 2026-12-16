@@ -5,7 +5,7 @@ import { createDefaultIntegrationProfile } from './local-integration-profile';
 
 it('所有固定角色始终可见，未配置项不能伪装成已连接', () => {
   const rows = midiConnectionTargets(null, null);
-  expect(rows.map(row => row.name)).toEqual(['P1 时间码输入', 'P1 控制输出', '灯光时间码输出', '播放控制输入', '灯光 Cue 输出']);
+  expect(rows.map(row => row.name)).toEqual(['P1 时间码输入', 'P1 控制输出', '灯光时间码输出', '播放控制输入', '灯光 Cue 输出', 'VJ 动作输出']);
   expect(rows.every(row => !row.required)).toBe(true);
 });
 it('覆盖任意已保存端口与工程引用的未配置 Cue 端口，同一角色合并而不遗漏', () => {

@@ -225,3 +225,21 @@ describe('没有画面时保持的机位', () => {
     expect(timeline.picture(150).camera?.id).toBe('outer');
   });
 });
+
+it('旧工程同一个机位 Cue 的 VJ 动作单独编排，保留时间和轨道开关，删除机位轨不影响 VJ', () => {
+  const original = camera('cam', 30, 30, 'shared');
+  original.actions.push({ id: 'stage-action', kind: 'vj.launch', label: '背景', assetId: 'video', deck: 'A', loop: true, take: true });
+  const source = project({ visualLayers: [{ id: 'shared', name: '原轨', locked: false, visible: false }], cues: [original] });
+  const normalized = normalizeContentTimeline(source);
+  const item = song(normalized);
+  const picture = item.cues.find(cue => cue.id === 'cam')!;
+  const stage = item.cues.find(cue => cue.actions.some(action => action.id === 'stage-action'))!;
+  expect(picture.actions.map(action => action.kind)).toEqual(['obs.setProgramScene']);
+  expect(stage.id).not.toBe(picture.id);
+  expect(stage.layerId).not.toBe(picture.layerId);
+  expect(stage.timecode).toEqual(picture.timecode);
+  expect(item.visualLayers.find(layer => layer.id === stage.layerId)).toMatchObject({ visible: false });
+  expect(normalizeContentTimeline(normalized)).toBe(normalized);
+  const after = removeContentCommand(item.id, [{ kind: 'cue', id: 'cam' }]).execute(normalized);
+  expect(song(after).cues).toEqual([stage]);
+});

@@ -1,0 +1,390 @@
+@layer pages {
+  .app-shell[data-workspace='desk'] .content-scroll {
+    padding: var(--space-1);
+    height: 100%;
+    overflow: hidden;
+  }
+  .dmx,
+  .dmx-monitor,
+  .dmx-nav {
+    font-size: var(--type-control);
+    color: var(--color-text);
+  }
+  .dmx,
+  .dmx-nav,
+  .dmx-songs,
+  .dmx-preview,
+  .dmx-plot,
+  .dmx-programmer,
+  .dmx-scenes {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    gap: var(--space-half);
+  }
+  .dmx,
+  .dmx-nav {
+    height: 100%;
+    overflow: auto;
+  }
+  .dmx-nav {
+    flex: 1;
+    min-width: 0;
+  }
+  .dmx .dmx-scenes > .dmx-row > .ui-input {
+    flex: 1;
+  }
+  .dmx-nav .ui-button {
+    flex: none;
+    justify-content: flex-start;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dmx-nav [aria-current],
+  .dmx-nav [aria-pressed='true'],
+  .dmx button[aria-pressed='true'],
+  .dmx-tools button[aria-pressed='true'] {
+    color: var(--color-on-accent);
+    background: var(--color-selection);
+    border-color: var(--color-accent-border);
+  }
+  .dmx-songs {
+    flex: 1 0 var(--space-6);
+    border-top: 1px solid var(--color-border);
+    padding-top: var(--space-1);
+    overflow: auto;
+  }
+  .dmx fieldset {
+    min-width: 0;
+    border: 0;
+    margin: 0;
+    padding: 0;
+  }
+  .dmx strong {
+    font-weight: 500;
+  }
+  .dmx [role='alert'],
+  .dmx-stage [role='alert'] {
+    color: var(--color-danger);
+    position: relative;
+  }
+  .dmx-row,
+  .dmx-tools,
+  .dmx-row label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-half);
+  }
+  .dmx-row {
+    min-width: 0;
+    min-height: var(--space-4);
+    flex: none;
+  }
+  .dmx-row label {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .dmx-row > span,
+  .dmx-plot > span,
+  .dmx p {
+    color: var(--color-text-secondary);
+  }
+  .dmx > header {
+    gap: var(--space-1);
+    padding: var(--space-half) var(--space-1);
+    background: var(--color-card);
+    border-radius: var(--radius-md);
+  }
+  .dmx > header > label {
+    margin-left: auto;
+  }
+  .dmx > header [data-active='true'] {
+    color: var(--color-success);
+  }
+  .dmx .dmx-row .ui-input {
+    width: 108px;
+  }
+  .dmx .dmx-row .ui-input[type='number'] {
+    width: 72px;
+  }
+  .dmx .dmx-row .ui-select {
+    max-width: 196px;
+  }
+  .dmx-main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 300px;
+    gap: var(--space-1);
+  }
+  .dmx-main:is([data-page='控台'], [data-page='场景'], [data-page='平面图']) {
+    grid-template-columns: minmax(0, 1fr) clamp(264px, 23vw, 340px);
+  }
+  .dmx-main:is([data-page='控台'], [data-page='场景']) {
+    grid-template-rows: minmax(0, 1fr) minmax(160px, 40%);
+  }
+  .dmx-main[data-page='输出'] {
+    grid-template-columns: minmax(360px, 1fr) minmax(0, 1fr);
+  }
+  .dmx-main[data-page='输出'] > .dmx-readout {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .dmx-main > .dmx-programmer {
+    grid-column: 2;
+    grid-row: 1/-1;
+  }
+  .dmx-split {
+    flex: 1;
+    display: flex;
+    gap: var(--space-half);
+    min-height: 0;
+  }
+  .dmx-split .dmx-plot {
+    width: 35%;
+  }
+  .dmx-plot {
+    align-items: stretch;
+    background: var(--color-surface);
+    justify-content: center;
+    text-align: center;
+    font-size: var(--type-caption);
+  }
+  .dmx-plot svg {
+    width: 100%;
+    height: 100%;
+    flex: 1;
+    min-height: 0;
+    max-width: 100%;
+    touch-action: none;
+  }
+  .dmx-plot svg g {
+    cursor: grab;
+    font-size: var(--type-heading);
+  }
+  .dmx-stage {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    position: relative;
+    background: var(--color-canvas);
+    overflow: hidden;
+    border-radius: var(--radius-md);
+  }
+  .dmx-stage canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: grab;
+  }
+  .dmx-tools {
+    position: absolute;
+    bottom: var(--space-half);
+    left: var(--space-half);
+    opacity: 0.84;
+  }
+  .dmx-monitor {
+    height: 100vh;
+    display: flex;
+  }
+  .dmx :is(.dmx-programmer, .dmx-scenes, .dmx-list, .dmx-readout, .dmx-timeline) {
+    background: var(--color-surface-raised);
+    padding: var(--space-1);
+    border-radius: var(--radius-md);
+    overflow: auto;
+    min-width: 0;
+  }
+  .dmx .dmx-readout {
+    padding: var(--space-half);
+    background: var(--color-surface);
+  }
+  .dmx-preview > .dmx-readout {
+    flex: none;
+    display: flex;
+    gap: var(--space-half);
+  }
+  .dmx-preview .dmx-readout .dmx-row {
+    flex-wrap: nowrap;
+  }
+  .dmx-bytes {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(16, minmax(0, 1fr));
+    gap: 1px;
+    min-width: 0;
+    font: var(--type-caption) var(--font-numeric);
+  }
+  .dmx-bytes span {
+    text-align: center;
+    display: grid;
+    background: var(--color-card);
+    color: var(--color-text-tertiary);
+    padding: var(--space-half) 0;
+  }
+  .dmx-bytes [data-lit='true'] {
+    background: var(--color-selection);
+    color: var(--color-text);
+  }
+  .dmx-bytes small,
+  .dmx-grid small {
+    color: var(--color-text-tertiary);
+    font-size: var(--type-caption);
+  }
+  .dmx-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-half);
+    flex: 1;
+  }
+  .dmx-grid .ui-button {
+    min-width: 0;
+    justify-content: flex-start;
+    border-top-width: 2px;
+    padding-inline: var(--space-half);
+  }
+  .dmx-grid .ui-button span {
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .dmx-grid .ui-button[aria-pressed='true'] {
+    color: var(--color-success);
+    border-color: currentColor;
+  }
+  .dmx-grid button[data-selected='true'] {
+    outline: 1px solid var(--color-accent);
+  }
+  .dmx .dmx-swatch {
+    width: 24px;
+    height: 24px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+  }
+  .dmx input[type='color'] {
+    width: var(--space-4);
+    height: var(--space-3);
+    padding: 0;
+  }
+  .dmx-programmer fieldset > .dmx-row {
+    margin-bottom: var(--space-1);
+  }
+  .dmx-programmer .ui-select[data-width='full'] {
+    flex: 1;
+  }
+  .dmx-fader {
+    display: grid;
+    grid-template-columns: var(--space-6) minmax(0, 1fr) var(--space-4);
+    align-items: center;
+    gap: var(--space-half);
+    min-height: var(--space-4);
+  }
+  .dmx input[type='range'] {
+    min-width: 0;
+    accent-color: var(--color-accent);
+    padding: 0;
+    cursor: pointer;
+  }
+  .dmx-fader output {
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-secondary);
+  }
+  .dmx .dmx-table .dmx-row {
+    flex-wrap: nowrap;
+    width: max-content;
+  }
+  .dmx-list .dmx-row {
+    margin-bottom: var(--space-1);
+  }
+  .dmx-list .dmx-row > span:first-child {
+    min-width: 160px;
+  }
+  .dmx-table .dmx-row > label {
+    display: grid;
+    font-size: var(--type-caption);
+    color: var(--color-text-secondary);
+  }
+  .dmx-table .dmx-row {
+    align-items: flex-end;
+  }
+  .dmx > .dmx-timeline {
+    flex: none;
+    max-height: 32%;
+  }
+  .dmx-wave {
+    position: relative;
+    height: 64px;
+    margin-block: var(--space-half);
+    background: var(--color-canvas);
+    color: var(--color-lighting-rim);
+    overflow: hidden;
+    touch-action: none;
+    cursor: crosshair;
+    user-select: none;
+  }
+  .dmx-wave canvas {
+    width: 100%;
+    height: 100%;
+  }
+  .dmx-wave :where(i, span, b, .dmx-region) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+  }
+  .dmx-wave i {
+    border-left: 1px solid var(--color-beat);
+    opacity: 0.4;
+  }
+  .dmx-wave span {
+    white-space: nowrap;
+    overflow: hidden;
+    color: var(--color-section);
+  }
+  .dmx-wave .dmx-region {
+    background: var(--color-accent-soft-strong);
+    border-inline: 1px solid var(--color-accent);
+  }
+  .dmx-wave b {
+    top: auto;
+    min-width: var(--space-4);
+    text-align: center;
+    transform: translateX(-50%);
+    pointer-events: auto;
+    cursor: ew-resize;
+    padding: var(--space-half);
+    background: var(--color-selection);
+    color: var(--color-text);
+  }
+  .dmx-wave b[data-chosen='true'] {
+    background: var(--color-accent-fill);
+  }
+  .dmx-wave i.dmx-now {
+    border-color: var(--color-playhead);
+    opacity: 1;
+  }
+  .dmx-main .dmx-wave {
+    height: 160px;
+  }
+  @media (max-height: 800px) {
+    .dmx-main:is([data-page='控台'], [data-page='场景']) {
+      grid-template-rows: minmax(0, 1fr) 184px;
+    }
+    .dmx .dmx-scenes {
+      padding: var(--space-half);
+    }
+    .dmx .dmx-grid .ui-button {
+      height: 22px;
+      min-height: 22px;
+    }
+    .dmx .dmx-grid {
+      gap: 1px;
+    }
+  }
+}

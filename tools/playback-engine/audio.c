@@ -236,8 +236,10 @@ static HRESULT fill_locked(void) {
   for (UINT32 i = 0; i < needed; i++) {
     UINT32 index = (UINT32)((engine.consumed + i) % RING_FRAMES) * 2;
     double gain = playback_gain(&engine.envelope, engine.origin + engine.submitted + i) * engine.master_gain;
-    target[i * 2] = (int16_t)lrint(engine.ring[index] * gain);
-    target[i * 2 + 1] = (int16_t)lrint(engine.ring[index + 1] * gain);
+    for (int side = 0; side < 2; side++) {
+      long sample = lrint(engine.ring[index + side] * gain);
+      target[i * 2 + side] = (int16_t)(sample > INT16_MAX ? INT16_MAX : sample < INT16_MIN ? INT16_MIN : sample);
+    }
     UINT32 monitor_index = engine.monitor_at * 2;
     engine.monitor[monitor_index] = target[i * 2]; engine.monitor[monitor_index + 1] = target[i * 2 + 1];
     engine.monitor_at = (engine.monitor_at + 1) % ANALYSIS_FRAMES;

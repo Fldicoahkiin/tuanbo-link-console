@@ -1,5 +1,6 @@
 #include "signal.h"
 #include <math.h>
+#include <string.h>
 
 double playback_gain(const PlaybackEnvelope *envelope, uint64_t frame) {
   if (!envelope->frames) return envelope->to;
@@ -46,5 +47,15 @@ void playback_analyze(const int16_t *stereo, double *previous, unsigned char *bi
     previous[i] = previous[i] * 0.8 + magnitude * 0.2;
     double db = 20 * log10(fmax(1e-8, previous[i]));
     bins[i] = (unsigned char)lrint(fmax(0, fmin(255, (db + 100) / 70 * 255)));
+  }
+}
+
+void playback_wave(const int16_t *stereo, const double *peaks, int reset, unsigned char *scope, unsigned char *levels) {
+  if (reset) memset(levels, 0, HISTORY_POINTS);
+  memmove(levels, levels + 1, HISTORY_POINTS - 1);
+  levels[HISTORY_POINTS - 1] = (unsigned char)lround(255.0 * fmax(peaks[0], peaks[1]));
+  for (unsigned i = 0; i < SCOPE_POINTS; i++) {
+    const unsigned at = i * ANALYSIS_FRAMES / SCOPE_POINTS * 2;
+    scope[i] = (unsigned char)((stereo[at] + stereo[at + 1] + 65536) / 512);
   }
 }

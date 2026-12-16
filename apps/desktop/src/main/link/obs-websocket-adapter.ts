@@ -4,13 +4,18 @@ import { ObsRequestScheduler } from './obs-request-scheduler';
 import { encodeObsAudioWindow, selectObsAudioWindow } from './obs-audio-window';
 import { ObsSourceManager } from './obs-source-manager';
 import { ObsMediaScenes } from './obs-media-scenes';
+import { ObsVjEngine } from './obs-vj-engine';
+import type { VjFrameTarget } from '@tb/schema';
 import { MemoryMaterialOwnLooks, type MaterialOwnLooks } from './obs-material-own-looks';
 import type { ObsEditorPreview } from './obs-editor-preview';
 import { mkdir } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
-import type { LinkAction } from '@tb/schema';
+import { obsProjectorDisplaysSchema, type LinkAction, type ObsProjectorDisplays, type ObsProjectorSelection } from '@tb/schema';
 import {
   MANAGED_OBS_SCENE_NAME,
+  VJ_MIXER_LABEL,
+  VJ_OBS_PREFIX,
+  sameObsProjectorMonitor,
   type DecoderReading,
   type LinkActionExecutor,
   type LinkObsSceneItemTransform,
@@ -82,6 +87,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   readonly liveEditor: ObsLiveEditor;
   readonly sources: ObsSourceManager;
   readonly mediaScenes: ObsMediaScenes;
+  readonly vj: ObsVjEngine;
   private readonly client: OBSWebSocket;
   private readonly requests: ObsRequestScheduler;
   private readonly listeners = new Set<StatusListener>();
@@ -106,6 +112,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   /** Bumped by every connect, so a record from an earlier connection is checked first. */
   private connection = 0;
   private checkingReadiness = false;
+  private changingCollection = false;
   private snapshot: ObsConnectionSnapshot = {
     status: 'disconnected',
     obsVersion: null,
@@ -132,11 +139,53 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.sources = new ObsSourceManager(client, (operation, label) => this.request(operation, label), operation => this.requests.run('control', operation));
     // Material scenes put the song's picture on air: the `program` tier (OBS 请求谁先发).
     // Prepared inside `preparePlaybackMedia` they stay in `background`.
-    this.mediaScenes = new ObsMediaScenes(client, (operation, label) => this.request(operation, label), operation => this.requests.run('program', operation), ownLooks);
-    for (const event of ['SceneItemCreated', 'SceneItemRemoved', 'SceneItemEnableStateChanged', 'SceneItemListReindexed'] as const) {
+    this.mediaScenes = new ObsMediaScenes(client, (operation, label) => {
+      if (this.changingCollection) return Promise.reject(new Error('OBS 正在切换场景集合，已取消画面操作'));
+      const current = this.mediaScenes.collectionGuard();
+      return this.request(operation, label).then(result => {
+        if (!current()) throw new Error('OBS 场景集合已更换，旧画面操作的结果已作废');
+        return result;
+      });
+    }, operation => this.requests.run('program', () => this.requests.guarded(this.mediaScenes.collectionGuard(), operation)), ownLooks);
+    this.vj = new ObsVjEngine(client, {
+      run: operation => this.requests.run('control', operation),
+      request: (operation, label) => this.request(operation, label),
+      guard: (current, operation) => this.requests.guarded(current, operation),
+      project: ({ connection, monitor }, sceneName) => this.openProjector({ connection, monitor, sceneName }),
+      validateTarget: selection => this.requireProjectorDisplay(selection)
+    });
+    this.client.on('CurrentSceneCollectionChanging', () => this.vj.invalidate());
+    this.client.on('ConnectionClosed', () => this.vj.invalidate());
+    for (const event of ['SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged'] as const) {
+      this.client.on(event, () => this.mediaScenes.invalidateScenes());
+    }
+    this.client.on('SceneRemoved', ({ sceneName }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.clear();
+      if (sceneName === VJ_OBS_PREFIX + VJ_MIXER_LABEL) this.vj.invalidate();
+    });
+    this.client.on('SceneNameChanged', ({ oldSceneName }) => {
+      if (oldSceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.clear();
+      else this.mediaScenes.invalidateLayout();
+      if (oldSceneName === VJ_OBS_PREFIX + VJ_MIXER_LABEL) this.vj.invalidate();
+    });
+    this.client.on('InputNameChanged', () => this.mediaScenes.invalidateLayout());
+    this.client.on('SceneItemEnableStateChanged', ({ sceneName, sceneItemId, sceneItemEnabled }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeVisibility(sceneItemId, sceneItemEnabled);
+    });
+    this.client.on('SceneItemListReindexed', ({ sceneName, sceneItems }) => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.observeOrder(sceneItems);
+    });
+    for (const event of ['SceneItemCreated', 'SceneItemRemoved'] as const) {
       this.client.on(event, ({ sceneName }) => { if (sceneName === MANAGED_OBS_SCENE_NAME) this.mediaScenes.invalidateLayout(); });
     }
-    this.client.on('CurrentSceneCollectionChanged', () => this.mediaScenes.clear());
+    this.client.on('CurrentSceneCollectionChanging', () => {
+      this.changingCollection = true;
+      this.mediaScenes.clear();
+    });
+    this.client.on('CurrentSceneCollectionChanged', () => {
+      this.mediaScenes.clear();
+      this.changingCollection = false;
+    });
     this.client.on('CurrentProgramSceneChanged', ({ sceneName }) => {
       for (const listener of this.programListeners) listener(sceneName);
     });
@@ -234,6 +283,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   async connect(url: string, password: string, timeoutMs = 10_000): Promise<ObsConnectionSnapshot> {
     this.requests.invalidate(new Error('OBS 正在更换连接，旧请求已取消'));
+    this.mediaScenes.clear(); this.changingCollection = false;
     const connection = ++this.connection;
     const deadline = performance.now() + timeoutMs;
     this.checkingReadiness = false;
@@ -525,7 +575,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
    * only: the scene on program, each decoder asked about, and, while the music goes through the app's own audio item,
    * whether that scene carries it (remembered per scene until scenes or items change). Changes nothing in OBS. */
   readPicture(decoders: readonly PictureDecoderRead[], layers?: readonly string[]): Promise<PictureReading> {
-    return this.requests.run('control', async () => {
+    if (this.changingCollection) return Promise.reject(new Error('OBS 正在切换场景集合，暂时无法核对画面'));
+    const current = this.mediaScenes.collectionGuard();
+    return this.requests.run('control', () => this.requests.guarded(current, async (): Promise<PictureReading> => {
       this.assertConnected();
       const transitioning = this.transitioning;
       const program = await this.request(() => this.client.call('GetCurrentProgramScene'), 'GetCurrentProgramScene');
@@ -543,8 +595,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
         : this.musicThroughItem ? await this.programMusic(programScene) : { kind: 'not-used' };
       const layout = layers && programScene === MANAGED_OBS_SCENE_NAME
         ? { outputLayersMatch: await this.mediaScenes.checkOutputLayers(layers) } : {};
+      if (!current()) throw new Error('OBS 场景集合已更换，旧画面读回结果已作废');
       return { kind: 'read', programScene, transitioning: transitioning || this.transitioning, decoders: read, music, ...layout };
-    });
+    }));
   }
 
   /** Whether `sceneName` carries the app's audio item, shown, directly or in a nested scene or group shown in it. */
@@ -725,6 +778,42 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
 
   readOutputStatus(): Promise<ObsOutputStatus> {
     return this.requests.run('background', () => this.readOutputStatusInSession());
+  }
+
+  readProjectorDisplays(): Promise<ObsProjectorDisplays> {
+    return this.requests.run('background', async () => {
+      this.assertConnected();
+      const connection = this.snapshot.connection;
+      const { monitors } = await this.request(() => this.client.call('GetMonitorList'), '读取 OBS 显示器');
+      const displays = obsProjectorDisplaysSchema.safeParse({ connection, monitors });
+      if (!displays.success) throw new Error('OBS 返回的显示器信息不完整，请在 OBS 中检查显示器');
+      return displays.data;
+    });
+  }
+
+  openProjector({ connection, monitor, sceneName }: ObsProjectorSelection): Promise<void> {
+    return this.requests.run('control', async () => {
+      if (sceneName === MANAGED_OBS_SCENE_NAME) throw new Error('请选择给 VJ 大屏用的 OBS 场景');
+      await this.requireProjectorDisplay({ connection, monitor }, true);
+      const { scenes } = await this.request(() => this.client.call('GetSceneList'), '核对大屏场景');
+      if (!scenes.some(scene => scene.sceneName === sceneName)) throw new Error('OBS 中找不到所选场景，请重新选择大屏画面');
+      await this.request(() => this.client.call('OpenSourceProjector', {
+        sourceName: sceneName, monitorIndex: monitor.monitorIndex
+      }), '打开 OBS 场景投影');
+    });
+  }
+
+  private async requireProjectorDisplay({ connection, monitor }: Omit<ObsProjectorSelection, 'sceneName'>, projecting = false): Promise<void> {
+    const displays = await this.readProjectorDisplays();
+    const current = displays.monitors.find(({ monitorIndex }) => monitorIndex === monitor.monitorIndex);
+    if (displays.connection !== connection || !current || !sameObsProjectorMonitor(current, monitor)) {
+      throw new Error('OBS 连接或显示器已变更，请刷新并重新选择 LED 显示器');
+    }
+    if (projecting && displays.monitors.length < 2) throw new Error('请连接大屏并在 Windows 中选择扩展显示，再打开投影。');
+  }
+
+  readVjFrame(target: VjFrameTarget): Promise<string | null> {
+    return this.requests.run('preview', () => this.vj.readFrame(target));
   }
 
   private async readOutputStatusInSession(): Promise<ObsOutputStatus> {

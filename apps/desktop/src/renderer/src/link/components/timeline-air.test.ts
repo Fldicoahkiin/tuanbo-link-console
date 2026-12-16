@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { markedOnAir, offAirParts, offAirTitle, onAirAt } from './timeline-air';
 
 describe('时间线上标出不播出的部分', () => {
@@ -13,6 +13,14 @@ describe('时间线上标出不播出的部分', () => {
     expect(offAirParts({ startFrame: 0, endFrame: 30 }, undefined)).toEqual([]);
     expect(offAirParts({ startFrame: 0, endFrame: 30 }, [{ start: 0, end: 30 }])).toEqual([]);
     expect(offAirTitle([])).toBeNull();
+  });
+  it('批量改动后只核对这一帧的来源和画面', () => {
+    const pending = new Set(Array.from({ length: 20000 }, (_, i) => 'media:' + i));
+    const reads = vi.spyOn(pending, 'has'), scans = vi.spyOn(pending, Symbol.iterator);
+    const airtime = new Map([['media:19999', [{ start: 0, end: 30 }]]]);
+    expect([...markedOnAir(airtime, pending, 0, ['caption'])]).toEqual(['cue:caption']);
+    expect(scans).not.toHaveBeenCalled();
+    expect(reads).toHaveBeenCalledTimes(2);
   });
   it('播放头所在帧在播的片段，结束帧不算', () => {
     const airtime = new Map([['media:a', [{ start: 0, end: 30 }]], ['cue:b', [{ start: 30, end: 60 }]], ['cue:c', []]]);

@@ -1,12 +1,20 @@
-import { createSocket } from 'node:dgram';
+import { createSocket, Socket } from 'node:dgram';
 import { once } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import type { PixelTrack } from '@tb/schema';
-import { PixelSacnSession } from './pixel-sacn';
+import { pixelDestinationSchema, pixelStageSchema, type PixelTrack } from '@tb/schema';
+import { resolvePixelStage } from '@tb/core/link';
+import { checkPixelRoute, PixelSacnSession } from './pixel-sacn';
 
 const track: PixelTrack = { width: 171, height: 1, cues: [{ id: 'x', name: '灯箱', startMs: 10, durationMs: 3000, effect: 'solid',
   color: '#061721', secondColor: '#000000', periodMs: 1000 }] };
 const device = { address: '127.0.0.1', universe: 42, universes: 2, cid: '22b166d5-7c1d-4071-b474-721e29e42056' };
+it('检查逐个端口的本机路由，包含不同地址的接收器', async () => {
+  const result = await checkPixelRoute({ ...device, localAddress: '127.0.0.1',
+    bindings: [{ port: 2, address: '127.0.0.2', universe: 1, universes: 1, artNetAddress: 0 }] });
+  expect(result.address).toBe(device.address);
+  expect(result.bindings).toEqual([{ port: 2, localAddress: '127.0.0.1', address: '127.0.0.2' }]);
+});
+
 describe('独立灯箱 sACN 单播输出', () => {
   it('实际 UDP 接收端收到跨域颜色、低频保活和停播释放', async () => {
     const receiver = createSocket('udp4'), frames: Buffer[] = [], errors = vi.fn();
@@ -101,4 +109,79 @@ it('RGBW 四通道跨域按实际 Z 层接线顺序和白光比例发送，空�
     expect([...back!.rgba.subarray(0, 4)]).toEqual([64, 96, 128, 255]);
     expect([...back!.rgba.subarray(256, 260)]).toEqual([0, 0, 0, 255]);
   } finally { await session.close(); receiver.close(); }
+});
+
+it('共用舞台按端口单播，起始通道跨域、异序白光、分区预览与停止包均对应实收字节', async () => {
+  const receivers = [createSocket('udp4'), createSocket('udp4')];
+  const frames: Buffer[][] = [[], []];
+  let session: PixelSacnSession | undefined;
+  try {
+    for (const [index, receiver] of receivers.entries()) {
+      receiver.on('message', data => frames[index]!.push(data));
+      const ready = once(receiver, 'listening');
+      receiver.bind(index === 0 ? 0 : receivers[0]!.address().port, index === 0 ? '127.0.0.1' : '127.0.0.2');
+      await ready;
+    }
+    const first = { id: 'left', name: '左墙', width: 2, height: 1, x: 0, y: 0, layout: 'rows', reverse: true, port: 1, universe: 1, channel: 510, channels: 'GRB' };
+    const stage = pixelStageSchema.parse({ width: 3, height: 1, groups: [first,
+      { ...first, id: 'right', name: '右侧', width: 1, x: 2, port: 2, channel: 4, channels: 'WRGB' }] });
+    const cue = { ...track.cues[0]!, startMs: 0, color: '#183048' };
+    const source = resolvePixelStage({ width: 1, height: 1, cues: [cue], useStage: true }, stage);
+    const dest = pixelDestinationSchema.parse({ ...device, localAddress: '127.0.0.1',
+      bindings: [{ port: 2, address: '127.0.0.2', universe: 1, universes: 1 }] });
+    session = new PixelSacnSession(dest, source, error => { throw error; }, receivers[0]!.address().port);
+    await session.draw(0, 0);
+    await vi.waitFor(() => expect(frames.map(values => values.length)).toEqual([2, 1]));
+    expect([...frames[0]![0]!.subarray(635)]).toEqual([48, 24, 72]);
+    expect([...frames[0]![1]!.subarray(126)]).toEqual([48, 24, 72]);
+    expect([...frames[1]![0]!.subarray(126)]).toEqual([0, 0, 0, 24, 0, 24, 48]);
+    source.cues = [{ ...cue, targetGroup: 'right' }];
+    await session.draw(40, 40);
+    expect([...session.sentFrame(0)!.rgba]).toEqual([0,0,0,255, 0,0,0,255, 24,48,72,255]);
+    await session.close();
+    await vi.waitFor(() => expect(frames.map(values => values.filter(bytes => bytes[112] === 64).length)).toEqual([6, 3]));
+  } finally {
+    await session?.close();
+    for (const receiver of receivers) receiver.close();
+  }
+});
+
+it('Art-Net 直连按节点的零基域地址发 ArtDmx，奇数通道补齐，停止发送黑场', async () => {
+  const receiver = createSocket('udp4'), frames: Buffer[] = [];
+  receiver.on('message', data => frames.push(data));
+  const ready = once(receiver, 'listening'); receiver.bind(0, '127.0.0.1'); await ready;
+  const sender = new PixelSacnSession({ ...device, artNetAddress: 0 }, track, vi.fn(), receiver.address().port);
+  try {
+    await sender.draw(20, 0); await sender.close();
+    await vi.waitFor(() => expect(frames).toHaveLength(4));
+    const first = frames[0]!, second = frames[1]!;
+    expect(first.toString('ascii', 0, 8)).toBe('Art-Net\0');
+    expect(first.readUInt16LE(8)).toBe(0x5000);
+    expect(first.readUInt16BE(10)).toBe(14);
+    expect(first[12]).toBe(1);
+    expect(first.readUInt16LE(14)).toBe(0);
+    expect(second.readUInt16LE(14)).toBe(1);
+    expect(second.readUInt16BE(16)).toBe(4);
+    expect([...second.subarray(18)]).toEqual([6,23,33,0]);
+    expect(frames.slice(2).every(frame => frame.subarray(18).every(channel => channel === 0))).toBe(true);
+  } finally { await sender.close(); receiver.close(); }
+});
+
+it('每个输出域使用独立的组播地址和包头，拒绝不匹配的地址和 Art-Net',async()=>{
+  const config=pixelDestinationSchema.parse({...device,address:'239.255.0.42',localAddress:'127.0.0.1'});
+  expect(pixelDestinationSchema.safeParse({...config,artNetAddress:0}).success).toBe(false);
+  expect(pixelDestinationSchema.safeParse({...config,address:'239.255.0.43'}).success).toBe(false);
+  expect(pixelDestinationSchema.safeParse({...config,universes:2,bindings:[
+    {port:2,address:'239.255.0.43',universe:43,universes:1}]}).success).toBe(false);
+  const sent: unknown[][]=[];
+  const send=vi.spyOn(Socket.prototype,'send').mockImplementation((...args:unknown[])=>{
+    const [data,port,address,cb]=args;
+    if (!Buffer.isBuffer(data) || typeof cb !== 'function') throw new Error('无效 UDP 包');
+    sent.push([data.readUInt16BE(113),port,address,data[126]]); cb(null,data.length);
+  });
+  const session=new PixelSacnSession(config,track,vi.fn());
+  try {
+    await session.draw(20,0);
+    expect(sent).toEqual([[42,5568,'239.255.0.42',6],[43,5568,'239.255.0.43',6]]);
+  } finally {try {await session.close();} finally {send.mockRestore();}}
 });

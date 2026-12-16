@@ -7,6 +7,38 @@ const decoder = (clipId: string, mode: 'playing' | 'paused' | 'stopped' = 'playi
   ({ element: 'decoder', key: 'M1', value: { clipId, mode, offsetMs: 0 }, target: `${clipId}:${mode}` });
 
 describe('OBS 已确认的账：只记 OBS 回应或报告过的', () => {
+  it('一万条确认停止的历史不进入播放快照，未确认的停止、撤回和回看保留原值', () => {
+    const ledger = new ObsPictureLedger();
+    for (let i = 0; i < 10_000; i++) ledger.observe({ element: 'decoder', key: String(i),
+      value: { clipId: String(i), mode: 'stopped', offsetMs: 0 } }, i);
+    const stop = decoder('now', 'stopped');
+    ledger.sent(stop, 1);
+    const pending = ledger.playbackState();
+    expect([...pending.decoders.keys()]).toEqual(['M1']);
+    ledger.unanswered(stop, '超时');
+    ledger.invalidate('重连');
+    expect(ledger.playbackState().decoders.get('M1')?.state).toBe('unknown');
+    ledger.sent(stop, 2); ledger.ack(stop, 3);
+    ledger.sent(decoder('next'), 4); ledger.withdraw(decoder('next'));
+    expect(ledger.playbackState().decoders.size).toBe(0);
+    expect(ledger.state().decoders.size).toBe(10_001);
+    expect(pending.decoders.get('M1')?.state).toBe('pending');
+    const replay = ledger.playbackState({ frame: 0, target: { kind: 'clip', sceneName: 'A', clipId: 'now' },
+      camera: null, covered: [], sounds: [], shows: [], clips: [
+        { sourceName: 'M1', clipId: 'now', sceneName: 'A', assetId: 'a', layerId: 'l', offsetMs: 0 }
+      ] });
+    expect(replay.decoders.get('M1')).toBe(ledger.current(stop));
+  });
+
+  it('已隐藏的来源不拖累下一次切换，未确认隐藏的来源重连后仍要核对', () => {
+    const ledger = new ObsPictureLedger();
+    const hide: LedgerWrite = { element: 'show', key: 'title', target: 'off',
+      value: { enabled: false, sceneName: 'A', sourceName: '字幕', span: 't' } };
+    ledger.sent(hide, 1); ledger.fail(hide, '拒绝'); ledger.invalidate('断开');
+    expect(ledger.playbackState().shows.get('title')).toMatchObject({ state: 'unknown', last: { enabled: true } });
+    ledger.sent(hide, 2); ledger.ack(hide, 3); ledger.invalidate('断开');
+    expect(ledger.playbackState().shows.size).toBe(0);
+  });
   it('发出去是“等回应”，回应了才算确认；过时的回应不改账', () => {
     const ledger = new ObsPictureLedger();
     ledger.sent(program('机位甲'), 1);

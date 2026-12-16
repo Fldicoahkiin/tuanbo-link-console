@@ -54,14 +54,14 @@ async function connectPixelDevice(profile: IntegrationProfile, run: ConnectionSt
 
 async function connectMa2Devices(run: ConnectionStep, skip: (id: string, detail: string) => void): Promise<void> {
   const method = readMa2Method();
-  if (method === 'midi') { skip('ma2', '没有启用网络连接，当前用 MIDI'); skip('bridge', '仅 MIDI 时不需要读写控台'); skip('ma2-read', '仅 MIDI 时不读取控台'); return; }
-  await run('ma2', 'MA2 网络', async () => {
+  if (method === 'midi') { skip('ma2', '当前使用 MIDI 播放，尚未启用双向编辑'); skip('bridge', '仅 MIDI 时不需要读写控台'); skip('ma2-read', '仅 MIDI 时不读取控台'); return; }
+  await run('ma2', 'MA2 控台', async () => {
     const status = ma2NetworkStatusSchema.parse(await (method === 'local' ? connectLocalMa2() : connectSavedMa2()));
     if (status.state !== 'connected') throw new Error(status.error ?? '控台没有登录成功');
     // The connection this result stands on, as main just read it back (check-basis.ts).
     useMa2NetworkStatusStore.setState({ status, error: null });
     return status;
-  }, status => `控台 ${status.settings?.host ?? ''} 登录成功`, ma2StepDeadlineMs);
+  }, status => status.settings?.midi ? '控台已通过 MIDI 回复' : `控台 ${status.settings?.host ?? ''} 登录成功`, ma2StepDeadlineMs);
   skip('bridge', '读取控台时准备连接组件');
   skip('ma2-read', '在歌曲导入与同步里读取节目 Cue');
 }
@@ -154,8 +154,8 @@ export async function connectDevices(options: DeviceConnectionOptions): Promise<
     if (loop?.value === false) skip('loop', '没有安装虚拟 MIDI；用实体 MIDI 接口不受影响');
     const midi = await run('midi', '系统 MIDI', options.readMidiPorts, '系统 MIDI 检测通过');
     const nativeDevices = useIntegrationStore.getState().nativeDevices;
-    const route = selectConnectionMidiPorts(profile, options.project, midi?.value ?? [], nativeDevices,
-      detection?.value, readMa2Method(), useMa2NetworkStatusStore.getState().status?.settings?.host);
+    const desk = useMa2NetworkStatusStore.getState().status?.settings;
+    const route = selectConnectionMidiPorts(profile, options.project, midi?.value ?? [], nativeDevices, detection?.value, readMa2Method(), desk?.host, desk?.midi);
     profile = route.profile;
     // The desk can still log in over Ethernet while its separate MIDI route is unresolved.
     if (route.problem) unresolvedMidiLine = `port:${route.primaryId}`;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, pixelMaterialFileSchema, pixelTrackSchema, serializeLinkProject, type PixelCue, type PixelTrack } from '@tb/schema';
 import { contentTimeRange, shiftContent } from './content-timeline';
-import { editPixelCue, pixelCaptionRect, pixelCueAt, pixelCueSeekPosition, pixelFrameKey, pixelMediaRect, pixelPaintRect, pixelTimelinePosition, pixelVideoFrame, readPixelMaterialFrames, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
+import { pixelMusicFrame, editPixelCue, pixelCaptionRect, pixelCueAt, pixelCueSeekPosition, pixelFrameKey, pixelMediaRect, pixelPaintRect, pixelTimelinePosition, pixelVideoFrame, readPixelMaterialFrames, renderPixelFrame, setPixelTrackCommand } from './pixel-track';
 
 const track: PixelTrack = { width: 4, height: 2, cues: [{ id: 'one', name: '追光', startMs: 100, durationMs: 1200,
   color: '#ff0000', secondColor: '#0011ff', periodMs: 400, effect: 'chase' }] };
@@ -12,6 +12,20 @@ function frame(ms: number) {
 }
 
 describe('节目灯箱', () => {
+  it('先叠放右路自己的图层，再将整路结果按推杆比例混到左路，保持旧工程可读', () => {
+    const base: PixelCue = { ...track.cues[0]!, effect: 'solid', color: '#ff0000' };
+    const blue = { effect: 'solid', color: '#0000ff', secondColor: '#000000', periodMs: 400, blend: 'normal', opacity: 0.5 } as const;
+    const child = { ...blue, color: '#00ff00', blend: 'add', opacity: 1 } as const;
+    const cue: PixelCue = { ...base, layers: [{ ...blue, mixLayers: [child] }] };
+    const values = new Uint8ClampedArray(32);
+    renderPixelFrame(track, cue, 100, values);
+    expect([...values.slice(0, 4)]).toEqual([128, 128, 128, 255]);
+    expect(pixelFrameKey(cue, 230)).toBe(-1);
+    expect(pixelFrameKey({ ...cue, layers: [{ ...blue, mixLayers: [{ ...child, effect: 'radar' }] }] }, 230)).toBe(130);
+    const file = parseLinkProject({ ...createEmptyLinkProject('灯箱'), schemaVersion: 16, rundown: [{ id: 'song', title: '测试', pixelTrack: { ...track, cues: [cue] } }] });
+    expect(parseLinkProject(JSON.parse(serializeLinkProject(file))).rundown[0]?.pixelTrack?.cues[0]).toEqual(cue);
+    expect(() => parseLinkProject({ ...file, schemaVersion: 15 })).toThrow('必须使用 schema 16');
+  });
   it('图片和视频在同一矩形里取样，允许越界，保留镜像和露出的背景', () => {
     const image = { name: '红阶', width: 4, height: 1, rgba: btoa(String.fromCharCode(...[32, 64, 96, 128].flatMap(r => [r, 0, 0, 255]))) };
     const rgb = Uint8Array.from([32, 64, 96, 128].flatMap(r => [r, 0, 0]));
@@ -266,4 +280,42 @@ it('选中任意毫秒起点时定位到片段实际出现的第一帧', () => {
     expect(pixelTimelinePosition(position, rate, 60060)).toBeGreaterThanOrEqual(clip.startMs);
     expect(pixelTimelinePosition(position - 1, rate, 60060)).toBeLessThan(clip.startMs);
   }
+});
+
+it('频谱保留实际音量和音级，静音的节目保持静音', () => {
+  const spectrum = Array<number>(1024).fill(0);
+  spectrum[19] = 220;
+  const music = pixelMusicFrame({ fftSize:2048, spectrum, peaks:[0.25,0.75] },48000)!;
+  expect(music.peak).toBe(0.75);
+  expect(music.note).toBe(9);
+  expect(Math.max(...music.bars)).toBe(220);
+  expect(music.bars.filter(value => value > 0)).toHaveLength(1);
+  const pixels = new Uint8ClampedArray(4);
+  const cue: PixelCue = { ...track.cues[0]!, startMs:0, effect:'levelColor', color:'#ffffff', secondColor:'#000000' };
+  renderPixelFrame({width:1,height:1,cues:[]},cue,200,pixels,undefined,0,0,music);
+  expect([...pixels]).toEqual([191,191,191,255]);
+  renderPixelFrame({width:1,height:1,cues:[]},cue,200,pixels);
+  expect([...pixels]).toEqual([0,0,0,255]);
+});
+
+it('灯语按拍长闪灯，停在相同时间得到同一帧，单次播放到末尾归黑', () => {
+  const pixels = new Uint8ClampedArray(4);
+  const cue: PixelCue = { ...track.cues[0]!,startMs:0,effect:'morse',color:'#ff0000',periodMs:100,
+    signal:{text:'ET',fadeIn:0,fadeOut:0,loop:false} };
+  const values = [50,150,200,350,200,700].map(t => {
+    renderPixelFrame({width:1,height:1,cues:[]},cue,t,pixels);
+    return pixels[0];
+  });
+  expect(values).toEqual([255,0,255,255,255,0]);
+});
+
+it('触发从实际录入的时刻起效，跳播与重放沿用同一组记录', () => {
+  const cue: PixelCue = {...track.cues[0]!,startMs:0,effect:'triggerFlash',periodMs:100,color:'#ffffff',
+    triggers:{lengthMs:400,hits:[{atMs:100,pad:0}]} };
+  const pixels = new Uint8ClampedArray(4);
+  const values = [20,100,150,260,500,20].map(t => {
+    renderPixelFrame({width:1,height:1,cues:[]},cue,t,pixels);
+    return pixels[0];
+  });
+  expect(values).toEqual([0,255,128,0,255,0]);
 });

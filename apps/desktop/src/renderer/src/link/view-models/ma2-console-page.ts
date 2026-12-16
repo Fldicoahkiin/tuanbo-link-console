@@ -274,7 +274,14 @@ export function ma2ConsoleWebRemote(input: { wanted: boolean; connecting: boolea
 }
 export type Ma2ConsoleTone = 'normal' | 'warning' | 'danger';
 /** The page's footer: how keys and faders reach the console, and the web remote's state. `connect`: offer “连接网页遥控”. */
-export function ma2ConsoleFooter(webRemote: Ma2ConsoleWebRemote, buttonKeys: { text: string; tone: 'normal' | 'warning' }): { keys: string; keysTone: Ma2ConsoleTone; webRemote: string; webRemoteTone: Ma2ConsoleTone; connect: boolean } {
+export function ma2ConsoleFooter(webRemote: Ma2ConsoleWebRemote, buttonKeys: { text: string; tone: 'normal' | 'warning' }, midi = false): { keys: string; keysTone: Ma2ConsoleTone; webRemote: string; webRemoteTone: Ma2ConsoleTone; connect: boolean; midi?: boolean } {
+  if (midi) {
+    const failed = webRemote.kind === 'failed' || webRemote.kind === 'stopped';
+    const text = failed ? webRemote.reason : webRemote.kind === 'connecting' ? '正在读取 MIDI 推杆…'
+      : webRemote.kind === 'connected' ? '仅显示控台能回传当前位置的推杆' : '连接后读取这一排推杆';
+    return { midi, keys: '执行器按键和推杆使用双向 MIDI', keysTone: 'normal', webRemote: text,
+      webRemoteTone: failed ? 'warning' : 'normal', connect: webRemote.kind !== 'connected' && webRemote.kind !== 'connecting' };
+  }
   const keys = `推杆区按键：控台插件 · 推杆：网页遥控 · Button 区${buttonKeys.text}。走控台插件的按键，同步时最多慢一步`;
   const line = (text: string, tone: Ma2ConsoleTone, connect: boolean) => ({ keys, keysTone: buttonKeys.tone, webRemote: text, webRemoteTone: tone, connect });
   switch (webRemote.kind) {

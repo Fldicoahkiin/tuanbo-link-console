@@ -21,10 +21,10 @@ test('MA2 设置分组及大量搜索结果保持紧凑', async ({}, info) => {
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
     await expect(page.getByRole('button', { name: '一键连接设备', exact: true })).toHaveCount(0);
-    const method = page.getByLabel('MA2 连接方式', { exact: true });
-    await method.selectOption('local');
+    const method = page.getByRole('radiogroup', { name: 'MA2 连接方式' });
+    await method.getByRole('radio', { name: '本机 onPC' }).check();
     await page.screenshot({ path: info.outputPath('ma2-local-top.png') });
-    await method.selectOption('network');
+    await method.getByRole('radio', { name: '网线（局域网）' }).check();
     await page.getByText('歌曲导入与同步', { exact: true }).click();
     await page.getByText('控台诊断与同步', { exact: true }).click();
     await expect(page.getByText('控台诊断与同步', { exact: true })).toBeInViewport();

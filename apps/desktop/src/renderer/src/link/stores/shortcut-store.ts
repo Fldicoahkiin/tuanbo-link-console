@@ -17,8 +17,6 @@ import {
 let resolved: { settings: KeySettings; keymap: readonly KeyEntry[] } | null = null;
 /** The key table with this computer's keys (key-router.ts reads it for every press). */
 export function currentKeymap(): readonly KeyEntry[] {
-  const store = useShortcutStore.getState();
-  if (!store.loaded) store.load();
   const { settings } = useShortcutStore.getState();
   if (resolved?.settings !== settings) resolved = { settings, keymap: settingsKeymap(settings) };
   return resolved.keymap;
@@ -33,8 +31,6 @@ const switchesSchema = z.object({ off: z.array(z.enum(['plainEscapeStops'])) });
 
 /** The keys turned off on this computer (key-router.ts reads it for every press). */
 export function currentSwitchesOff(): ReadonlySet<KeySwitch> {
-  const store = useShortcutStore.getState();
-  if (!store.loaded) store.load();
   return useShortcutStore.getState().switchesOff;
 }
 

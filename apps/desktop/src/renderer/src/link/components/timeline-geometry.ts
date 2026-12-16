@@ -1,9 +1,44 @@
 import {
   frameNumberToTimecode,
+  IntervalIndex,
   millisecondsToFrameNumber,
   timecodeToMilliseconds
 } from '@tb/core/link';
 import type { MtcFrameRate } from '@tb/schema';
+
+/** Compile a row once when it first enters view. Pinned parts stay mounted
+ * across both scroll axes, in the same DOM order as the document. */
+export function trackWindow<T extends { id: string; layerId?: string | undefined }>(
+  parts: readonly T[], spanOf: (part: T) => { startMs: number; endMs: number }
+): (layerId: string, visible: boolean, left: number, right: number, pins: readonly (string | null | undefined | false)[]) => T[] | undefined {
+  const rows = new Map<string, { indices: number[]; spans?: IntervalIndex<number> }>();
+  const byId = new Map<string, number>();
+  parts.forEach((part, i) => {
+    if (!part.layerId) return;
+    byId.set(part.id, i);
+    const row = rows.get(part.layerId);
+    if (row) row.indices.push(i);
+    else rows.set(part.layerId, { indices: [i] });
+  });
+  return (layerId, visible, left, right, pins) => {
+    const row = rows.get(layerId);
+    if (!row) return undefined;
+    const matches = new Set<number>();
+    if (visible) {
+      const index = row.spans ??= new IntervalIndex(row.indices.map(value => {
+        const span = spanOf(parts[value]!);
+        return { start: span.startMs, end: span.endMs, value };
+      }));
+      for (const i of index.touching(left, right)) matches.add(i);
+    }
+    for (const id of pins) {
+      if (!id) continue;
+      const i = byId.get(id);
+      if (i !== undefined && parts[i]!.layerId === layerId) matches.add(i);
+    }
+    return [...matches].sort((a, b) => a - b).map(i => parts[i]!);
+  };
+}
 
 export const MIN_TIMELINE_PIXELS_PER_SECOND = 0.001;
 export const MAX_TIMELINE_PIXELS_PER_SECOND = 480;

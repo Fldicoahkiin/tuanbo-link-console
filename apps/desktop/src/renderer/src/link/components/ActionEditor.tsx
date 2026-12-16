@@ -1,8 +1,8 @@
 import { Button, Field, IconButton, Select, Switch, TextInput, WithUnit } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { ArrowDown, ArrowUp, Play, Trash2 } from 'lucide-react';
-import { moveActionCommand, removeActionCommand, replaceActionCommand } from '@tb/core/link';
-import type { LinkAction } from '@tb/schema';
+import { isVjTimelineAction, moveActionCommand, removeActionCommand, replaceActionCommand, vjLayerOrder } from '@tb/core/link';
+import { DEFAULT_VJ_MIX, vjDeckSchema, type LinkAction } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { useIntegrationStore } from '../stores/integration-store';
 
@@ -36,7 +36,7 @@ type Props = {
 export function ActionEditor({ itemId, cueId, action, index, actionCount, onTest }: Props): JSX.Element {
   const execute = useDocumentStore((state) => state.execute);
   const availableKinds = ACTION_KINDS.filter((option) => !option.kind.startsWith('obs.') || ['obs.setProgramScene', 'obs.setTransition', 'obs.saveSourceScreenshot'].includes(option.kind));
-  const supported = availableKinds.some((option) => option.kind === action.kind);
+  const supported = isVjTimelineAction(action) || availableKinds.some((option) => option.kind === action.kind);
   const replace = (next: LinkAction): void => execute(replaceActionCommand(itemId, cueId, next));
   const text = (label: string, value: string, update: (value: string) => LinkAction) => (
     <Field stacked label={label}>{(field) => <TextInput {...field} key={value} defaultValue={value} onBlur={(event) => { if (event.currentTarget.value !== value) replace(update(event.currentTarget.value)); }} />}</Field>
@@ -51,6 +51,7 @@ export function ActionEditor({ itemId, cueId, action, index, actionCount, onTest
         {actionCount > 1 ? <span className="action-order">{String(index + 1).padStart(2, '0')}</span> : null}
         <Field stacked label="动作类型">{field => <Select {...field} className="action-kind" aria-label="动作类型" value={action.kind} onChange={(event) => replace(changeActionKind(action, event.currentTarget.value as LinkAction['kind']))}>
           {!supported ? <option value={action.kind} disabled>旧版来源动作，请改用“切换场景”</option> : null}
+          {isVjTimelineAction(action) && <option value={action.kind}>{action.kind === 'vj.phosphorColumn' ? (action.layer ? 'Phosphor · 片段' : 'Phosphor · 整列') : action.kind === 'vj.group' ? 'VJ · 整组换场' : 'VJ · 播放素材'}</option>}
           {availableKinds.map((option) => <option value={option.kind} key={option.kind}>{option.label}</option>)}
         </Select>}</Field>
         <Field stacked label="动作名称">{field => <TextInput {...field} className="action-name" aria-label="动作名称" title="动作名称" key={action.label} defaultValue={action.label} onBlur={(event) => { if (event.currentTarget.value !== action.label) replace({ ...action, label: event.currentTarget.value }); }} />}</Field>
@@ -76,6 +77,13 @@ function renderActionFields(
   number: (label: string, value: number, update: (value: number) => LinkAction, options?: { min?: number; max?: number; step?: number }) => JSX.Element
 ): JSX.Element {
   switch (action.kind) {
+    case 'vj.phosphorColumn':
+      if (action.layer) return <span>{action.label} · 第 {action.column} 列</span>;
+      return number('Phosphor 列号', action.column, column => ({ ...action, column, label: `Phosphor 第 ${column} 列` }), { min: 1, max: 65535, step: 1 });
+    case 'vj.group':
+      return <VjGroupActionField action={action} replace={replace} />;
+    case 'vj.launch':
+      return <VjActionFields action={action} replace={replace} />;
     case 'obs.setProgramScene':
       return <><SceneField action={action} replace={replace} /><SceneTransitionFields action={action} replace={replace} /></>;
     case 'obs.setSceneItemEnabled':
@@ -145,6 +153,9 @@ function BooleanField({ label, value, onChange }: { label: string; value: boolea
 export function defaultAction(kind: LinkAction['kind'], id: string = crypto.randomUUID()): LinkAction {
   const base = { id, label: ACTION_KINDS.find((item) => item.kind === kind)?.label ?? kind };
   switch (kind) {
+    case 'vj.launch':
+    case 'vj.phosphorColumn':
+    case 'vj.group': throw new Error('请在 VJ 工作区选择素材或换场');
     case 'obs.setProgramScene': return { ...base, kind, sceneName: 'Program' };
     case 'obs.setSceneItemEnabled': return { ...base, kind, sceneName: 'Program', sourceName: 'Source', enabled: true };
     case 'obs.setSceneItemTransform': return { ...base, kind, sceneName: 'Program', sourceName: 'Source', transform: { positionX: 0, positionY: 0, scaleX: 1, scaleY: 1, rotation: 0, cropTop: 0, cropRight: 0, cropBottom: 0, cropLeft: 0 } };
@@ -161,6 +172,33 @@ export function defaultAction(kind: LinkAction['kind'], id: string = crypto.rand
     case 'midi.programChange': return { ...base, kind, portProfileId: 'p1-output', channel: 1, program: 0 };
     case 'midi.showControl': return { ...base, kind, portProfileId: 'p1-output', deviceId: 0x7f, commandFormat: 0x7f, command: 'go', cueNumber: '1' };
   }
+}
+
+function VjActionFields({ action, replace }: {
+  action: Extract<LinkAction, { kind: 'vj.launch' }>;
+  replace: (action: LinkAction) => void;
+}): JSX.Element {
+  const assets = useDocumentStore(state => state.project?.mediaAssets);
+  const mix = useDocumentStore(state => state.project?.vj?.mix ?? DEFAULT_VJ_MIX);
+  return <>
+    <Field stacked label="素材">{field => <Select {...field} value={action.assetId} onChange={event => replace({ ...action, assetId: event.currentTarget.value })}>
+      {!assets?.some(asset => asset.id === action.assetId && asset.kind !== 'audio') && <option value={action.assetId} disabled>素材已移除</option>}
+      {assets?.filter(asset => asset.kind !== 'audio').map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+    </Select>}</Field>
+    <Field stacked label="大屏图层">{field => <Select {...field} value={action.deck} onChange={event => replace({ ...action, deck: vjDeckSchema.parse(event.currentTarget.value) })}>
+      {vjLayerOrder(mix).map(deck => <option value={deck} key={deck}>{deck}</option>)}
+    </Select>}</Field>
+    <BooleanField label="循环播放" value={action.loop} onChange={loop => replace({ ...action, loop })} />
+    <BooleanField label="触发时切到大屏" value={action.take ?? false} onChange={take => replace({ ...action, take })} />
+  </>;
+}
+
+function VjGroupActionField({ action, replace }: { action: Extract<LinkAction, { kind: 'vj.group' }>; replace: (action: LinkAction) => void }): JSX.Element {
+  const groups = useDocumentStore(state => state.project?.vj?.groups);
+  return <Field stacked label="大屏换场">{field => <Select {...field} value={action.groupId}
+    onChange={event => replace({ ...action, groupId: event.currentTarget.value })}>
+    {groups?.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+  </Select>}</Field>;
 }
 
 function changeActionKind(action: LinkAction, kind: LinkAction['kind']): LinkAction {

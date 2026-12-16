@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SceneOutputTimeline } from './scene-output-timeline';
 import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, parseLinkProject, type LinkProject, type MtcFrameRate } from '@tb/schema';
-import { frameNumberToTimecode } from './mtc-timecode';
+import { frameNumberToTimecode, playbackFramesPerSecond } from './mtc-timecode';
 import { collectManagedMediaTimeline, compileManagedMediaTimeline } from './managed-media-timeline';
 import {
   compileScheduledTimelineCues,
+  frameAtMilliseconds,
   quantizeTimelineRange,
   resolveTimelineClipSpan,
   resolveTimelineCueSpan,
@@ -13,6 +14,61 @@ import {
 } from './timeline-state';
 
 describe('timeline state', () => {
+  it.each(['24', '25', '29.97df', '30'] as const)('%s 帧：P1 和编辑器的整帧位置一致，前一个采样点还没切换', rate => {
+    const fps = playbackFramesPerSecond(rate);
+    for (const frame of [1, 2, 17, 31, 128, 1001, 17982, 1048573]) {
+      expect(frameAtMilliseconds(frame * 1000 / fps, rate)).toBe(frame);
+      expect(frameAtMilliseconds(Number((frame * 1000 / fps).toFixed(6)), rate)).toBe(frame);
+      expect(frameAtMilliseconds(frame / fps * 1000, rate)).toBe(frame);
+      expect(frameAtMilliseconds(frame * 1000 / fps - 1000 / 48000, rate)).toBe(frame - 1);
+    }
+  });
+
+  it('第 1 帧的声卡读数和精确时间共用同一段画面，回拖一采样点就退出', () => {
+    const value = project(), item = value.rundown[0]!;
+    item.referenceMediaClips[0]!.startTimecode = frameNumberToTimecode(1, '30');
+    const index = new TimelineStateIndex(value, item);
+    const before = 1000 / 30 - 1000 / 48000;
+    for (const ms of [before, 33.333333, 1000 / 30, before]) {
+      const expected = ms === before ? [] : ['video-clip'];
+      expect(index.at(ms).activeVisualClipIds).toEqual(expected);
+      expect(index.previewAt(ms, []).activeVisualClipIds).toEqual(expected);
+      expect(index.upcomingVisualIds(ms, 100)).toEqual(ms === before ? ['video-clip'] : []);
+    }
+    expect(index.previewAt(1600, []).activeObsCueIds).toEqual(['obs-clip']);
+  });
+
+  it('每个切点的播出区间与完整画面一致，保留音效，停留的机位不延长', () => {
+    const value = manyParts(600), item = value.rundown[0]!;
+    value.mediaAssets.push({ id: 'sound', name: '音效', kind: 'audio', folderId: null,
+      relativePath: 'assets/sound.wav', sha256: 'c'.repeat(64), byteLength: 10, durationMs: 10_000 });
+    item.visualLayers.push({ id: 'fx', name: '音效', visible: true, locked: false });
+    item.referenceMediaClips.push({ id: 'sfx', assetId: 'sound', layerId: 'fx', label: '音效', sourceOffsetMs: 0,
+      startTimecode: frameNumberToTimecode(0, '30'), durationMs: 6000, canvasTransform: DEFAULT_REFERENCE_CANVAS_TRANSFORM });
+    const output = new SceneOutputTimeline(value, item.id), airtime = output.airtime();
+    for (const frame of output.cutPoints()) {
+      const { camera, clips, sounds } = output.pictureAt(frame);
+      const expected = [...clips, ...sounds].map(clip => 'media:' + clip.clipId);
+      if (camera && !camera.held) expected.push('cue:' + camera.cueId);
+      const actual = [...airtime].flatMap(([key, ranges]) => ranges.some(r => r.start <= frame && frame < r.end) ? [key] : []);
+      expect(actual.sort()).toEqual(expected.sort());
+    }
+  });
+
+  it('离线舞台只取当前和预读片段，正放和回拖时与完整时间线逐项一致', () => {
+    const value = manyParts(600), item = value.rundown[0]!;
+    const index = new TimelineStateIndex(value, item);
+    for (const ms of [0, 500, 1900, 37000, 174000, 5500, 2000, 0]) {
+      const next = index.upcomingVisualIds(ms, ms + 2000);
+      const full = index.at(ms), preview = index.previewAt(ms, next);
+      expect(preview.clips).toEqual(full.clips.filter(entry => entry.active || next.includes(entry.clip.id)));
+      expect(preview.activeClipIds).toEqual(full.activeClipIds);
+      expect(preview.activeAudioClipIds).toEqual(full.activeAudioClipIds);
+      expect(preview.activeVisualClipIds).toEqual(full.activeVisualClipIds);
+      expect(preview.layers).toEqual(full.layers);
+    }
+  });
+
   it('复用索引前进、回退和重新定位仍遵守边界，修改修订后重建索引', () => {
     const value = project();
     const index = new TimelineStateIndex(value, value.rundown[0]!);
@@ -268,6 +324,7 @@ describe('timeline state', () => {
       const index = new TimelineStateIndex(value, value.rundown[0]!);
       const state = index.at(2_000);
       expect(state.activeAudioClipIds).toEqual(['video-clip', 'audio-clip']);
+      expect(index.previewAt(2_000, []).activeAudioClipIds).toEqual(state.activeAudioClipIds);
       expect(state.activeVisualClipIds).toEqual(['video-clip']);
       expect(state.clips.find(entry => entry.clip.id === 'audio-clip')).toMatchObject({ active: true, visible: true, visual: false, audible: true, covered: false });
       expect(index.at(3_000).activeAudioClipIds).toEqual([]);
@@ -286,8 +343,10 @@ describe('timeline state', () => {
       const value = project({ includeObs: false });
       value.rundown[0]!.visualLayers[1]!.visible = false;
       const parsed = parseLinkProject(value);
-      const state = new TimelineStateIndex(parsed, parsed.rundown[0]!).at(2_000);
+      const index = new TimelineStateIndex(parsed, parsed.rundown[0]!);
+      const state = index.at(2_000);
       expect(state.clips[0]).toMatchObject({ active: true, visible: false, visual: false, audible: false, covered: false });
+      expect(index.previewAt(2_000, []).clips).toEqual(state.clips);
     });
 
     it('没写时长的机位（放到下一个机位或歌尾）：不报错，上层片段照常显示', () => {

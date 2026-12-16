@@ -22,7 +22,7 @@ describe('workspace action helpers', () => {
       finish = () => resolve({ assetId: 'sound', relativePath: 'sound.wav', sha256: 'b'.repeat(64), durationMs: 1000 });
     }));
     const state = useDocumentStore.getState(); const notify = vi.fn();
-    const operation = importWorkspaceMedia({ projectPath: state.path!, files: [new File([], 'ready.mp4')], folderId: null,
+    const operation = importWorkspaceMedia({ projectPath: state.path!, mode: 'library', files: [new File([], 'ready.mp4')], folderId: null,
       documentId: state.documentId, execute: state.execute, addAsset: addMediaAssetCommand, onImported: vi.fn(), notify });
     await vi.waitFor(() => expect(finish).toBeDefined());
     expect(useDocumentStore.getState().project!.mediaAssets).toHaveLength(0);
@@ -40,7 +40,7 @@ describe('workspace action helpers', () => {
     const imported = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio').mockResolvedValue({ assetId: 'sound', relativePath: 'sound.wav', sha256: 'b'.repeat(64), durationMs: 1000 });
     const prepared = vi.spyOn(linkDesktopViewModel, 'prepareObsMediaScenes').mockResolvedValue();
     const state = useDocumentStore.getState(); const notify = vi.fn();
-    await importWorkspaceMedia({ projectPath: state.path!, files: [new File([], 'one.mp4'), new File([], 'two.mp4')], folderId: null,
+    await importWorkspaceMedia({ projectPath: state.path!, mode: 'library', files: [new File([], 'one.mp4'), new File([], 'two.mp4')], folderId: null,
       documentId: state.documentId, execute: state.execute, addAsset: addMediaAssetCommand, onImported: vi.fn(), notify });
     const calls = prepared.mock.calls;
     expect(notify.mock.calls.filter(([, tone]) => tone === 'error')).toEqual([]);
@@ -58,7 +58,7 @@ describe('workspace action helpers', () => {
     const extractAudio = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio');
     const onImported = vi.fn(), notify = vi.fn();
     try {
-      await importWorkspaceMedia({ projectPath: 'C:/test/vj.tblink', files: [new File([], 'vj.mp4')], pictureOnly: true, folderId: null,
+      await importWorkspaceMedia({ projectPath: 'C:/test/vj.tblink', files: [new File([], 'vj.mp4')], mode: 'vj-at-playhead', folderId: null,
         documentId: useDocumentStore.getState().documentId, execute: state.execute, addAsset: addMediaAssetCommand, onImported, notify });
       expect(extractAudio).not.toHaveBeenCalled();
       expect(onImported.mock.calls).toEqual([['vj', 'vj.mp4']]);

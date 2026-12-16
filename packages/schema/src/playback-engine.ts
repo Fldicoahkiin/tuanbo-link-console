@@ -12,7 +12,10 @@ const fadeDuration = z.number().finite().min(0).max(30000);
 const timecodeRate = z.union([z.literal(24), z.literal(25), z.literal(29.97), z.literal(30)]);
 /** WinMM port names hold at most 31 characters. */
 const midiPortName = z.string().min(1).max(31).refine(value => !value.includes('\0'));
+export const audioEnvelopeSchema = z.array(z.number().int().min(0).max(255)).length(32);
+export const audioWaveLineSchema = z.array(z.number().int().min(0).max(255)).length(64);
 export const playbackAnalysisSchema = z.object({
+  envelope: audioEnvelopeSchema.optional(), waveLine: audioWaveLineSchema.optional(),
   fftSize: z.literal(2048), spectrum: z.array(z.number().int().min(0).max(255)).length(1024),
   peaks: z.tuple([z.number().finite().min(0).max(1), z.number().finite().min(0).max(1)])
 }).strict();
@@ -30,6 +33,8 @@ export const nativePlaybackCommandSchema = z.discriminatedUnion('kind', [
     .refine(value => (value.midiDevice === null) === (value.midiPortName === undefined), '时间码端口的编号和名字必须一起给出'),
   z.object({ ...envelope, kind: z.literal('standby-output'), audioDeviceId: audioDeviceIdSchema.nullable(),
     sampleRate: z.union([z.literal(44100), z.literal(48000)]) }).strict(),
+  z.object({ ...envelope, kind: z.literal('locate-mtc') }).strict(),
+  z.object({ ...envelope, kind: z.literal('deck-gain'), volume: z.number().finite().min(0).max(9) }).strict(),
   z.object({ ...envelope, kind: z.literal('master-volume'), volume: z.number().finite().min(0).max(1) }).strict(),
   z.object({ ...envelope, kind: z.literal('standby-midi'), midiDevice: z.number().int().min(0).max(65535).nullable(),
     midiPortName: midiPortName.optional() }).strict().refine(v => (v.midiDevice === null) === (v.midiPortName === undefined)),

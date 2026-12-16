@@ -393,3 +393,13 @@ describe('剪映式吸附和拖动提示（E12）', () => {
     expect(frames.waiting()).toBe(0);
   });
 });
+
+
+it('VJ 拖放从时间标尺下方开始，工程里的音轨不占位置', () => {
+  const layout = timelineLayout({ workspaceMode: 'stage', audioEditor: { tracks: [{}, {}] },
+    layers: [{}], referenceAudio: { durationMs: 40_000 } }, 1000, 50, 50);
+  expect(layout.showAudioTracks).toBe(false);
+  expect(layout.visualTracks.start).toBe(layout.audioTop);
+  expect(layout.contentStyle.gridTemplateRows).toBe('44px 50px minmax(36px, 1fr)');
+  expect(layout.headingStyle.gridTemplateRows).toBe(layout.contentStyle.gridTemplateRows);
+});

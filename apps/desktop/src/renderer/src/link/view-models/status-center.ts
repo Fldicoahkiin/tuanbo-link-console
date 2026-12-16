@@ -1,4 +1,4 @@
-import { projectPixelDemand, lightsStillRunningText, lightsUnconfirmedText, mtcOutputSettings, type ConsoleFollow, type LightingOffCheck, type LinkObsSnapshot } from '@tb/core/link';
+import { groupDestination, projectPixelDemand, lightsStillRunningText, lightsUnconfirmedText, mtcOutputSettings, type ConsoleFollow, type LightingOffCheck, type LinkObsSnapshot } from '@tb/core/link';
 import type { IntegrationProfile, LinkProject, Ma2NetworkStatus, ObsPictureFollow, ObsPictureItem, P1FollowPicture, P1FollowState } from '@tb/schema';
 import type { ConnectionCheck } from '../stores/connection-check-store';
 import type { Ma2ConnectionMethod } from '../stores/ma2-mode-store';
@@ -52,12 +52,16 @@ function checked(row: StatusRow, check: ConnectionCheck | undefined): StatusRow 
 
 export function pixelOutputStatus(destination: IntegrationProfile['pixelDestination'], check?: ConnectionCheck, project?: LinkProject | null): StatusRow {
   const demand = projectPixelDemand(project ?? null, destination?.channels?.length);
+  if (destination && project?.pixelStage && demand?.usesStage) {
+    try { for (const group of project.pixelStage.groups) groupDestination(group, destination); }
+    catch (reason) { return { id: 'pixel', name: '灯箱输出', destination: { category: 'pixel' }, state: 'error', value: '请检查舞台接线', detail: String(reason instanceof Error ? reason.message : reason) }; }
+  }
   if (destination && demand && demand.universes > destination.universes) return {
     id: 'pixel', name: '灯箱输出', destination: { category: 'pixel' }, state: 'error', value: '输出域不足',
     detail: `「${demand.title}」需要 ${demand.universes} 个域，接收器只分配了 ${destination.universes} 个。`
   };
   const status = checked(row('pixel', '灯箱输出', { category: 'pixel' }, { state: destination ? 'idle' : 'skipped',
-    value: destination ? '待检查' : '已关闭', detail: destination ? `接收器 ${destination.address}，可用域 ${destination.universe}–${destination.universe + destination.universes - 1}` : '在设备设置中启用灯箱单播输出' }), destination ? check : undefined);
+    value: destination ? '待检查' : '已关闭', detail: destination ? `接收器 ${destination.address}，可用域 ${destination.artNetAddress ?? destination.universe}–${(destination.artNetAddress ?? destination.universe) + destination.universes - 1}` : '在设备设置中启用灯箱单播输出' }), destination ? check : undefined);
   return status.state === 'ready' ? { ...status, value: destination?.viaRelay ? '灯箱电脑已回应' : '本机路由可用' } : status;
 }
 
@@ -97,9 +101,9 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
   const { project, profile, method, local, obs, processes, checks, network, networkError } = input;
   const internal = project?.playbackSource === 'internal';
   // Logging in again on its own during the show, or a plugin waiting for the stop (M5): the live state, not the last check.
+  const midiEditor = method === 'network' && Boolean(network?.settings?.midi);
   const ma2Wait = method === 'network' ? ma2NetworkWaitStatus(network) : null;
   const rows: StatusRow[] = [
-    ...(profile?.pixelDestination || projectPixelDemand(project) ? [pixelOutputStatus(profile?.pixelDestination, checks.pixel, project)] : []),
     checked(row('ma2-app', 'MA2 onPC 程序', { category: 'ma2' }, { value: processes.ma2.status === 'running' ? '运行中' : '未运行', state: processes.ma2.status === 'running' ? 'ready' : 'idle', detail: processes.ma2.error ?? '一键连接会启动选好的本机 onPC；网络通信另外检查' }), checks['ma2-app']),
     checked(row('ma3d', 'MA 3D 预演', { category: 'ma2' }, { value: processes.ma3d.status === 'running' ? '运行中' : '未运行', state: processes.ma3d.status === 'running' ? 'ready' : 'idle', detail: processes.ma3d.error ?? '一键连接会启动选好的 MA 3D；请在 MA 3D 里加入对应控台的 Session' }), checks.ma3d),
     row('obs', 'OBS 控制', { category: 'obs' }, obsConnectionStatus(obs)),
@@ -108,8 +112,8 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
     checked(row('midi', '系统 MIDI', { category: 'audio' }, { value: '检测中', state: 'idle', detail: '检查系统 MIDI 服务与驱动' }), checks.midi),
     checked(row('loop', '虚拟 MIDI', { category: 'virtual' }, { value: '未检查', state: 'idle', detail: '软件之间传 MIDI 用；实体 MIDI 接口不受影响' }), checks.loop),
     checked(row('p1', 'P1 播放器', { category: 'source' }, { value: internal || !project ? '未启用' : processes.p1.status === 'running' ? '运行中' : '未运行', state: internal || !project ? 'skipped' : processes.p1.status === 'running' ? 'ready' : 'idle', detail: internal ? '当前由联动台播放，不需要启动 P1' : processes.p1.error ?? '跟随 P1 时会启动 P1，并接收它发来的时间码' }), internal || !project ? undefined : checks.p1),
-    ma2Wait ? row('ma2', 'MA2 网络', { category: 'ma2' }, ma2Wait) : checked(row('ma2', 'MA2 网络', { category: 'ma2' }, { value: method !== 'network' ? '未启用' : network?.state === 'connected' ? '已连接' : checks.ma2?.state === 'checking' ? '连接中' : '未连接', state: method !== 'network' ? 'skipped' : network?.state === 'connected' ? 'ready' : checks.ma2?.state === 'checking' ? 'checking' : networkError || network?.error || checks.ma2?.state === 'error' ? 'error' : 'idle', detail: method !== 'network' ? '当前使用 ' + (method === 'local' ? '本机 onPC' : 'MIDI') : networkError ?? network?.error ?? checks.ma2?.detail ?? '一键连接会连接已保存的控台；没保存过时，会自动找局域网里唯一的一台控台' }), method === 'network' && checks.ma2?.state !== 'ready' ? checks.ma2 : undefined),
-    checked(row('bridge', 'MA2 工程通信', { category: 'ma2' }, { value: method === 'midi' ? '未启用' : method === 'local' && local.status === 'ready' ? '已响应' : method === 'network' && network?.state !== 'connected' ? '待网络连接' : '未检查', state: method === 'midi' ? 'skipped' : method === 'local' && local.status === 'ready' ? 'ready' : 'idle', detail: method === 'midi' ? '仅 MIDI 时不读写控台工程' : local.error ?? '另外检查能否读写控台，网络登录成功不代表这一项已就绪' }), method === 'midi' || method === 'network' && network?.state !== 'connected' ? undefined : checks.bridge)
+    ma2Wait ? row('ma2', 'MA2 网络', { category: 'ma2' }, ma2Wait) : checked(row('ma2', midiEditor ? 'MA2 双向 MIDI' : 'MA2 网络', { category: 'ma2' }, { value: method !== 'network' ? '未启用' : network?.state === 'connected' ? '已连接' : checks.ma2?.state === 'checking' ? '连接中' : '未连接', state: method !== 'network' ? 'skipped' : network?.state === 'connected' ? 'ready' : checks.ma2?.state === 'checking' ? 'checking' : networkError || network?.error || checks.ma2?.state === 'error' ? 'error' : 'idle', detail: method !== 'network' ? '当前使用 ' + (method === 'local' ? '本机 onPC' : 'MIDI') : networkError ?? network?.error ?? checks.ma2?.detail ?? (midiEditor ? '一键连接会使用已保存的 MIDI 编辑接口' : '一键连接会连接已保存的控台；没保存过时，会自动找局域网里唯一的一台控台') }), method === 'network' && checks.ma2?.state !== 'ready' ? checks.ma2 : undefined),
+    checked(row('bridge', 'MA2 工程通信', { category: 'ma2' }, { value: method === 'midi' ? '未启用' : method === 'local' && local.status === 'ready' ? '已响应' : method === 'network' && network?.state !== 'connected' ? (midiEditor ? '待 MIDI 连接' : '待网络连接') : '未检查', state: method === 'midi' ? 'skipped' : method === 'local' && local.status === 'ready' ? 'ready' : 'idle', detail: method === 'midi' ? '仅 MIDI 时不读写控台工程' : midiEditor ? '连接后可单独检查 MIDI 读写通信' : local.error ?? '另外检查能否读写控台，网络登录成功不代表这一项已就绪' }), method === 'midi' || method === 'network' && network?.state !== 'connected' ? undefined : checks.bridge)
   ];
   // M8: an Off read back still running is yellow; one that could not be confirmed is one plain sentence, as before M8.
   const offRunning: ConnectionStatus | null = input.lightingOff?.running.length
@@ -156,7 +160,7 @@ export function statusCenter(input: StatusCenterInput): StatusCenter {
     // A connected OBS whose song picture has parts in red shows those; a lost connection is the OBS row's own.
     { name: '视频', status: picture && find('obs')?.state === 'ready' ? picture : find('obs'), destination: { category: 'obs', focus: 'obs-connection' } },
     { name: 'MIDI 触发', status: lighting, destination: lightingConnectionDestination },
-    { name: '编辑灯光', status: ma2EditingConnectionStatus({ method, network, networkError, local, bridge: checks.bridge }), destination: { category: 'ma2', focus: 'ma2-connection' } }
+    { name: '编辑灯光', status: ma2EditingConnectionStatus({ method, network, midiEditor, networkError, local, bridge: checks.bridge }), destination: { category: 'ma2', focus: 'ma2-connection' } }
   ];
   return { rows, overview, midiTrigger, midiTargets };
 }

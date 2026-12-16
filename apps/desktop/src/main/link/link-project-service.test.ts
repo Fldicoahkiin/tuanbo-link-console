@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { createEmptyLinkProject, createLightingDocument, createLightingUserLibrary, parseLinkProject, serializeLinkProject, type LinkProject } from '@tb/schema';
 import { loadMa2Sequence, storeMa2Sequence } from './ma2-sequence-snapshot';
-import { editReferenceAudioCommand } from '@tb/core/link';
+import { demoDesk, deskEditCommand, editReferenceAudioCommand } from '@tb/core/link';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LinkProjectService } from './link-project-service';
 import { WaveformService } from './waveform-service';
@@ -22,6 +22,26 @@ afterEach(async () => {
 });
 
 describe('LinkProjectService', () => {
+  it('首次保存软件控台原样备份 v19，重开 v20 保留舞台、场景和灯光点', async () => {
+    const directory = await createTestDirectory();
+    const path = join(directory, '舞台.tblink'), backup = join(directory, '舞台（旧版本可打开的备份）.tblink');
+    cleanupFiles.push(path, backup);
+    const old = parseLinkProject({ ...createEmptyLinkProject('软件控台'), schemaVersion: 19,
+      playbackSource: 'internal', rundown: [{ id: 'song', title: '首曲' }] });
+    const content = serializeLinkProject(old);
+    await writeFile(path, content);
+    const service = new LinkProjectService();
+    const next = deskEditCommand(demoDesk(), { id: 'song', track: {
+      bpm: 118, delay: 200, cues: [{ at: 1500, slot: 2, fade: 300, auto: false }]
+    } }).execute(old);
+    expect(await service.save(path, next)).toBe(backup);
+    const reopened = await new LinkProjectService().open(path);
+    expect(reopened.schemaVersion).toBe(20);
+    expect(reopened.desk).toEqual(next.desk);
+    expect(reopened.rundown[0]?.deskTrack).toEqual(next.rundown[0]?.deskTrack);
+    expect(await service.save(path, reopened)).toBeNull();
+    expect(await readFile(backup, 'utf8')).toBe(content);
+  });
   it('大序列单文件搬走可还原原文，首次覆盖 v3 留备份，损坏时保留最后一次完整保存', async () => {
     const directory = await createTestDirectory();
     const destination = await createTestDirectory();

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { PlaybackClock } from '../../registry/playback-clock';
 import { MapPinPlus, Layers3, TriangleAlert } from 'lucide-react';
 import { TimelinePanelButton } from './TimelinePanelButton';
@@ -16,10 +16,9 @@ import { keyRouter } from '../keys/key-router';
 type Props = { lighting: LightingTimelineProps | undefined; playheadMs: number; durationMs: number; playing: boolean; frameRate: MtcFrameRate; clock: PlaybackClock; onPlayPause: () => void; onPlayingChange: (playing: boolean) => void; seek: TimelineSeek };
 export function useTimelineStamp(props: Props) {
   const { lighting } = props;
-  const { load, error } = useShortcutStore();
+  const error = useShortcutStore(state => state.error);
   const [chosen, setChosen] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  useEffect(() => { load(); }, [load]);
   const selected = lighting?.document.tracks.find(track => track.clips.some(clip => clip.id === lighting.selectedClipId));
   const track = lighting?.document.tracks.find(entry => entry.id === chosen) ?? selected ?? lighting?.document.tracks[0];
   const stamp = (positionMs?: number): void => {

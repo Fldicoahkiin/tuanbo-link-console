@@ -1,4 +1,4 @@
-import { useRef, type PointerEvent } from 'react';
+import { useRef, useState, type PointerEvent } from 'react';
 import { playbackFramesPerSecond, type PixelTimelineChange } from '@tb/core/link';
 import type { MtcFrameRate, PixelCue } from '@tb/schema';
 import { pixelDragType } from './pixel-timeline-actions';
@@ -9,7 +9,7 @@ import type { EditorPlayhead } from './editor-playhead';
 
 type Drag = { cue: PixelCue; edge: 'move' | 'start' | 'end'; startMs: number; durationMs: number; moved: boolean };
 type Props = {
-  drop: ((key: string, ms: number, active: () => boolean) => Promise<void>) | undefined; atX: (clientX: number) => number;
+  drop: ((key: string | File[], ms: number, active: () => boolean) => Promise<void>) | undefined; atX: (clientX: number) => number;
   cues: readonly PixelCue[]; scale: number; left: number; width: number; select: (index: number) => void;
   selected: string | null; locked: boolean; points: readonly number[]; snapping: boolean; threshold: number;
   frameRate: MtcFrameRate; playhead: EditorPlayhead; edit: (cue: PixelCue, change: PixelTimelineChange) => void;
@@ -18,6 +18,8 @@ type Props = {
 export function PixelLane({ drop, atX, cues, scale, left, width, select, selected, locked, points, snapping, threshold, frameRate, playhead, edit }: Props): JSX.Element {
   const session = useFramedDrag<Drag, { x: number; y: number; free: boolean }>();
   const suppressClick = useRef(false);
+  const [dropAt, setDropAt] = useState<number | null>(null);
+  const dropTime = (x: number, free: boolean) => timelineInteractionTime(atX(x), 86_400_000, frameRate, snapping && !free, points, threshold);
   const startMs = left * 1000 / scale, endMs = (left + width) * 1000 / scale;
   let lo = 0, hi = cues.length;
   while (lo < hi) {
@@ -68,14 +70,17 @@ export function PixelLane({ drop, atX, cues, scale, left, width, select, selecte
   }
   return <div className="pixel-timeline-lane" aria-label="节目灯箱轨道"
     onDragOver={event => {
-      if (!locked && drop && event.dataTransfer.types.includes(pixelDragType)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }
+      if (!locked && drop && (event.dataTransfer.types.includes(pixelDragType) || event.dataTransfer.types.includes('Files'))) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropAt(dropTime(event.clientX, event.altKey)); }
     }}
+    onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropAt(null); }}
     onDrop={event => {
+      setDropAt(null);
       const key = event.dataTransfer.getData(pixelDragType);
-      if (locked || !drop || !key) return;
+      const source = key || Array.from(event.dataTransfer.files);
+      if (locked || !drop || !source.length) return;
       event.preventDefault(); event.stopPropagation();
       const lane = event.currentTarget;
-      const at = timelineInteractionTime(atX(event.clientX), 86_400_000, frameRate, snapping && !event.altKey, points, threshold);
-      void drop(key, at, () => lane.isConnected);
-    }}>{clips}{!cues.length && <span className="pixel-drop-hint">拖入灯箱素材</span>}</div>;
+      const at = dropTime(event.clientX, event.altKey);
+      void drop(source, at, () => lane.isConnected);
+    }}>{clips}{dropAt !== null && <span className="pixel-drop-position" style={{left:dropAt*scale/1000}}>{(dropAt/1000).toFixed(2)} 秒</span>}{!cues.length && <span className="pixel-drop-hint">拖入灯箱素材</span>}</div>;
 }

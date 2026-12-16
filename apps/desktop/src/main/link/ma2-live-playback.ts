@@ -124,7 +124,9 @@ export class Ma2LivePlayback {
   /** `dropped` is called once when this session, logged in, ends on its own (closed by the console or the network, a
    * timeout, an answer it does not understand); never for `close()` or a login that did not get through (C2). */
   constructor(private readonly host: string, private readonly socketFactory = (url: string): WebSocket => new WebSocket(url),
-    private readonly dropped?: (reason: string) => void) {}
+    private readonly dropped?: (reason: string) => void) {
+    if (host === 'midi') throw new Error('网页遥控需要网络连接，请在设备设置里切换编辑连接');
+  }
   get connected(): boolean { return this.ready && this.socket?.readyState === WebSocket.OPEN; }
   private fail(message: string, by: 'self' | 'owner' = 'self'): void {
     const was = this.ready;

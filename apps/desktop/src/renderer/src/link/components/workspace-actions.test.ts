@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createEmptyLinkProject, parseLinkProject, type AudioTrack } from '@tb/schema';
-import { materialSceneNames } from '@tb/core/link';
+import { compileRundownTimelineCues, materialSceneNames } from '@tb/core/link';
 import { useDocumentStore } from '../stores/document-store';
 import { createWorkspaceActions } from './workspace-actions';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
@@ -9,17 +9,18 @@ import { setReferenceAudioCommand } from '@tb/core/link';
 const source = { assetId: 'audio', relativePath: 'assets/source.wav', sha256: 'b'.repeat(64), durationMs: 12000 };
 vi.mock('../view-models/link-desktop-view-model', () => ({ linkDesktopViewModel: {
   ensureMediaAudioUrl: vi.fn(() => Promise.resolve('audio-url')),
+  importMediaAsset: vi.fn(),
   importReferenceAudio: vi.fn(() => Promise.resolve(source)),
   renderAudioSegments: vi.fn(({ tracks }: { tracks: AudioTrack[] }) => {
     const rendered = { ...source, durationMs: Math.max(...tracks.flatMap(track => track.segments.map(segment => segment.startMs + segment.durationMs))) };
     return Promise.resolve({ ...rendered, timeline: { source: rendered, segments: [{ id: 'mix', startMs: 0, sourceOffsetMs: 0, durationMs: rendered.durationMs }], tracks } });
   })
-}, linkFileViewModel: {} }));
+}, linkFileViewModel: { getPathForFile: (file: File) => file.name } }));
 
-function fixture(locked = false, withCue = false, withClip = false) {
+function fixture(locked = false, withCue = false, withClip = false, visible = true) {
   const project = parseLinkProject({ ...createEmptyLinkProject('素材场景'), obsOutputMode: 'scenes',
     mediaAssets: [{ id: 'video', name: '片段.mp4', kind: 'video', relativePath: 'assets/video.mp4', sha256: 'a'.repeat(64), byteLength: 10, durationMs: 12000, width: 1080, height: 1920 }],
-    rundown: [{ id: 'song', title: '节目', referenceMediaClips: withClip ? [{ id: 'clip', assetId: 'video', label: '视频', startTimecode: { hours: 0, minutes: 0, seconds: 1, frames: 0 }, durationMs: 2000, layerId: 'layer' }] : [], cues: withCue ? [{ id: 'cue', name: '机位', timecode: { hours: 0, minutes: 0, seconds: 1, frames: 0 }, durationMs: 2000, layerId: 'layer', actions: [{id: 'action', label: '场景', kind: 'obs.setProgramScene', sceneName: 'Camera'}] }] : [], visualLayers: [{ id: 'layer', name: '画面', visible: true, locked }] }]
+    rundown: [{ id: 'song', title: '节目', referenceMediaClips: withClip ? [{ id: 'clip', assetId: 'video', label: '视频', startTimecode: { hours: 0, minutes: 0, seconds: 1, frames: 0 }, durationMs: 2000, layerId: 'layer' }] : [], cues: withCue ? [{ id: 'cue', name: '机位', timecode: { hours: 0, minutes: 0, seconds: 1, frames: 0 }, durationMs: 2000, layerId: 'layer', actions: [{id: 'action', label: '场景', kind: 'obs.setProgramScene', sceneName: 'Camera'}] }] : [], visualLayers: [{ id: 'layer', name: '画面', visible, locked }] }]
   });
   useDocumentStore.getState().setProject(project, 'C:/test/show.tblink');
   // The editor works on the opened project, where an empty track is already gone.
@@ -32,6 +33,93 @@ function fixture(locked = false, withCue = false, withClip = false) {
 }
 
 describe('拖入 OBS 场景', () => {
+  it('批量导入 VJ 视频和图片只入库，不在播放头叠加片段，也不提取原声', async () => {
+    const { actions, notify } = fixture();
+    const asset = useDocumentStore.getState().project!.mediaAssets[0]!;
+    vi.spyOn(linkDesktopViewModel, 'importMediaAsset')
+      .mockResolvedValueOnce({ ...asset, id: 'video-a', name: 'a.mp4', relativePath: 'assets/a.mp4', sha256: 'b'.repeat(64) })
+      .mockResolvedValueOnce({ ...asset, id: 'image', kind: 'image', name: 'b.png', relativePath: 'assets/b.png', sha256: 'c'.repeat(64) });
+    const audio = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio').mockClear();
+    await actions.importMedia([new File([], 'a.mp4'), new File([], 'b.png'), new File([], '原声.wav')], null, 'vj-library');
+    const project = useDocumentStore.getState().project!;
+    expect(project.mediaAssets.map(file => file.id)).toEqual(['video', 'video-a', 'image']);
+    expect(project.rundown[0]!.referenceMediaClips).toHaveLength(0);
+    expect(audio).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith('原声.wav：请选择视频或图片作为 VJ 素材', 'error');
+  });
+  it('重复拖入已入库的 VJ 素材可继续选择，不创建副本或修改时间线', async () => {
+    const { actions, notify } = fixture();
+    const before = useDocumentStore.getState().project!;
+    const asset = before.mediaAssets[0]!;
+    vi.spyOn(linkDesktopViewModel, 'importMediaAsset').mockResolvedValueOnce({ ...asset, id: 'other-copy' });
+    await actions.importMedia([new File([], 'copy.mp4')], null, 'vj-library');
+    expect(useDocumentStore.getState().project).toBe(before);
+    expect(notify).toHaveBeenCalledWith(`素材库已有「${asset.name}」，已选中。`);
+  });
+
+  it('从文件夹拖入 VJ 时间线，已有视频与新图片从落点起按顺序放在同一条 VJ 轨', async () => {
+    const { actions } = fixture(false, true);
+    const before = useDocumentStore.getState().project!;
+    const video = before.mediaAssets[0]!;
+    vi.spyOn(linkDesktopViewModel, 'importMediaAsset').mockResolvedValueOnce(video)
+      .mockResolvedValueOnce({ ...video, id: 'photo', kind: 'image', name: 'photo.png', sha256: 'c'.repeat(64) });
+    await actions.importVjToTimeline([new File([], 'video.mp4'), new File([], 'photo.png')], 2000, null);
+    const current = useDocumentStore.getState().project!;
+    const item = current.rundown[0]!;
+    const added = item.cues.filter(cue => cue.actions.some(action => action.kind === 'vj.launch'));
+    expect(added.map(cue => cue.timecode.seconds)).toEqual([2, 14]);
+    expect(new Set(added.map(cue => cue.layerId)).size).toBe(1);
+    expect(added[0]?.layerId).not.toBe(before.rundown[0]!.cues[0]?.layerId);
+    expect(item.pixelTrack).toEqual(before.rundown[0]!.pixelTrack);
+    expect(current.mediaAssets).toHaveLength(2);
+  });
+
+  it('VJ 片段加入自己的时间线，可与已有机位同时出现，撤销保留原机位', () => {
+    const { actions } = fixture(false, true);
+    const before = useDocumentStore.getState().project!;
+    const camera = before.rundown[0]!.cues[0]!;
+    const trigger = { id: 'vj-action', kind: 'vj.launch' as const, label: '背景视频', assetId: 'video', deck: 'A' as const, take: true, loop: true };
+    expect(actions.addVjCue(trigger)).toBe(true);
+    const item = useDocumentStore.getState().project!.rundown[0]!;
+    expect(item.cues.find(cue => cue.id === camera.id)).toEqual(camera);
+    const stage = item.cues.find(cue => cue.actions.some(action => action.id === trigger.id))!;
+    expect(stage.layerId).toBeTruthy();
+    expect(stage.layerId).not.toBe(camera.layerId);
+    expect(item.pixelTrack).toEqual(before.rundown[0]!.pixelTrack);
+    useDocumentStore.getState().undo();
+    expect(useDocumentStore.getState().project).toEqual(before);
+  });
+  it('循环视频每次从头静音播放，整个区间用同一轨，一次撤销', () => {
+    const { actions } = fixture();
+    const before = useDocumentStore.getState().project;
+    expect(actions.addVjMaterial('video', 3)).toBe(true);
+    const clips = useDocumentStore.getState().project!.rundown[0]!.referenceMediaClips;
+    expect(clips.map(clip => clip.startTimecode.seconds)).toEqual([3, 15, 27]);
+    expect(clips.map(clip => clip.sourceOffsetMs)).toEqual([0, 0, 0]);
+    expect(clips.every(clip => clip.embeddedAudioEnabled === false)).toBe(true);
+    expect(new Set(clips.map(clip => clip.layerId)).size).toBe(1);
+    useDocumentStore.getState().undo();
+    expect(useDocumentStore.getState().project).toEqual(before);
+  });
+  it('动作 MIDI 在播放头创建单个触发点，撤销还原轨道和动作', () => {
+    const { actions } = fixture();
+    const before = useDocumentStore.getState().project;
+    const note = { id: 'resolume', kind: 'midi.noteOn' as const, label: 'Resolume 片段', portProfileId: 'action', channel: 2, note: 61, velocity: 110, durationMs: 80 };
+    expect(actions.addMidiCue(note)).toBe(true);
+    const cue = useDocumentStore.getState().project!.rundown[0]!.cues[0]!;
+    expect(cue).toMatchObject({ name: note.label, timecode: { seconds: 3 }, actions: [note] });
+    expect(cue.durationMs).toBeUndefined();
+    useDocumentStore.getState().undo();
+    expect(useDocumentStore.getState().project).toEqual(before);
+  });
+  it('只有隐藏轨时，新加的 VJ 触发点仍进入正式播放时间线', () => {
+    const { actions } = fixture(false, true, false, false);
+    const note = { id: 'chorus', kind: 'midi.noteOn' as const, label: '副歌', portProfileId: 'vj-output', channel: 1, note: 62, velocity: 127 };
+    expect(actions.addMidiCue(note)).toBe(true);
+    const project = useDocumentStore.getState().project!;
+    const scheduled = compileRundownTimelineCues(project.rundown[0]!, project.timebase.frameRate);
+    expect(scheduled.map(event => event.cue.actions)).toEqual([[note]]);
+  });
   it('VJ 画面立即落在播放头，可撤销，不提取或混入视频原声', () => {
     const { actions } = fixture();
     const audio = vi.spyOn(linkDesktopViewModel, 'importReferenceAudio').mockClear();

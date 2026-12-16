@@ -26,7 +26,10 @@ function Invoke-Installer {
   )
 
   $process = Start-Process -FilePath $Installer -ArgumentList '/S', "/D=$Target" -WindowStyle Hidden -PassThru
-  if (-not $process.WaitForExit(120000)) { throw '安装超时，保留进程以便诊断。' }
+  # The 0.5.25 payload has over 24,000 files. Even a successful local install took 116 seconds.
+  if (-not $process.WaitForExit([int][TimeSpan]::FromMinutes(10).TotalMilliseconds)) {
+    throw "安装程序等待 10 分钟仍未退出，已保留进程 $($process.Id)。安装目录：$Target"
+  }
   if ($process.ExitCode -ne 0) {
     throw "安装程序退出码：$($process.ExitCode)"
   }
@@ -46,6 +49,49 @@ function Get-TuanboProcesses {
       $false
     }
   })
+}
+
+function Test-DuplicateInstaller {
+  param([string]$Installer, [string]$UninstallKey)
+
+  [void][guid]::Parse($UninstallKey)
+  Add-Type -AssemblyName UIAutomationClient
+  Add-Type -AssemblyName UIAutomationTypes
+  $productName = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Installer).ProductName
+  $expectedNotice = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::NameProperty, "另一个${productName}安装程序正在运行。如果看不到安装窗口，请稍后再试。")
+  $nativeButton = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Button')
+  $created = $false
+  # NSIS detects the existing named object even when its owner has no window.
+  $mutex = [System.Threading.Mutex]::new($false, $UninstallKey, [ref]$created)
+  try {
+    if (-not $created) { throw '另一个安装程序正在使用这个安装标识，无法开始重复启动验收。' }
+    $process = Start-Process -FilePath $Installer -PassThru
+    $owner = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+    $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+    $descendants = [System.Windows.Automation.TreeScope]::Descendants
+    $acknowledged = $false
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not $process.HasExited -and (Get-Date) -lt $deadline -and -not $acknowledged) {
+      foreach ($window in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $owner)) {
+        if (-not $window.FindFirst($descendants, $expectedNotice)) { continue }
+        $buttons = $window.FindAll($descendants, $nativeButton)
+        if ($buttons.Count -eq 1) {
+          $buttons[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          $acknowledged = $true
+          break
+        }
+      }
+      if (-not $acknowledged) { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $acknowledged) { throw '普通重复启动未出现可确认的安装提示。' }
+    if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 2) { throw '确认安装提示后，重复启动的安装程序未正常中止。' }
+
+    $silent = Start-Process -FilePath $Installer -ArgumentList '/S' -WindowStyle Hidden -PassThru
+    if (-not $silent.WaitForExit(30000) -or $silent.ExitCode -ne 2) { throw '静默重复启动未自行中止。' }
+  } finally {
+    $mutex.Dispose()
+  }
 }
 
 function Wait-TuanboMainWindow {
@@ -173,6 +219,7 @@ if ($installedEntries[0].Hive -ne 'HKCU:\Software\Microsoft\Windows\CurrentVersi
 if ($installedEntries[0].UninstallString -notmatch '/currentuser') {
   throw "卸载注册项未声明当前用户安装：$($installedEntries[0].UninstallString)"
 }
+Test-DuplicateInstaller -Installer $resolvedInstaller -UninstallKey $installedEntries[0].Key
 
 $uninstallerPath = Join-Path $resolvedInstallDirectory 'Uninstall 团播联动台.exe'
 if (-not (Test-Path -LiteralPath $applicationPath)) {
@@ -229,6 +276,7 @@ if ($registryResidue.Count -gt 0) {
   InstallDirectory = $resolvedInstallDirectory
   FirstInstall = 'passed'
   SameVersionOverwrite = 'passed'
+  DuplicateInstaller = 'passed'
   PreviousVersionMigration = $migration
   InstallScope = 'current-user'
   MainWindow = $mainWindowTitle

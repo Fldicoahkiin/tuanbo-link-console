@@ -158,6 +158,22 @@ export class NativePlayerService {
     return query.read();
   }
 
+  private async playbackDevices(scope: NativeDeviceQueryRequest['scope'], epoch: number, namedOutput: boolean) {
+    const inventory = new AbortController();
+    const read = async () => {
+      await (scope === 'audio' ? this.audioDeviceQuery : this.deviceQuery).reopenForPreparation();
+      this.requireEpoch(epoch);
+      inventory.signal.throwIfAborted();
+      return this.devices(scope, false, inventory.signal);
+    };
+    if (!namedOutput) return read();
+    try { return await optionalOutputReady(read(), () => inventory.abort(), 'MIDI 设备'); }
+    catch (error) {
+      if (inventory.signal.aborted) throw new Error('MIDI 设备检查超时，等待所选接口恢复', { cause: error });
+      throw error;
+    }
+  }
+
   async selectAudio(projectPath: string, snapshot: PlaybackSnapshot | null, audioDeviceId = 'default', midiPort?: string | null): Promise<void> {
     if (this.closing || (this.state && !['stopped', 'ended', 'error'].includes(this.state.status))) return;
     const previous = this.standby;
@@ -267,23 +283,15 @@ export class NativePlayerService {
       await this.releaseLease();
       const scope = request.midiPortName || request.autoDetectMtc ? 'all' : 'audio';
       let devices: NativePlaybackDevices, midiUnavailable: string | null = null;
-      const inventory = new AbortController();
-      const readDevices = async () => {
-        await (scope === 'audio' ? this.audioDeviceQuery : this.deviceQuery).reopenForPreparation();
-        this.requireEpoch(epoch);
-        inventory.signal.throwIfAborted();
-        return this.devices(scope, false, inventory.signal);
-      };
       try {
-        // A named output can rejoin at the current clock. A late inventory never opens a port.
-        devices = request.midiPortName ? await optionalOutputReady(readDevices(), () => inventory.abort(), 'MIDI 设备') : await readDevices();
+        devices = await this.playbackDevices(scope, epoch, Boolean(request.midiPortName));
       }
       catch (error) {
         // MIDI is optional: when Windows cannot check or list MIDI, this song plays without
         // timecode (reported below); the audio device list is read on its own.
         if (scope !== 'all') throw error;
         this.requireEpoch(epoch);
-        midiUnavailable = inventory.signal.aborted ? 'MIDI 设备检查超时，等待所选接口恢复' : error instanceof Error ? error.message : String(error);
+        midiUnavailable = error instanceof Error ? error.message : String(error);
         this.options.error(`MIDI 设备不可用，暂时无法发送时间码：${midiUnavailable}`);
         await this.audioDeviceQuery.reopenForPreparation(); this.requireEpoch(epoch);
         devices = { ...await this.devices('audio'), midiOutputs: [], midiInputs: [] };
@@ -373,11 +381,13 @@ export class NativePlayerService {
       if (!this.client) {
         if (request.kind !== 'stop') throw new Error('音频引擎还没准备好');
       } else {
+        let waitForMtc: string | undefined;
         if (request.kind === 'seek') {
           // Decode from the requested source position, never wait for hours of
           // preceding PCM or change the original source/timecode coordinates.
           const snapshot = this.source!.snapshot;
-          const midi = await this.resolveMidi(epoch);
+          const { port: midi, missing } = await this.resolveMidi(epoch);
+          waitForMtc = missing;
           this.requireEpoch(epoch);
           await this.send({ kind: 'stop' }); await this.preload.discard(); await this.releaseLease(); this.requireEpoch(epoch);
           const lease = await this.options.cache.prepare({ sourcePath: this.options.resolveAudio(this.source!.projectPath, snapshot.audio.relativePath),
@@ -403,6 +413,7 @@ export class NativePlayerService {
           this.requireEpoch(epoch);
           if (clock.audioError || clock.state === 'error') throw new Error(`音频操作没有完成：${audioErrorMessage(clock.audioError)}`);
           this.receive(clock);
+          if (waitForMtc) this.mtcRecovery.lost(waitForMtc);
         }
         // A stopped program lets its timecode port go, so P1 or the editor can use it until the next song.
         if (request.kind === 'stop' && this.mtcHold) { await this.send({ kind: 'stop-mtc' }); this.requireEpoch(epoch); }
@@ -410,6 +421,9 @@ export class NativePlayerService {
       }
       this.requireEpoch(epoch);
       if (request.kind === 'volume') this.volume = request.volume;
+      // The engine can still report the previous unplugged handle until it
+      // acknowledges the stop. Cancel any watch created by that last clock.
+      if (request.kind === 'stop' || request.kind === 'stop-mtc') this.stopRecovery();
       if (request.kind === 'stop-mtc') this.patch({ mtcPortName: null });
       // The next song prepared ahead is only let go: a failed cleanup of it is reported, not this stop's failure.
       if (request.kind === 'stop') {
@@ -531,19 +545,27 @@ export class NativePlayerService {
       if (cancel) signal.removeEventListener('abort', cancel);
     }
   }
-  private async resolveMidi(epoch: number): Promise<{ id: number; name: string } | null> {
-    if (!this.state?.mtcPortName || this.state.mtcError) return null;
-    const name = this.state.mtcPortName, devices = await this.devices();
+  private async resolveMidi(epoch: number): Promise<{ port: { id: number; name: string } | null; missing?: string }> {
+    if (!this.state?.mtcPortName || this.state.mtcError) return { port: null };
+    const name = this.state.mtcPortName;
+    let devices: NativePlaybackDevices;
+    try { devices = await this.playbackDevices('all', epoch, true); }
+    catch (error) {
+      this.requireEpoch(epoch);
+      const reason = error instanceof Error ? error.message : String(error);
+      const message = `无法检查 MIDI 时间码接口「${name}」：${reason}。音乐照常定位`;
+      this.patch({ mtcPortName: null, mtcError: message }); this.options.error(message);
+      return { port: null, missing: name };
+    }
     this.requireEpoch(epoch);
     const ports = devices.midiOutputs.filter(port => port.name === name);
     if (ports.length !== 1) {
       const message = ports.length ? 'MIDI 时间码的输出目标变了，时间码已停止，音频照常播放。请重新播放这首歌来恢复时间码'
         : `MIDI 时间码接口「${name}」断开了，音频照常播放。插回同一个接口后，时间码会自动接着发`;
       this.patch({ mtcPortName: null, mtcError: message }); this.options.error(message);
-      if (!ports.length) this.mtcRecovery.lost(name);
-      return null;
+      return ports.length ? { port: null } : { port: null, missing: name };
     }
-    return { id: ports[0]!.id, name };
+    return { port: ports[0]! };
   }
   /** The request is queued like other commands; the engine opens the port on its MIDI thread and reports
    * the outcome in telemetry. It counts as recovered only once timecode goes out from the opened port:
@@ -551,12 +573,16 @@ export class NativePlayerService {
    * cancels it and the watch tries again. */
   private async reopenMtc(device: number, name: string): Promise<void> {
     const epoch = this.epoch;
+    const requirePlaying = () => {
+      this.requireEpoch(epoch);
+      if (this.mtcRecovery.watching !== name || this.state?.status !== 'playing') throw new Error('节目已暂停或时间码已停止');
+    };
     let before = 0, refusedBefore = 0;
     const operation = this.pending.then(async () => {
-      this.requireEpoch(epoch);
+      requirePlaying();
       if (!this.client) throw new Error('音频引擎还没准备好');
       (await this.holdMtc(name))?.claim?.release();
-      this.requireEpoch(epoch);
+      requirePlaying();
       before = this.engineReopens; refusedBefore = this.engineTransient;
       await this.client.command({ protocol: 4, requestId: ++this.requestId, generation: this.nativeGeneration, kind: 'reopen-mtc', midiDevice: device, midiPortName: name });
       this.requireEpoch(epoch);

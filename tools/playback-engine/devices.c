@@ -18,7 +18,7 @@ static void json_string(const wchar_t *value) {
   putchar('"');
 }
 
-static int write_devices(bool include_midi) {
+static int write_devices(bool include_midi, EDataFlow flow) {
   HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
   if (FAILED(hr)) return 2;
   IMMDeviceEnumerator *enumerator = NULL;
@@ -27,11 +27,11 @@ static int write_devices(bool include_midi) {
   wchar_t *default_id = NULL;
   hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&enumerator);
   if (SUCCEEDED(hr)) {
-    HRESULT found = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eMultimedia, &default_device);
+    HRESULT found = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, flow, eMultimedia, &default_device);
     if (SUCCEEDED(found)) hr = IMMDevice_GetId(default_device, &default_id);
     else if (found != HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) hr = found;
   }
-  if (SUCCEEDED(hr)) hr = IMMDeviceEnumerator_EnumAudioEndpoints(enumerator, eRender, DEVICE_STATE_ACTIVE, &collection);
+  if (SUCCEEDED(hr)) hr = IMMDeviceEnumerator_EnumAudioEndpoints(enumerator, flow, DEVICE_STATE_ACTIVE, &collection);
   UINT count = 0;
   if (SUCCEEDED(hr)) hr = IMMDeviceCollection_GetCount(collection, &count);
   if (SUCCEEDED(hr) && count > 256) hr = E_INVALIDARG;
@@ -85,8 +85,10 @@ static int write_devices(bool include_midi) {
   return FAILED(hr) ? 3 : 0;
 }
 
+int print_microphones(void) { return write_devices(false, eCapture); }
+
 int print_devices(void) {
-  int result = write_devices(true);
+  int result = write_devices(true, eRender);
   putchar('\n'); fflush(stdout);
   return result;
 }
@@ -103,7 +105,7 @@ int serve_devices(bool include_midi) {
     UINT32 id = (UINT32)request[4] | ((UINT32)request[5] << 8) | ((UINT32)request[6] << 16) | ((UINT32)request[7] << 24);
     if (!id) return 2;
     printf("{\"version\":1,\"requestId\":%u,\"devices\":", id);
-    int result = write_devices(include_midi);
+    int result = write_devices(include_midi, eRender);
     printf(",\"ok\":%s}\n", result ? "false" : "true"); fflush(stdout);
     if (result) return result;
   }

@@ -16,7 +16,8 @@ import { NativeMidiPorts } from '../../../main/link/native-midi-ports';
 /** The editor's MIDI output in the window, with one port. */
 function windowMidi(sent: number[][]): MidiAccess {
   const output: MidiOutput = { id: 'out', name: '控台', manufacturer: 'test', type: 'output', state: 'connected', connection: 'open', closedReason: null,
-    open: () => Promise.resolve(), close: () => Promise.resolve(), onStateChange: () => () => undefined, send: data => { sent.push([...data]); } };
+    open: () => Promise.resolve(), close: () => Promise.resolve(), onStateChange: () => () => undefined, send: data => { sent.push([...data]); },
+    sendWithReceipt: data => { output.send(data); return Promise.resolve(); } };
   return { inputs: new Map(), outputs: new Map([['out', output]]), failure: null, onStateChange: () => () => undefined };
 }
 

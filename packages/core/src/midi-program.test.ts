@@ -17,8 +17,60 @@ function fixture(cues: { frame: number; actions: LinkAction[] }[], mode: OutputM
   const session = new MidiProgramSession(project, 'song', { prepare, send, close, now: () => now, sent: reported,
     missed: message => missed.push(message), late: message => late.push(message), failed: error => errors.push(error) }, mode);
   const clock = async (position: number) => { now = 1000 + position; session.clock(position, now); await session.settled(); };
-  return { session, send, sent, errors, missed, late, prepare, close, reported, clock, time: (value: number) => { now = value; } };
+  return { project, session, send, sent, errors, missed, late, prepare, close, reported, clock, time: (value: number) => { now = value; } };
 }
+
+it('声卡报到整帧时按下与松开各一次，前一个采样点不提前发', async () => {
+  const f = fixture([{ frame: 1, actions: [note('a')] }]);
+  await f.session.prepare(0);
+  await f.clock(1000 / 30 - 1000 / 48000);
+  expect(f.sent).toEqual([]);
+  await f.clock(33.333333);
+  expect(f.sent).toHaveLength(1);
+  await f.clock(1000 / 30);
+  await f.clock(133.333333);
+  expect(f.sent.map(bytes => bytes[0])).toEqual([0x90, 0x80]);
+  expect(f.errors).toEqual([]);
+});
+
+it('定位、重编和端口恢复都跳过刚好落在声卡所报位置上的按键', async () => {
+  const cues = [{ frame: 1, actions: [note('a')] }];
+  const sought = fixture(cues);
+  await sought.session.prepare(33.333333);
+  sought.session.retarget(sought.project);
+  await sought.clock(50);
+  expect(sought.sent).toEqual([]);
+  const resumed = fixture(cues);
+  await resumed.session.prepare(0);
+  expect(resumed.session.resumeFrom(33.333333, 0)).toBe(1);
+  await resumed.clock(50);
+  expect(resumed.sent).toEqual([]);
+});
+
+it('密集按键还在排队时改时长和删动作，已发的音各松一次，不重发按键', async () => {
+  const actions = Array.from({ length: 1000 }, (_, i): LinkAction => ({
+    id: 'on-' + i, label: '按键', kind: 'midi.noteOn', portProfileId: 'out', channel: 1 + (i >> 7),
+    note: i % 128, velocity: 100, durationMs: 500
+  }));
+  const f = fixture([{ frame: 0, actions }]);
+  await f.session.prepare(0);
+  f.session.clock(0, 1000);
+  const next = structuredClone(f.project);
+  const cue = next.rundown[0]!.cues[0]!;
+  cue.actions = cue.actions.slice(0, 500).map(action => ({ ...action, durationMs: 800 }));
+  f.session.retarget(next);
+  await f.session.settled();
+  expect(f.sent).toHaveLength(1000);
+  f.session.retarget(next);
+  await f.clock(500);
+  expect(f.sent).toHaveLength(1500);
+  await f.clock(800);
+  expect(f.sent).toHaveLength(2000);
+  const released = f.sent.slice(1000).map(([status, pitch]) => [status! + 16, pitch, 100]);
+  expect(released).toEqual([...f.sent.slice(500, 1000), ...f.sent.slice(0, 500)]);
+  expect(f.errors).toEqual([]);
+  await f.session.close();
+});
 
 it('依音频位置释放脉冲，中间的其他 Cue 不被 Note 持续时长阻塞，也不发送 OBS 动作', async () => {
   const f = fixture([{ frame: 0, actions: [note('pulse', 200), { id: 'obs', label: '画面', kind: 'obs.setProgramScene', sceneName: '机位' }] },
@@ -88,6 +140,39 @@ it('输出失败清除本轮队列，不将后续动作报告成功、不自动�
   f.send.mockRejectedValueOnce(new Error('驱动断开')); await f.session.prepare(0); await f.clock(0); await f.session.close();
   expect(f.send).toHaveBeenCalledOnce(); expect(f.reported).not.toHaveBeenCalled(); expect(f.errors[0]?.message).toBe('驱动断开');
   expect(f.prepare).toHaveBeenCalledOnce(); expect(f.close).toHaveBeenCalledOnce();
+});
+
+it('接口恢复只统计中断起止点之间的按键，包含同一时刻的动作，不计自动松键', async () => {
+  const f = fixture([{ frame: 0, actions: [note('before')] }, { frame: 3, actions: [note('a'), note('b')] },
+    { frame: 6, actions: [note('end')] }, { frame: 9, actions: [note('after')] }]);
+  await f.session.prepare(100);
+  expect(f.session.resumeFrom(200, 100)).toBe(3);
+  await f.clock(200);
+  expect(f.sent).toEqual([]);
+  await f.clock(300);
+  expect(f.sent).toEqual([[0x90, 60, 100]]);
+  await f.session.close();
+});
+
+it('恢复后将中断时跳过的动作移到播放头之后，同一遍编辑或暂停再继续都不补发', async () => {
+  const cues = [{ frame: 3, actions: [note('during')] }, { frame: 6, actions: [note('end')] },
+    { frame: 18, actions: [note('next')] }];
+  const f = fixture(cues);
+  await f.session.prepare(120);
+  expect(f.session.resumeFrom(200, 100)).toBe(2);
+  const moved = fixture(cues.map((cue, index) => ({ ...cue, frame: index < 2 ? cue.frame + 6 : cue.frame })));
+  f.session.retarget(moved.project);
+  await f.clock(300);
+  expect(f.sent).toEqual([]);
+  await f.session.close();
+  await moved.session.prepare(300, f.session.passed);
+  await moved.clock(400);
+  await moved.clock(500);
+  expect(moved.sent).toEqual([]);
+  await moved.clock(600);
+  await moved.clock(700);
+  expect(moved.sent).toEqual([[0x90, 60, 100], [0x80, 60, 0]]);
+  await moved.session.close();
 });
 
 it('接口恢复后从当前位置开始：准备期间经过的动作属于中断，既不发送也不记为错过', async () => {

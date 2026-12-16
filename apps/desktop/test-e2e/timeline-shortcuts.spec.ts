@@ -29,12 +29,12 @@ test('灯光打点按钮、M 与快捷键修改', async ({}, info) => {
     await page.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '播放', exact: true }).click();
     await page.getByRole('button', { name: '快捷键', exact: true }).click();
-    const field = page.getByLabel('在播放头打点快捷键', { exact: true });
-    await field.focus(); await page.keyboard.press('k'); await expect(field).toHaveValue('K');
+    const field = page.getByRole('textbox', { name: /^在播放头打点的键 / });
+    await field.focus(); await page.keyboard.press('h'); await expect(field).toHaveValue('H');
     await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '灯光工作台', exact: true }).click();
     await page.locator('.reference-timeline').focus();
     await page.keyboard.press('m'); await expect(page.getByRole('button', { name: '音频 Cue 3', exact: true })).toHaveCount(0);
-    await page.keyboard.press('k'); await expect(page.getByRole('button', { name: '音频 Cue 3', exact: true })).toHaveCount(1);
+    await page.keyboard.press('h'); await expect(page.getByRole('button', { name: '音频 Cue 3', exact: true })).toHaveCount(1);
     await expect(page.getByLabel('滚轮移动速度', { exact: true })).toBeHidden();
     await page.getByRole('button', { name: '时间线设置', exact: true }).click();
     await expect(page.getByLabel('滚轮移动速度', { exact: true })).toHaveValue('0.1');

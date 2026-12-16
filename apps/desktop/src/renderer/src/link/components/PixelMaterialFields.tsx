@@ -5,6 +5,8 @@ import { PixelAutomationFields } from './PixelAutomationFields';
 import { pixelEffects } from '../view-models/pixel-materials';
 
 export const pixelBlendNames: Record<PixelLayer['blend'], string> = {
+  mask: '遮罩', negativeMask: '反向遮罩', burn: '颜色加深', linearBurn: '线性加深', dodge: '颜色减淡', overlay: '叠加', softLight: '柔光', hardLight: '强光', vivid: '亮光',
+  linearLight: '线性光', pin: '点光', hardMix: '实色混合', exclusion: '排除', divide: '划分', bitAnd: '按位与', bitOr: '按位或', bitXor: '按位异或', bitNor: '按位或非',
   normal: '正常', add: '相加', multiply: '正片叠底', screen: '滤色',
   subtract: '相减', difference: '差值', lighten: '变亮', darken: '变暗'
 };

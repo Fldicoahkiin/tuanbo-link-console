@@ -29,7 +29,7 @@
 
 不做的事：
 
-- 不重新引入 Program 窗口、Electron 内置合成、摄像头/麦克风采集、RTMP、NDI、联动台自己的虚拟摄像头或 libobs helper。直播时 OBS 自带的虚拟摄像头要开着，那是 OBS 的功能，和这条无关。
+- 不重新引入 Program 窗口、Electron 内置合成、摄像头采集、RTMP、NDI、联动台自己的虚拟摄像头或 libobs helper。直播时 OBS 自带的虚拟摄像头要开着，那是 OBS 的功能，和这条无关。
 - 不控制 OBS 推流/录像，不控制直播伴侣开播/关播，不自动点击第三方界面。
 - 不提权启动 OBS。OBS 以管理员身份运行时照常支持（2026-10-25 用户要求），组件修复后用普通方式重开 OBS。
 - OBS 里只在固定前缀的自有场景中创建、更新、移除联动台自己的场景项和媒体输入，再加上实时画布授权的“用户选中的来源”；不修改、不删除用户其他来源。视频解码与合成由 OBS 完成，联动台播放的音频经应用自有的 OBS 音频来源送入正式输出。
@@ -37,6 +37,10 @@
 - 不发任何免激活、免授权的包。测试用用户给的激活码。
 
 ### 用户授权和定下的事（新的在前，新的取代旧的）
+
+- **2026-12-16 软件控台**。用户选定「联动台内新增独立软件控台，保留原工作流」。默认离线预演，只在操作员手动开启后从软件控台直出。原灯光工作台、MA2、P1 和正式播放的 MTC 规则保持不变。见 [软件控台](./docs/SOFTWARE_LIGHTING_DESK.md)。
+
+- **2026-12-16 独立播放与录音**：用户选择“集成到团播联动台，允许增加录音和独立播放模式”。独立播放在节目单工作区原位切换，不单独开页面。左上主菜单固定显示全部入口，不滚动，项目和分组列表在下方独立滚动。只在该模式由操作员选择并手动启动麦克风或系统声音录制。原有节目单、P1 和 OBS 不采集麦克风。独立播放使用本机资料，不更改联动工程，见 [独立播放](./docs/AUDIO_DESK.md)。
 
 - **2026-11-29 当前节目音乐起播**：选中节目时静音预读音乐。按播放时，音乐和时间码不等 OBS 画面，画面按声卡位置接上。此条更新 10 月 30 日的起播顺序，见 [播放规则](./docs/ONE_PLACE_PLAYBACK.md#开一首歌做什么)。
 
@@ -110,6 +114,7 @@ docs/                           设计、实施、验收和服务器安装说明
 | 按确认的灯排编排调光 | `packages/core/src/lighting-score.ts` 从已确认的空间顺序和拍长生成每步亮灯，`apps/desktop/src/main/link/ma2-dimmer-sequence.ts` 将同一编排写成 MA2 Sequence 并核对 | `packages/core/src/lighting-score.test.ts`、`apps/desktop/src/main/link/ma2-dimmer-sequence.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#按确认的灯排编排调光) |
 | 节目灯箱在某一刻的画面 | `packages/core/src/pixel-track.ts` 按歌曲位置计算像素 | `packages/core/src/pixel-track.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#节目灯箱在某一刻的画面) |
 | 舞台画面 Cue | `packages/core/src/music-lighting.ts` 按舞台灯位和 BPM 编排八类动态效果 | `packages/core/src/music-lighting.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#舞台画面-cue) |
+| 软件控台如何出灯 | `packages/core/src/desk.ts` 的 `renderDesk` 统一算灯光与地址值，`apps/desktop/src/main/link/desk-output.ts` 管手动启停和实灯发送 | `packages/core/src/desk.test.ts`、`apps/desktop/src/main/link/desk-output.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#软件控台如何出灯) |
 | 怎么认控台 | 只按编号认（`packages/core/src/ma2-console-identity.ts`） | `packages/core/src/ma2-console-identity.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#怎么认控台) |
 | 歌和控台时间线怎么配对 | 只看时间码节目编号和 MTC 起始码（`packages/core/src/ma2-pairing-state.ts`） | `packages/core/src/ma2-pairing-state.test.ts`、`packages/core/src/lighting-workflow-rules.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#歌和控台时间线怎么配对) |
 | MA2 同步 | 同一个逐首同步、同一份状态（`apps/desktop/src/renderer/src/link/runtime/ma2-song-sync.ts`、`apps/desktop/src/renderer/src/link/stores/ma2-sync-store.ts`） | `apps/desktop/src/renderer/src/link/runtime/ma2-bound-song-sync.test.ts`、`packages/core/src/lighting-workflow-rules.test.ts` | [灯光和 MA2](./docs/ONE_PLACE_LIGHTING.md#ma2-同步) |
@@ -127,6 +132,8 @@ docs/                           设计、实施、验收和服务器安装说明
 | MIDI 端口的开关 | 主进程 `apps/desktop/src/main/link/midi-port-broker.ts`：界面不用 Web MIDI | `apps/desktop/src/main/link/midi-port-broker.test.ts` | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#midi-端口的开关) |
 | 动作 MIDI 晚到怎么办 | `packages/core/src/midi-late-rule.ts`：一条失败不停整路 | `packages/core/src/midi-late-rule.test.ts`、`packages/core/src/output-rules.test.ts`「规则 6：动作 MIDI 晚了」和规则 7 | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#动作-midi-晚到怎么办) |
 | OBS 请求谁先发 | `apps/desktop/src/main/link/obs-request-scheduler.ts`：切画面的请求单独一档 | `apps/desktop/src/main/link/obs-request-scheduler.test.ts` | [画面（OBS）](./docs/ONE_PLACE_PICTURE.md#obs-请求谁先发) |
+| VJ 大屏输出 | `apps/desktop/src/main/link/obs-vj-engine.ts` 管独立混合、各屏区域路由和整组切换，`packages/core/src/vj-engine.ts` 计算混合和区域源画布变换 | `apps/desktop/src/main/link/obs-vj-engine.test.ts` | [画面（OBS）](./docs/ONE_PLACE_PICTURE.md#vj-大屏输出) |
+| 内置 VJ 跟歌触发 | `packages/core/src/vj-timeline.ts` 编译触发点，主进程 `apps/desktop/src/main/link/vj-timeline-output.ts` 读节目时钟并调用同一个大屏引擎 | `apps/desktop/src/main/link/vj-timeline-output.test.ts` | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#内置-vj-跟歌触发) |
 | 自己恢复几次算到头 | `packages/core/src/output-recovery.ts` 一张表：别处不写重试次数 | `packages/core/src/output-recovery.test.ts` | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#自己恢复几次算到头) |
 | 画面失败怎么分级、补不补 | 分级只在 `packages/core/src/obs-program-session.ts` 的 `verdictOf`，补不补只由 `packages/core/src/picture-reconcile.ts` 的 `judge` 定：别处不自己重发画面动作 | `packages/core/src/output-rules.test.ts` 规则 2–4 | [画面（OBS）](./docs/ONE_PLACE_PICTURE.md#画面失败怎么分级补不补) |
 | OBS 断了怎么重连、回来以后怎么恢复画面 | 重连只在 `apps/desktop/src/main/link/obs-reconnector.ts`，恢复画面只在 `apps/desktop/src/main/link/native-obs-host.ts` 的 `reconnected()` | `packages/core/src/output-rules.test.ts` 规则 5 | [画面（OBS）](./docs/ONE_PLACE_PICTURE.md#obs-断了怎么重连回来以后怎么恢复画面) |
@@ -137,6 +144,7 @@ docs/                           设计、实施、验收和服务器安装说明
 | 后台节目会话和工程版本 | 主进程 `apps/desktop/src/main/link/native-program-service.ts`；修改只经 `link:native-program-document` 送新的一版（`apps/desktop/src/renderer/src/link/runtime/program-document-feed.ts`）：别处不因为工程变了就关掉重开 | `apps/desktop/src/renderer/src/link/program-session-rules.test.ts` | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#后台节目会话和工程版本) |
 | P1 跟随 | 规则只在 `packages/core/src/p1-follow-session.ts`，跟随由主进程 `apps/desktop/src/main/link/p1-follow-host.ts` 做：界面不解时间码、不驱动输出，只经 `apps/desktop/src/renderer/src/link/runtime/p1-follow-client.ts` 发命令、收状态；画面是它的一路输出（`apps/desktop/src/main/link/p1-picture-output.ts`），能提前知道的歌先在后台准备好 | `packages/core/src/p1-follow-rules.test.ts`、`packages/core/src/p1-follow-session.test.ts`、`packages/core/src/p1-mtc-decode-rules.test.ts`、`apps/desktop/src/main/link/p1-picture-output.test.ts` | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#p1-跟随) |
 | 拿着歌时改工程 | `packages/core/src/live-revision-effect.ts` 的 `liveRevisionEffect`：别处不自己判断哪些改动能当场生效；画面这时跟不跟修改只听播放器的 `pictureTakesEdits` | `packages/core/src/live-edit-rules.test.ts`、`packages/core/src/output-rules.test.ts` 规则 11 | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#拿着歌时改工程) |
+| 独立播放 | 卡片顺序、时长和定时在 `packages/core/src/audio-desk.ts`，主进程 `apps/desktop/src/main/link/audio-desk-transport.ts` 控制原生播放器 | `packages/core/src/audio-desk.test.ts`、`apps/desktop/test-e2e/audio-desk.spec.ts` | [独立播放](./docs/ONE_PLACE_PLAYBACK.md#独立播放) |
 | 一首歌的音量 | `packages/core/src/link-command.ts` 的 `setItemVolumeCommand`、`savedSongVolume`：保存的音量只随工程的版本到节目，别处不单独发音量 | `packages/core/src/song-volume-rules.test.ts` | [播放、节目和工程的版本](./docs/ONE_PLACE_PLAYBACK.md#一首歌的音量) |
 | 按键谁来处理 | `apps/desktop/src/renderer/src/link/keys/`：窗口上只有 `key-router.ts` 一个按键监听，归谁由 `key-route.ts` 定，键位在 `keymap.ts` 一张表 | `apps/desktop/src/renderer/src/link/keys/key-routing-rules.test.ts`、`apps/desktop/src/renderer/src/link/keys/key-routing-scan.test.ts` | [界面、时间线和按键](./docs/ONE_PLACE_EDITOR.md#按键谁来处理) |
 | 用户改的键 | `apps/desktop/src/renderer/src/link/keys/key-settings.ts`：只存改过的，新加能改的操作只在键位表里标 `rebindable: true` | `apps/desktop/src/renderer/src/link/keys/key-settings.test.ts` | [界面、时间线和按键](./docs/ONE_PLACE_EDITOR.md#用户改的键) |

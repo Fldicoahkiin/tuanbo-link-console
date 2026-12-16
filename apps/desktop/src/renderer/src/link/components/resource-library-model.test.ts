@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { LinkObsInventory } from '@tb/core/link';
-import { buildObsVisualResources, parseObsResource } from './resource-library-model';
+import { buildObsVisualResources, MEDIA_DRAG_TYPE, parseObsResource, readMediaDrag, setMediaDrag } from './resource-library-model';
+
+it.each([false, true])('素材拖放沿用新轨道识别的类型，并保留只放画面的选择（%s）', pictureOnly => {
+  const data = new Map<string, string>();
+  const transfer = { setData: (type: string, value: string) => { data.set(type, value); }, getData: (type: string) => data.get(type) ?? '' };
+  expect(readMediaDrag(transfer)).toBeNull();
+  setMediaDrag(transfer, 'video', pictureOnly);
+  expect(data.get(MEDIA_DRAG_TYPE)).toBe('video');
+  expect(readMediaDrag(transfer)).toEqual({ assetId: 'video', pictureOnly });
+});
 
 describe('OBS 场景资源', () => {
   it('资源库只列 OBS 场景，拖放时只认场景', () => {

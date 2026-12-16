@@ -1,3 +1,6 @@
+// The optimized Windows build defines NDEBUG. This executable verifies the
+// production math, so its assertions must also run in that build.
+#undef NDEBUG
 #include "signal.h"
 #include "timecode.h"
 #include <assert.h>
@@ -27,6 +30,16 @@ int main(void) {
   assert(fabs(peaks[0] - 0.05) < 0.0001 && fabs(peaks[1] - 0.025) < 0.0001);
   for (unsigned i = 0; i < ANALYSIS_BINS; i++) if (i != 64) assert(bins[i] < bins[64]);
   assert(bins[64] > 200);
+  unsigned char scope[SCOPE_POINTS], levels[HISTORY_POINTS] = {0};
+  stereo[0] = stereo[1] = -32768;
+  stereo[64] = stereo[65] = 32767;
+  playback_wave(stereo, peaks, 1, scope, levels);
+  assert(scope[0] == 0 && scope[1] == 255 && levels[HISTORY_POINTS - 1] == 13);
+  peaks[0] = peaks[1] = 0;
+  playback_wave(stereo, peaks, 0, scope, levels);
+  assert(levels[HISTORY_POINTS - 2] == 13 && levels[HISTORY_POINTS - 1] == 0);
+  playback_wave(stereo, peaks, 1, scope, levels);
+  assert(levels[HISTORY_POINTS - 3] == 0);
   unsigned char tc[4];
   timecode_parts(0, 30, 0, tc); assert(tc[0] == 0x60 && tc[1] == 0 && tc[2] == 0 && tc[3] == 0);
   timecode_parts(11820u * 25u, 25, 0, tc); assert(tc[0] == (3 | 0x20) && tc[1] == 17 && tc[2] == 0 && tc[3] == 0);
@@ -45,5 +58,15 @@ int main(void) {
   assert(timecode_frame_position(79, 0, 25, 0) < 2);
   assert(timecode_frame_position(57900, 100 - 1000.0 / 48000, 30, 0) < 1740);
   assert(timecode_frame_position(57900, 100 + 1000.0 / 48000, 30, 0) > 1740);
+  const unsigned rates[] = { 24, 25, 30, 30 };
+  for (unsigned i = 0; i < 4; i++) {
+    unsigned fps = rates[i]; int drop = i == 3;
+    double frame_ms = timecode_frame_ms(fps, drop);
+    double origin = round(1800 * frame_ms);
+    assert(timecode_first_quarter(timecode_frame_position(origin, 0, fps, drop)) == 7200);
+    assert(timecode_first_quarter(timecode_frame_position(origin, frame_ms / 4 - 1000.0 / 48000, fps, drop)) == 7200);
+    assert(timecode_first_quarter(timecode_frame_position(origin, frame_ms / 4, fps, drop)) == 7204);
+    assert(timecode_first_quarter(timecode_frame_position(origin, frame_ms, fps, drop)) == 7204);
+  }
   puts("{\"passed\":true,\"scope\":\"native sample envelope, 2048-point stereo monitor math and timecode labels\"}"); return 0;
 }

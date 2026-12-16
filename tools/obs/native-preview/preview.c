@@ -123,6 +123,7 @@ static DWORD WINAPI serve(void *unused) {
     return 0;
 }
 #include "seek.h"
+#include "vj-mesh.h"
 __declspec(dllexport) void obs_module_set_pointer(void *module) { (void)module; }
 __declspec(dllexport) uint32_t obs_module_ver(void) { HMODULE obs = GetModuleHandleW(L"obs.dll"); get_version = (void *)GetProcAddress(obs, "obs_get_version"); return get_version ? get_version() : 0; }
 __declspec(dllexport) const char *obs_module_name(void) { return "TBLINK realtime preview"; }
@@ -149,6 +150,7 @@ __declspec(dllexport) bool obs_module_load(void) {
             WaitForSingleObject(worker, INFINITE); CloseHandle(worker); CloseHandle(stopped); CloseHandle(ready); DeleteCriticalSection(&lock); return false;
         }
     }
+    register_vj_mesh(obs);
     return true;
 }
 __declspec(dllexport) void obs_module_unload(void) {

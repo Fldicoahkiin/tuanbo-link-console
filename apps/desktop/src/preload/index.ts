@@ -1,4 +1,6 @@
-import { effectLibrarySchema, effectCoverageSchema, effectRequirementsSchema } from '@tb/schema';
+import { deskStatusSchema, deskNodesSchema, deskPlanSchema, deskNotesSchema } from '@tb/schema';
+import { effectLibrarySchema, effectCoverageSchema, effectRequirementsSchema, obsProjectorDisplaysSchema, obsProjectorSelectionSchema } from '@tb/schema';
+import { vjDeckSchema, vjDeckStateSchema, vjFrameTargetSchema, vjGeometryDragResultSchema, vjGeometryDragSchema, vjGroupLaunchSchema, vjLaunchSchema, vjMapOutputSchema, vjMixSchema, vjTestPatternSchema } from '@tb/schema';
 import { lightingModelStatusSchema, stageMaterialPlaybackSchema } from '@tb/schema';
 import { ma2TimelineEditRequestSchema, ma2TimelineEditResultSchema } from '@tb/schema';
 import { ma2LayoutDirectoryRequestSchema, ma2LayoutDirectorySchema, ma2LayoutUpdateRequestSchema } from '@tb/schema';
@@ -9,7 +11,9 @@ import { ma2RangeSourceSchema, ma2TimecodeRangesSchema, ma2SongCheckRequestSchem
 import { songStageSourceSchema, songStageSnapshotSchema, lightingSongSourceSchema, songLightMaterialSchema, liveRigSchema, rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, presetMaterialReceiptSchema, selectedLightRequestSchema, selectedLightPreviewSchema, selectedCueSaveSchema, selectedCueReceiptSchema } from '@tb/schema';
 import { lightingDecisionSchema, lightingBriefSchema, stageSaveResultSchema, stageSessionSchema, stageSaveSchema, stageCalibrationSchema, stageIdentifySchema, stageIdentifyReceiptSchema, stageIdentifyStateSchema, stageStopResultSchema } from '@tb/schema';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { phosphorDropOfferSchema, phosphorDropResultSchema, phosphorTargetSchema, phosphorColumnSchema, vjEditorBoundsSchema } from '@tb/schema';
 import { z } from 'zod';
+import { deskRequestSchema, deskResultSchema } from '@tb/schema';
 import { ma2RenameRequestSchema, ma2RenameResultSchema } from '@tb/schema';
 import { linkDocumentStateSchema, linkSaveRequestSchema, linkUnsavedChangesDecisionSchema } from '@tb/schema';
 import { linkShowActivitySchema, linkShowStateSchema, p1FollowRequestSchema, p1FollowStateSchema } from '@tb/schema';
@@ -107,6 +111,10 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
     return () => ipcRenderer.removeListener('link:obs-media-preparation', receive);
   },
   getNativePlaybackDevices: async (scope = 'all', recheck = false) => nativePlaybackDevicesSchema.parse(await invoke('link:native-player-devices', { version: 1, scope, recheck })),
+  controlDesk: async input => deskStatusSchema.parse(await invoke('link:desk-control', input)),
+  discoverDesk: async input => deskNodesSchema.parse(await invoke('link:desk-nodes', input)),
+  listenDesk: async input => deskNotesSchema.parse(await invoke('link:desk-listen', input)),
+  planDesk: async input => deskPlanSchema.parse(await invoke('link:desk-plan', input)),
   startPixelRelay: async () => pixelRelayStatusSchema.parse(await invoke('link:pixel-relay-start')),
   stopPixelRelay: async () => pixelRelayStatusSchema.parse(await invoke('link:pixel-relay-stop')),
   readPixelRelay: async () => pixelRelayStatusSchema.parse(await invoke('link:pixel-relay-status')),
@@ -156,7 +164,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   openPurchasePayment: (localId) => invoke('link:purchase-open-payment', localId),
   copyPurchaseCode: (localId, licenseId) => invoke('link:purchase-copy-code', localId, licenseId),
   requireOutputLicense: () => invoke('link:license-require-output'),
-  exportMa2Plugin: () => invoke('link:ma2-export-plugin'),
+  exportMa2Plugin: target => invoke('link:ma2-export-plugin', target),
   getMa2DataDirectory: async () => z.string().min(1).nullable().parse(await invoke('link:ma2-data-directory')),
   pickMa2DataDirectory: async () => z.string().min(1).nullable().parse(await invoke('link:pick-ma2-data-directory')),
   detectMa2DataDirectory: async () => z.string().min(1).parse(await invoke('link:detect-ma2-data-directory')),
@@ -360,12 +368,68 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   applyObsSource: (payload) => invoke('link:obs-source-apply', payload),
   cancelObsSource: (name) => invoke('link:obs-source-cancel', name),
   readObsInventory: () => invoke('link:obs-inventory'),
+  readObsProjectorDisplays: async () => obsProjectorDisplaysSchema.parse(await invoke('link:obs-projector-displays')),
+  openObsProjector: selection => invoke('link:obs-projector-open', obsProjectorSelectionSchema.parse(selection)),
+  setVjBlackout: async enabled => vjDeckStateSchema.parse(await invoke('link:vj-blackout', z.boolean().parse(enabled))),
+  resumeVjFollow: async () => vjDeckStateSchema.parse(await invoke('link:vj-resume')),
+  readVjEngine: async () => vjDeckStateSchema.parse(await invoke('link:vj-state')),
+  positionQlc: bounds => invoke('link:qlc-position', vjEditorBoundsSchema.nullable().parse(bounds)),
+  chooseQlc: async () => z.boolean().parse(await invoke('link:qlc-choose')),
+  installQlc: () => invoke('link:qlc-install'),
+  onQlcClosed: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, message: unknown) => listener(z.string().parse(message));
+    ipcRenderer.on('link:qlc-closed', wrapped);
+    return () => ipcRenderer.removeListener('link:qlc-closed', wrapped);
+  },
+  positionMadrix: bounds => invoke('link:madrix-position', vjEditorBoundsSchema.nullable().parse(bounds)),
+  chooseMadrix: async () => z.boolean().parse(await invoke('link:madrix-choose')),
+  downloadMadrix: () => invoke('link:madrix-download'),
+  onMadrixClosed: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, message: unknown) => listener(z.string().parse(message));
+    ipcRenderer.on('link:madrix-closed', wrapped);
+    return () => ipcRenderer.removeListener('link:madrix-closed', wrapped);
+  },
+  positionPhosphor: bounds => invoke('link:phosphor-position', vjEditorBoundsSchema.nullable().parse(bounds)),
+  choosePhosphor: async () => z.boolean().parse(await invoke('link:phosphor-choose')),
+  readPhosphorColumns: async () => z.array(phosphorColumnSchema).parse(await invoke('link:phosphor-columns')),
+  onPhosphorDrop: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, offer: unknown) => listener(phosphorDropOfferSchema.parse(offer));
+    ipcRenderer.on('link:phosphor-drop', wrapped);
+    return () => ipcRenderer.removeListener('link:phosphor-drop', wrapped);
+  },
+  acceptPhosphorDrop: async id => phosphorDropResultSchema.parse(await invoke('link:phosphor-drop-accept', z.string().uuid().parse(id))),
+  triggerPhosphorColumn: (column, layer) => invoke('link:phosphor-trigger', phosphorTargetSchema.parse({ column, layer })),
+  onPhosphorClosed: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, message: unknown) => listener(z.string().parse(message));
+    ipcRenderer.on('link:phosphor-closed', wrapped);
+    return () => ipcRenderer.removeListener('link:phosphor-closed', wrapped);
+  },
+  onVjEngineState: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(vjDeckStateSchema.parse(payload));
+    ipcRenderer.on('link:vj-engine-state', wrapped);
+    return () => ipcRenderer.removeListener('link:vj-engine-state', wrapped);
+  },
+  readVjFrame: async target => z.string().startsWith('data:image/').nullable().parse(await invoke('link:vj-frame', vjFrameTargetSchema.parse(target))),
+  launchVjClip: async payload => vjDeckStateSchema.parse(await invoke('link:vj-launch', vjLaunchSchema.parse(payload))),
+  launchVjGroup: async (payload, editing) => vjDeckStateSchema.parse(await invoke('link:vj-group', vjGroupLaunchSchema.parse(payload), editing)),
+  setVjMix: async payload => vjDeckStateSchema.parse(await invoke('link:vj-mix', vjMixSchema.parse(payload))),
+  controlVjCanvas: async action => vjDeckStateSchema.parse(await invoke('link:vj-canvas-transport', action)),
+  ejectVjDeck: async deck => vjDeckStateSchema.parse(await invoke('link:vj-eject', vjDeckSchema.parse(deck))),
+  mapVjOutput: payload => invoke('link:vj-map-output', vjMapOutputSchema.parse(payload)),
+  dragVjGeometry: async payload => vjGeometryDragResultSchema.parse(await invoke('link:vj-drag-geometry', vjGeometryDragSchema.parse(payload))),
+  setVjTestPattern: payload => invoke('link:vj-test-pattern', vjTestPatternSchema.parse(payload)),
   prepareObsMediaScenes: (projectPath, project, preciseSeeking) => invoke('link:obs-media-scenes-prepare', projectPath, project, preciseSeeking),
   readObsOutputStatus: () => invoke('link:obs-output-status'),
   readObsLiveScene: () => invoke('link:obs-live-scene'),
   editObsLiveScene: (edit) => invoke('link:obs-live-edit', edit),
   onObsLiveChanged: (listener) => { const notify = (): void => listener(); ipcRenderer.on('link:obs-live-changed', notify); return () => { ipcRenderer.removeListener('link:obs-live-changed', notify); }; },
   getObsLiveFrame: () => invoke('link:obs-live-frame'),
+  audioDesk: async request => deskResultSchema.parse(await invoke('link:audio-desk', deskRequestSchema.parse(request))),
+  onAudioDesk: listener => {
+    const notify = (_: Electron.IpcRendererEvent, data: unknown): void => listener(deskResultSchema.parse(data));
+    ipcRenderer.on('link:audio-desk-event', notify);
+    return () => { ipcRenderer.removeListener('link:audio-desk-event', notify); };
+  },
   getWindowVisible: () => invoke('link:window-visible'),
   onWindowVisibilityChanged: (listener) => {
     const notify = (_event: Electron.IpcRendererEvent, visible: unknown): void => {

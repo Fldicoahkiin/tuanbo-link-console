@@ -1,10 +1,8 @@
-import { pixelMaterialVideos } from '@tb/core/link';
 import { useEffect, useRef, useState } from 'react';
 import type { PixelMaterial, PixelTrack } from '@tb/schema';
 import { usePixelMaterialDraft } from '../stores/pixel-material-draft';
 import { pixelMaterialLibrary, type MaterialEntry } from '../stores/pixel-material-library';
-import { linkDesktopViewModel, linkFileViewModel } from '../view-models/link-desktop-view-model';
-import { plainPixelMaterial, loadPixelImage, importPixelMaterial } from '../view-models/pixel-materials';
+import { fitImportedMedia, importLampSource } from '../view-models/pixel-source-file';
 
 export function useLampImporter(track: PixelTrack, run: (action: () => Promise<void>) => Promise<void>,
   selectMaterial: (value: PixelMaterial, key: string) => void, setEntries: (value: MaterialEntry[]) => void, setNotice: (text: string) => void, place: (media: PixelMaterial) => void, placeOnImport: boolean) {
@@ -49,29 +47,4 @@ export function useLampImporter(track: PixelTrack, run: (action: () => Promise<v
     });
   }
   return { importName, importFiles, insertMedia };
-}
-
-async function importLampSource(file: File, width: number, height: number): Promise<PixelMaterial> {
-  const name = file.name.replace(/\.[^.]+$/, '');
-  let material: PixelMaterial;
-  if (/\.(png|jpe?g|bmp|webp)$/i.test(file.name)) {
-    const image = await loadPixelImage(file);
-    material = { ...plainPixelMaterial, color: '#000000', name, image };
-  } else if (/\.tblamp$/i.test(file.name)) {
-    material = await importPixelMaterial(file);
-    if (pixelMaterialVideos(material).length) material = await linkDesktopViewModel.collectPixelVideoMaterial(linkFileViewModel.getPathForFile(file));
-  } else {
-    const path = linkFileViewModel.getPathForFile(file);
-    const video = await linkDesktopViewModel.importPixelVideo({ path, width, height });
-    material = { ...plainPixelMaterial, name, color: '#000000', durationMs: Math.round(video.frames * 1000 / 30), video };
-  }
-  const media = material.video ?? material.image;
-  if (!media || /\.tblamp$/i.test(file.name)) return material;
-  return { ...material, mediaRect: fitImportedMedia({ width, height }, media) };
-}
-
-function fitImportedMedia(track: Pick<PixelTrack, 'width' | 'height'>, media: { width: number; height: number }) {
-  const scale = Math.min(track.width / media.width, track.height / media.height);
-  const width = media.width * scale, height = media.height * scale;
-  return { x: (track.width - width) / 2, y: (track.height - height) / 2, width, height };
 }

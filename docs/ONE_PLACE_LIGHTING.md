@@ -4,6 +4,12 @@
 >
 > 带日期的是用户定过的或当时定下的，不要悄悄改回去。改了哪一节对应的代码，在同一次提交里把这一节改过来；加了新的“只有一处”，在这里加一节，并在 AGENTS.md 的表里加一行（写明在哪、哪个测试守着）。
 
+## 软件控台如何出灯
+
+2026-12-16，用户选择在联动台内新增独立软件控台，保留原工作流。预演、地址监视、实灯都用 `packages/core/src/desk.ts` 的 `renderDesk`。单场景、叠加层、临时调节按灯号依次覆盖，总控和黑场最后生效。开泡、光闸与固定值随灯库锁定。歌曲灯光点只读原生节目的位置，跳转直接定位，停止直出时保留最后一帧角度并发黑场。工程只经 `deskEditCommand` 修改，带软件控台数据才需要工程格式第 20 版。
+
+实灯的启停、工程核对、错误和释放由 `apps/desktop/src/main/link/desk-output.ts` 管理。配置和发现设备走 `desk.configure`，正式节目和 P1 不自动启动直出。详见 [软件控台](./SOFTWARE_LIGHTING_DESK.md)。由 `packages/core/src/desk.test.ts`、`apps/desktop/src/main/link/desk-output.test.ts` 和 `apps/desktop/src/main/link/desk-ai.test.ts` 验证。
+
 ## 怎么认控台
 
 网络登录由 `apps/desktop/src/main/link/ma2-telnet.ts` 同时核对对端返回的 MA2 版本与设备类型。Console 和 onPC 可以进入已连接状态。MA 3D 也能响应相同的 Show、版本和 Lua 命令，连到它时显示原因并断开。设备类型缺失时提示核对地址。`apps/desktop/src/main/link/ma2-telnet.test.ts` 覆盖两种拒绝和正常控台登录。
@@ -23,6 +29,10 @@
 2026-11-14 修复首次配对只显示“对上”、Cue 没进歌曲：完整的控台读取结果与歌曲起始码唯一匹配时，配对步骤就通过原有导入命令把 Cue 放进歌曲。先读控台再改起始码、先有歌曲再读控台都一样，与这次改动一起撤销。已关联的不重复导入，不覆盖本地编辑；目录未读完整、来源未确认、转换失败、起点重复或操作员已解除关联的先不自动导入。导入失败保留原编排和起始码，原因记在对应时间线上，其他编辑不触发重试。回归：`packages/core/src/ma2-timeline-switch.test.ts`。
 
 ## MA2 同步
+
+2026-12-13 连接方式默认 MIDI，已有明确选择优先。ma2-mode-store.ts 选择对应的历史配置。选好双向编辑接口并保存后，MIDI 和网线共用托管连接与同步流程。空白 MIDI 设置只发原有时间码。M4 读取和小改动可省略双方都能还原的字段，校验仍以完整消息为准。M3 插件继续使用原有传输格式。见 ma2-mode-store.test.ts 和 ma2-midi-settings.browser.spec.ts。
+
+2026-12-13 双向 MIDI M3 试用沿用以下逐首同步、备份、三方合并及读回规则。Ma2MidiLine 只传已定义操作和参数，插件在控台端执行预装动作。连续请求以完整回复确认下一次会话序号，大包双向无损压缩。取消或出错不重放写入。ma2-midi-line.test.ts 检查乱序、损坏、过期副本和切换 Show，实机未验。
 
 完整读取控台时，联动台分组取时间线原生 XML，同一组引用的序列集中读一次。控台在读取序列后重新导出有关的时间线，两次内容一致时只回确认，发生变化则逐条报告。一次读取结束时仍复核时间线和序列目录。完整序列库读取在控台内双读 Cue 的索引、编号和名称，一组只传一次；读取进度每批最多 16 个序列，逐个文件保存完成后才通知界面。见 `ma2-catalog.test.ts`、`ma2-native-library.test.ts` 和 `ma2-material-recovery.test.ts`。
 
@@ -116,6 +126,8 @@
 
 ## 执行器按键和推杆走哪条通道
 
+2026-12-13 明确选择双向 MIDI M3 时，按键仍走插件。推杆仅在 ma2-midi-faders.ts 读到控台的状态和百分比时开放。一次只发送一个值，连续拖动同一根推杆只保留还没发出的最新值。不会登录网页遥控或把发送值当成实测值。ma2-midi-line.test.ts 使用模拟属性，实体控台待验。
+
 `apps/desktop/src/main/link/ma2-executor-channel.ts`（2026-11-11）：推杆和推杆页的按键走网页遥控；执行器页 Button 区（101–190）的按键默认走控台插件，和 0.5.8 一样，这时对控台不多连、不多读。操作员在 Button 栏的小菜单里选了网页遥控（每台电脑记住，`runtime/ma2-realtime-preference.ts`）才去试读 Button 区，读回的格号和请求的一致才走网页遥控，否则照旧走插件并写明原因；1–90 和 191 以后的按键一直走插件。通道只因为操作员改选择或重新连接而变，出错不换，演出中也一样（`ma2-channel-rules.test.ts` 守着）。两条通道上松开都会取消还在路上的按下。别处不再自己判断按键走哪条
 
 ## 控台页显示什么、能做什么
@@ -181,7 +193,13 @@ onPC 原生轨道的播放箭头读写 `Track.muted`，省略表示参与播放�
 
 ## MIDI 选曲隔离
 
+2026-12-13 双向 MIDI M3 编辑使用相同的选曲动作编译和读回，辅助序列只允许时间码动作。测试见 ma2-midi-line.test.ts。现场仍须验证完整选曲和跳转。正式播放和 P1 的时间码路径不变。
+
 2026-11-25 起，点击登录、读取目录和「用控台上的」均保留现有选曲设置。操作员明确执行写入或同步时才会准备选曲。过程见 [灯光工作流](./LIGHTING_WORKFLOW.md)。
+
+同步时，若新增或移动的最后一个 Go/Goto 触及原时间线结尾，最后一个 Cue 保持到音乐结束。控台录下的按下和配对松键算同一次动作，即使只有松键越过原结尾，也要按曲尾安排选曲 Off。后面另有独立动作时沿用原来的结束规则。回归见 `apps/desktop/src/main/link/ma2-apply-service.test.ts` 和 `apps/desktop/src/main/link/ma2-event-write.test.ts`。
+
+上述判断只看本次同步后参与播放的轨道。静音轨里的 Off 不会让正在播放的轨道提前结束，只改静音轨里的 Cue 也不会要求把灯光保持到曲尾。静音轨的原生事件仍占用控台时间线，写入前连同这些事件一起核对与下一首的间隔。
 
 核对选曲时也逐步核对原生选曲表里启动的时间线和启动位置。已清空、删除或移走的歌曲不可留有启动步骤。`tools/ma2/tblink_bridge.lua` 在读取时间范围时一并核对各时码槽有事件的轨道与自有选曲执行器的实际地址。发现其他时间线直接调用该执行器时，同步详情列出具体的时间线、轨号和格位。操作员可以关闭这一轨的播放。如该时间线正在原生控台播放或录制，须先停止这条时间线。写入前复核来源、分配和旧轨数据，控台备份该时间线，写入后比对整条时间线并复核调用关系。新安装选曲器时避开已经被有事件的轨道引用的格位。上述检查随手动同步运行。回归见 `apps/desktop/src/main/link/ma2-mtc-selection.test.ts`、`apps/desktop/src/main/link/ma2-song-executor.test.ts`。
 
@@ -223,4 +241,10 @@ onPC 原生轨道的播放箭头读写 `Track.muted`，省略表示参与播放�
 
 ## 节目灯箱在某一刻的画面
 
-独立灯箱的时间和像素值只由 `packages/core/src/pixel-track.ts` 计算。编辑器按实际播放头位置取帧。停播点选灯箱片段时，`pixelCueSeekPosition` 按工程帧率、歌曲 MTC 起始码定位到能显示这段的第一帧。片段短到没有一帧落在其中时，界面提示延长片段。节目暂停、定位或重播时按位置直接取帧。视频帧号同时考虑素材修剪、播放速度、倒放与循环。预览和实际灯箱输出都使用这一个结果。画布的文字、媒体和几何图形以灯箱像素记录位置与尺寸。画布拖动预览、实灯试调和正式节目都使用同一个像素合成器；实灯试调在操作员明确开启后发送当前草稿，节目接管先释放试调。「当前输出」在 `apps/desktop/src/main/link/pixel-sacn.ts` 读取成功发送的颜色和接线位置，由 `apps/desktop/src/main/link/pixel-sacn.test.ts` 和 `apps/desktop/test-e2e/pixel-clip-edit.spec.ts` 核对输出数据。图层和取帧由 `packages/core/src/pixel-track.test.ts` 守着。
+灯效色表和动态图案由 pixel-procedural.ts 计算。声控频谱统一由 pixelMusicFrame 从当前节目的 FFT 和峰值换算。每路先执行图层宏再执行场景宏，双路混合后执行总输出宏。导入器 madrix-setup.ts 将可识别图层和脚本转换为同一份灯箱数据。导入和节目保存由 madrix-setup.test.ts 与 pixel-clip-edit.spec.ts 核对。
+
+控制台场景格、效果、预览和已保存的混合场景都可拖入下方节目的灯箱轨道，松手位置是片段起点。从 Windows 文件夹拖入图片、视频或 .tblamp 时也用同一个落点，多选的文件按顺序排好，整批可以一步撤销。拖动场景格取该格当时的内容。「分轨编排」可以在一个节目片段里设置多条场景的起止时间，重叠时按轨道顺序混合。预览、歌曲定位和正式播放读取相同的图层时间。触发类灯效按触发板记录重放，「第 0 秒触发」可在循环起点录入第一拍。点选已放入的片段后，「片段开头触发」为尚未录入的触发层各加一次起拍，保留其他层的录制。从中间播放或分割片段时沿用原触发时刻。由 `pixel-timeline-actions.test.ts`、`pixel-scene-playback.test.ts` 和 `pixel-clip-edit.spec.ts` 核对。导入原厂工程时先核对场景的缺失项、配灯分组及输出域，再由操作员保存本机的输出配置。
+
+共用舞台的每颗灯由 `packages/schema/src/pixel-stage.ts` 的 `groupPixel` 确定舞台位置与接线地址；保存校验、识别首尾和正式发送均采用这份映射。sACN 与 Art-Net 共用同一份颜色，按本机端口绑定打包。回归由 `packages/core/src/pixel-stage.test.ts` 与 `apps/desktop/src/main/link/pixel-sacn.test.ts` 核对。
+
+独立灯箱的时间和像素值只由 `packages/core/src/pixel-track.ts` 计算。编辑器按实际播放头位置取帧。停播点选灯箱片段时，`pixelCueSeekPosition` 按工程帧率、歌曲 MTC 起始码定位到能显示这段的第一帧。片段短到没有一帧落在其中时，界面提示延长片段。节目暂停、定位或重播时按位置直接取帧。视频帧号同时考虑素材修剪、播放速度、倒放与循环。预览和实际灯箱输出都使用这一个结果。画布的文字、媒体和几何图形以灯箱像素记录位置与尺寸。画布拖动预览、实灯试调和正式节目都使用同一个像素合成器；实灯试调在操作员明确开启后发送当前草稿，节目接管先释放试调。「当前输出」在 `apps/desktop/src/main/link/pixel-sacn.ts` 读取成功发送的颜色和接线位置，由 `apps/desktop/src/main/link/pixel-sacn.test.ts` 和 `apps/desktop/test-e2e/pixel-clip-edit.spec.ts` 核对输出数据。双路混合时先分别叠好各路场景内的图层，再按推杆比例混合两路，预览和节目片段共用这次计算。图层和取帧由 `packages/core/src/pixel-track.test.ts` 守着。

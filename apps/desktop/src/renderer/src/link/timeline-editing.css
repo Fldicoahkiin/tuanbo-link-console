@@ -1,4 +1,8 @@
 @layer components {
+  .obs-live-canvas {
+    background-color: var(--color-canvas);
+    outline: 1px solid var(--color-canvas-line);
+  }
   .reference-timeline .timeline-ruler > span {
     bottom: var(--fs-md);
     color: var(--color-text-secondary);
@@ -50,6 +54,7 @@
 .reference-timeline .timeline-clip.missing { --type-fill: var(--type-missing); }
 .reference-timeline .timeline-cue.cue-kind-obs { --type-fill: var(--type-obs); }
 .reference-timeline .timeline-cue.cue-kind-midi { --type-fill: var(--type-midi); }
+.reference-timeline .timeline-cue.cue-kind-vj { --type-fill: var(--type-mixed); }
 .reference-timeline .timeline-cue.cue-kind-lighting { --type-fill: var(--type-lighting); }
 .reference-timeline .timeline-cue.cue-kind-mixed { --type-fill: var(--type-mixed); }
 .reference-timeline .timeline-cue.cue-kind-empty { --type-fill: var(--type-empty); }

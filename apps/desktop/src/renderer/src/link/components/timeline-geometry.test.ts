@@ -11,10 +11,26 @@ import {
   timelineMoveSnapPoints,
   timelineContentWidth,
   timelineSpanWidth,
-  timelineTimeFromClientX
+  timelineTimeFromClientX,
+  trackWindow
 } from './timeline-geometry';
 
 describe('timeline geometry', () => {
+  it('滚过长背景上的密集切点只读一次区间，保留两端的点动作和屏外选中项', () => {
+    const parts = Array.from({ length: 10000 }, (_, i) => ({ id: String(i), layerId: 'a', startMs: i, endMs: i === 0 ? 50000 : i }));
+    parts.push({ id: 'other', layerId: 'b', startMs: 0, endMs: 200 });
+    let reads = 0;
+    const items = trackWindow(parts, part => { reads++; return part; });
+    expect(items('b', false, 0, 40, ['other'])).toEqual([parts.at(-1)]);
+    expect(reads).toBe(0);
+    expect(items('a', true, 500, 501, ['3', '501', 'other'])?.map(part => part.id)).toEqual(['0', '3', '500', '501']);
+    for (let i = 9000; i > 0; i -= 10) {
+      expect(items('a', true, i, i + 1, [])?.map(part => part.id)).toEqual(['0', String(i), String(i + 1)]);
+    }
+    expect(reads).toBe(10000);
+    expect(items('a', false, 1, 99, ['8', '2', '8'])?.map(part => part.id)).toEqual(['2', '8']);
+  });
+
   it('移动片段的左右边缘均可吸附到目标，保持片段时长', () => {
     const points = timelineMoveSnapPoints([0, 5000, 8000], 2000);
     expect(timelineInteractionTime(3100, 20000, '30', true, points, 140)).toBe(3000);

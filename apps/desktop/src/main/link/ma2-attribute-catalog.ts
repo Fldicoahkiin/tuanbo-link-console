@@ -1,3 +1,4 @@
+import { Ma2MidiLine } from './ma2-midi-line';
 import { randomBytes } from 'node:crypto';
 import { ma2AttributeGroupSchema, type Ma2AttributeGroup } from '@tb/schema';
 import type { Ma2Telnet } from './ma2-telnet';
@@ -16,12 +17,14 @@ export function parseMa2AttributeCatalog(text: string): Ma2AttributeGroup[] {
   return result;
 }
 
+export const attributeCatalogLua = `local o=gma.show.getobj;local p=gma.show.property;local function hx(s)return (s:gsub('.',function(c)return string.format('%02x',c:byte())end))end;local function n(h)local l=o.label(h);for i=0,p.amount(h)-1 do if p.name(h,i)=='Screen Name' then return hx(l),hx(p.get(h,i) or l) end end;return hx(l),hx(l)end;local r={'ok'};local h=assert(o.handle('PresetType 1'));local root=o.parent(h);for i=0,o.amount(root)-1 do local t=o.child(root,i);for j=0,o.amount(t)-1 do local f=o.child(t,j);for k=0,o.amount(f)-1 do local a=o.child(f,k);local al,an=n(a);local tl,tn=n(t);local fl,fn=n(f);r[#r+1]=table.concat({al,an,tl,tn,fl,fn},',') end end end;local s=table.concat(r,';');`;
+
 /** Read the Show's actual PresetType → Feature → Attribute tree, including custom groups. */
 export async function readMa2AttributeCatalog(connection: Pick<Ma2Telnet, 'command'>, beforeSend: () => void): Promise<Ma2AttributeGroup[]> {
   const prefix = `TBLINK_ATTR_${randomBytes(8).toString('hex')}:`;
-  const script = `local o=gma.show.getobj;local p=gma.show.property;local function hx(s)return (s:gsub('.',function(c)return string.format('%02x',c:byte())end))end;local function n(h)local l=o.label(h);for i=0,p.amount(h)-1 do if p.name(h,i)=='Screen Name' then return hx(l),hx(p.get(h,i) or l) end end;return hx(l),hx(l)end;local r={'ok'};local h=assert(o.handle('PresetType 1'));local root=o.parent(h);for i=0,o.amount(root)-1 do local t=o.child(root,i);for j=0,o.amount(t)-1 do local f=o.child(t,j);for k=0,o.amount(f)-1 do local a=o.child(f,k);local al,an=n(a);local tl,tn=n(t);local fl,fn=n(f);r[#r+1]=table.concat({al,an,tl,tn,fl,fn},',') end end end;local s=table.concat(r,';');for i=1,#s,700 do gma.echo('${prefix}'..i..':'..s:sub(i,i+699))end;gma.echo('${prefix}END:'..#s)`;
+  const script = `${attributeCatalogLua}for i=1,#s,700 do gma.echo('${prefix}'..i..':'..s:sub(i,i+699))end;gma.echo('${prefix}END:'..#s)`;
   if (Buffer.byteLength(script) > 900) throw new Error('属性目录读取指令过长');
   beforeSend();
-  const response = await connection.command(`Lua "${script}"`, text => readNativeCueChunks(text, prefix), beforeSend);
+  const response = connection instanceof Ma2MidiLine ? await connection.direct('H', beforeSend) : await connection.command(`Lua "${script}"`, text => readNativeCueChunks(text, prefix), beforeSend);
   return parseMa2AttributeCatalog(response);
 }

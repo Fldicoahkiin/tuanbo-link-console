@@ -1,3 +1,4 @@
+import { Ma2MidiLine } from './ma2-midi-line';
 import { readSelectedCue } from './ma2-cue-attributes';
 import { loadMa2Sequence, storeMa2Sequence } from './ma2-sequence-snapshot';
 import { MA2_PLAIN_SEQUENCE_BYTES } from '@tb/schema';
@@ -30,7 +31,8 @@ import { MA2_BRIDGE_BUSY_BEFORE_REQUEST, holdForShow, isShowWait, MA2_SONG_COLLI
 import { hasMa2SongConsoleEdits, mergeMa2SongConsoleEdits } from './ma2-song-console-edits';
 import { ma2ExchangePath, ma2Step, ma2StepConnection, type Ma2StepConnection } from './ma2-lua-command';
 
-type Connection = Pick<Ma2Telnet, 'command'>;
+type MidiEdit = (source: Ma2LayoutDirectoryRequest['expectedSource'], fields: readonly (number | string)[]) => Promise<string>;
+type Connection = Pick<Ma2Telnet, 'command'> & { edit?: MidiEdit };
 type Bridge = Pick<Ma2OnpcBridge, 'request'>;
 type SongBridge = Pick<Ma2OnpcBridge, 'request' | 'exchange'>;
 type Ma2SongPlanChange = Ma2SongPlan['changes'][number];
@@ -91,8 +93,11 @@ export class Ma2LayoutService {
    * the operation before its next step, and the step already on the wire finishes, its last line included (02 §4.4,
    * M3). A step is one script (`call`) or one file written in parts (`prepareXml`).
    */
-  private held(connection: Connection, op: ShowOperation): Ma2StepConnection {
-    return ma2StepConnection(connection, () => { holdForShow(this.show, op); });
+  private held(connection: Connection, op: ShowOperation): Ma2StepConnection & Connection {
+    const gate = () => { holdForShow(this.show, op); };
+    const steps: Ma2StepConnection & Connection = ma2StepConnection(connection, gate);
+    if (connection instanceof Ma2MidiLine) steps.edit = (source, fields) => connection.work(source, fields, gate);
+    return steps;
   }
 
   private call(connection: Connection | Ma2StepConnection, body: string): Promise<string> {
@@ -150,6 +155,11 @@ export class Ma2LayoutService {
   }
   private async compareExports(connection: Connection, request: Ma2LayoutReadRequest, backup: boolean): Promise<{ xml: string; file: string; value: Ma2LayoutSnapshot } | null> {
     const file = `tblink_layout_${randomBytes(16).toString('hex')}`;
+    if (connection.edit) {
+      const xml = await connection.edit(request.expectedSource, ['layout', request.layout, file.slice(14), backup ? 'keep' : 'read']);
+      if (xml === 'missing') return null;
+      return { xml, file, value: { ...inspectMa2LayoutXml(xml, request.layout), revision: createHash('sha256').update(canonical(xml)).digest('hex') } };
+    }
     const xml = await this.exportLayout(connection, request, file);
     const verified = await this.exportLayout(connection, request, `${file}_verify`);
     if (xml === null && verified === null) return null;
@@ -173,8 +183,8 @@ export class Ma2LayoutService {
     holdForShow(this.show, 'ma2.sync.read'); const connection = this.held(rawConnection, 'ma2.sync.read');
     await this.directory(bridge, request);
     const pages: Ma2LayoutDirectory = [];
-    for (let start = 1; start <= 9999; start += 1000) {
-      const rows = await this.call(connection, `${this.guard(request)}local r={};local o=gma.show.getobj;for n=${start},${Math.min(9999,start+999)} do local h=o.handle('Layout '..n);if h then local s=o.label(h) or o.name(h) or '';r[#r+1]=n..':'..(s:gsub('.',function(c)return string.format('%02x',c:byte())end)) end end;return table.concat(r,',')`);
+    for (let start = 1; start <= 9999; start += connection.edit ? 9999 : 1000) {
+      const rows = connection.edit ? await connection.edit(request.expectedSource, ['layouts']) : await this.call(connection, `${this.guard(request)}local r={};local o=gma.show.getobj;for n=${start},${Math.min(9999,start+999)} do local h=o.handle('Layout '..n);if h then local s=o.label(h) or o.name(h) or '';r[#r+1]=n..':'..(s:gsub('.',function(c)return string.format('%02x',c:byte())end)) end end;return table.concat(r,',')`);
       for (const row of rows ? rows.split(',') : []) { const [number, label] = row.split(':'); if (!number || label === undefined || !/^(?:[a-f0-9]{2})*$/.test(label)) throw new Error('Layout 目录数据无效'); pages.push({ layout: Number(number), name: Buffer.from(label, 'hex').toString('utf8') }); }
     }
     await this.directory(bridge, request); return ma2LayoutDirectorySchema.parse(pages);
@@ -193,8 +203,11 @@ export class Ma2LayoutService {
       backup = before.file;
       const xml = moveMa2LayoutObjects(before.xml, request.layout, request.positions, request.name);
       const file = `tblink_layout_move_${randomBytes(12).toString('hex')}`;
-      await this.prepareXml(connection, request, file, xml);
+      if (connection.edit) await connection.edit(request.expectedSource, ['move', request.layout, before.file.slice(14), xml]);
+      else {
+        await this.prepareXml(connection, request, file, xml);
       await this.call(connection, `${this.guard(request)}gma.cmd('Export Layout ${request.layout} ${file}_check /o'..${ma2ExchangePath});local function read(n)local f=assert(io.open(gma.show.getvar('PATH')..'/importexport/'..n..'.xml','rb'));local s=f:read('*a');f:close();return s:gsub('<Info.-/>',''):gsub('>[%s]+<','><') end;assert(read('${before.file}')==read('${file}_check'),'Layout changed during write');gma.cmd('Import ${file}.xml At Layout ${request.layout} /o /nc'..${ma2ExchangePath});${removeFiles(file, `${file}_check`)}return 'written'`);
+      }
       const after = await this.snapshot(connection, request);
       if (!after) throw new Error('没有读回 Layout');
       const expected = inspectMa2LayoutXml(xml, request.layout);
@@ -235,10 +248,15 @@ export class Ma2LayoutService {
     const signal = externalSignal ? AbortSignal.any([externalSignal, deadline.signal]) : deadline.signal;
     // A program that starts moving stops the sync before its next console step (第 3 题, 02 §4.4, M3); stopping the
     // sync by hand or the watchdog stops it before its next line.
-    const connection = ma2StepConnection({ command: (line, match, beforeSend, priority) => {
+    const connection: Ma2StepConnection & Connection = ma2StepConnection({ command: (line, match, beforeSend, priority) => {
       signal.throwIfAborted();
       return rawConnection.command(line, match, wait => { signal.throwIfAborted(); beforeSend?.(wait); }, priority).then(result => { received(); return result; });
     } }, () => { holdForShow(this.show, 'ma2.sync.write'); });
+    if (rawConnection instanceof Ma2MidiLine) {
+      connection.edit = (source, fields) => rawConnection.work(source, fields, () => {
+        holdForShow(this.show, 'ma2.sync.write');
+      }, signal, received).then(result => { received(); return result; });
+    }
     // Every acknowledged line of a long transfer counts as progress for the 90 s watchdog.
     const bridge: SongBridge = { request: (operation, target, expected, desired) => rawBridge.request(operation, target, expected, desired, signal, received, undefined, request.expectedSource).then(result => { received(); return result; }),
       exchange: (operation, target, expected, desired, _signal, transfer) => rawBridge.exchange(operation, target, expected, desired, signal, download => { received(); transfer?.(download); }, undefined, request.expectedSource).then(result => { received(); return result; }) };
@@ -375,7 +393,7 @@ export class Ma2LayoutService {
           // MA's object display name can append the pool number. Ask for the native label
           // in that ambiguous case. An actual label ending in the number must remain distinct.
           if (!names.includes(observed) && names.some(name => observed === `${name} ${target}`)) {
-            observed = await this.call(connection, `${this.guard(layoutRequest)}local o=gma.show.getobj;local h=assert(o.handle('Sequence ${target}'),'Sequence missing');return o.label(h) or ''`);
+            observed = connection.edit ? await connection.edit(request.expectedSource, ['name', target]) : await this.call(connection, `${this.guard(layoutRequest)}local o=gma.show.getobj;local h=assert(o.handle('Sequence ${target}'),'Sequence missing');return o.label(h) or ''`);
           }
           if (!names.includes(observed)) throw new Error(`控台上序列 ${target} 现在叫“${observed}”，不是这首歌写过的“${request.binding.name}”，可能打开了另一个 Show。这首歌先不同步，请在控台上确认`);
         }
@@ -406,7 +424,8 @@ export class Ma2LayoutService {
       else if (request.binding && consoleBaseline) {
         if (!/^tblink_watch_[a-f0-9]{16}$/.test(consoleBaseline)) throw new Error('歌曲复查基线文件名无效');
         const requestId = randomBytes(16).toString('hex');
-        await this.call(connection, `${this.guard(layoutRequest)}local p=gma.show.getvar('PATH')..'/importexport/';local f=assert(io.open(p..'${consoleBaseline}.xml','rb'));local s=f:read('*a');f:close();local o=assert(io.open(p..'tblink_library_${requestId}.xml','wb'));o:write(s);o:close();return 'copied'`);
+        if (connection.edit) await connection.edit(request.expectedSource, ['baseline', consoleBaseline.slice(13), requestId]);
+        else await this.call(connection, `${this.guard(layoutRequest)}local p=gma.show.getvar('PATH')..'/importexport/';local f=assert(io.open(p..'${consoleBaseline}.xml','rb'));local s=f:read('*a');f:close();local o=assert(io.open(p..'tblink_library_${requestId}.xml','wb'));o:write(s);o:close();return 'copied'`);
         remote = { response: request.binding.baselineXml, requestId };
       } else if (request.binding) { remote = await readSequence(target, 'connecting', `读取控台序列 ${target}`); readOverTelnet = true; }
       // Use the same representation returned in the binding, so the next time-only edit reuses
@@ -422,7 +441,7 @@ export class Ma2LayoutService {
         const show = request.timecodeStartMs === undefined ? undefined : request.binding.timecode;
         // We already know this song's number. Check that exact object instead of scanning every
         // Timecode slot (sparse pools can span ten thousand entries for a handful of songs).
-        if (show && await this.call(connection, `${this.guard(layoutRequest)}return gma.show.getobj.handle('Timecode ${show.number}')~=nil`) === 'true') {
+        if (show && (connection.edit ? await connection.edit(request.expectedSource, ['exists', show.number]) : await this.call(connection, `${this.guard(layoutRequest)}return gma.show.getobj.handle('Timecode ${show.number}')~=nil`)) === 'true') {
           progress('connecting', 1, 1, `读取这首歌的时间码节目 ${show.number}`);
           showXml = await bridge.request('READ', show.number);
           currentTimecode = { number: show.number, xml: showXml };
@@ -617,11 +636,13 @@ export class Ma2LayoutService {
         let write = importSong ? `gma.cmd('Import ${file}.xml At Sequence ${target} /o /nc'..${ma2ExchangePath});assert(gma.show.getobj.handle('Sequence ${target}'),'Sequence creation failed');` : '';
         // Create one native slot at a time so a long song cannot monopolize the MA command thread.
         const firstNativeCue = nativeSong && nativeCopy ? plan.changes[0] : undefined;
+        let temporaryCue = '';
         if (firstNativeCue) {
           const seed = storeNamedCue(target, firstNativeCue);
           if (clearing && previousNumbers.has(Number(firstNativeCue.cue))) {
             // All original steps are leaving and the new first step reuses an old number.
             const guard = freeMa2GuardCue([...previousSteps, ...desiredSteps]);
+            temporaryCue = guard;
             write = storeEmptyCue(target, guard) + clearNativeSongSteps(target, previousSteps, guard) + seed + deleteCue(target, guard);
           } else {
             write = seed + (clearing ? clearNativeSongSteps(target, previousSteps, firstNativeCue.cue) : remove);
@@ -629,7 +650,12 @@ export class Ma2LayoutService {
           remove = '';
           write += `gma.cmd(${decode(`Label Sequence ${target} "${plan.name}"`)});`;
         }
-        try { await this.call(connection, `${this.guard(layoutRequest)}${verify}${remove}${clear}${write}${removeFiles(file, `${file}_check`, `${file}_clear`)}return 'written'`); }
+        try {
+          if (connection.edit) {
+            const deletions = replacingSteps || clearing && !firstNativeCue ? [] : plan.deletions;
+            await connection.edit(request.expectedSource, ['song', target, remoteExport ?? '', firstNativeCue?.cue ?? '',
+              temporaryCue, importSong ? file : '', replacingSteps ? 'clear' : '', firstNativeCue?.name ?? '', plan.name, ...deletions]);
+          } else await this.call(connection, `${this.guard(layoutRequest)}${verify}${remove}${clear}${write}${removeFiles(file, `${file}_check`, `${file}_clear`)}return 'written'`); }
         catch (error) {
           // The guard stops before anything is written. Drop the draft just recorded so the next
           // sync reads the console afresh instead of resuming, or adopting, a Sequence it never wrote.
@@ -637,7 +663,8 @@ export class Ma2LayoutService {
           if (collision) { wrote = false; await writeFileAtomically(ownership, JSON.stringify(owners)); }
           throw error;
         }
-        if (copyInPlace && existingName !== plan.name) await this.call(connection, `${this.guard(layoutRequest)}gma.cmd(${decode(`Label Sequence ${target} "${plan.name}"`)});return 'labelled'`);
+        if (copyInPlace && existingName !== plan.name) await (connection.edit ? connection.edit(request.expectedSource, ['label', target, '', plan.name])
+          : this.call(connection, `${this.guard(layoutRequest)}gma.cmd(${decode(`Label Sequence ${target} "${plan.name}"`)});return 'labelled'`));
         if (nativeCopy || copyInPlace) {
           progress('previews', 0, plan.changes.length, `控台内部${nativeCopy ? '创建' : '写入'} ${plan.changes.length} 个 Cue`);
           // Copy /o takes the first source's attributes; a combined Cue already on the console keeps its own.
@@ -665,16 +692,19 @@ export class Ma2LayoutService {
               const source = `Sequence ${scratch} Cue ${nativeSong ? '1' : change.cue}`;
               return `assert(gma.show.getobj.handle('${source}'),'Empty Cue missing');gma.cmd('Copy ${source} At Sequence ${target} Cue ${change.cue} /o /nc');` + (nativeSong ? `gma.cmd(${decode(`Label Sequence ${target} Cue ${change.cue} "${change.name}"`)});` : '');
             }).join('');
-            await this.call(connection, `${this.guard(layoutRequest)}assert(not gma.show.getobj.handle('Sequence ${scratch}'),'Scratch Sequence occupied');local ok,err=pcall(function()${seed}${copy}end);gma.cmd('Delete Sequence ${scratch} /nc');${removeFiles(emptyFile)}assert(not gma.show.getobj.handle('Sequence ${scratch}'),'Scratch Sequence not removed');assert(ok,err);return 'empties'`);
+            await (connection.edit ? connection.edit(request.expectedSource, ['empty', target, scratch, nativeSong ? '' : emptyFile, ...emptyCues.flatMap(c => [c.cue, c.name])])
+              : this.call(connection, `${this.guard(layoutRequest)}assert(not gma.show.getobj.handle('Sequence ${scratch}'),'Scratch Sequence occupied');local ok,err=pcall(function()${seed}${copy}end);gma.cmd('Delete Sequence ${scratch} /nc');${removeFiles(emptyFile)}assert(not gma.show.getobj.handle('Sequence ${scratch}'),'Scratch Sequence not removed');assert(ok,err);return 'empties'`));
           }
           for (const [changeIndex, change] of plan.changes.entries()) {
             if (copyInPlace && emptyCues.includes(change)) continue;
             if (firstNativeCue && changeIndex > 0) {
-              await this.call(connection, `${this.guard(layoutRequest)}assert(gma.show.getobj.handle('Sequence ${target}'),'Song Sequence missing');${storeNamedCue(target, change)}return 'stored'`);
+              await (connection.edit ? connection.edit(request.expectedSource, ['store', target, change.cue, change.name])
+                : this.call(connection, `${this.guard(layoutRequest)}assert(gma.show.getobj.handle('Sequence ${target}'),'Song Sequence missing');${storeNamedCue(target, change)}return 'stored'`));
             }
             // A number taken over from a deleted point was deleted above and starts fresh.
             const keep = remoteExport !== null && (change.refs?.length ?? 0) > 1 && consoleCues.has(Number(change.cue)) && !plan.deletions.some(cue => Number(cue) === Number(change.cue));
-            if (keep) await this.call(connection, `${this.guard(layoutRequest)}${copyExportedCue(remoteExport, target, change.cue, change.cue, scratch, `${file}_attrs`, 'o', true)}return 'kept'`);
+            if (keep) await (connection.edit ? connection.edit(request.expectedSource, ['copy', target, change.cue, target, change.cue, 'o', 0, remoteExport, scratch, 1])
+              : this.call(connection, `${this.guard(layoutRequest)}${copyExportedCue(remoteExport, target, change.cue, change.cue, scratch, `${file}_attrs`, 'o', true)}return 'kept'`));
             for (const [index, ref] of (change.refs ?? []).entries()) {
               const mode = index || keep ? 'merge' : 'o';
               // A merge may already have cleared or changed this song's Cue. Read self-references
@@ -683,12 +713,14 @@ export class Ma2LayoutService {
               const copy = nativeFile
                 ? copyExportedCue(nativeFile, target, ref.cue, change.cue, scratch, `${file}_source`, mode)
                 : `assert(gma.show.getobj.handle('Sequence ${ref.sequence} Cue ${ref.cue}'),'Source Cue missing');gma.cmd('Copy Sequence ${ref.sequence} Cue ${ref.cue} At Sequence ${target} Cue ${change.cue} /status=${ref.includeTracking === true} /${mode} /nc');`;
-              await this.call(connection, `${this.guard(layoutRequest)}${copy}gma.cmd(${decode(`Label Sequence ${target} Cue ${change.cue} "${change.name}"`)});return 'copied'`);
+              await (connection.edit ? connection.edit(request.expectedSource, ['copy', target, change.cue, ref.sequence, ref.cue, mode, Number(ref.includeTracking === true), nativeFile ?? '', scratch, 0, change.name])
+                : this.call(connection, `${this.guard(layoutRequest)}${copy}gma.cmd(${decode(`Label Sequence ${target} Cue ${change.cue} "${change.name}"`)});return 'copied'`));
             }
             // The initial import names every Cue. A Copy sets its name in the same guarded command.
             // Only an in-place rename without a source still needs a separate Label.
             if (copyInPlace && !change.refs?.length) {
-              await this.call(connection, `${this.guard(layoutRequest)}gma.cmd(${decode(`Label Sequence ${target} Cue ${change.cue} "${change.name}"`)});return 'labelled'`);
+              await (connection.edit ? connection.edit(request.expectedSource, ['label', target, change.cue, change.name])
+                : this.call(connection, `${this.guard(layoutRequest)}gma.cmd(${decode(`Label Sequence ${target} Cue ${change.cue} "${change.name}"`)});return 'labelled'`));
             }
             progress('previews', changeIndex + 1, plan.changes.length, `已写入 Sequence ${target} Cue ${change.cue}`);
           }
@@ -698,10 +730,11 @@ export class Ma2LayoutService {
           const position = (i: number) => ({ x: i % request.settings.columns * 2, y: -Math.floor(i / request.settings.columns) * 2 });
           while (slot < 10000 && beforeLayout?.value.items.some(item => Math.abs(item.x - position(slot).x) < item.width / 2 + .5 && Math.abs(item.y - position(slot).y) < item.height / 2 + .5)) slot++;
           if (slot >= 10000) throw new Error('Layout 没有可用位置');
-          if (!beforeLayout) await this.call(connection, `${this.guard(layoutRequest)}assert(not gma.show.getobj.handle('Layout ${layoutRequest.layout}'),'Layout occupied');gma.cmd('Import ${file}_layout.xml At Layout ${layoutRequest.layout} /nc'..${ma2ExchangePath});gma.cmd(${decode(`Label Layout ${layoutRequest.layout} "${request.settings.name}"`)});${removeFiles(`${file}_layout`)}return 'layout'`);
-          else { const current = await this.snapshot(connection, layoutRequest); if (!current || canonical(current.xml) !== canonical(beforeLayout.xml)) throw new Error('Layout 有变化，序列已保留，请检查后重新读取'); }
+          if (!beforeLayout && !connection.edit) await this.call(connection, `${this.guard(layoutRequest)}assert(not gma.show.getobj.handle('Layout ${layoutRequest.layout}'),'Layout occupied');gma.cmd('Import ${file}_layout.xml At Layout ${layoutRequest.layout} /nc'..${ma2ExchangePath});gma.cmd(${decode(`Label Layout ${layoutRequest.layout} "${request.settings.name}"`)});${removeFiles(`${file}_layout`)}return 'layout'`);
+          else if (beforeLayout) { const current = await this.snapshot(connection, layoutRequest); if (!current || canonical(current.xml) !== canonical(beforeLayout.xml)) throw new Error('Layout 有变化，序列已保留，请检查后重新读取'); }
           const { x, y } = position(slot);
-          await this.call(connection, `${this.guard(layoutRequest)}gma.cmd('Assign Sequence ${target} At Layout ${layoutRequest.layout} /x=${x} /y=${y}');return 'assigned'`);
+          await (connection.edit ? connection.edit(request.expectedSource, ['place', target, layoutRequest.layout, x, y, beforeLayout ? '' : file + '_layout', request.settings.name])
+            : this.call(connection, `${this.guard(layoutRequest)}gma.cmd('Assign Sequence ${target} At Layout ${layoutRequest.layout} /x=${x} /y=${y}');return 'assigned'`));
           await writeFileAtomically(this.ownershipFile, JSON.stringify([...layoutOwners.filter(value => value.key !== layoutKey), { key: layoutKey, projectId: request.projectId, name: beforeLayout?.value.name ?? request.settings.name }]));
         }
       }
@@ -723,7 +756,8 @@ export class Ma2LayoutService {
         verifyMa2RetainedCues(remoteXml, verifiedXml, retained);
       }
       const actualData = changes.length ? inspectMa2SequenceCueData(verifiedXml, report.cues.filter(cue => changedNumbers.has(Number(cue.number))).map(cue => cue.index)) : new Map<number, Map<string, Record<string, string>>>();
-      if (selectedCopies.size) await this.call(connection, `${this.guard(layoutRequest)}${removeFiles(...[...selectedCopies.values()].map(copy => copy.file))}return 'cleaned'`);
+      if (selectedCopies.size) await (connection.edit ? connection.edit(request.expectedSource, ['cleanup', ...[...selectedCopies.values()].map(c => c.file)])
+        : this.call(connection, `${this.guard(layoutRequest)}${removeFiles(...[...selectedCopies.values()].map(copy => copy.file))}return 'cleaned'`));
       const expectedData = expectedReport ? inspectMa2SequenceCueData(desired, expectedReport.cues.filter(cue => changedNumbers.has(Number(cue.number))).map(cue => cue.index)) : new Map<number, Map<string, Record<string, string>>>();
       for (const change of changes) {
         const actual = report.cues.find(cue => Number(cue.number) === Number(change.cue));
@@ -742,7 +776,7 @@ export class Ma2LayoutService {
       if (plan.deletions.some(number => actualNumbers.has(number) && !changedNumbers.has(Number(number)))) throw new Error('歌曲 Cue 没有从控台删干净');
       // The show record the project holds, or the one recorded here when the project never received it.
       const previousTimecode = request.binding?.timecode ?? owners.find(owner => owner.key === key && owner.projectId === request.projectId && owner.itemId === request.itemId)?.binding?.timecode;
-      const executor = executorPage && destination ? await assignMa2SongExecutor(connection, bridge, request, target, destination, this.show) : undefined;
+      const executor = executorPage && destination ? await assignMa2SongExecutor(connection.edit ? rawConnection : connection, bridge, request, target, destination, this.show, signal) : undefined;
       if (nativeSong && clearing && destination?.assigned && executor && request.timecodeStartMs === undefined) {
         const page = await readMa2ExecutorPage(bridge, { network: request.network, expectedSource: request.expectedSource, page: Number(executor.split('.')[0]) });
         if (!page.items.some(item => item.slot === destination.slot && item.sequence === target)) throw new Error(`Cue 已写入，执行器 ${executor} 的分配还没确认`);
@@ -825,6 +859,12 @@ export class Ma2LayoutService {
   }
   private async writeXml(connection: Connection, request: Ma2LayoutReadRequest, file: string, xml: string, report?: (completed: number, total: number) => void): Promise<void> {
     const bytes = Buffer.from(xml);
+    if (connection.edit) {
+      report?.(0, bytes.length);
+      await connection.edit(request.expectedSource, ['stage', file, xml]);
+      report?.(bytes.length, bytes.length);
+      return;
+    }
     if (bytes.length > 8192 && ma2UsesLocalFiles(request.network.host)) {
       report?.(0, bytes.length);
       await this.stageLocalXml(connection, request, file, bytes);
@@ -931,6 +971,7 @@ export class Ma2LayoutService {
       const xml = emptyMa2SequenceXml(target, directory.version);
       // One file written in parts is one step.
       const prepareXml=(file:string,text:string):Promise<void>=>connection.step(async()=>{
+        if (connection.edit) { await connection.edit(request.expectedSource, ['stage', file, text]); return; }
         await this.call(connection, `${this.guard(layoutRequest)}local f=assert(io.open(gma.show.getvar('PATH')..'/importexport/${file}.xml','wb'));f:close();return 'prepared'`);
         const bytes=Buffer.from(text);
         for(let offset=0;offset<bytes.length;offset+=128)await this.call(connection, `local f=assert(io.open(gma.show.getvar('PATH')..'/importexport/${file}.xml','ab'));f:write(unhex('${bytes.subarray(offset,offset+128).toString('hex')}'));f:close();return 'prepared'`);
@@ -943,23 +984,30 @@ export class Ma2LayoutService {
       // A single guarded command owns object creation. Each merge below only touches this new object.
       const layoutCheck = old ? `assert(o.handle('Layout ${request.settings.layout}'),'Layout missing');gma.cmd('Export Layout ${request.settings.layout} ${blankFile}_check /o'..${ma2ExchangePath});local function read(n)local f=assert(io.open(gma.show.getvar('PATH')..'/importexport/'..n..'.xml','rb'));local s=f:read('*a');f:close();return s:gsub('<Info[^>]* />',''):gsub('>[%s]+<','><') end;assert(read('${old.file}')==read('${blankFile}_check'),'Layout changed');` : `assert(not o.handle('Layout ${request.settings.layout}'),'Layout occupied');`;
       this.attempted.add(request.requestId); wrote = true;
-      await this.call(connection, `${this.guard(layoutRequest)}local o=gma.show.getobj;assert(not o.handle('Sequence ${target}'),'Sequence occupied');${layoutCheck}${setup}assert(o.handle('Sequence ${target} Cue 1'),'Cue creation failed');${removeFiles(blankFile, `${blankFile}_check`)}return 'created'`);
+      await (connection.edit ? connection.edit(request.expectedSource, ['create', target, layoutRequest.layout, old?.file.slice(14) ?? '', request.content.kind === 'combine' ? 'combine' : request.content.use, blankFile])
+        : this.call(connection, `${this.guard(layoutRequest)}local o=gma.show.getobj;assert(not o.handle('Sequence ${target}'),'Sequence occupied');${layoutCheck}${setup}assert(o.handle('Sequence ${target} Cue 1'),'Cue creation failed');${removeFiles(blankFile, `${blankFile}_check`)}return 'created'`));
       if (request.content.kind === 'combine') for (const [index, ref] of request.content.cues.entries()) {
         const selected = selectedFiles.get(index);
         const copy = selected ? copyExportedCue(selected, target, ref.cue, '1', scratch, blankFile + '_pick', 'merge') + removeFiles(selected)
           : `assert(gma.show.getobj.handle('Sequence ${ref.sequence} Cue ${ref.cue}'),'Source Cue missing');gma.cmd('Copy Sequence ${ref.sequence} Cue ${ref.cue} At Sequence ${target} Cue 1 /status=${ref.includeTracking === true} /merge /nc');`;
-        await this.call(connection, `${this.guard(layoutRequest)}${copy}return 'merged'`);
+        await (connection.edit ? connection.edit(request.expectedSource, ['copy', target, 1, ref.sequence, ref.cue, 'merge', Number(ref.includeTracking === true), selected ?? '', scratch, 0])
+          : this.call(connection, `${this.guard(layoutRequest)}${copy}return 'merged'`));
       }
-      await this.call(connection, `${this.guard(layoutRequest)}gma.cmd(${decode(`Label Sequence ${target} "${request.name}"`)});gma.cmd(${decode(`Label Sequence ${target} Cue 1 "${request.name}"`)});return 'labelled'`);
+      if (connection.edit) {
+        if (selectedFiles.size) await connection.edit(request.expectedSource, ['cleanup', ...selectedFiles.values()]);
+        await connection.edit(request.expectedSource, ['label', target, '', request.name]);
+        await connection.edit(request.expectedSource, ['label', target, 1, request.name]);
+      } else await this.call(connection, `${this.guard(layoutRequest)}gma.cmd(${decode(`Label Sequence ${target} "${request.name}"`)});gma.cmd(${decode(`Label Sequence ${target} Cue 1 "${request.name}"`)});return 'labelled'`);
       if(request.content.kind==='combine') {
         const actual=inspectMa2CueData(await bridge.request('SEQUENCE',target),1);
         const normalized=(value:Map<string,Record<string,string>>):string=>JSON.stringify([...value].sort(([a],[b])=>a.localeCompare(b)).map(([key,layers])=>[key,Object.entries(layers).sort(([a],[b])=>a.localeCompare(b))]));
         if(normalized(actual)!==normalized(combined))throw new Error('合成后的灯具属性和选的 Cue 不一致，没有加入 Layout；请检查 World、Filter 或 Cue Part');
       }
-      const library = await readMa2EffectLibrary(bridge, this.show, undefined, undefined, [target], request.expectedSource, 'attributes', connection);
+      const library = await readMa2EffectLibrary(bridge, this.show, undefined, undefined, [target], request.expectedSource, 'attributes', connection.edit ? rawConnection : connection);
       const cue = library.sequences[0]?.cues[0];
       if (library.errors.length || !cue || cue.name !== request.name || (request.content.kind !== 'combine' || combined.size > 0) && !library.cueAttributes?.some(value => value.attributes.length)) throw new Error('新 Cue 里没有读到灯具属性，没有加入 Layout。请检查控台的 Programmer、World 和 Store Filter');
-      await this.call(connection, `${this.guard(layoutRequest)}${old ? '' : `assert(not gma.show.getobj.handle('Layout ${request.settings.layout}'),'Layout occupied');gma.cmd(${decode(`Import "${blankFile}_layout.xml" At Layout ${request.settings.layout} /nc`)}..${ma2ExchangePath});gma.cmd(${decode(`Label Layout ${request.settings.layout} "${request.settings.name}"`)});${removeFiles(`${blankFile}_layout`)}`}gma.cmd('Assign Sequence ${target} At Layout ${request.settings.layout} /x=${x} /y=${y}');return 'assigned'`);
+      await (connection.edit ? connection.edit(request.expectedSource, ['place', target, request.settings.layout, x, y, old ? '' : blankFile + '_layout', request.settings.name])
+        : this.call(connection, `${this.guard(layoutRequest)}${old ? '' : `assert(not gma.show.getobj.handle('Layout ${request.settings.layout}'),'Layout occupied');gma.cmd(${decode(`Import "${blankFile}_layout.xml" At Layout ${request.settings.layout} /nc`)}..${ma2ExchangePath});gma.cmd(${decode(`Label Layout ${request.settings.layout} "${request.settings.name}"`)});${removeFiles(`${blankFile}_layout`)}`}gma.cmd('Assign Sequence ${target} At Layout ${request.settings.layout} /x=${x} /y=${y}');return 'assigned'`));
       const after = await this.snapshot(connection, layoutRequest);
       if (!after || !after.value.items.some(item => item.sequence === target) || old && old.value.items.some((item,index) => JSON.stringify(item) !== JSON.stringify(after.value.items[index]))) throw new Error('控台上的 Layout 和写入的不一致，请到控台检查（没有自动重试）');
       await writeFileAtomically(this.ownershipFile, JSON.stringify([...owners.filter(value=>value.key!==key),{key,projectId:request.projectId,name:after.value.name}]));

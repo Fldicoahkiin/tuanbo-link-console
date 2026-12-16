@@ -116,6 +116,8 @@ function setup() {
       const preload = new ObsMediaPreload(song, 'song', scenes, obs.native), asset = song.mediaAssets[0]!;
       await scenes.prepare(song.projectId, asset, file(asset.relativePath)); preload.register(song.projectId, asset, file(asset.relativePath));
       await preload.prime(new SceneOutputTimeline(song, 'song').at(0).media[0]!, () => undefined);
+      // Match preloadResources: owned inputs invalidate the layout, which is read before playback.
+      await scenes.prepareOutputLayout();
       obs.sent.length = 0;
       return { executor: { id: 'obs', supports: () => true, execute: () => Promise.resolve() },
         guardOutput: <T>(canSend: () => boolean, operation: () => Promise<T>, dispatched?: () => void) => scheduler.guarded(canSend, operation, dispatched),

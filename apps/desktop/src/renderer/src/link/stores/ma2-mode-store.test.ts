@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { readMa2Method, setMa2Method, useMa2ModeStore } from './ma2-mode-store';
+import { ma2EditorProfile, readMa2Method, setMa2Method, useMa2ModeStore } from './ma2-mode-store';
 
 // The store reads browser storage during import, before per-test stubs exist.
 vi.hoisted(() => {
@@ -7,6 +7,18 @@ vi.hoisted(() => {
 });
 
 afterEach(() => { vi.unstubAllGlobals(); useMa2ModeStore.setState({ method: 'midi' }); });
+
+it('默认优先显示 MIDI 收发口，网线和已保存的连接按用户选择恢复', () => {
+  const lan = { host: '2.0.0.10', port: 30000, monitorPort: 30001, username: 'admin', autoConnect: false };
+  const first = { ...lan, host: 'midi', username: 'A', midi: { input: 'IN 1', output: 'OUT 1' } };
+  const last = { ...first, username: 'B', midi: { input: 'IN 2', output: 'OUT 2' } };
+  const status = { settings: lan, profiles: [first, last, lan] };
+  expect(ma2EditorProfile('midi', { settings: lan, profiles: [lan] })).toBeUndefined();
+  expect(ma2EditorProfile('midi', status)).toBe(last);
+  expect(ma2EditorProfile('saved', status)).toBe(lan);
+  expect(ma2EditorProfile('saved', { ...status, settings: first })).toBe(first);
+  expect(ma2EditorProfile('network', { ...status, settings: last })).toBe(lan);
+});
 
 it('新机器默认仅 MIDI，保留明确配置的高级连接', () => {
   const entries = new Map<string, string>();

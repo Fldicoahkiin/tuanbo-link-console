@@ -1,4 +1,6 @@
-import { pixelTrackSchema, usesExtendedPixelMaterial, usesPixelCanvasLayout, usesPixelLayerComposition } from './pixel-track';
+import { dmxTrackSchema, lightingDeskSchema } from './desk';
+import { pixelStageSchema } from './pixel-stage';
+import { usesPixelCoverage, usesImportedPaint, usesDeskComposition, usesStageEffects, pixelTrackSchema, usesExtendedPixelMaterial, usesPixelCanvasLayout, usesPixelLayerComposition } from './pixel-track';
 import { z } from 'zod';
 import { audioSegmentSchema, audioBeatMapSchema } from './audio-edit';
 import { lightingDocumentSchema, type LightingDocument } from './lighting';
@@ -7,6 +9,7 @@ import { songMusicSchema } from './song-music';
 import { ma2ReadStateSchema } from './ma2-catalog';
 import { ma2EffectLibrarySchema } from './ma2-effect-library';
 import { lightingUserLibrarySchema } from './lighting-library';
+import { phosphorLayerSchema, phosphorColumnSchema, vjConfigurationSchema, vjDeckSchema, type VjScreen } from './vj-configuration';
 
 export const LINK_PROJECT_SCHEMA_VERSION = 1 as const;
 
@@ -43,6 +46,15 @@ const sceneItemTransformSchema = z.object({
 });
 
 export const linkActionSchema = z.discriminatedUnion('kind', [
+  actionBase.extend({
+    kind: z.literal('vj.launch'),
+    assetId: z.string().min(1),
+    deck: vjDeckSchema,
+    loop: z.boolean(),
+    take: z.boolean().optional()
+  }),
+  actionBase.extend({ kind: z.literal('vj.phosphorColumn'), column: phosphorColumnSchema, layer: phosphorLayerSchema.optional() }),
+  actionBase.extend({ kind: z.literal('vj.group'), groupId: z.string().uuid() }),
   actionBase.extend({
     kind: z.literal('obs.setProgramScene'),
     sceneName: z.string().min(1),
@@ -369,6 +381,7 @@ export const rundownItemSchema = z.object({
   lighting: lightingDocumentSchema.optional(),
   /** The song's beats and sections, the only copy (schema 3). Read through core `songBeats(item)`. */
   music: songMusicSchema.optional(),
+  deskTrack: dmxTrackSchema.optional(),
   playback: z.object({
     volume: z.number().min(0).max(100),
     // Absent: the song follows the player's own end action.
@@ -395,7 +408,7 @@ export const rundownItemSchema = z.object({
 export const rundownItemContentSchema = rundownItemSchema.pick({ visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9)]),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20)]),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -413,6 +426,9 @@ export const linkProjectSchema = z.object({
   allProgramsIndex: z.number().int().nonnegative().optional(),
   p1Sync: p1ProjectSyncSchema.optional(),
   ma2ReadState: ma2ReadStateSchema.optional(),
+  pixelStage: pixelStageSchema.optional(),
+  desk: lightingDeskSchema.optional(),
+  vj: vjConfigurationSchema.optional(),
   ma2MaterialLibrary: z.object({ version: z.union([z.literal(1), z.literal(2)]), source: z.string().min(1), library: ma2EffectLibrarySchema.optional(), userLibrary: lightingUserLibrarySchema.optional() }).strict().superRefine((value, context) => {
     if (value.version === 1 && (!value.library || value.userLibrary)) context.addIssue({ code: 'custom', message: '旧素材目录必须包含控台数据且不能包含新版分类' });
     if (value.version === 2 && !value.userLibrary) context.addIssue({ code: 'custom', message: '新版素材目录缺少分类库' });
@@ -519,10 +535,10 @@ function isSafeProjectPath(value: string): boolean {
   return !value.split(/[\\/]/).some((segment) => segment === '..');
 }
 
-export type LinkProjectSchemaVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export type LinkProjectSchemaVersion = z.infer<typeof linkProjectSchema>['schemaVersion'];
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
-export const latestSchemaVersion: LinkProjectSchemaVersion = 9;
+export const latestSchemaVersion: LinkProjectSchemaVersion = 20;
 /** The newest file version 0.5.8 and earlier open. Overwriting such a file with a newer version is asked first and
  * keeps the file as it was beside it (main process link-project-service), because going back to 0.5.8 is the rollback. */
 export const legacyReadableSchemaVersion: LinkProjectSchemaVersion = 2;
@@ -564,7 +580,20 @@ export function schemaVersion3Reasons(project: Pick<LinkProject, 'rundown'>): Sc
  * 3: anything in `schemaVersion3Reasons`, which only releases after 0.5.8 understand.
  * 2: lighting, a console read state or a console material library, which releases before lighting would drop.
  * 1: everything else. Pure, so a save can compare it with the version the file has now. */
-export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown'>): LinkProjectSchemaVersion {
+export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown' | 'vj' | 'pixelStage' | 'desk'>): LinkProjectSchemaVersion {
+  if (project.desk || project.rundown.some(item => item.deskTrack)) return 20;
+  if (project.rundown.some(item => item.pixelTrack?.cues.some(usesPixelCoverage))) return 19;
+  if (project.rundown.some(item => item.cues.some(cue => cue.actions.some(action => action.kind === 'vj.phosphorColumn' && action.layer !== undefined)))) return 18;
+  if (project.rundown.some(item => item.pixelTrack?.cues.some(usesImportedPaint))) return 17;
+  if (project.rundown.some(item => item.pixelTrack?.cues.some(usesDeskComposition))) return 16;
+  if (project.rundown.some(item => item.cues.some(cue => cue.actions.some(action => action.kind === 'vj.phosphorColumn')))) return 15;
+  if (project.vj && [project.vj.mix, ...project.vj.groups.flatMap(group => group.mix ? [group.mix] : [])]
+    .some(mix => mix.layered || mix.A.placement || mix.B.placement || mix.extra?.some(layer => layer.settings.placement))) return 14;
+  if (project.vj?.groups.some(group => group.column !== undefined)) return 13;
+  if (project.pixelStage || project.rundown.some(item => item.pixelTrack?.useStage || item.pixelTrack?.cues.some(usesStageEffects))) return 12;
+  if (project.vj?.screens.some(screen => screen.regions.some(region => region.source !== undefined || region.look !== undefined))
+    || project.vj?.groups.some(group => group.screens !== undefined)) return 11;
+  if (project.vj) return 10;
   if (project.rundown.some(item => item.pixelTrack?.cues.some(usesPixelLayerComposition))) return 9;
   if (project.rundown.some(item => item.pixelTrack?.cues.some(usesPixelCanvasLayout))) return 8;
   if (project.rundown.some(({ pixelTrack: track }) => track && (track.depth !== undefined || track.sliceOrder || track.points || track.cues.some(cue =>
@@ -581,6 +610,15 @@ function validateProjectInvariants(project: z.infer<typeof linkProjectSchema>, c
   if (project.schemaVersion > latestSchemaVersion) {
     ctx.addIssue({ code: 'custom', message: '这个工程是用更新版本的联动台保存的。请先更新联动台再打开，免得丢掉新版本才有的内容', path: ['schemaVersion'] });
   }
+  const slots = new Set(project.desk?.scenes.map(scene => scene.slot));
+  for (const item of project.rundown) if (item.deskTrack?.cues.some(cue => !slots.has(cue.slot))) ctx.addIssue({ code: 'custom', message: item.title + ' 引用了不存在的软件控台场景' });
+  if (!project.pixelStage && project.rundown.some(item => item.pixelTrack?.useStage)) ctx.addIssue({ code: 'custom', message: '节目使用的灯箱舞台不存在' });
+  const groups = new Set(project.pixelStage?.groups.map(group => group.id));
+  for (const item of project.rundown) {
+    if (item.pixelTrack?.cues.some(cue => cue.targetGroup && (!item.pixelTrack?.useStage || !groups.has(cue.targetGroup)))) {
+      ctx.addIssue({ code: 'custom', message: '「' + item.title + '」有灯效正在使用这个灯组，请先更换作用灯组' });
+    }
+  }
   const required = requiredSchemaVersion(project);
   if (project.schemaVersion < required) {
     ctx.addIssue({ code: 'custom', message: required === 2 ? '含灯光编排的工程必须使用 schema 2，防止旧版本丢失数据' : `工程用到了新版本的内容，必须使用 schema ${required}，防止旧版本丢失数据`, path: ['schemaVersion'] });
@@ -590,6 +628,7 @@ function validateProjectInvariants(project: z.infer<typeof linkProjectSchema>, c
     if (item.referenceAudio?.beats || item.lighting?.musicAnalysis) ctx.addIssue({ code: 'custom', message: '这首歌的节拍存了两份（新旧格式各一份），工程没有打开，免得用错。请导出诊断包发给售后', path: ['rundown', index] });
   }
   const relations = projectItemRelations(project, ctx);
+  validateVjRelations(project, relations.assetById, ctx);
   const shortcuts = new Set<string>();
   for (const [index, item] of project.rundown.entries()) {
     validateItemSettings(relations.playlistIds, item, index, shortcut => shortcuts.has(shortcut), ctx);
@@ -599,6 +638,40 @@ function validateProjectInvariants(project: z.infer<typeof linkProjectSchema>, c
   const claim: IdClaim = (id, path) => addUniqueId(ids, id, path, ctx);
   for (const [itemIndex, item] of project.rundown.entries()) {
     validateItemContent(project.timebase.frameRate, relations.assetById, relations.p1PlaylistIds, item, itemIndex, claim, ctx);
+  }
+}
+
+function validateVjRelations(project: LinkProject, assets: MediaAssetsById, ctx: z.RefinementCtx): void {
+  const config = project.vj;
+  const deckIds = new Set(['A', 'B', ...(config?.mix.extra ?? []).map(layer => layer.deck)]);
+  const groupIds = new Set(config?.groups.map(group => group.id));
+  const signal = (message: string): void => ctx.addIssue({ code: 'custom', message, path: ['vj'] });
+  for (const clip of config?.clips ?? []) {
+    if (assets.get(clip.assetId)?.kind !== 'video') signal('设置了 VJ 跟拍的视频素材已移除');
+  }
+  for (const group of config?.groups ?? []) for (const slot of group.slots) {
+    const asset = assets.get(slot.assetId);
+    const contained = slot.deck === 'A' || slot.deck === 'B' || !group.mix || group.mix.extra?.some(layer => layer.deck === slot.deck);
+    if (!asset || asset.kind === 'audio' || !deckIds.has(slot.deck) || !contained) signal(`VJ 换场「${group.name}」的素材或图层已移除`);
+  }
+  for (const screen of config?.screens ?? []) validateVjScreenSources(screen, deckIds, assets, signal);
+  for (const group of config?.groups ?? []) {
+    const groupDecks = new Set(['A', 'B', ...((group.mix ?? config?.mix)?.extra ?? []).map(layer => layer.deck)]);
+    for (const screen of group.screens ?? []) validateVjScreenSources(screen, groupDecks, assets, signal);
+  }
+  for (const item of project.rundown) for (const cue of item.cues) for (const action of cue.actions) {
+    if (action.kind === 'vj.group' && !groupIds.has(action.groupId)) signal(`VJ 换场「${action.label}」仍在节目时间线使用`);
+    if (action.kind === 'vj.launch' && !deckIds.has(action.deck)) signal(`VJ 图层 ${action.deck} 仍在节目时间线使用`);
+  }
+}
+
+function validateVjScreenSources(screen: VjScreen, decks: ReadonlySet<string>, assets: MediaAssetsById, signal: (message: string) => void): void {
+  for (const { name, source } of screen.regions) {
+    if (source?.kind === 'asset') {
+      const asset = assets.get(source.assetId);
+      if (!asset || asset.kind === 'audio') signal(`大屏区域「${name}」的素材已移除`);
+    }
+    if (source?.kind === 'layer' && !decks.has(source.deck)) signal(`大屏区域「${name}」仍在使用图层 ${source.deck}`);
   }
 }
 

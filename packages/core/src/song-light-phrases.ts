@@ -39,7 +39,7 @@ function withinBarChange(shape: number[]) {
 }
 
 /** Measure the rendered song between adjacent yellow marks, in song time (including edited audio). */
-function listen(wave: LinkWaveform, start: number, end: number) {
+export function listen(wave: LinkWaveform, start: number, end: number) {
   const level = [...wave.levels].reverse().find(l => l.samplesPerBucket <= wave.sampleRate * 0.02) ?? wave.levels[0];
   if (!level) throw new Error('这首歌还没有可用的音频波形。');
   const bucket = wave.sampleRate / (1000 * level.samplesPerBucket);

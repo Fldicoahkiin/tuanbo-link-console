@@ -2,6 +2,8 @@ import { linkCueSchema, referenceMediaClipSchema, validateItemRelations, type Li
 import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, timecodeToFrameNumber } from './mtc-timecode';
 import { commitItemContent, createItemContentCommand, draftItemContent, type LinkCommand } from './link-command';
 
+import { hasSharedVjTracks, isVjTrackCue, separateVjTracks, vjTrackIds } from './vj-track-layout';
+
 /*
  * The content timeline's rules, in one place:
  * - Clips and camera cues have a length and sit on one track; on a track they
@@ -103,9 +105,9 @@ function trackIdFor(item: RundownItem, ref: ContentRef): string {
   return id;
 }
 
-function insertTrack(item: RundownItem, ref: ContentRef, index: number, from?: VisualLayer): string {
+function insertTrack(item: RundownItem, ref: ContentRef, index: number, from?: VisualLayer, stage = false): string {
   const id = trackIdFor(item, ref);
-  item.visualLayers.splice(index, 0, { id, name: `轨道 ${item.visualLayers.length + 1}`, visible: from?.visible ?? true, locked: from?.locked ?? false });
+  item.visualLayers.splice(index, 0, { id, name: stage ? `VJ ${vjTrackIds(item.cues).size + 1}` : `轨道 ${item.visualLayers.length + 1}`, visible: from?.visible ?? true, locked: from?.locked ?? false });
   return id;
 }
 
@@ -122,10 +124,11 @@ function assertEditable(item: RundownItem, layerId: string | undefined): void {
 }
 
 /** The track `span` goes on, creating it when needed (see ContentTrackTarget). */
-function claimTrack(item: RundownItem, frameRate: MtcFrameRate, span: Omit<Span, 'layerId' | 'key'>, target: ContentTrackTarget, instant: boolean): string {
-  if (target !== 'top' && 'newTrack' in target) return insertTrack(item, span.ref, target.newTrack === 'top' ? 0 : item.visualLayers.length);
-  const layer = target === 'top' ? item.visualLayers[0] : requireTrack(item, target.track);
-  if (!layer) return insertTrack(item, span.ref, 0);
+function claimTrack(item: RundownItem, frameRate: MtcFrameRate, span: Omit<Span, 'layerId' | 'key'>, target: ContentTrackTarget, instant: boolean, stage = false): string {
+  if (target !== 'top' && 'newTrack' in target) return insertTrack(item, span.ref, target.newTrack === 'top' ? 0 : item.visualLayers.length, undefined, stage);
+  const stageLayers = target === 'top' ? vjTrackIds(item.cues) : null;
+  const layer = target === 'top' ? item.visualLayers.find(candidate => stageLayers?.has(candidate.id) === stage) : requireTrack(item, target.track);
+  if (!layer) return insertTrack(item, span.ref, 0, undefined, stage);
   if (layer.locked) throw new Error(`轨道“${layer.name}”已锁定，先解锁再放`);
   return !instant && takenOn(item, frameRate, layer.id, span) ? insertTrack(item, span.ref, item.visualLayers.indexOf(layer), layer) : layer.id;
 }
@@ -170,11 +173,32 @@ export function placeContentCommand(itemId: string, entry: { clip: ReferenceMedi
       if (cueTakesTime(placed) && placed.durationMs === undefined) placed.durationMs = DEFAULT_LENGTH_MS;
       const start = timecodeToFrameNumber(placed.timecode, frameRate);
       const span = cueSpan(placed, frameRate);
-      placed.layerId = claimTrack(item, frameRate, span ?? { ref: { kind: 'cue', id: placed.id }, start, end: start + 1 }, target, !span);
+      placed.layerId = claimTrack(item, frameRate, span ?? { ref: { kind: 'cue', id: placed.id }, start, end: start + 1 }, target, !span, isVjTrackCue(placed));
       item.cues.push(placed);
     }
     pruneEmptyTracks(item);
   }, now);
+}
+
+/** Lay out one run of repeats on one track, with every copy starting at the same source position. */
+export function placeRepeatedVideoCommand(itemId: string, clip: ReferenceMediaClip, count: number, target: ContentTrackTarget): LinkCommand {
+  if (!Number.isInteger(count) || count < 2 || count > 64) throw new Error('循环次数请填 2 到 64 的整数');
+  const first = referenceMediaClipSchema.parse(clip);
+  const ids = [first.id, ...Array.from({ length: count - 1 }, () => crypto.randomUUID())];
+  return createItemContentCommand('添加循环视频', itemId, (item, project) => {
+    if (!project.mediaAssets.some(asset => asset.id === first.assetId && asset.kind === 'video')) throw new Error('请选择资源库中的视频');
+    const rate = project.timebase.frameRate;
+    const span = clipSpan(first, rate);
+    const length = span.end - span.start;
+    const end = span.start + length * count;
+    if (timecodeToFrameNumber(frameNumberToTimecode(end, rate), rate) !== end) throw new Error('循环结束时间超出时间线范围');
+    const layerId = claimTrack(item, rate, { ...span, end }, target, false);
+    const existing = new Set(item.referenceMediaClips.map(candidate => candidate.id));
+    if (ids.some(id => existing.has(id))) throw new Error('这个素材片段已经在时间线上了');
+    item.referenceMediaClips.push(...ids.map((id, index) => ({
+      ...structuredClone(first), id, layerId, startTimecode: frameNumberToTimecode(span.start + index * length, rate)
+    })));
+  });
 }
 
 /** Move a clip or cue to start at `startMs`, keeping its length, onto `target`. */
@@ -193,7 +217,7 @@ export function moveContentCommand(itemId: string, ref: ContentRef, startMs: num
       cue.timecode = timecode;
       const span = cueSpan(cue, frameRate);
       const start = timecodeToFrameNumber(timecode, frameRate);
-      cue.layerId = claimTrack(item, frameRate, span ?? { ref, start, end: start + 1 }, target, !span);
+      cue.layerId = claimTrack(item, frameRate, span ?? { ref, start, end: start + 1 }, target, !span, isVjTrackCue(cue));
     }
     pruneEmptyTracks(item);
   }, now);
@@ -371,6 +395,7 @@ function needsNormalizing(project: LinkProject, item: RundownItem): boolean {
 }
 
 function breaksTimelineRules(item: RundownItem, frameRate: MtcFrameRate): boolean {
+  if (hasSharedVjTracks(item)) return true;
   if (item.referenceMediaClips.some(clip => !clip.layerId) || item.cues.some(cue => !cue.layerId)) return true;
   if (item.cues.some(cue => cue.durationMs === undefined && cueTakesTime(cue))) return true;
   const used = new Set([...item.referenceMediaClips.map(clip => clip.layerId), ...item.cues.map(cue => cue.layerId)]);
@@ -398,6 +423,7 @@ function breaksTimelineRules(item: RundownItem, frameRate: MtcFrameRate): boolea
 function normalizeItem(project: LinkProject, source: RundownItem): RundownItem {
   const frameRate = project.timebase.frameRate;
   const item = draftItemContent(source);
+  separateVjTracks(item);
   const ends = impliedSceneEnds(project, source);
   for (const cue of item.cues) {
     const end = ends.get(cue.id);
@@ -410,7 +436,7 @@ function normalizeItem(project: LinkProject, source: RundownItem): RundownItem {
   for (const cue of byStart(item.cues.filter(entry => !entry.layerId), cue => timecodeToFrameNumber(cue.timecode, frameRate))) {
     const span = cueSpan(cue, frameRate);
     const start = timecodeToFrameNumber(cue.timecode, frameRate);
-    cue.layerId = claimTrack(item, frameRate, span ?? { ref: { kind: 'cue', id: cue.id }, start, end: start + 1 }, 'top', !span);
+    cue.layerId = claimTrack(item, frameRate, span ?? { ref: { kind: 'cue', id: cue.id }, start, end: start + 1 }, 'top', !span, isVjTrackCue(cue));
   }
   const spansByLayer = new Map<string | undefined, Span[]>();
   for (const span of spansOf(item, frameRate)) {

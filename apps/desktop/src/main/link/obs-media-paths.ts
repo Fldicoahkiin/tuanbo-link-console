@@ -22,6 +22,16 @@ export function includesObsMediaPath(paths: readonly string[], path: string): bo
   return paths.some(candidate => sameObsMediaPath(candidate, path));
 }
 
+/** OBS compares the file setting byte-for-byte before reopening a decoder.
+ * Change only the separators of a normal Windows drive path. Never use a
+ * temporary empty file, change the selected cache, or rewrite device paths. */
+export function reopenedObsMediaPath(current: string, expected: string): string {
+  if (!/^[A-Za-z]:[\\/][^:]+$/u.test(current) || current.includes('\0') || !sameObsMediaPath(current, expected)) {
+    throw new Error('无法确认 OBS 中的本地素材文件，请重新同步素材');
+  }
+  return current.includes('\\') ? current.replaceAll('\\', '/') : current.replaceAll('/', '\\');
+}
+
 /** A copied/moved project retains its scene identity. Rebind only when file
  * contents prove the old input belongs to the same asset. A cache is named by
  * the asset digest and checked against its own sidecar; a regenerated cache is

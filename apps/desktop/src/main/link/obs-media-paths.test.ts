@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
-import { includesObsMediaPath, obsMediaCachePaths, verifyRelocatedObsMediaPath } from './obs-media-paths';
+import { includesObsMediaPath, obsMediaCachePaths, reopenedObsMediaPath, verifyRelocatedObsMediaPath } from './obs-media-paths';
 
 const files = vi.hoisted(() => ({ checksums: new Map<string, string>(), digests: new Map<string, string>() }));
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn((path: string) => {
@@ -13,6 +13,17 @@ vi.mock('./verified-media-files', () => ({ VerifiedMediaFiles: class {
   verify(path: string, expected: string): Promise<boolean> { return Promise.resolve(files.digests.get(path) === expected); }
 } }));
 beforeEach(() => { files.checksums.clear(); files.digests.clear(); });
+
+it('重新打开只改变同一盘符路径的分隔符，不能改到另一版缓存或特殊路径', () => {
+  const path = 'D:/团播/舞台.seek-intra.mkv';
+  const reopened = reopenedObsMediaPath(path, path);
+  expect(reopened).toBe('D:\\团播\\舞台.seek-intra.mkv');
+  expect(reopenedObsMediaPath(reopened, path)).toBe(path);
+  expect(() => reopenedObsMediaPath(path, 'D:/团播/舞台.mkv')).toThrow('本地素材文件');
+  for (const invalid of ['assets/a.mp4', '//server/share/a.mp4', '\\\\?\\D:\\a.mp4', 'D:/a.mp4:b', 'D:/a\0.mp4']) {
+    expect(() => reopenedObsMediaPath(invalid, invalid)).toThrow('本地素材文件');
+  }
+});
 
 const digest = 'a'.repeat(64), cacheDigest = 'b'.repeat(64);
 const source = join('D:/moved', 'assets', `${digest}.mp4`);

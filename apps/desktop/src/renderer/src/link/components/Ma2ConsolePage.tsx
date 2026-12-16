@@ -42,7 +42,8 @@ export function Ma2ConsoleConnection({ footer, connecting, onConnect }: { footer
   return <div className="ma2-console-connection" aria-label="控台连接">
     <span className="ma2-console-connection-line" data-tone={footer.keysTone} title={footer.keys}>{footer.keys}</span>
     <span className="ma2-console-connection-line" data-tone={footer.webRemoteTone} role={footer.webRemoteTone === 'danger' ? 'alert' : 'status'} title={footer.webRemote}>{footer.webRemote}</span>
-    {footer.connect && !open ? <Button size="sm" variant="secondary" onClick={() => { wantMa2WebRemote(); setOpen(true); }}>连接网页遥控</Button> : null}
-    {footer.connect && open ? <div className="ma2-console-login"><Ma2WebRemoteLogin connecting={connecting} action="连接网页遥控" onConnect={onConnect}/></div> : null}
+    {footer.connect && footer.midi ? <Button size="sm" variant="secondary" disabled={connecting} onClick={() => void onConnect('midi', '')}>连接 MIDI 推杆</Button> : null}
+    {footer.connect && !footer.midi && !open ? <Button size="sm" variant="secondary" onClick={() => { wantMa2WebRemote(); setOpen(true); }}>连接网页遥控</Button> : null}
+    {footer.connect && !footer.midi && open ? <div className="ma2-console-login"><Ma2WebRemoteLogin connecting={connecting} action="连接网页遥控" onConnect={onConnect}/></div> : null}
   </div>;
 }

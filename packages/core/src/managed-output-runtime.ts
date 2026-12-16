@@ -1,8 +1,9 @@
 import { MANAGED_OBS_SCENE_NAME, compileManagedMediaTimeline, type ManagedMediaEvent } from './managed-media-timeline';
 import { playbackFramesPerSecond } from './mtc-timecode';
+import { materialPositionMs } from './picture-follow';
 import type { LinkDesktopApi, LinkLogEntryDto } from './link-desktop-contract';
 import type { LinkRunMode } from './cue-runtime';
-import type { LinkAction, LinkCue, LinkProject, RundownItem } from '@tb/schema';
+import type { LinkAction, LinkCue, LinkProject } from '@tb/schema';
 import { SceneOutputTimeline } from './scene-output-timeline';
 
 /** What a media step came to, as the main process's OBS output tells it. `withdrawn`: none of
@@ -43,14 +44,15 @@ export function mediaTransportActions(action: 'pause' | 'start', sources: readon
 
 /** A clip start moved to `currentFrame`: the compiled start `original`, its source position
  * that far into the clip, with `event`'s scene switch choice. Stops and images are unchanged. */
-export function alignManagedMediaEvent(event: ManagedMediaEvent, original: ManagedMediaEvent, currentFrame: number, frameRate: LinkProject['timebase']['frameRate']): ManagedMediaEvent {
+export function alignManagedMediaEvent(event: ManagedMediaEvent, original: ManagedMediaEvent, currentFrame: number, frameRate: LinkProject['timebase']['frameRate'],
+  positionMs = currentFrame * 1000 / playbackFramesPerSecond(frameRate)): ManagedMediaEvent {
   if (event.phase !== 'start' || event.assetKind === 'image') return event;
-  return { ...original, deferSceneSwitch: event.deferSceneSwitch, sourceOffsetMs: original.sourceOffsetMs
-    + Math.round(Math.max(0, currentFrame - original.frameNumber) * 1000 / playbackFramesPerSecond(frameRate)) };
+  const startMs = original.frameNumber * 1000 / playbackFramesPerSecond(frameRate);
+  return { ...original, deferSceneSwitch: event.deferSceneSwitch,
+    sourceOffsetMs: Math.round(materialPositionMs(original.sourceOffsetMs, startMs, positionMs)) };
 }
 
 export class ManagedOutputRuntime {
-  private selectedItem: RundownItem | null = null;
   private preparedScenes: SceneOutputTimeline | null = null;
   get sceneTimeline(): SceneOutputTimeline | null { return this.preparedScenes; }
   private readonly activeObsSourcesByLayer = new Map<string, Set<string>>();
@@ -61,18 +63,18 @@ export class ManagedOutputRuntime {
     private readonly dependencies: ManagedOutputRuntimeDependencies
   ) {}
 
-  selectItem(itemId: string): void {
-    this.selectedItem = this.project.rundown.find((item) => item.id === itemId) ?? null;
-    this.preparedScenes = new SceneOutputTimeline(this.project, itemId, compileManagedMediaTimeline(this.project, itemId).events);
+  selectItem(itemId: string): readonly ManagedMediaEvent[] {
+    const { events } = compileManagedMediaTimeline(this.project, itemId);
+    this.preparedScenes = new SceneOutputTimeline(this.project, itemId, events);
     this.resetExecution();
+    return events;
   }
 
   /** A newer version of the song's plan while it plays (0.5.9 R9): what is derived from the project is replaced, the
    * run's record of what it showed (its cleanup at the stop) stays. The caller built `scenes` from `project`, so that
    * nothing here can fail half way. */
-  retarget(project: LinkProject, itemId: string, scenes: SceneOutputTimeline): void {
+  retarget(project: LinkProject, scenes: SceneOutputTimeline): void {
     this.project = project;
-    this.selectedItem = project.rundown.find((item) => item.id === itemId) ?? null;
     this.preparedScenes = scenes;
   }
 
@@ -121,7 +123,7 @@ export class ManagedOutputRuntime {
 
   trackVisualActionAttempt(cueId: string, action: LinkAction): void {
     if (action.kind !== 'obs.setSceneItemEnabled' || action.sceneName !== MANAGED_OBS_SCENE_NAME || !action.enabled) return;
-    const layerId = this.selectedItem?.cues.find((cue) => cue.id === cueId)?.layerId;
+    const layerId = this.preparedScenes?.cue(cueId)?.layerId;
     if (layerId) this.addActiveObsSource(layerId, action.sourceName);
   }
 

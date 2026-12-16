@@ -13,6 +13,7 @@ import type { NativeObsHost } from './native-obs-host';
 import type { NativeObsPreloadPool } from './native-obs-preload';
 import { P1PictureOutput } from './p1-picture-output';
 import type { LinkLogInput } from './run-logger';
+import { VjTimelineOutput, type VjStageControl, type LaunchVjMedia, type TriggerPhosphorColumn } from './vj-timeline-output';
 
 /*
  * P1 follow in the main process, as link-main wires it (0.5.9 P3f): one P1FollowHost, its IPC
@@ -25,6 +26,11 @@ import type { LinkLogInput } from './run-logger';
 type FollowOptions = Parameters<P1FollowHostDependencies['outputs']>[1];
 
 export type P1FollowWiringDependencies = {
+  vjControl?: VjStageControl;
+  warmVj?: LaunchVjMedia;
+  phosphor?: TriggerPhosphorColumn;
+  launchVj?: LaunchVjMedia;
+  vjFault?(message: string): void;
   /** link-main's `handle`: main window only; the license wrapper checks what needsProductLicense says. */
   handle(channel: string, listener: (event: unknown, value: unknown) => unknown): void;
   /** To the main window (sendToRenderer). */
@@ -174,15 +180,21 @@ function followOutputs(dependencies: P1FollowWiringDependencies, project: LinkPr
   const picture = host ? new P1PictureOutput({ host, pool: dependencies.pool(), project, projectPath: options.projectPath, mode: options.mode, preciseSeeking: options.preciseSeeking,
     authorize: () => dependencies.authorize(), changed,
     log: (level, message) => log({ level, category: 'device', device: '后台画面', projectId: project.projectId, message, ...level === 'error' ? { result: 'failed' } : {} }) }) : null;
+  const vj = dependencies.launchVj && new VjTimelineOutput(() => project, options.projectPath, dependencies.launchVj, (error, itemId) => {
+    const message = `跟随 P1 时 VJ 触发失败：${toUserErrorReason(error)}`;
+    dependencies.vjFault?.(message);
+    log({ level: 'error', category: 'device', device: 'VJ', projectId: project.projectId, itemId, message, result: 'failed' });
+  }, dependencies.vjControl, dependencies.warmVj, dependencies.phosphor);
   const outputs = new P1FollowOutputList([
     { name: '动作 MIDI', output: new P1MidiOutput(project, midi, (level, message) => log({ level, category: 'device', device: '动作 MIDI', projectId: project.projectId, message })) },
-    ...picture ? [{ name: '画面', output: picture }] : []
+    ...picture ? [{ name: '画面', output: picture }] : [],
+    ...vj ? [{ name: 'VJ', output: vj }] : []
   ], (name, error) => {
     const message = `跟随 P1 时${name}出错：${toUserErrorReason(error)}`;
     log({ level: 'error', category: 'device', device: name, projectId: project.projectId, message, result: 'failed' });
     if (name === '动作 MIDI') fault(message);
   });
-  return { outputs, lights: followLights(dependencies, project), close: () => picture?.close() ?? Promise.resolve(),
+  return { outputs, lights: followLights(dependencies, project), close: () => { vj?.hold(); return picture?.close() ?? Promise.resolve(); },
     state: () => ({ actionMidi: actionMidi ? publicMidi(actionMidi) : null, picture: picture?.state ?? null }) };
 }
 

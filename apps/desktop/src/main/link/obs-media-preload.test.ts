@@ -4,9 +4,30 @@ import { createEmptyLinkProject, parseLinkProject, type LinkAction, type LinkPro
 import { MediaPreparationFailed, ObsProgramSession, SceneOutputTimeline, materialSceneNames, obsMaterialPresentation, type CueExecutionReport, type LinkDesktopApi, type ManagedMediaEvent } from '@tb/core/link';
 import { ObsMediaPreload, ObsPreparationNotNeeded } from './obs-media-preload';
 import { MediaOutOfStepError, ObsMediaScenes, lookFailure, opacityFailure } from './obs-media-scenes';
-import { pictureDriftCheck, pictureExecutor, pictureSeekStep, pictureUpcoming } from './native-obs-outputs';
+import { pictureDriftCheck, pictureExecutor, pictureSeekStep, pictureUpcoming, verifyPreparedMedia } from './native-obs-outputs';
 import { MemoryMaterialOwnLooks, type MaterialOwnLooks, type OwnLook } from './obs-material-own-looks';
 import { ObsLiveEditor } from './obs-live-editor';
+
+it('接手预备画面前最多四个文件一起核对，尾批不遗漏，替换或取消后不继续', async () => {
+  const id = { size: 1, mtimeMs: 2, ctimeMs: 3, ino: 4 };
+  const files = new Map(Array.from({ length: 101 }, (_, i) => [String(i), id] as const));
+  let active = 0, max = 0;
+  const inspect = vi.fn(async (file: string) => {
+    max = Math.max(max, ++active);
+    await Promise.resolve();
+    active--;
+    return files.get(file)!;
+  });
+  await verifyPreparedMedia(files, vi.fn(), inspect);
+  expect(max).toBe(4);
+  expect(inspect.mock.calls.flat()).toEqual([...files.keys()]);
+  inspect.mockClear().mockResolvedValueOnce({ ...id, ino: 5 });
+  await expect(verifyPreparedMedia(files, vi.fn(), inspect)).rejects.toThrow('素材有变化');
+  expect(inspect).toHaveBeenCalledTimes(4);
+  inspect.mockClear();
+  await expect(verifyPreparedMedia(files, () => { throw new Error('换歌'); }, inspect)).rejects.toThrow('换歌');
+  expect(inspect).toHaveBeenCalledTimes(4);
+});
 
 function mockScenes() {
   return { prepareStandby: vi.fn<ObsMediaScenes['prepareStandby']>(name => Promise.resolve(`${name}·预备`)),
@@ -32,6 +53,15 @@ function setup(camera = false, kind: 'audio' | 'video' = 'video') {
   preload.register(project.projectId, project.mediaAssets[0]!, path);
   return { project, preload, scenes, native, timeline, events, path };
 }
+it('OBS 重连后素材重新注册成功，旧失败不会挡住已预热的片段', async () => {
+  const t = setup(), first = t.events[0]!;
+  t.preload.unavailableMaterial(first.sourceName, 'OBS 连接中断');
+  expect(t.preload.clipState(first)).toBe('failed');
+  t.preload.register(t.project.projectId, t.project.mediaAssets[0]!, t.path);
+  expect(t.preload.clipState(first)).toBe('preparing');
+  await t.preload.prime(first, current);
+  expect(t.preload.clipState(first)).toBe('ready');
+});
 const current = (): void => undefined;
 const path = 'C:/shows/assets/video.mp4';
 
@@ -51,6 +81,26 @@ function mocked(project: LinkProject) {
   preload.register(project.projectId, project.mediaAssets[0]!, path);
   return { preload, scenes, native, events: new SceneOutputTimeline(project, 'song').preloadEntries() };
 }
+
+it('播放中移除最后一个片段，关歌仍释放它已预热的主解码器和预备解码器', async () => {
+  const project = song([[0, 1000], [1, 1000]]);
+  const t = mocked(project), first = t.events[0]!;
+  await t.preload.prime(first, current);
+  await t.preload.primeFollowing(first, current);
+  project.rundown[0]!.referenceMediaClips = [];
+  t.preload.retarget(project, 'song');
+  await t.preload.close();
+  expect(t.scenes.execute.mock.calls.map(([event]) => [event.phase, event.sourceName])).toEqual([
+    ['stop', first.sourceName], ['stop', first.sourceName + '·预备']
+  ]);
+});
+
+it('从片段中间起播，预热位置包含素材入点和已经走过的帧', async () => {
+  const t = mocked(song([[1, 12000, 300]]));
+  const opening = t.preload.initialEntries(90)[0]!;
+  await t.preload.prime(opening, current);
+  expect(t.native.seek).toHaveBeenCalledWith(opening.sourceName, 2300);
+});
 
 it('开头机位很快露出视频：开播前预热实际出现的位置，首个边界直接播放，不临时补播', async () => {
   const t = mocked(song([[0, 12000]], [0, 0.1]));
@@ -670,6 +720,7 @@ it('错过播放边界的片段在当前位置仍应播出时先预备一次并�
   await t.preload.prime(first!, current); await t.preload.execute(first!, t.path);
   await expect(t.preload.execute(second!, t.path)).rejects.toThrow('没能在切换前准备好');
   expect(await t.preload.upcoming(390, current)).toMatchObject({ clipId: second!.clipId });
+  expect(t.native.seek.mock.calls.at(-1)?.[1]).toBe(1100);
   await t.preload.execute({ ...second!, sourceOffsetMs: 1100 }, t.path);
   expect(t.native.prime).toHaveBeenCalledTimes(2);
   expect(await t.preload.upcoming(420, current)).toMatchObject({ clipId: 'clip-2' });

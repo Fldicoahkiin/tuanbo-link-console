@@ -27,6 +27,9 @@ overrides:
 packageExtensionsChecksum: sha256-XbTV894XLkyf/ZItpPZ0jx5zU37kLQOLRFs7tuHYCUo=
 
 patchedDependencies:
+  app-builder-lib@26.15.3:
+    hash: e163c826b98ce5b99b90df450e6e9a423376ab2b83f71bf2731fbbcdb616ce5c
+    path: patches/app-builder-lib@26.15.3.patch
   extract-zip@2.0.1:
     hash: 8e2d6471ecaed86d71c5943215ef9ce9a97496901b022fa24f51ea9cccc64b89
     path: patches/extract-zip@2.0.1.patch
@@ -104,6 +107,9 @@ importers:
       obs-websocket-js:
         specifier: 5.0.8
         version: 5.0.8(bufferutil@4.1.0)(utf-8-validate@6.0.6)
+      qrcode:
+        specifier: 1.5.4
+        version: 1.5.4
       react:
         specifier: ^18.3.1
         version: 18.3.1
@@ -120,6 +126,9 @@ importers:
       '@playwright/test':
         specifier: ^1.50.1
         version: 1.59.1
+      '@types/qrcode':
+        specifier: 1.5.5
+        version: 1.5.5
       '@types/react':
         specifier: ^18.3.12
         version: 18.3.28
@@ -4595,7 +4604,7 @@ snapshots:
     dependencies:
       color-convert: 2.0.1
 
-  app-builder-lib@26.15.3(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3):
+  app-builder-lib@26.15.3(patch_hash=e163c826b98ce5b99b90df450e6e9a423376ab2b83f71bf2731fbbcdb616ce5c)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3):
     dependencies:
       '@electron/asar': 3.4.1
       '@electron/fuses': 1.8.0
@@ -4955,7 +4964,7 @@ snapshots:
 
   dmg-builder@26.15.3(electron-builder-squirrel-windows@26.15.3):
     dependencies:
-      app-builder-lib: 26.15.3(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
+      app-builder-lib: 26.15.3(patch_hash=e163c826b98ce5b99b90df450e6e9a423376ab2b83f71bf2731fbbcdb616ce5c)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
       builder-util: 26.15.3
       fs-extra: 10.1.0
       js-yaml: 4.3.2
@@ -4990,7 +4999,7 @@ snapshots:
 
   electron-builder-squirrel-windows@26.15.3(dmg-builder@26.15.3):
     dependencies:
-      app-builder-lib: 26.15.3(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
+      app-builder-lib: 26.15.3(patch_hash=e163c826b98ce5b99b90df450e6e9a423376ab2b83f71bf2731fbbcdb616ce5c)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
       builder-util: 26.15.3
       electron-winstaller: 5.4.0
     transitivePeerDependencies:
@@ -4999,7 +5008,7 @@ snapshots:
 
   electron-builder@26.15.3(electron-builder-squirrel-windows@26.15.3):
     dependencies:
-      app-builder-lib: 26.15.3(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
+      app-builder-lib: 26.15.3(patch_hash=e163c826b98ce5b99b90df450e6e9a423376ab2b83f71bf2731fbbcdb616ce5c)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
       builder-util: 26.15.3
       builder-util-runtime: 9.7.0
       chalk: 4.1.2

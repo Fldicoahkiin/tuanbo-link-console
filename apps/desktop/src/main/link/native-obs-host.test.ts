@@ -195,6 +195,22 @@ it('状态更新不能冒充设备采样；旧 QPC 晚到也照样切画面，�
   expect(test.audio().status).toBe('playing');
 });
 
+it('主线程恢复后一批积压的设备采样只按当前位置恢复一次，不回放过时的机位', async () => {
+  const test = setup(); await test.host.prepare(test.request);
+  for (let positionMs = 0; positionMs <= 800; positionMs += 50) {
+    test.observe({ status: 'playing', generation: 2, positionMs }, positionMs);
+  }
+  await vi.waitFor(() => expect(test.execute).toHaveBeenCalledOnce());
+  for (let positionMs = 810; positionMs <= 1300; positionMs += 10) {
+    test.observe({ positionMs }, 1300, 1300 - positionMs);
+  }
+  await vi.waitFor(() => expect(test.execute).toHaveBeenCalledTimes(2));
+  expect(test.host.status?.fault ?? null).toBeNull();
+  expect(test.logs.some(log => log.level === 'warning' && log.message.includes('正在按当前位置恢复画面'))).toBe(true);
+  expect(test.host.status?.positionMs).toBe(1300);
+  await test.host.stop();
+});
+
 it('密集设备时钟继续驱动输出但界面位置限频，停止立即显示', async () => {
   const test = setup(); await test.host.prepare(test.request);
   const before = test.states.length;

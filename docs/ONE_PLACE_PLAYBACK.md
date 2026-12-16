@@ -4,6 +4,12 @@
 >
 > 带日期的是用户定过的或当时定下的，不要悄悄改回去。改了哪一节对应的代码，在同一次提交里把这一节改过来；加了新的“只有一处”，在这里加一节，并在 AGENTS.md 的表里加一行（写明在哪、哪个测试守着）。
 
+## 独立播放
+
+2026-12-16，独立播放在节目单工作区原位切换，沿用主窗口的顶栏和固定导航。左上菜单展示全部入口，项目与分组在其下方独立滚动。播放、遥控或热备运行中切换工作区，先确认是否停止，录音中要先保存。`apps/desktop/test-e2e/audio-desk.spec.ts` 检查菜单、模式切换和停止。卡片不是联动节目。分组顺序、停播、循环、接播、指定素材、时间范围、智能过渡和定时只由 `packages/core/src/audio-desk.ts` 计算。主进程 `apps/desktop/src/main/link/audio-desk-service.ts` 管本机资料、设备、录音、定时和遥控。桌面、系统键和手机共用 `apps/desktop/src/main/link/audio-desk-transport.ts`，只向原生播放引擎发命令。主播放可带一条 MTC，仍由 MidiPortBroker 管接口。多轨不发时间码，文字提示只能等待，不能触发灯光。各路声卡使用独立时钟。原有联动播放的 100% 音量限制不变。
+
+测试见 `packages/core/src/audio-desk.test.ts`、`apps/desktop/src/main/link/audio-desk-media.test.ts`、`apps/desktop/src/main/link/audio-desk-network.test.ts` 和 `apps/desktop/test-e2e/audio-desk.spec.ts`。[使用说明和待验证项](./AUDIO_DESK.md)。
+
 ## 开一首歌做什么
 
 2026-12-02：在编辑器停止状态点播放会取消尚未完成的画面定位，立即把所选位置交给播放器。已在播放或暂停的节目仍由播放器完成定位，随后按最后一次播放或暂停操作执行。
@@ -42,13 +48,35 @@
 
 歌曲起始帧在工程中以整数毫秒保存。原生播放器还原能以该毫秒数表示的时码帧，其余起点保留原毫秒值；再加上音频播放位置。Full Frame 定位与 Quarter Frame 使用同一帧位置。恰好在整帧的起点和离整帧还差一个音频采样的起点分别验证，见 `tools/playback-engine/signal-test.c`。
 
+开始或重新对齐时，若声卡位置还在当前帧的第一个四分之一内，第一条 Quarter Frame 当场从本帧发出。越过这个发送时段才从下一帧起发。四种帧率的边界由同一原生测试覆盖。0.5.27 对照修复版的 Windows MIDI 回环覆盖两种发送模式；实体 MA2 的首 Cue 仍待核对。
+
 暂停时由 `tools/playback-engine/audio.c` 先停声卡，再读取冻结的设备位置。播放和暂停共用从设备读数到歌曲位置的换算。已经停住或只做了定位时保留当前位置。44.1 和 48 kHz 的实测见[暂停位置核对](./LIGHTING_LIVE_AUDIT_20261119.md#11-月-22-日核对声卡实际暂停位置)。
 
 ## MIDI 端口的开关
 
+播放中定位与起播共用所选 MIDI 接口的查询时限。定位时接口查询失败或超时，单独提示时间码故障，音乐仍可定位。暂停期间等候原接口，回到播放状态才重新打开。已发送的时码读数只随原生引擎发送计数增加而更新。回归见 `native-player-device-change.test.ts`、`midi-port-recovery.test.ts` 和 `native-program-player.test.ts`。
+
 主进程 `midi-port-broker.ts`。界面不用 Web MIDI：`navigator.requestMIDIAccess` 会占住电脑上全部 MIDI 端口，Windows 报错误 7 或 4
 
+编辑器发送单步 MIDI 动作和 VJ 学习音符时，只借用指定的接口。发送结束后归还本次借用的接口。带时长的音符等 Note On 和 Note Off 都得到发送回执才提示已发出。Resolume 是否收到，可在它的 MIDI Monitor 确认。编排给 Resolume 的 MIDI 触发点仍由原有动作 MIDI 调度。回归见 `apps/desktop/src/renderer/src/registry/link-midi-adapter.test.ts` 和 `apps/desktop/src/renderer/src/registry/midi-access.test.ts`。
+
+## 内置 VJ 跟歌触发
+
+2026-12-13 跟拍设置按素材编号查找，同一组的起拍方式只算一次。需要跟拍时按歌曲节拍或强拍查找下一个点。原生播放器已过期的会话或定位消息不得撤销当前歌曲的换场。回归见 vj-timeline-output.test.ts。
+
+工程保存素材引用、图层、循环和是否切到大屏。触发点和素材在 `packages/core/src/vj-timeline.ts` 解析。本机正式播放、编辑器原生播放和 P1 跟随共用 `apps/desktop/src/main/link/vj-timeline-output.ts`，从原有节目时钟读取位置。只触发已启用且在可见轨道的点。暂停、停止、定位换代或 P1 丢码会取消排队中的触发并保留 VJ 大屏现有混合。定位或恢复时直接以当前位置为准，跳过区间里的换片。正式播放中的编排沿用本次起播所用的版本。单点失败有记录，后续点和其他输出照常。回归见 `apps/desktop/src/main/link/vj-timeline-output.test.ts`。
+
+Phosphor 整列动作与其他 VJ 动作共用同一份节目触发点。它只在播放经过点位时触发一次。主进程从本机 Phosphor 会话读取 OSC Query 矩阵，对有片段的列发送原生整列触发。空列或未连接的错误进入运行日志；定位跳过的整列不重放。联动台工程保存列号。单片段另外保存 Phosphor 图层编号，定位到同一图层和片段格，只触发该格。素材与混合保存在配套的 Phosphor 工程。
+
+片段跟拍从 `songBeats` 读取歌曲的节拍、强拍和触发时的 BPM。没有可用节拍时使用 VJ 现场 BPM 的四拍网格。整组按组内片段要求的最粗节拍单位同时触发。素材速度在起播时按目标 BPM 和素材 BPM 换算。图层声控复用原生播放器的音量和频谱，随本机播放驱动亮度、色相或不透明度。P1 提供节目时间码，本机播放器提供声控的音频数据。
+
+2026-12-05，舞台大屏默认跟歌。主进程的 `VjStageControl` 统一管理手动接管、交回及过期操作，两个节目时钟都经同一个 VJ 输出入口。选素材只预览；接管后时间码继续走，自动换场暂停。点「恢复跟歌」或在定位后重新得到有效节目位置时，由 `vjPictureAt` 算此刻各层、屏幕区域和视频位置，一次应用。循环视频取段内余数；首个画面之前保留大屏原画面；丢码时冻结。黑场独立于接管。已知的下一片在后台预备静音隐藏来源。时间码、音乐、灯光及一次性动作沿用各自原有规则。回归见 `vj-timeline-output.test.ts`。
+
 ## 动作 MIDI 晚到怎么办
+
+2026-12-13，按键、按时长生成的松键、定位和恢复都用 `playbackTick` 按原生时钟报告的精度比较位置。例子是 30 帧的第 1 帧，声卡报告 33.333333 毫秒就已到点，前一个采样点不触发。定位到此处或接口在此处恢复时跳过这个按键。迟到规则和重发限制不变。回归见 midi-program.test.ts。
+
+2026-12-13 接口恢复时只遍历中断起点到当前播放位置之间的动作。统计包含两端的动作，不计按时长自动生成的松键，不补发。中断期间跳过的动作也记入这一遍已经经过的动作，之后把它挪到播放头后面或暂停继续都不补发。定位、循环或重新播放仍按新的一遍处理。回归见 midi-program.test.ts。
 
 `packages/core/src/midi-late-rule.ts`（2026-11-10）：Program Change、Control Change 照发并标红，Note On、MSC Go 晚 100 ms 以上只跳过这一条，Note Off、MSC Stop 总是发；一条失败不停整路
 

@@ -88,8 +88,10 @@ describe('规则 6：工程格式版本只按用到的内容决定，只升不�
   it('比这一版新的工程打不开也存不了：不认识的内容会在保存时丢掉，所以整份拒绝', () => {
     const newer = latestSchemaVersion + 1;
     expect(() => parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: newer })).toThrow();
-    // Editable text, image and video in the ordered layer stack use v9.
-    expect(latestSchemaVersion).toBe(9);
+    // The lighting desk requires v20. The first unrecognised version is rejected.
+    expect(latestSchemaVersion).toBe(20);
+    expect(parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: 20 }).schemaVersion).toBe(20);
+    expect(parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: 19 }).schemaVersion).toBe(19);
     expect(legacyReadableSchemaVersion).toBe(2);
     for (const project of [versioned(1, false), versioned(2, true), versioned(2, false), withBeats(versioned(2, true))]) expect(requiredSchemaVersion(project)).toBeLessThanOrEqual(latestSchemaVersion);
   });

@@ -53,7 +53,7 @@ export function PixelLibraryBrowser({ entries, imports, source, busy, select, re
       </div>
     </header>
     {(tab === 'preset' || collection.length > 0 || query) && <TextInput type="search" aria-label={{ preset: '搜索预设', timeline: '搜索节目灯效', imports: '搜索导入素材', favorites: '搜索收藏' }[tab]}
-      placeholder={tab === 'preset' ? '搜索几何预设' : '搜索' + tabs[tab]} value={query} onChange={e => setView({ tab, query: e.currentTarget.value, page: 0 })} />}
+      placeholder={tab === 'preset' ? '搜索灯效预设' : '搜索' + tabs[tab]} value={query} onChange={e => setView({ tab, query: e.currentTarget.value, page: 0 })} />}
     {tab !== 'preset' ? <>
       <div className="pixel-favorite-list">{names.slice(current * pageSize, (current + 1) * pageSize).map(entry => {
         const cue = 'startMs' in entry ? entry : null;

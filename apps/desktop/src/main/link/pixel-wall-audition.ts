@@ -67,7 +67,7 @@ export class PixelWallAudition {
       if (!track) throw new Error('尚未收到试调灯箱的配灯');
       if (request.cue !== undefined) track.cues = request.cue ? [request.cue] : [];
       else if (request.geometry) track.cues = [withPixelCueGeometry(track.cues[0] ?? null, request.geometry)];
-      session.output.drawAtPosition({ item: request.lease, track, destination: session.destination, ms: request.ms, soundLevel: request.level });
+      session.output.drawAtPosition({ item: request.lease, track, destination: session.destination, ms: request.ms, soundLevel: request.level, music: request.music });
     } catch (error) {
       void this.release(toUserErrorReason(error), true);
       throw error;

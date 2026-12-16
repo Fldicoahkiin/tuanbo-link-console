@@ -6,6 +6,7 @@
  * except each tenth. */
 double timecode_frame_ms(unsigned fps, int drop);
 double timecode_frame_position(double origin_ms, double audio_ms, unsigned fps, int drop);
+uint64_t timecode_first_quarter(double frame_position);
 /* Hours with the rate code in bits 5-6, minutes, seconds and frames of a frame counted from midnight. */
 void timecode_parts(uint64_t frame, unsigned fps, int drop, unsigned char out[4]);
 #endif

@@ -7,12 +7,13 @@ test('控台端口超时时直接显示电脑网卡，只有点应用才增加�
     import { createRoot } from 'react-dom/client';
     import { Ma2NetworkSettings } from './src/renderer/src/link/components/Ma2NetworkSettings';
     const noop = () => {};
-    createRoot(document.querySelector('main')).render(<Ma2NetworkSettings disabled={false} maintenanceHost={null}
+    createRoot(document.querySelector('main')).render(<Ma2NetworkSettings transport="network" disabled={false} maintenanceHost={null}
       onInvalidDraft={noop} onMaintenance={noop} onBusy={noop} onStatus={noop} notify={noop}/>);
   ` }, bundle: true, write: false, platform: 'browser', format: 'esm', jsx: 'automatic' });
   await page.route('https://ma2.test/', route => route.fulfill({ contentType: 'text/html', body: '<main></main>' }));
   await page.goto('https://ma2.test/');
   await page.evaluate(() => {
+    localStorage.setItem('tblink.ma2-connection-method.v1', 'network');
     const host = '2.12.0.1', address = '2.12.0.97';
     const adapter = { id: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', index: 3, name: '以太网', description: 'Ethernet', connected: true,
       physical: true, wired: true, addresses: [{ address: '10.39.90.26', prefix: 24 }] };

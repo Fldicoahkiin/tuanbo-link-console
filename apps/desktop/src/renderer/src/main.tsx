@@ -6,6 +6,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { LinkApp } from './link/LinkApp';
 import { LicenseGate } from './link/components/LicenseGate';
+import { useShortcutStore } from './link/stores/shortcut-store';
 import { installRendererErrorLog } from './link/runtime/renderer-error-log';
 import './link/link.css';
 import './link/project-workspace.css';
@@ -17,12 +18,18 @@ import './link/properties.css';
 import './link/timeline-editing.css';
 import './link/interface.css';
 
-installRendererErrorLog();
+
 const root = document.getElementById('root');
 if (!root) throw new Error('Renderer root element is missing');
 
-ReactDOM.createRoot(root).render(
-  <React.StrictMode>
-    <LicenseGate><LinkApp /></LicenseGate>
-  </React.StrictMode>
-);
+if (location.hash === '#desk-monitor') {
+  void import('./link/components/DeskStage').then(({ DeskMonitor }) => ReactDOM.createRoot(root).render(<DeskMonitor />));
+} else {
+  installRendererErrorLog();
+  useShortcutStore.getState().load();
+  ReactDOM.createRoot(root).render(
+    <React.StrictMode>
+      <LicenseGate><LinkApp /></LicenseGate>
+    </React.StrictMode>
+  );
+}

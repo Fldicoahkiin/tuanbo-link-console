@@ -1,12 +1,13 @@
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
 import { pixelCueAt, pixelCueFrameUpdate, pixelFrameKey, pixelTimelinePosition } from '@tb/core/link';
-import { pixelSentFrameSchema, type MtcFrameRate, type PixelCue, type PixelDestination, type PixelSentFrame, type PixelTrack } from '@tb/schema';
+import { pixelSentFrameSchema, type MtcFrameRate, type PixelCue, type PixelDestination, type PixelMusicFrame, type PixelSentFrame, type PixelOutputTrack } from '@tb/schema';
 
-type Frame = { item: string; track: PixelTrack; destination: PixelDestination; ms: number; soundLevel?: number };
+type Frame = { item: string; track: PixelOutputTrack; destination: PixelDestination; ms: number; music?: PixelMusicFrame | undefined; soundLevel?: number };
 function same(a: Frame | null, b: Frame): boolean {
   return a?.item === b.item && a.track === b.track && a.destination.address === b.destination.address
     && a.destination.viaRelay === b.destination.viaRelay && a.destination.layout === b.destination.layout && a.destination.origin === b.destination.origin && a.destination.channels === b.destination.channels
+    && a.destination.artNetAddress === b.destination.artNetAddress && a.destination.localAddress === b.destination.localAddress && a.destination.bindings === b.destination.bindings
     && a.destination.whiteMix === b.destination.whiteMix && a.destination.universe === b.destination.universe && a.destination.universes === b.destination.universes && a.destination.cid === b.destination.cid;
 }
 
@@ -127,8 +128,8 @@ export class PixelProgramOutput {
       if (!cueChanged && number === this.sentFrameNumber && level === this.sentLevel) return;
       const update = cueChanged ? pixelCueFrameUpdate(setup ? null : this.sentCue, cue) : {};
       this.busy = true; this.sent = next; this.sentCue = cue; this.sentFrameNumber = number; this.sentLevel = level;
-      this.worker.postMessage({ position: next.ms, ...(cue?.sound ? { level } : {}),
-        ...(setup ? { setup: { destination: next.destination, width: next.track.width, height: next.track.height, ...(next.track.depth ? { depth: next.track.depth } : {}), ...(next.track.points ? { points: next.track.points } : {}), ...(next.track.sliceOrder ? { sliceOrder: next.track.sliceOrder } : {}) } } : {}),
+      this.worker.postMessage({ position: next.ms, ...(cue?.sound ? { level } : {}), ...(next.music ? {music: next.music} : {}),
+        ...(setup ? { setup: { destination: next.destination, ...(next.track.groups ? { groups: next.track.groups } : {}), width: next.track.width, height: next.track.height, ...(next.track.depth ? { depth: next.track.depth } : {}), ...(next.track.points ? { points: next.track.points } : {}), ...(next.track.sliceOrder ? { sliceOrder: next.track.sliceOrder } : {}) } } : {}),
         ...update });
     } catch (error) { this.failed = next; this.breakOutput(this.worker, String(error)); }
   }

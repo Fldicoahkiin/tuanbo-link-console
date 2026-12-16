@@ -28,9 +28,9 @@ async function connectFixture(application: ElectronApplication, page: Page): Pro
   await page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('navigation', { name: '设置子菜单' }).getByRole('button', { name: '设备连接', exact: true }).click();
   await page.getByRole('navigation', { name: '设置子子菜单' }).getByRole('button', { name: 'MA2 控台', exact: true }).click();
-  await page.getByLabel('MA2 连接方式').selectOption('local');
+  await page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '本机 onPC' }).check();
   await page.getByRole('button', { name: '连接本机 onPC', exact: true }).click();
-  await expect(page.getByLabel('MA2 连接方式')).toHaveValue('network', { timeout: 30000 });
+  await expect(page.getByRole('radiogroup', { name: 'MA2 连接方式' }).getByRole('radio', { name: '网线（局域网）' })).toBeChecked({ timeout: 30000 });
   await page.getByText('歌曲导入与同步', { exact: true }).click();
 }
 

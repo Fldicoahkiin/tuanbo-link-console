@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Plus, RotateCcw, X } from 'lucide-react';
 import { Button, Card, Dialog, IconButton, Notice, Switch, TextInput } from '../ui';
 import { useShortcutStore } from '../stores/shortcut-store';
@@ -95,10 +95,9 @@ function useAttempt(): { problem: { row: string; text: string } | null; attempt:
 }
 
 export function ShortcutSettings(): JSX.Element {
-  const { settings, switchesOff, error, load, setKeys, resetKeys, setStopKey, resetAll, setSwitch } = useShortcutStore();
+  const { settings, switchesOff, error, setKeys, resetKeys, setStopKey, resetAll, setSwitch } = useShortcutStore();
   const { problem, attempt } = useAttempt();
   const [confirmReset, setConfirmReset] = useState(false);
-  useEffect(() => { load(); }, [load]);
   const keymap = useMemo(() => settingsKeymap(settings), [settings]);
   const marks = useMemo(() => keyMarks(settings), [settings]);
   const stop = stopAnywhere(keymap);

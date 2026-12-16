@@ -252,6 +252,19 @@ export const KEYMAP: readonly KeyEntry[] = [
 export type KeyOverrides = Partial<Record<KeyScope, Partial<Record<CommandId, readonly KeyChord[]>>>>;
 
 /** The stop command's key that gets through everything (`through: 'all'`), as the table has it; the user can change it (K8). */
+export const DESK_KEYS:Record<string,string>={
+  '播放或暂停':'Space','播放所选':'Enter','停止':'Ctrl+Period','上一首':'ArrowLeft','下一首':'ArrowRight','从头播放':'Home',
+  '前进 5 秒':'Ctrl+ArrowRight','后退 5 秒':'Ctrl+ArrowLeft','静音':'Ctrl+KeyM','闪避':'KeyD','音量增加':'Ctrl+ArrowUp','音量减小':'Ctrl+ArrowDown',
+  '导入':'Ctrl+KeyO','搜索':'Ctrl+KeyF','全选':'Ctrl+KeyA','复制':'Ctrl+KeyD','移除':'Delete','撤销':'Ctrl+KeyZ','重做':'Ctrl+KeyY',
+  '锁定':'Ctrl+KeyL','迷你模式':'Ctrl+KeyI','切换视图':'KeyV','文字提示':'Ctrl+KeyT','刷新设备':'Ctrl+Shift+KeyR',
+  '多轨全播':'','多轨全停':'','多轨暂停':'','下个分组':'PageDown','上个分组':'PageUp','全部停止':'',
+  '属性':'','裁剪':'','多轨':'','录音':'','节目单':'','定时':'','主持稿':'','手机':'','热备':'','设备':'','导出':'','设置':'','快捷键':'','帮助':'F1','素材库':'',
+  '导入文件夹':'','禁用或启用':'','上移素材':'','下移素材':'','上一张':'','下一张':'','第一张':'','最后一张':'',
+  '单曲循环':'','播完停止':'','连续接播':'','取消裁剪':'','倒放':'','节拍器':'','倍速加':'','倍速减':'','原速':'',
+  '素材音量加':'','素材音量减':'','主音量复位':'','退回 10 秒':'','前进 10 秒':'','剩余 10 秒':'','剩余 30 秒':'',
+  '卡片视图':'','列表视图':'','紧凑视图':'','大字视图':'','显示时长':'','显示备注':'','显示波形':'',
+  '放大界面':'','缩小界面':'','恢复缩放':'','下一条节目音频':'','重播当前':'','清空搜索':''
+};
 export const STOP_ANYWHERE: KeyChord = 'Shift+Escape';
 
 /**

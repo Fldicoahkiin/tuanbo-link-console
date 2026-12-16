@@ -8,7 +8,7 @@ import { useMa2ModeStore } from '../stores/ma2-mode-store';
 import { legacyAudioDeviceNotice, playerEngineLabel } from '../view-models/internal-audio-engine';
 import { Button, Card, Disclosure, Field, Notice, Select, Switch } from '../ui';
 import { IntegrationFooter } from './IntegrationOverview';
-import { LightingPortField, MscDeviceField } from './LightingMidiSettings';
+import { MidiPortField, MscDeviceField } from './LightingMidiSettings';
 import { Ma2ConnectionSettings, type Ma2SettingsPane } from './Ma2ConnectionSettings';
 import { Ma2ReadResults } from './Ma2ReadResults';
 import { MtcPortField } from './TimecodeSettings';
@@ -49,14 +49,14 @@ export function AudioMidiSettings({ internal, disabled, notify, onBusy, onRefres
     </Card> : null}
     <Card title="MIDI 接口" description={internal ? undefined : '跟随 P1 播放，从 P1 接收时间码。'}
       actions={<Button variant="secondary" size="sm" icon={RefreshCw} loading={refreshing} disabled={disabled || refreshing} onClick={() => void refresh()}>刷新接口</Button>}>
-      {internal ? <MtcPortField connections={connections} disabled={disabled} /> : <LightingPortField id="p1-mtc" disabled={disabled} notify={notify} onBusy={onBusy} />}
+      {internal ? <MtcPortField connections={connections} disabled={disabled} /> : <MidiPortField id="p1-mtc" disabled={disabled} notify={notify} onBusy={onBusy} />}
       <Disclosure title="更多 MIDI 设置">
-        <LightingPortField id="lighting-events-output" disabled={disabled} notify={notify} onBusy={onBusy} />
+        <MidiPortField id="lighting-events-output" disabled={disabled} notify={notify} onBusy={onBusy} />
         {internal ? <Field label="遥控输入" help={saved === 'remote' ? '已保存' : '外接 MIDI 键盘或按键盒控制播放；不用就关闭'}>{props => <Select {...props} aria-label="播放控制 MIDI 输入" disabled={disabled || saving} value={connections.controlName} onChange={event => void connections.setControlInput(event.currentTarget.value)}>
           <option value="">关闭遥控</option>
           {connections.controlInputs.map(input => <option key={input.name} value={input.name}>{input.name}{input.available ? '' : '（当前不可用）'}</option>)}
         </Select>}</Field> : null}
-        <LightingPortField id="lighting-record-input" disabled={disabled} notify={notify} onBusy={onBusy} />
+        <MidiPortField id="lighting-record-input" disabled={disabled} notify={notify} onBusy={onBusy} />
       </Disclosure>
       {connections.nativeError ? <Notice tone="error">Windows 设备检测失败：{connections.nativeError}</Notice> : null}
       {error ? <p className="settings-error" role="alert">{error}</p> : null}
@@ -84,8 +84,7 @@ export function Ma2Settings({ disabled, notify, onBusy, onNavigate }: Common & {
       {panes.map(entry => <Button key={entry.id} variant="ghost" aria-pressed={pane === entry.id} onClick={() => setPane(entry.id)}>{entry.title}</Button>)}
     </nav>
     <div className={pane === 'songs' ? 'settings-stack' : 'settings-columns'}>
-      <Ma2ConnectionSettings pane={pane} onConnection={() => setPane('connection')} disabled={disabled} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={() => setPane('maintenance')} onAudioSettings={() => onNavigate('audio')} />
-      <div className="settings-stack settings-context" hidden={pane !== 'connection'}>
+      <Ma2ConnectionSettings pane={pane} onConnection={() => setPane('connection')} disabled={disabled} notify={notify} maintenanceHost={maintenanceHost} onMaintenance={() => setPane('maintenance')} onAudioSettings={() => onNavigate('audio')}>
         {method !== 'midi' && <Ma2ReadResults />}
         <Card title="Cue 试听">
           <Switch label="时间线选中 Cue 试听" help="开启后，单击时间线上的 Cue 可以试听。拖动只调整位置。" checked={auditionTimelineCue} onChange={event => {
@@ -93,7 +92,7 @@ export function Ma2Settings({ disabled, notify, onBusy, onNavigate }: Common & {
             catch (error) { notify(`没有保存试听设置：${String(error)}`, 'error'); }
           }} />
         </Card>
-      </div>
+      </Ma2ConnectionSettings>
       <div className="settings-stack settings-context" hidden={pane !== 'maintenance'}>
         {method === 'network' && <div ref={setMaintenanceHost} />}
         <Card title="控台 MIDI 地址"><MscDeviceField disabled={disabled} notify={notify} onBusy={onBusy} /></Card>

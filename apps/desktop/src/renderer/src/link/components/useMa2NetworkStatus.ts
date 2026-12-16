@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ma2NetworkStatusSchema, type Ma2NetworkSettings, type Ma2NetworkStatus } from '@tb/schema';
+import { ma2NetworkStatusSchema, type Ma2NetworkStatus } from '@tb/schema';
 
-export function useMa2NetworkStatus(revision: number, onSettings: (settings: Ma2NetworkSettings) => void,
+export function useMa2NetworkStatus(revision: number, onSettings: (status: Ma2NetworkStatus) => void,
   failed: (message: string) => void) {
   const [status, setStatus] = useState<Ma2NetworkStatus | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -16,7 +16,7 @@ export function useMa2NetworkStatus(revision: number, onSettings: (settings: Ma2
         const next = ma2NetworkStatusSchema.parse(await window.tbLink.getMa2NetworkStatus());
         if (!alive) return;
         setStatus(next);
-        if (next.settings) callbacks.current.onSettings(next.settings);
+        callbacks.current.onSettings(next);
         setLoaded(true);
         // Poll status only; never issue another connection or plugin probe.
         setPluginReady(next.state === 'connected' && Boolean(next.capabilities?.plugin && next.capabilities.objects && next.capabilities.files));

@@ -109,10 +109,11 @@ function offAirState(parts: readonly OffAirPart[]): 'all' | 'part' | undefined {
   return parts.length === 1 && parts[0]!.from === 0 && parts[0]!.to === 1 ? 'all' : 'part';
 }
 
-function cueActionKind(cue: LinkCue): 'empty' | 'obs' | 'midi' | 'lighting' | 'mixed' {
+function cueActionKind(cue: LinkCue): 'empty' | 'obs' | 'midi' | 'lighting' | 'mixed' | 'vj' {
   if (cue.actions.length === 0) return 'empty';
   const kinds = new Set(cue.actions.map((action) => {
     if (action.kind.startsWith('obs.')) return 'obs' as const;
+    if (action.kind === 'vj.launch' || action.kind === 'vj.group' || action.kind === 'vj.phosphorColumn') return 'vj' as const;
     return 'portProfileId' in action && action.portProfileId === 'lighting-output' ? 'lighting' as const : 'midi' as const;
   }));
   return kinds.size === 1 ? [...kinds][0]! : 'mixed';

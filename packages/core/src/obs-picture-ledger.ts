@@ -1,3 +1,5 @@
+import type { OnAirPicture } from './on-air-picture';
+
 /**
  * What OBS has confirmed of the picture (0.5.9 design 01 §4.2). One ledger per
  * playback session, kept in memory, never in the project. Requests, their answers,
@@ -76,6 +78,8 @@ export class ObsPictureLedger {
   private readonly compositions = new Map<string, Known<string>>();
   private readonly decoders = new Map<string, Known<DecoderState>>();
   private readonly shows = new Map<string, Known<ShownSourceState>>();
+  private readonly liveDecoders = new Set<string>();
+  private readonly liveShows = new Set<string>();
   /** Failures in a row of one element against one target. */
   private readonly failures = new Map<string, { target: string; attempts: number }>();
   /** What each pending element was before its request went out, for `withdraw`. */
@@ -84,6 +88,27 @@ export class ObsPictureLedger {
   state(): PictureLedgerState {
     return { program: this.program, takenOver: this.takenOver, compositions: new Map(this.compositions),
       decoders: new Map(this.decoders), shows: new Map(this.shows) };
+  }
+
+  /** Detached snapshot for playback and asynchronous readback. Keep the full
+   * history for diagnostics, but never walk every past cut to plan the next one.
+   * Include prior confirmations of requested elements even on a backwards seek. */
+  playbackState(wanted?: OnAirPicture): PictureLedgerState {
+    const decoders = new Map<string, Known<DecoderState>>();
+    const shows = new Map<string, Known<ShownSourceState>>();
+    for (const key of this.liveDecoders) decoders.set(key, this.decoders.get(key)!);
+    for (const key of this.liveShows) shows.set(key, this.shows.get(key)!);
+    if (wanted) {
+      for (const clips of [wanted.clips, wanted.covered, wanted.sounds]) for (const { sourceName } of clips) {
+        const known = this.decoders.get(sourceName);
+        if (known) decoders.set(sourceName, known);
+      }
+      for (const show of wanted.shows) {
+        const key = showKey(show), known = this.shows.get(key);
+        if (known) shows.set(key, known);
+      }
+    }
+    return { program: this.program, takenOver: this.takenOver, compositions: new Map(this.compositions), decoders, shows };
   }
 
   /** The request for `write` went out. */
@@ -117,6 +142,7 @@ export class ObsPictureLedger {
   /** OBS answered the request for `write`. An answer for a value no longer pending is stale and ignored. */
   ack(write: LedgerWrite, now: number): void {
     if (!this.isPending(write)) return;
+    this.before.delete(pictureElementKey(write));
     this.failures.delete(pictureElementKey(write));
     this.put(write, value => ({ state: 'confirmed', value, at: now }));
     if (write.element === 'program') this.takenOver = null;
@@ -125,6 +151,7 @@ export class ObsPictureLedger {
   /** OBS refused the request for `write`. Repeated failures of the same target are counted. */
   fail(write: LedgerWrite, reason: string): void {
     if (!this.isPending(write)) return;
+    this.before.delete(pictureElementKey(write));
     const element = pictureElementKey(write), previous = this.failures.get(element);
     const attempts = (previous?.target === write.target ? previous.attempts : 0) + 1;
     this.failures.set(element, { target: write.target, attempts });
@@ -135,12 +162,14 @@ export class ObsPictureLedger {
    * known. The wanted state it was sent for is kept (`target`), so it is repaired as a failure would be. */
   unanswered(write: LedgerWrite, reason: string): void {
     if (!this.isPending(write)) return;
+    this.before.delete(pictureElementKey(write));
     if (write.element === 'show') { this.shows.set(write.key, forgetShow(this.shows.get(write.key)!, reason, write.target)); return; }
     this.put(write, value => ({ state: 'unknown', reason, last: value, target: write.target }));
   }
 
   /** OBS reported the value itself (event or readback). */
   observe(observation: LedgerObservation, now: number): void {
+    this.before.delete(pictureElementKey(observation));
     this.failures.delete(pictureElementKey(observation));
     this.put(observation, value => ({ state: 'confirmed', value, at: now }));
     // The program back on the scene the timeline wants (switched back by hand, R8): no longer taken over.
@@ -164,7 +193,9 @@ export class ObsPictureLedger {
     this.failures.clear(); this.before.clear();
   }
 
-  private current(write: LedgerWrite): Known<unknown> | undefined {
+  decoder(sourceName: string): Known<DecoderState> | undefined { return this.decoders.get(sourceName); }
+
+  current(write: LedgerWrite): Known<unknown> | undefined {
     switch (write.element) {
       case 'program': return this.program;
       case 'composition': return this.compositions.get(write.key);
@@ -176,12 +207,12 @@ export class ObsPictureLedger {
     const known = this.current(write);
     return known?.state === 'pending' && known.target === write.target && same(known.value, write.value);
   }
-  private remove(write: LedgerWrite): void {
+  private remove(write: LedgerWrite | LedgerObservation): void {
     switch (write.element) {
       case 'program': this.program = NEVER; return;
       case 'composition': this.compositions.delete(write.key); return;
-      case 'decoder': this.decoders.delete(write.key); return;
-      case 'show': this.shows.delete(write.key); return;
+      case 'decoder': this.decoders.delete(write.key); this.liveDecoders.delete(write.key); return;
+      case 'show': this.shows.delete(write.key); this.liveShows.delete(write.key); return;
     }
   }
   private put(write: LedgerWrite | LedgerObservation, make: Make): void {
@@ -192,10 +223,20 @@ export class ObsPictureLedger {
         // A decoder taking another clip goes last: the decoders are in the order their clips were last given to them,
         // which is the order the song's stop and the drift check go through them (R7, in place of the session's own list).
         const previous = this.decoders.get(write.key), held = previous && (previous.state === 'unknown' ? previous.last : previous.value);
-        if (previous && held?.clipId !== write.value.clipId) this.decoders.delete(write.key);
-        this.decoders.set(write.key, make(write.value)); return;
+        if (previous && held?.clipId !== write.value.clipId) this.remove(write);
+        const known = make(write.value);
+        this.decoders.set(write.key, known);
+        if (known.state === 'confirmed' && known.value.mode === 'stopped') this.liveDecoders.delete(write.key);
+        else this.liveDecoders.add(write.key);
+        return;
       }
-      case 'show': this.shows.set(write.key, make(write.value)); return;
+      case 'show': {
+        const known = make(write.value);
+        this.shows.set(write.key, known);
+        if (known.state === 'confirmed' && !known.value.enabled) this.liveShows.delete(write.key);
+        else this.liveShows.add(write.key);
+        return;
+      }
     }
   }
 }

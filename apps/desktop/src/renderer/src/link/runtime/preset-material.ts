@@ -17,7 +17,7 @@ export async function preparePresetCue(draft: PresetDrag) {
   if (wait) throw new Error(wait);
   state();
   const connection = await ma2MaterialConnection(true);
-  if (!connection.network) throw new Error('请先连接 MA2 网络控台，再拖入选灯预设。');
+  if (!connection.network) throw new Error('请先连接 MA2 控台，再拖入选灯预设。');
   const endpoint = connection.network.host + ':' + connection.network.port;
   let pool = state().project?.ma2MaterialLibrary;
   if (!pool?.library || pool.library.sourceUnverified) {

@@ -47,7 +47,8 @@ export function markedOnAir(onAirtime: Airtime | null, pending: ReadonlySet<stri
   if (!onAirtime) return new Set();
   const keys = onAirAt(onAirtime, frame);
   for (const id of shownSourceIds) keys.add(`cue:${id}`);
-  for (const key of pending) keys.delete(key);
+  // A bulk edit can leave thousands of pending parts, but only a few are on air.
+  for (const key of keys) if (pending.has(key)) keys.delete(key);
   return keys;
 }
 

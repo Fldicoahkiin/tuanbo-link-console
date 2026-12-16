@@ -9,7 +9,7 @@ export const obsFeatureRequests = {
     'GetSceneItemLocked', 'SetSceneItemLocked', 'SetSceneItemIndex', 'GetSceneItemTransform', 'SetSceneItemTransform'],
   '来源和滤镜': ['GetInputKindList', 'GetInputList', 'GetInputSettings', 'SetInputSettings', 'GetInputPropertiesListPropertyItems', 'CreateInput', 'RemoveInput',
     'GetSourceFilterList', 'CreateSourceFilter', 'RemoveSourceFilter', 'SetSourceFilterSettings', 'SetSourceFilterEnabled', 'SetSourceFilterIndex'],
-  '音频和媒体播放': ['GetSpecialInputs', 'GetInputMute', 'SetInputMute', 'GetInputVolume', 'SetInputVolume', 'SetInputAudioMonitorType',
+  '音频和媒体播放': ['GetSpecialInputs', 'GetSourceActive', 'GetInputMute', 'SetInputMute', 'GetInputVolume', 'SetInputVolume', 'SetInputAudioMonitorType',
     'GetInputAudioTracks', 'GetMediaInputStatus', 'SetMediaInputCursor', 'TriggerMediaInputAction'],
   '画面检查': ['GetVideoSettings', 'GetMonitorList', 'GetSourceScreenshot', 'SaveSourceScreenshot', 'GetStreamStatus', 'GetRecordStatus']
 } satisfies Record<string, (keyof OBSRequestTypes)[]>;

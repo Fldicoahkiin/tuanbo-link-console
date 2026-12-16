@@ -2,7 +2,7 @@ import { refreshMidiAccess, requestMidiAccess, type MidiAccess, type MidiInput, 
   type MidiPortConnectionState, type MidiPortDeviceState } from './midi-access';
 import { requireOutputLicense } from './license-output';
 import type { IntegrationProfile, LinkAction } from '@tb/schema';
-import { buildMidiShowControlMessage, encodeMidiAction, isMidiAction, midiMessageNeedsLicense, type LinkActionExecutor } from '@tb/core/link';
+import { encodeMidiAction, isMidiAction, midiMessageNeedsLicense, type LinkActionExecutor } from '@tb/core/link';
 export { buildMidiShowControlMessage } from '@tb/core/link';
 
 export type MidiPortProfile = {
@@ -173,55 +173,24 @@ export class LinkMidiAdapter implements LinkActionExecutor {
   }
 
   async execute(action: LinkAction): Promise<void> {
+    if (!isMidiAction(action)) throw new Error(`MIDI 适配器不支持 ${action.kind}`);
+    const bytes = encodeMidiAction(action);
+    if (midiMessageNeedsLicense(bytes)) await requireOutputLicense();
+    // Reuse a port explicitly opened on this adapter, including a release after its license expired.
+    // Otherwise open only this manual test's handle. Other users of the physical interface keep their own.
+    const prepared = this.access ? this.resolveOutput(action.portProfileId) : null;
+    const alreadyOpen = prepared?.connection === 'open';
+    const output = alreadyOpen ? prepared : this.resolveOutput(action.portProfileId, await requestMidiAccess());
+    if (!alreadyOpen) await output.open();
     try {
-      // Note Off and MSC Stop go out without a license; the playback program decides on the same bytes by the same rule.
-      if (!isMidiAction(action) || midiMessageNeedsLicense(encodeMidiAction(action))) await requireOutputLicense();
-      this.executeSynchronous(action);
+      await output.sendWithReceipt(bytes);
       if (action.kind === 'midi.noteOn' && action.durationMs !== undefined) {
-        await new Promise<void>((resolve) => globalThis.setTimeout(resolve, action.durationMs));
-        this.send(action.portProfileId, [0x80 + action.channel - 1, action.note, 0]);
+        await new Promise<void>(resolve => globalThis.setTimeout(resolve, action.durationMs));
+        await output.sendWithReceipt([0x80 + action.channel - 1, action.note, 0]);
       }
-      return Promise.resolve();
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      if (!alreadyOpen) await output.close();
     }
-  }
-
-  private executeSynchronous(action: LinkAction): void {
-    if (!this.supports(action)) throw new Error(`MIDI 适配器不支持 ${action.kind}`);
-    switch (action.kind) {
-      case 'midi.noteOn':
-        this.send(action.portProfileId, [0x90 + action.channel - 1, action.note, action.velocity]);
-        return;
-      case 'midi.noteOff':
-        this.send(action.portProfileId, [0x80 + action.channel - 1, action.note, action.velocity]);
-        return;
-      case 'midi.controlChange':
-        this.send(action.portProfileId, [0xb0 + action.channel - 1, action.controller, action.value]);
-        return;
-      case 'midi.programChange':
-        this.send(action.portProfileId, [0xc0 + action.channel - 1, action.program]);
-        return;
-      case 'midi.showControl':
-        this.send(action.portProfileId, buildMidiShowControlMessage(action));
-        return;
-      case 'obs.setProgramScene':
-      case 'obs.setSceneItemEnabled':
-      case 'obs.setSceneItemTransform':
-      case 'obs.setSceneItemIndex':
-      case 'obs.setSourceFilterEnabled':
-      case 'obs.setInputMute':
-      case 'obs.setInputVolume':
-      case 'obs.mediaAction':
-      case 'obs.setTransition':
-      case 'obs.saveSourceScreenshot':
-        throw new Error(`MIDI 适配器不支持 ${action.kind}`);
-    }
-  }
-
-  private send(profileId: string, data: number[]): void {
-    const output = this.resolveOutput(profileId);
-    output.send(data);
   }
 
   private resolveInput(profileId: string): MidiInput {
@@ -243,9 +212,9 @@ export class LinkMidiAdapter implements LinkActionExecutor {
     });
   }
 
-  private resolveOutput(profileId: string): MidiOutput {
+  private resolveOutput(profileId: string, access = this.access): MidiOutput {
     const profile = this.requireProfile(profileId, 'output');
-    const matches = this.access ? [...this.access.outputs.values()].filter((port) => port.name === profile.portName) : [];
+    const matches = access ? [...access.outputs.values()].filter((port) => port.name === profile.portName) : [];
     if (matches.length !== 1) {
       throw new Error(matches.length === 0
         ? `MIDI 输出端口「${profile.portName}」不存在`
@@ -260,7 +229,6 @@ export class LinkMidiAdapter implements LinkActionExecutor {
     const profile = this.resolvePortProfile(profileId);
     if (!profile) throw new Error(`找不到 MIDI 端口设置：${profileId}`);
     if (profile.direction !== direction) throw new Error(`MIDI 端口设置的方向不对：${profileId}`);
-    if (!this.access) throw new Error('MIDI 还没初始化');
     return profile;
   }
 

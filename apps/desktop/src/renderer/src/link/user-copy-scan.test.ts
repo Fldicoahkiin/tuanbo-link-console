@@ -28,7 +28,7 @@ const CODE_WORDS: readonly string[] = [
   'undefined', 'null'
 ];
 /** Mixed-case names and units people see on site, which the camelCase check leaves alone. */
-const KNOWN_NAMES = new Set(['grandMA2', 'grandMA3', 'onPC', 'loopMIDI', 'macOS', 'iOS', 'iPhone', 'iPad', 'dB', 'kHz']);
+const KNOWN_NAMES = new Set(['grandMA2', 'grandMA3', 'onPC', 'loopMIDI', 'macOS', 'iOS', 'iPhone', 'iPad', 'dB', 'kHz', 'sACN']);
 /** A camelCase identifier: a lower-case start, then an upper-case letter (`itemId`, `setLightingCommand`). */
 const CAMEL = /(?<![A-Za-z0-9_])[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*(?![A-Za-z0-9_])/g;
 const CAMEL_WORD = 'camelCase';

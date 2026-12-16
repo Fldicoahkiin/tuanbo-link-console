@@ -1,3 +1,4 @@
+import { Ma2MidiLine } from './ma2-midi-line';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ma2PlaybackActionSchema, type Ma2PlaybackAction } from '@tb/schema';
@@ -10,7 +11,9 @@ export async function stopMa2ConsoleCues(connection: Pick<Ma2Telnet, 'command'>,
   const priority: Pick<Ma2Telnet, 'command'> = { command: (line, match, before) =>
     connection.command(line, match, wait => { current(); before?.(wait); }, 'stop') };
   // Release before enumerating the desk. A large Show can take a second to inspect.
-  await runMa2GuardedLua(priority, "gma.cmd('Off Timecode Thru');gma.cmd('Off Executor *.* Fade 0');gma.cmd('Off Sequence Thru Fade 0');return 'sent'", current);
+  if (connection instanceof Ma2MidiLine) {
+    if (await connection.direct('O', current, 'stop') !== 'sent') throw new Error('控台没有确认停止');
+  } else await runMa2GuardedLua(priority, "gma.cmd('Off Timecode Thru');gma.cmd('Off Executor *.* Fade 0');gma.cmd('Off Sequence Thru Fade 0');return 'sent'", current);
   const scanSlots = [
     "local o=gma.show.getobj;local pages=assert(o.handle('Page'));local n=0;",
     "for i=0,o.amount(pages)-1 do local p=o.child(pages,i);if p then ",
@@ -22,6 +25,7 @@ export async function stopMa2ConsoleCues(connection: Pick<Ma2Telnet, 'command'>,
   // can have tens of thousands of empty slots. Query current Cues only for its assignments.
   let usePageScan = false;
   const readRunning = async (): Promise<string> => {
+    if (connection instanceof Ma2MidiLine) return connection.direct('Q', current, 'stop');
     if (!usePageScan) {
       const name = `tblink_stop_${randomBytes(12).toString('hex')}`;
       const result = await runMa2GuardedLua(priority, [
@@ -76,7 +80,10 @@ export async function playMa2Cue(connection: Pick<Ma2Telnet, 'command'>, action:
   const dispatch = `gma.cmd('${command}');gma.echo('${marker}:SENT')`;
   const script = action.action === 'off' ? dispatch : `if gma.show.getobj.handle('${object}') then ${dispatch} else gma.echo('${marker}:MISSING') end`;
   const sent: { wait?: Ma2QueueWait } = {};
-  const result = await connection.command(`Lua "${script}"`, text => ma2ResponseLine(text, `${marker}:`), wait => { sent.wait = wait; beforeSend(); }, priority);
+  const result = connection instanceof Ma2MidiLine
+    ? await connection.direct('P' + (action.action === 'goto' ? 'T' : action.action === 'go' ? 'G' : options?.immediateOff ? 'F' : 'O')
+      + (action.target === 'sequence' ? action.sequence : action.executor) + (action.action === 'goto' ? ',' + action.cue : ''), wait => { sent.wait = wait; beforeSend(); }, priority)
+    : await connection.command(`Lua "${script}"`, text => ma2ResponseLine(text, `${marker}:`), wait => { sent.wait = wait; beforeSend(); }, priority);
   if (result === 'MISSING') {
     if (action.target === 'executor') throw new Error(`控台上找不到执行器 ${action.executor}。请检查控台打开的 Show 和执行器位置。要核对节目里的 Cue，请点“同步当前节目”。`);
     throw new Error(`控台上已经没有 ${object}。请检查控台打开的 Show，再点“刷新素材目录”更新素材列表。`);

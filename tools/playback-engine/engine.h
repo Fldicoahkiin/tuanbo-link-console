@@ -13,6 +13,9 @@
 #include "signal.h"
 #include "timecode.h"
 
+int print_microphones(void);
+int record_audio(const char *endpoint, const char *monitor, float gain);
+HRESULT midi_locate_current(void);
 #define RING_FRAMES 262144u
 #define PATH_BYTES 8192u
 #define DEVICE_BYTES 2048u
