@@ -26,7 +26,7 @@ test('当前 Cue：分类加号与控台拖入合并同一个时间点，保存�
     await page.getByRole('button', {name: '灯光工作台', exact: true}).click();
     await turnOffTimelineAudition(page);
     const navigation = page.getByRole('navigation', {name: '灯光素材主菜单'});
-    await expect(navigation.getByRole('button')).toHaveText(['控台素材', '编辑器画面', '预设效果', 'AI 编灯', '素材库']);
+    await expect(navigation.getByRole('button')).toHaveText(['控台素材', '编辑器画面', '预设效果', '素材库']);
     await expect(page.getByRole('button', {name: '读取控台', exact: true})).toHaveCount(0);
     await expect(page.getByRole('button', {name: 'MA2 同步', exact: true})).toHaveCount(0);
     await page.locator('.waveform-cue-point').first().click();

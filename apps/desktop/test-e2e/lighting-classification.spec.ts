@@ -41,7 +41,7 @@ for(const scaled of [false,true]) test(`${scaled ? '规定高负载' : '千条�
     const tabs = page.getByRole('navigation', { name: '灯光素材主菜单' });
     const folders = page.getByRole('navigation',{name:'素材库文件夹'});
     const folderForm = page.getByRole('form',{name:'编辑分类'});
-    await expect(tabs.getByRole('button')).toHaveText(['控台素材', '编辑器画面', '预设效果', 'AI 编灯', '素材库']);
+    await expect(tabs.getByRole('button')).toHaveText(['控台素材', '编辑器画面', '预设效果', '素材库']);
     await tabs.getByRole('button', { name: '素材库', exact: true }).click();
     await expect(page.getByRole('navigation', { name: '灯光素材子菜单' })).toHaveCount(0);
     await expect(folders).toBeHidden();

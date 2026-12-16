@@ -10,7 +10,8 @@ export default defineConfig(({ mode }) => {
   // (scripts/require-release-build.mjs).
   const release = mode === 'release';
   const pixelTest = mode === 'pixel-test';
-  const features = { __TBLINK_PIXEL_DESK__: JSON.stringify(pixelTest), __TBLINK_AI_LIGHTING__: JSON.stringify(!release) };
+  // 灯光工作台的 AI 编灯在开发和正式构建中都关闭。软件控台的场景编排独立于此开关。
+  const features = { __TBLINK_PIXEL_DESK__: JSON.stringify(pixelTest), __TBLINK_AI_LIGHTING__: 'false' };
   return {
     main: {
       define: {

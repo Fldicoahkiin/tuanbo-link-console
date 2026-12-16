@@ -17,7 +17,10 @@ test('侧栏不显示 AI 编灯，在灯光工作台可打开预设效果', asyn
     await expect(nav.getByRole('button', { name: 'AI 编灯', exact: true })).toHaveCount(0);
     await nav.getByRole('button', { name: '灯光工作台', exact: true }).click();
     await page.getByRole('button', { name: '单独编灯', exact: true }).click();
-    await page.getByRole('button', { name: '预设效果', exact: true }).click();
+    const menu = page.getByRole('navigation', { name: '灯光素材主菜单' });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('button', { name: 'AI 编灯', exact: true })).toHaveCount(0);
+    await menu.getByRole('button', { name: '预设效果', exact: true }).click();
     const workspace = page.getByRole('region', { name: '预设效果工作区' });
     const stop = workspace.getByRole('button', { name: '停止全部控台 Cue' });
     await expect(workspace.getByRole('button').first()).toHaveAccessibleName('停止全部控台 Cue');
