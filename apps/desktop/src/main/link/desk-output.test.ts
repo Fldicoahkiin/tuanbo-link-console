@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { demoDesk, deskIdle, emptyInternalPlayerState } from '@tb/core/link';
-import { createEmptyLinkProject, type DeskRoute } from '@tb/schema';
+import { createEmptyLinkProject, rundownItemSchema, type DeskRoute, type LinkProject } from '@tb/schema';
 import { DeskOutput, validateDeskRoute } from './desk-output';
 import { deskPacket, openDeskTransport } from './desk-transport';
 import { artRdm, rdmResult } from './desk-nodes';
@@ -11,7 +11,7 @@ import { needsProductLicense } from './license-access';
 
 const route: DeskRoute = { protocol: 'Art-Net', host: '127.0.0.1', start: 1, count: 1, hz: 40, port: 'COM1' };
 function setup() {
-  const project = { ...createEmptyLinkProject('节目'), playbackSource: 'internal' as const, desk: demoDesk(), schemaVersion: 20 as const };
+  const project: LinkProject & { desk: ReturnType<typeof demoDesk> } = { ...createEmptyLinkProject('节目'), playbackSource: 'internal', desk: demoDesk(), schemaVersion: 20 as const };
   const version = { sessionId: randomUUID(), revision: 0 };
   const source = { project, version, state: emptyInternalPlayerState };
   const send = vi.fn<(frame: Map<number, Uint8Array>, end?: boolean) => Promise<void>>().mockResolvedValue(undefined);
@@ -58,6 +58,87 @@ describe('软件控台实灯输出', () => {
     expect((await waiting).active).toBe(false);
     await expect(service.control({ ...start, revision: 1 })).rejects.toThrow('这版配灯');
     expect(open).not.toHaveBeenCalled();
+  });
+  it('自检和直出都核对后台版本，切换 P1 后不能打开接口', async () => {
+    const { service, start, source, open } = setup();
+    for (const kind of ['check', 'start']) {
+      await expect(service.control({ ...start, kind, revision: 2 })).rejects.toThrow('这版配灯');
+    }
+    source.project.playbackSource = 'p1';
+    for (const kind of ['check', 'start']) await expect(service.control({ ...start, kind })).rejects.toThrow('联动台播放');
+    expect(open).not.toHaveBeenCalled();
+  });
+  it('退出软件控台就取消仍在等设备表的 RDM 改址，不写下一台', async () => {
+    const { service } = setup();
+    const write = vi.fn();
+    const scanning = service.withNodes(async check => {
+      await service.stop();
+      check();
+      write();
+    });
+    await expect(scanning).rejects.toThrow('已取消');
+    expect(write).not.toHaveBeenCalled();
+  });
+  it('节目从歌曲位置取灯光，暂停保持，回跳和换歌立即定位，切工程发黑场退出', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, source, start, send, close } = setup();
+      source.project.rundown = ['a', 'b'].map((id, i) => rundownItemSchema.parse({
+        id, title: id, deskTrack: { bpm: 120, delay: 100, cues: [
+          { at: 100, slot: i ? 8 : 0, fade: 0, auto: false },
+          { at: 300, slot: i ? 0 : 8, fade: 0, auto: false }
+        ] }
+      }));
+      const dim = () => send.mock.calls.at(-1)![0].get(1)![0];
+      await service.control({ ...start, live: deskIdle });
+      expect(dim()).toBe(0);
+      source.state = { ...source.state, itemId: 'a', status: 'playing', positionMs: 199, mtcPositionMs: 480199 };
+      await vi.advanceTimersByTimeAsync(25);
+      expect(dim()).toBe(0);
+      source.state = { ...source.state, positionMs: 200, status: 'paused' };
+      await vi.advanceTimersByTimeAsync(500);
+      expect(dim()).toBeGreaterThan(0);
+      source.state = { ...source.state, positionMs: 400, status: 'playing' };
+      await vi.advanceTimersByTimeAsync(25);
+      expect(dim()).toBe(0);
+      source.state = { ...source.state, positionMs: 200 };
+      await vi.advanceTimersByTimeAsync(25);
+      expect(dim()).toBeGreaterThan(0);
+      source.state = { ...source.state, itemId: 'b' };
+      await vi.advanceTimersByTimeAsync(25);
+      expect(dim()).toBe(0);
+      source.state = { ...source.state, positionMs: 450 };
+      await vi.advanceTimersByTimeAsync(25);
+      expect(dim()).toBeGreaterThan(0);
+      source.version.sessionId = randomUUID();
+      await vi.advanceTimersByTimeAsync(25);
+      const stopped = await service.control({ kind: 'status' });
+      expect(stopped.active).toBe(false);
+      expect(stopped.error).toContain('切换');
+      expect(dim()).toBe(0);
+      expect(close).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+  it('黑场优先于还在等授权的亮灯命令，停止 sACN 时按顺序终止', async () => {
+    const { service, start, send } = setup();
+    await service.control({ ...start, route: { ...route, protocol: 'sACN' } });
+    const pending = service.control({ kind: 'mix', live: start.live }, () => Promise.resolve());
+    await service.control({ kind: 'blackout' });
+    await pending;
+    expect((await service.control({ kind: 'status' })).blackout).toBe(true);
+    await service.stop();
+    const tail = send.mock.calls.slice(-4);
+    expect(tail.map(([frame]) => frame.get(1)![0])).toEqual([0, 0, 0, 0]);
+    expect(tail.map(([, end]) => !!end)).toEqual([false, true, true, true]);
+  });
+  it('灯箱的第二个接收器也参与检查，另一域或另一台接收器可以分开用', () => {
+    const rig = demoDesk();
+    const pixel = { address: '192.168.99.13', universe: 10, universes: 1, cid: randomUUID(),
+      bindings: [{ address: route.host, port: 2, universe: 11, universes: 3 }] };
+    const desk = { ...route, protocol: 'sACN' as const, start: 10, count: 2 };
+    expect(() => validateDeskRoute(rig, desk, pixel)).toThrow('灯箱');
+    expect(() => validateDeskRoute(rig, { ...desk, count: 1 }, pixel)).not.toThrow();
+    expect(() => validateDeskRoute(rig, { ...desk, host: '192.168.99.17' }, pixel)).not.toThrow();
   });
   it('发送出错不重试，状态与日志都报告', async () => {
     const { service, start, send, log } = setup();

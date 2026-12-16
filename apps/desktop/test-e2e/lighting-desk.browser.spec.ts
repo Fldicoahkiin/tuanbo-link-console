@@ -29,9 +29,14 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
       ...Array.from({length:10},(_,i)=>({id:'d'+i,kind:'downbeat',name:'强拍',startMs:i*2000,endMs:null}))
     ]},'test');
     useDocumentStore.getState().setProject(parseLinkProject({...createEmptyLinkProject('舞台'),playbackSource:'internal',
-      schemaVersion:3, rundown:[{ id: 'item', title:'演出音乐', referenceAudio, music }]}), 'test.tblink');
-    createRoot(document.getElementById('app')).render(<LightingDesk sidebar={document.getElementById('side')}
-      player={{view,state:view.readControl(),controller:null}} notify={msg=>document.getElementById('notice').textContent=msg}/>);
+      schemaVersion:3, rundown:[
+        { id: 'item', title:'演出音乐', referenceAudio, music, playback:{volume:85,startMs:1500,endMs:0,mtcOffsetMs:480000,shortcut:'',endAction:'stop'} },
+        { id: 'disabled', title:'停用的节目', enabled:false, referenceAudio, music }
+      ]}), 'test.tblink');
+    const notify=msg=>document.getElementById('notice').textContent=msg;
+    const controller={play:async (id,at)=>notify(id+'@'+at),stop:async()=>notify('已停止')};
+    createRoot(document.getElementById('app')).render(<LightingDesk editingLocked={false} sidebar={document.getElementById('side')}
+      player={{view,state:view.readControl(),controller}} notify={notify}/>);
     `
     },
     bundle: true,
@@ -125,16 +130,27 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await btn('连续配接').click();
   await expect(page.locator('#notice')).toContainText('重叠');
   await btn('节目单').click();
+  await btn('停用的节目').click();
+  await expect(btn('GO')).toBeDisabled();
+  await btn('演出音乐').click();
+  await btn('GO').click();
+  await expect(page.locator('#notice')).toHaveText('item@1500');
   await btn('加 Cue').click();
   await expect(page.locator('.dmx-wave b')).toHaveCount(1);
   await btn('+10 ms').click();
-  await expect(page.locator('.dmx-wave b')).toHaveAttribute('data-at', '10');
+  await expect(page.locator('.dmx-wave b')).toHaveAttribute('data-at', '1510');
   const wave = page.locator('.dmx-wave');
   const box = (await wave.boundingBox())!;
   await page.locator('.dmx-wave b').dragTo(wave, { targetPosition: { x: Math.floor(box.width / 2), y: 35 } });
   await expect.poll(async () => Number(await page.locator('.dmx-wave b').getAttribute('data-at'))).toBeGreaterThan(9000);
   await btn('删除点').click();
   await expect(page.locator('.dmx-wave b')).toHaveCount(0);
+  await wave.click({ position: { x: Math.floor(box.width / 2), y: 35 } });
+  await btn('GO').click();
+  await expect(page.locator('#notice')).toHaveText(/item@(99\d\d|10000)/);
+  await btn('停止').click();
+  await btn('GO').click();
+  await expect(page.locator('#notice')).toHaveText('item@1500');
   await btn('一键编排').click();
   await expect(page.locator('.dmx-wave b').first()).toBeVisible();
   const count = await page.locator('.dmx-wave b').count();
@@ -145,6 +161,10 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await expect(page.locator('.dmx-wave b')).toHaveCount(count);
   await btn('输出').click();
   await expect(page.locator('.dmx-bytes span')).toHaveCount(512);
-  await expect(btn('开启实灯输出')).toBeVisible();
+  await expect(btn('开启实灯输出')).toBeEnabled();
+  await btn('开启实灯输出').click();
+  await expect(page.getByRole('dialog')).toContainText('127.0.0.1');
+  await btn('取消').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(errors).toEqual([]);
 });

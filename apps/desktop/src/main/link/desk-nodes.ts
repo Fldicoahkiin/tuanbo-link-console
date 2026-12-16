@@ -99,7 +99,7 @@ function broadcasts() {
     }
   return hosts;
 }
-async function inventory(s: Socket, host: string, net: number): Promise<DeskNodes> {
+async function inventory(s: Socket, host: string, net: number, check: () => void): Promise<DeskNodes> {
   const ids = new Set<string>();
   let total = 0;
   const read = (b: Buffer, r: { address: string }) => {
@@ -120,6 +120,7 @@ async function inventory(s: Socket, host: string, net: number): Promise<DeskNode
   if (!ids.size || ids.size !== total) throw new Error('没有收到完整的 RDM 灯具表，请检查节点和域');
   const result: DeskNodes = [];
   for (const uid of ids) {
+    check();
     const data = await query(s, host, artRdm(net, uid, 0x60));
     if (data.length !== 19) throw new Error(uid + ' 的设备信息不完整');
     const address = data.readUInt16BE(14),
@@ -160,7 +161,7 @@ export async function deskNodes(value: unknown, check: () => void): Promise<Desk
     }
     const { host, net } = req;
     checkDeskHost(host);
-    const devices = await inventory(s, host, net);
+    const devices = await inventory(s, host, net, check);
     if (fault) throw fault;
     if (req.kind === 'scan') return devices;
     const edits = new Map(req.changes.map((c) => [c.uid, c.address]));

@@ -97,15 +97,15 @@ export function DeskTimeline({ player, item, position, seek, commit, rig, live, 
   return <div className="dmx-timeline">
     <div className="dmx-row">
       <input type="file" multiple hidden ref={file} accept=".wav,.mp3,.m4a,.flac" onChange={e => { const files = [...e.target.files ?? []]; e.target.value = ''; void importProgramFiles(files, 'all', notify); }} />
-      <Button size="sm" variant="secondary" disabled={mediaGate.kind === 'wait'} onClick={() => file.current?.click()}>导入音乐</Button>
+      <Button size="sm" variant="secondary" disabled={locked || mediaGate.kind === 'wait'} onClick={() => file.current?.click()}>导入音乐</Button>
       <Button size="sm" variant="primary" disabled={!!button.unavailable} title={button.unavailable ?? '跟随节目播放'} onClick={play}>{held ? (state.status === 'playing' ? '暂停' : '继续') : 'GO'}</Button>
-      <Button size="sm" variant="secondary" disabled={!controller} onClick={() => { seek(0); void controller?.stop().catch(fail); }}>停止</Button>
+      <Button size="sm" variant="secondary" disabled={!controller} onClick={() => { seek(item?.playback?.startMs ?? 0); void controller?.stop().catch(fail); }}>停止</Button>
       <Button size="sm" variant="secondary" disabled={!controller || !held} onClick={() => void controller?.skip(1).catch(fail)}>下一首</Button>
       <Button size="sm" variant="secondary" aria-pressed={live.follow} onClick={() => mix({ ...live, follow: !live.follow, base: null, programmer: null })}>跟随节目</Button>
       {held && <strong>{item.title}</strong>}
       <strong>{(now / 1000).toFixed(2)} / {(length / 1000).toFixed(2)} s</strong>
       <span>{point.cue ? name(point.cue.slot) : '待命'} → {point.next ? name(point.next.slot) : '结束'}</span>
-      {item && <Button size="sm" variant="secondary" disabled={beats.busy || beats.blocked || !source} onClick={beats.simple.offer === 'ready' ? beats.simple.run : beats.start}>{beats.busy ? '识别中' : beats.simple.offer === 'ready' ? '简易检测' : beats.data?.bpm ? Math.round(beats.data.bpm) + ' BPM' : '识别节拍'}</Button>}
+      {item && <Button size="sm" variant="secondary" disabled={locked || beats.busy || beats.blocked || !source} onClick={beats.simple.offer === 'ready' ? beats.simple.run : beats.start}>{beats.busy ? '识别中' : beats.simple.offer === 'ready' ? '简易检测' : beats.data?.bpm ? Math.round(beats.data.bpm) + ' BPM' : '识别节拍'}</Button>}
       <Button variant="secondary" size="sm" disabled={disabled} onClick={() => void generate('local')}>{range ? '重排选区' : '一键编排'}</Button>
     </div>
     {error && <div role="alert">{error}</div>}
