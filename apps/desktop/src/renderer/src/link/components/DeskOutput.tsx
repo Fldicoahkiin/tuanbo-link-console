@@ -19,7 +19,7 @@ export function DeskOutputPanel({ control, status, live, fail, rig, locked }: De
   const [addresses, edit] = useState<Record<string, number>>({});
   const gate = useShowGate('desk.configure');
   const internal = useDocumentStore(s => s.project?.playbackSource === 'internal');
-  const configured = useDocumentStore(s => !!s.project?.desk);
+  const configured = useDocumentStore(s => !!s.project?.desk?.fixtures.length);
   const change = (patch: Partial<DeskRoute>) => { invalidateDeskCheck(); set({ ...route, ...patch }); list([]); edit({}); };
   const changes = nodes.flatMap(n => n.uid && n.address && n.footprint && addresses[n.uid] !== undefined && addresses[n.uid] !== n.address
     ? [{ uid: n.uid, from: n.address, footprint: n.footprint, address: addresses[n.uid]! }] : []);
@@ -36,7 +36,7 @@ export function DeskOutputPanel({ control, status, live, fail, rig, locked }: De
   const run = async (start: boolean) => {
     try {
       const { project, revision, sessionId } = useDocumentStore.getState();
-      if (!project?.desk) throw new Error('请先将配灯保存到工程');
+      if (!project?.desk?.fixtures.length) throw new Error('请先将配灯保存到工程');
       const targetRoute = deskRouteSchema.safeParse({
         ...route,
         host: route.protocol === 'USB' && !deskRouteSchema.shape.host.safeParse(route.host).success ? initial.host : route.host,
@@ -57,7 +57,7 @@ export function DeskOutputPanel({ control, status, live, fail, rig, locked }: De
   return <div className="dmx-list">
     <p>{status.error || status.message} · {status.sent} 帧</p>
     {gate.kind === 'wait' && <p>{gate.message}</p>}
-    {!internal ? <p>请打开联动台播放工程，再自检或开启实灯。</p> : !configured && <p>请先采用示例舞台或完成配灯。</p>}
+    {!internal ? <p>请打开联动台播放工程，再自检或开启实灯。</p> : !configured && <p>请先在工程中配灯或采用示例舞台，再自检或开启实灯。</p>}
     <fieldset disabled={busy || locked || gate.kind === 'wait'}>
       <div className="dmx-row"><Select width="auto" aria-label="输出协议" value={route.protocol} onChange={e => {
         const protocol = e.target.value as DeskRoute['protocol']; change({ protocol, count: 1, start: protocol === 'sACN' ? 1 : 0 });

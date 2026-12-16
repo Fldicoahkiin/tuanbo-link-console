@@ -3,7 +3,7 @@ import { zipSync } from 'fflate';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
 
-async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'internal') {
+async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'internal', openProject = true) {
   const bundle = await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -28,7 +28,7 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
     import { useShowStateStore } from './src/renderer/src/link/stores/show-state-store';
     import { keyRouter } from './src/renderer/src/link/keys/key-router';
     keyRouter.install(window);
-    keyRouter.setPage('project');
+    keyRouter.setPage('lighting');
     const view=new PlayerViewStore();
     window.addEventListener('test-running',()=>useShowStateStore.setState({show:{phase:'running',source:'internal',itemId:'item',program:null}}));
     window.addEventListener('test-idle',()=>useShowStateStore.setState({show:{phase:'idle',program:null}}));
@@ -37,7 +37,7 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
       ...Array.from({length:40},(_,i)=>({id:'b'+i,kind:'beat',name:'拍点',startMs:i*500,endMs:null})),
       ...Array.from({length:10},(_,i)=>({id:'d'+i,kind:'downbeat',name:'强拍',startMs:i*2000,endMs:null}))
     ]},'test');
-    useDocumentStore.getState().setProject(parseLinkProject({...createEmptyLinkProject('舞台'),playbackSource:${JSON.stringify(playbackSource)},
+    if (${openProject}) useDocumentStore.getState().setProject(parseLinkProject({...createEmptyLinkProject('舞台'),playbackSource:${JSON.stringify(playbackSource)},
       schemaVersion:3, rundown:[
         { id: 'item', title:'演出音乐', referenceAudio, music, playback:{volume:85,startMs:1500,endMs:0,mtcOffsetMs:480000,shortcut:'',endAction:'stop'} },
         { id: 'disabled', title:'停用的节目', enabled:false, referenceAudio, music }
@@ -50,6 +50,7 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
       return <>
         <TitlebarStatus player={{view,state:view.readControl(),controller}} onSettings={()=>notify('打开了设置')}/>
         <button onClick={()=>useDocumentStore.getState().undo()}>撤销导入</button>
+        <button onClick={()=>useDocumentStore.getState().redo()}>重做导入</button>
         <div style={{display:'grid',gridTemplateRows:'50px'}}>{track && <DeskCueLane track={track} scale={50} duration={20000}
           view={{left:0,width:1000}} playing={false} seek={ms=>notify('定位'+ms)} />}</div>
       </>;
@@ -58,6 +59,7 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
     const root=createRoot(document.getElementById('app'));
     window.addEventListener('test-leave',()=>root.unmount());
     root.render(<LightingDesk editingLocked={false} sidebar={document.getElementById('side')}
+      create={()=>notify('新建')} open={()=>notify('打开')} write={()=>notify('保存')}
       player={{view,state:view.readControl(),controller}} notify={notify}/>);
     `
     },
@@ -126,7 +128,7 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
   await page.addStyleTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.css'))!.text });
   await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js'))!.text });
   const btn = (name: string) => page.getByRole('button', { name, exact: true });
-  await expect(btn('采用示例舞台'))
+  await expect(btn('试用示例舞台'))
     .toBeVisible({ timeout: 4500 })
     .catch((e) => {
       throw new Error(String(e) + ' ' + errors.join());
@@ -134,12 +136,131 @@ async function deskPage(page: Page, playbackSource: 'internal' | 'p1' = 'interna
   return { btn, errors };
 }
 
+test('未开工程时默认空白，可以单独试用和退出示例', async ({ page }) => {
+  const { btn, errors } = await deskPage(page, 'internal', false);
+  await expect(btn('打开工程')).toBeVisible();
+  await expect(page.locator('.dmx-plot g')).toHaveCount(0);
+  await btn('试用示例舞台').click();
+  await expect(page.locator('.dmx-plot g')).toHaveCount(22);
+  await expect(btn('采用示例舞台')).toHaveCount(0);
+  await btn('退出示例').click();
+  await expect(btn('试用示例舞台')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('示例可试调，未采用时不写工程、不允许加点、编排或直出', async ({ page }, info) => {
+  const { btn, errors } = await deskPage(page);
+  const badge = page.locator('.titlebar-overview');
+  await expect(page.locator('.dmx-wave canvas')).toBeVisible();
+  await expect(page.locator('.dmx-plot g')).toHaveCount(0);
+  await expect(btn('加 Cue')).toBeDisabled();
+  await expect(btn('一键编排')).toBeDisabled();
+  await page.screenshot({ path: info.outputPath('empty.png') });
+  await btn('读取本机 MA2 灯位').click();
+  await expect(page.getByLabel('核对 MA2 灯位')).toContainText('缺少灯位');
+  await btn('取消导入').click();
+  await btn('试用示例舞台').click();
+  await page.locator('.dmx-grid button').nth(1).click();
+  await page.getByLabel('场景名称').fill('仅试用');
+  await btn('改名').click();
+  await expect(page.locator('.dmx-grid')).toContainText('仅试用');
+  await expect(btn('加 Cue')).toBeDisabled();
+  await expect(btn('一键编排')).toBeDisabled();
+  await btn('节目单').click();
+  await expect(btn('AI 分析乐句')).toBeDisabled();
+  await expect(btn('AI 编排')).toBeDisabled();
+  await btn('输出').click();
+  await expect(btn('开启实灯输出')).toBeDisabled();
+  await expect(btn('扫描起始域 RDM')).toBeDisabled();
+  await expect(badge).not.toContainText('软件控台');
+  await btn('退出示例').click();
+  await btn('试用示例舞台').click();
+  await expect(page.locator('.dmx-grid')).not.toContainText('仅试用');
+  await btn('采用示例舞台').click();
+  await expect(btn('加 Cue')).toBeEnabled();
+  await expect(badge).toContainText('软件控台');
+  await btn('撤销导入').click();
+  await expect(btn('试用示例舞台')).toBeVisible();
+  await expect(btn('加 Cue')).toBeDisabled();
+  await expect(badge).not.toContainText('软件控台');
+  await btn('试用示例舞台').click();
+  await page.locator('.dmx-grid button').nth(2).click();
+  await btn('重做导入').click();
+  await expect(btn('退出示例')).toHaveCount(0);
+  await expect(page.locator('.dmx-grid [aria-pressed="true"]')).toHaveCount(0);
+  await btn('撤销导入').click();
+  await expect(btn('试用示例舞台')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('时间线共用吸附、缩放和逐帧定位，按选中场景打点，切歌后选区独立', async ({ page }, info) => {
+  const { btn, errors } = await deskPage(page);
+  await btn('试用示例舞台').click();
+  await btn('采用示例舞台').click();
+  await page.locator('.dmx-grid button').nth(1).click();
+  await expect(page.getByLabel('灯光点场景')).toHaveValue('1');
+  const wave = page.locator('.dmx-wave');
+  const cue = wave.locator('[data-at]');
+  const width = () => wave.locator('.timeline-content').evaluate(el => el.clientWidth);
+  const fit = await width();
+  await wave.locator('.dmx-music').click();
+  await expect(wave).toBeFocused();
+  await page.keyboard.press('n');
+  await expect(btn('吸附')).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('n');
+  await page.keyboard.press('Control+Equal');
+  await expect.poll(width).toBeGreaterThan(fit);
+  await page.keyboard.press('Shift+z');
+  await expect.poll(width).toBe(fit);
+  await page.keyboard.press('m');
+  await expect(cue).toHaveAttribute('data-at', '10000');
+  await expect(cue).toContainText('水波');
+  await expect(page.locator('#shared .desk-cue-lane')).toContainText('水波');
+  await page.screenshot({ path: info.outputPath('timeline.png') });
+  await page.getByLabel('渐变 ms').focus();
+  await page.keyboard.press('Delete');
+  await expect(cue).toHaveCount(1);
+  const marker = (await cue.boundingBox())!;
+  await page.mouse.move(marker.x + 6, marker.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(marker.x - 90, marker.y + 8);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(cue).toHaveAttribute('data-at', '10000');
+  await cue.click();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Space');
+  await expect(page.locator('#notice')).toHaveText(/item@100(33|40|42)/);
+  await cue.click();
+  await page.keyboard.press('Delete');
+  await expect(cue).toHaveCount(0);
+  const music = wave.locator('.dmx-music');
+  await music.dragTo(music, { sourcePosition: { x: 56, y: 15 }, targetPosition: { x: 270, y: 15 } });
+  await expect(btn('重排选区')).toBeVisible();
+  await btn('停用的节目').click();
+  await expect(btn('一键编排')).toBeVisible();
+  await expect(page.locator('.dmx-song-tools')).toContainText('停用的节目');
+  await expect(wave.locator('.dmx-region')).toHaveCount(0);
+  for (const size of [1024, 1280, 1536, 1920]) {
+    await page.setViewportSize({ width: size, height: 720 });
+    await expect.poll(() => page.locator('.dmx-timeline').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+  await page.evaluate(() => {
+    document.documentElement.dir = 'rtl';
+    document.documentElement.style.zoom = '200%';
+  });
+  await expect(wave.locator('.timeline-viewport')).toHaveCSS('direction', 'ltr');
+  await expect.poll(() => page.locator('.dmx-timeline').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test('P1 工程保留离线编排，播放键、输出自检和实灯都不可用', async ({ page }) => {
   const { btn, errors } = await deskPage(page, 'p1');
+  await btn('试用示例舞台').click();
   await btn('采用示例舞台').click();
   await btn('节目单').click();
   await btn('加 Cue').click();
-  await expect(page.locator('.dmx-wave b')).toHaveCount(1);
+  await expect(page.locator('.dmx-wave [data-at]')).toHaveCount(1);
   await expect(btn('GO')).toBeDisabled();
   await expect(btn('停止')).toBeDisabled();
   await btn('输出').click();
@@ -150,6 +271,7 @@ test('P1 工程保留离线编排，播放键、输出自检和实灯都不可�
 
 test('空格使用控台位置，停止键回到起播点，独立窗在配接页也能更新并手动关闭', async ({ page }) => {
   const { btn, errors } = await deskPage(page);
+  await btn('试用示例舞台').click();
   await btn('采用示例舞台').click();
   const wave = page.locator('.dmx-wave');
   await wave.click({ position: { x: Math.floor((await wave.boundingBox())!.width / 2), y: 28 } });
@@ -181,6 +303,7 @@ test('模拟实灯只在确认后打开，切页保持，退出只停直出，�
   const { btn, errors } = await deskPage(page);
   await page.evaluate(() => { document.body.dataset.simulate = 'true'; });
   const body = page.locator('body');
+  await btn('试用示例舞台').click();
   await btn('采用示例舞台').click();
   await btn('节目单').click();
   await page.getByLabel('本机 Ollama 模型').fill('测试模型');
@@ -233,6 +356,7 @@ test('空白工程从第三格开始记录，删除后清掉亮灯选择，引�
 
 test('开始播放后不接收晚到的编排结果，保留节目单的设置', async ({ page }) => {
   const { btn, errors } = await deskPage(page);
+  await btn('试用示例舞台').click();
   await btn('采用示例舞台').click();
   await btn('节目单').click();
   await page.getByLabel('本机 Ollama 模型').fill('测试模型');
@@ -272,6 +396,7 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await expect(page.locator('.titlebar-overview')).toContainText('软件控台');
   await btn('撤销导入').click();
   await expect(page.locator('.titlebar-overview')).not.toContainText('软件控台');
+  await btn('试用示例舞台').click();
   await btn('采用示例舞台').click();
   await expect(btn('保存工程')).toBeVisible();
   await expect(page.locator('.dmx-grid button')).toHaveCount(24);
@@ -329,15 +454,15 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText('item@1500');
   await btn('加 Cue').click();
-  await expect(page.locator('.dmx-wave b')).toHaveCount(1);
+  await expect(page.locator('.dmx-wave [data-at]')).toHaveCount(1);
   await btn('+10 ms').click();
-  await expect(page.locator('.dmx-wave b')).toHaveAttribute('data-at', '1510');
+  await expect(page.locator('.dmx-wave [data-at]')).toHaveAttribute('data-at', '1510');
   const wave = page.locator('.dmx-wave');
   const box = (await wave.boundingBox())!;
-  await page.locator('.dmx-wave b').dragTo(wave, { targetPosition: { x: Math.floor(box.width / 2), y: 35 } });
-  await expect.poll(async () => Number(await page.locator('.dmx-wave b').getAttribute('data-at'))).toBeGreaterThan(9000);
+  await page.locator('.dmx-wave [data-at]').dragTo(wave, { sourcePosition: { x: 3, y: 9 }, targetPosition: { x: Math.floor(box.width / 2), y: 35 } });
+  await expect.poll(async () => Number(await page.locator('.dmx-wave [data-at]').getAttribute('data-at'))).toBeGreaterThan(9000);
   await btn('删除点').click();
-  await expect(page.locator('.dmx-wave b')).toHaveCount(0);
+  await expect(page.locator('.dmx-wave [data-at]')).toHaveCount(0);
   await wave.click({ position: { x: Math.floor(box.width / 2), y: 35 } });
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText(/item@(99\d\d|10000)/);
@@ -345,17 +470,17 @@ test('软件控台 1280×720 离线预演、场景、灯库、配接与黑场', 
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText('item@1500');
   await btn('一键编排').click();
-  await expect(page.locator('.dmx-wave b').first()).toBeVisible();
-  const count = await page.locator('.dmx-wave b').count();
+  await expect(page.locator('.dmx-wave [data-at]').first()).toBeVisible();
+  const count = await page.locator('.dmx-wave [data-at]').count();
   expect(count).toBeGreaterThanOrEqual(3);
   await btn('AI 分析乐句').click();
   await expect(page.getByText(/乐句分析 ·/)).toBeVisible();
   await btn('AI 编排').click();
-  await expect(page.locator('.dmx-wave b')).toHaveCount(count);
+  await expect(page.locator('.dmx-wave [data-at]')).toHaveCount(count);
   await page.getByLabel('延迟 ms').fill('200');
-  const shared = page.locator('.desk-cue-lane button').first();
-  const expected = Number(await page.locator('.dmx-wave b').first().getAttribute('data-at')) + 200;
-  await page.locator('.dmx-wave b').first().click();
+  const shared = page.locator('#shared .desk-cue-lane button').first();
+  const expected = Number(await page.locator('.dmx-wave [data-at]').first().getAttribute('data-at')) + 200;
+  await page.locator('.dmx-wave [data-at]').first().click();
   await btn('GO').click();
   await expect(page.locator('#notice')).toHaveText('item@' + expected);
   await btn('停止').click();

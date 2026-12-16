@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Box, Grid2X2, ListMusic, MapPin, MonitorPlay, Network, SlidersHorizontal, SquareLibrary, Save } from 'lucide-react';
-import { deskEditCommand, demoDesk, deskIdle, renderDesk, type DeskFrame } from '@tb/core/link';
+import { deskEditCommand, demoDesk, emptyDesk, deskIdle, renderDesk, type DeskFrame } from '@tb/core/link';
 import { lightingDeskSchema, type DeskStatus, type DeskTrack, type DmxRequest, type DmxLive, type LightingDesk as Rig } from '@tb/schema';
 import { deskSending, observeDesk, useDeskObservation, useDeskStatusStore } from '../stores/desk-status-store';
 import { useSelectedProgram } from '../useSelectedProgram';
@@ -57,6 +57,7 @@ function Preview({ page, player, live, track, position, output, monitor, watch, 
   const frame = renderDesk(rig, live, ms, !output || moving ? track : undefined);
   const data = { lamps: frame.lamps, ms, width: rig.width, depth: rig.depth };
   useEffect(() => { channel.current?.postMessage(data); });
+  if (!rig.fixtures.length && page !== '输出') return null;
   const plot = <DeskPlot {...props} frame={frame} />;
   const stage = <DeskStage data={data} />;
   if (page === '输出') return <DMX frame={frame} full />;
@@ -68,29 +69,42 @@ function Preview({ page, player, live, track, position, output, monitor, watch, 
     <DMX frame={frame} full={false} />
   </div>;
 }
-export default function LightingDesk({ editingLocked, player, sidebar, create, open, write, notify }: Props) {
-  const project = useDocumentStore(s => s.project);
-  const [sample, setSample] = useState(demoDesk);
-  const rig = project?.desk ?? sample;
-  const [page, show] = useState<Page>('控台');
+function useDeskStage(saved: Rig | undefined) {
+  const [blank] = useState(emptyDesk);
+  const [sample, setSample] = useState<Rig | null>(null);
+  const previewing = sample !== null && !saved;
+  const rig = saved ?? sample ?? blank;
   const [ids, select] = useState<string[]>(() => rig.fixtures.map(f => f.id));
-  const [live, update] = useState<DmxLive>({ ...deskIdle, follow: !!project?.desk, base: project?.desk ? null : 0 });
+  const [live, update] = useState<DmxLive>(deskIdle);
   // Changes through undo and redo reach us here too. Never let a recycled slot or fixture inherit a live selection.
   const [previousRig, rememberRig] = useState(rig);
-  if (rig !== previousRig) {
+  if (sample && saved) {
+    // Redo may restore a saved stage while a different sample is open.
+    setSample(null);
+    rememberRig(rig);
+    select([]);
+    update({ ...deskIdle, master: live.master, blackout: live.blackout });
+  } else if (rig !== previousRig) {
     rememberRig(rig);
     const fixtures = new Set(rig.fixtures.map(f => f.id));
     const slots = new Set(rig.scenes.map(s => s.slot));
     const retained = live.programmer?.fixtures.filter(id => fixtures.has(id));
-    const backToSample = rig === sample && previousRig !== sample;
-    select(backToSample ? [...fixtures] : ids.filter(id => fixtures.has(id)));
+    const reset = rig === blank || previousRig === blank;
+    select(ids.filter(id => fixtures.has(id)));
     update({
       ...live,
-      base: !backToSample && live.base !== null && slots.has(live.base) ? live.base : null,
-      overlays: backToSample ? [] : live.overlays.filter(slot => slots.has(slot)),
-      programmer: !backToSample && live.programmer && retained?.length ? { ...live.programmer, fixtures: retained } : null
+      base: live.base !== null && slots.has(live.base) ? live.base : null,
+      overlays: live.overlays.filter(slot => slots.has(slot)),
+      programmer: !reset && live.programmer && retained?.length ? { ...live.programmer, fixtures: retained } : null
     });
   }
+  return { sample, setSample, previewing, rig, ids, select, live, update };
+}
+
+export default function LightingDesk({ editingLocked, player, sidebar, create, open, write, notify }: Props) {
+  const project = useDocumentStore(s => s.project);
+  const { sample, setSample, previewing, rig, ids, select, live, update } = useDeskStage(project?.desk);
+  const [page, show] = useState<Page>('控台');
   const observation = useDeskObservation();
   const status = observation?.output ?? initial;
   const [monitor, watch] = useState(false);
@@ -141,20 +155,33 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
     if (opening) { void control({ kind: 'stop' }); return; }
     if (status.active && observation?.phase !== 'stopping' && observation?.phase !== 'unknown') void control(!live.blackout && next.blackout ? { kind: 'blackout' } : { kind: 'mix', live: next });
   };
-  const save = (next: Rig, track?: DeskTrack) => {
+  // Only explicit adoption may take a trial rig across the project boundary.
+  const save = (next: Rig, track?: DeskTrack, adopt = false) => {
     try {
       if (project !== useDocumentStore.getState().project) throw new Error('工程已经修改，请重新操作');
       if (editingLocked) throw new Error('P1 正在跟随，停止后再修改工程');
       if (deskSending(useDeskStatusStore.getState().last)) throw new Error('请先停止实灯输出再修改配灯和节目');
       const checked = lightingDeskSchema.safeParse(next);
       if (!checked.success) throw new Error(checked.error.issues[0]?.message);
-      if (!project) { setSample(checked.data); return true; }
+      if (previewing && !adopt) {
+        if (track) throw new Error('请先采用示例舞台，再给节目加灯光点。');
+        setSample(current => current === sample ? checked.data : current);
+        return true;
+      }
+      if (!project) throw new Error('请先新建或打开工程。');
+      if (track && (!project.desk || next !== project.desk)) throw new Error('请先完成配灯，再编排节目。');
       useDocumentStore.getState().execute(deskEditCommand(next, track && item ? { id: item.id, track } : undefined));
       return true;
     } catch (e) { fail(e); return false; }
   };
   const props = { rig, save, fail, locked, live, mix, ids, select };
   const clearMix = () => mix({ ...deskIdle, master: live.master, blackout: live.blackout });
+  const trial = (next: Rig | null) => {
+    setSample(next);
+    select(next?.fixtures.map(f => f.id) ?? []);
+    mix({ ...deskIdle, master: live.master, blackout: live.blackout, follow: !next, base: next ? 0 : null });
+    show('控台');
+  };
   const position = cursor.id === item?.id ? cursor.at : item?.playback?.startMs ?? 0;
   // The stopped cursor is a one-shot start position. Stop, Escape and natural song end share the same reset.
   useEffect(() => {
@@ -162,8 +189,23 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
   }, [held, cursor.id, item?.id]);
   const tools = (node: ReactNode) => sidebar ? createPortal(node, sidebar) : node;
   const board = page === '控台' || page === '场景';
+  const setup = !previewing && (!project || (!rig.fixtures.length && (board || page === '平面图' || page === '3D 舞台')));
   const viewport = board || page === '平面图' || page === '3D 舞台' || page === '输出';
-  const timeline = <DeskTimeline {...props} key={item?.id} player={player} item={item} notify={notify} expanded={page === '节目单'} position={position}
+  const accept = (next: Rig, lamps: string[]) => {
+    if (!save(next)) return false;
+    select(lamps); clearMix();
+    notify('已导入 ' + lamps.length + ' 台灯，请在灯库核对新灯型。');
+    return true;
+  };
+  const start = (imports?: ReactNode, busy = false) => <div className="dmx-setup">
+    <p>{project ? '还没有配灯。可以手动配接，也可以从本机 onPC 或 XML 导入灯位。' : '新建或打开工程，给节目配灯。也可以先试用示例舞台。'}</p>
+    <div className="dmx-row">
+      {project && <Button size="sm" variant="primary" disabled={locked || busy} onClick={() => show('配接')}>{project.desk ? '继续配灯' : '空白配灯'}</Button>}
+      {imports}
+    </div>
+    {!project?.desk && <Button size="sm" variant="ghost" disabled={locked || busy} onClick={() => trial(demoDesk())}>试用示例舞台</Button>}
+  </div>;
+  const timeline = <DeskTimeline {...props} locked={locked || previewing} key={item?.id + (previewing ? ':sample' : ':project')} player={player} item={item} notify={notify} expanded={page === '节目单'} position={position}
     seek={at => seek({ id: item?.id ?? '', at })} commit={track => save(rig, track)} />;
   return <section className="dmx" aria-label="软件控台工作区">
     {tools(<nav className="dmx-nav">{pages.map(([name, icon]) =>
@@ -171,30 +213,35 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
       <div className="dmx-songs">{project?.rundown.map(s => <Button variant="ghost" key={s.id} title={s.title} aria-pressed={selected === s.id} onClick={() => choose(s.id)}>{s.title}</Button>)}</div>
     </nav>)}
     <header className="dmx-row">
-      <span data-active={status.active}>{observation?.phase === 'unknown' ? '输出状态无法确认' : observation?.phase === 'stopping' ? '正在停止输出' : opening ? '正在开启，调整灯光会取消' : status.active ? '实灯输出 · ' + status.sent + ' 帧' : project?.desk ? '离线预演' : project ? '示例舞台' : '示例舞台 · 未保存'}</span>
-      {!project ? <><Button size="sm" variant="secondary" onClick={create}>新建工程</Button><Button size="sm" variant="secondary" onClick={open}>打开工程</Button></> :
-        !project.desk ? <><Button size="sm" variant="secondary" disabled={locked} onClick={() => save(rig)}>采用示例舞台</Button>
-          <Button size="sm" variant="secondary" disabled={locked} onClick={() => { if (save({ ...rig, scenes: [], fixtures: [] })) { select([]); clearMix(); show('配接'); } }}>空白配灯</Button></> :
-          <Button size="sm" variant="secondary" icon={Save} onClick={write}>保存工程</Button>}
-      <Button variant="secondary" size="sm" onClick={() => void control({ kind: 'monitor', open: !monitor })}>{monitor ? '关闭独立窗' : '独立 3D 窗'}</Button>
+      <span data-active={status.active}>{observation?.phase === 'unknown' ? '输出状态无法确认' : observation?.phase === 'stopping' ? '正在停止输出' : opening ? '正在开启，调整灯光会取消' : status.active ? '实灯输出 · ' + status.sent + ' 帧' : previewing ? '示例试用 · 仅预演' : '离线预演'}</span>
+      {previewing && <>
+        {project && <Button size="sm" variant="primary" disabled={locked} onClick={() => {
+          if (save(rig, undefined, true)) { setSample(null); clearMix(); show('控台'); }
+        }}>采用示例舞台</Button>}
+        <Button size="sm" variant="secondary" onClick={() => trial(null)}>退出示例</Button>
+      </>}
+      {!project && <><Button size="sm" variant="secondary" onClick={create}>新建工程</Button><Button size="sm" variant="secondary" onClick={open}>打开工程</Button></>}
+      {project?.desk && <Button size="sm" variant="secondary" icon={Save} onClick={write}>保存工程</Button>}
+      <Button variant="secondary" size="sm" disabled={!monitor && !rig.fixtures.length} onClick={() => void control({ kind: 'monitor', open: !monitor })}>{monitor ? '关闭独立窗' : '独立 3D 窗'}</Button>
       <label>总控<input type="range" min="0" max="1" step=".01" value={live.master} onChange={e => mix({ ...live, master: +e.target.value })} />{Math.round(live.master * 100)}%</label>
       <Button size="sm" variant={live.blackout ? 'danger' : 'secondary'} aria-pressed={live.blackout} onClick={() => mix({ ...live, blackout: !live.blackout })}>{live.blackout ? '恢复亮灯' : '黑场'}</Button>
       {sending && <Button size="sm" variant="danger" onClick={() => void control({ kind: 'stop' })}>{opening ? '取消开启' : '停止输出'}</Button>}
     </header>
     {status.error && <span role="alert">{status.error}</span>}
-    <div className="dmx-main" data-page={page} hidden={page === '节目单' && !!project}>
-      {(viewport || monitor) && <Preview {...props} page={page} player={player} track={item?.deskTrack} position={position} output={sending} monitor={monitor} watch={watch} />}
-      {board && <DeskScenes {...props} />}
-      {(board || page === '平面图') && <DeskProgrammer {...props} />}
-      {page === '配接' && <fieldset className="dmx-list" disabled={locked}>{project ? <DeskStageImport {...props} sample={!project.desk} accept={(next, lamps) => {
-        if (!save(next)) return false;
-        select(lamps); clearMix();
-        notify('已导入 ' + lamps.length + ' 台灯，请在灯库核对新灯型。');
-        return true;
-      }}><DeskPatch {...props} /></DeskStageImport> : <DeskPatch {...props} />}</fieldset>}
-      {page === '灯库' && <DeskLibrary {...props} />}
-      {page === '输出' && <DeskOutputPanel {...props} control={control} status={status} />}
-      {page === '节目单' && !project && <p>请先新建或打开工程，再导入音乐和编排节目。</p>}
+    <div className="dmx-main" data-page={setup ? 'setup' : page} hidden={page === '节目单' && !!project}>
+      {((viewport && !setup) || monitor) && <Preview {...props} page={page} player={player} track={item?.deskTrack} position={position} output={sending} monitor={monitor} watch={watch} />}
+      {setup && (project ? <div className="dmx-list dmx-start"><DeskStageImport {...props} accept={accept}>{start}</DeskStageImport></div> : start())}
+      {!setup && <>
+        {board && <DeskScenes key={previewing ? 'sample' : 'project'} {...props} />}
+        {(board || page === '平面图') && <DeskProgrammer {...props} />}
+        {page === '配接' && <fieldset className="dmx-list" disabled={locked}>{project && !previewing ? <DeskStageImport {...props} accept={accept}>
+          {(buttons, busy) => <><div className="dmx-row">{buttons}{!busy && <span>在 onPC 选本机盘，或同时选择 Fixture 和 Group 文件。灯组可选。</span>}</div>
+            {!busy && <DeskPatch {...props} />}</>}
+        </DeskStageImport> : <DeskPatch {...props} />}</fieldset>}
+        {page === '灯库' && <DeskLibrary {...props} />}
+        {page === '输出' && <DeskOutputPanel {...props} locked={locked || previewing} control={control} status={status} />}
+        {page === '节目单' && !project && <p>请先新建或打开工程，再导入音乐和编排节目。</p>}
+      </>}
     </div>
     {project && timeline}
   </section>;

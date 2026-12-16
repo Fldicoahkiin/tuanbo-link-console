@@ -12,6 +12,7 @@ type Props = {
   duration: number;
   playing: boolean;
   seek: (ms: number) => void;
+  edit?: { selected: number | null; pick: (at: number, ms: number) => void };
 };
 
 export function deskCueWindow({ track, view, scale, duration }: Pick<Props, 'track' | 'view' | 'scale' | 'duration'>) {
@@ -38,7 +39,12 @@ export function DeskCueLane(props: Props) {
       const name = names.get(cue.slot) ?? '场景 ' + (cue.slot + 1);
       const label = '软件控台 · ' + name + ' · ' + (ms / 1000).toFixed(3) + ' 秒';
       return <Button key={ms} variant="ghost" aria-label={label} title={label + ' · 延迟 ' + props.track.delay + ' ms · 渐变 ' + cue.fade + ' ms'}
-        style={{ left, width }} disabled={props.playing} onClick={() => props.seek(ms)}>
+        data-at={props.edit ? cue.at : undefined} aria-pressed={props.edit ? props.edit.selected === cue.at : undefined}
+        style={{ left, width }} disabled={props.playing} onClick={event => {
+          if (!props.edit) props.seek(ms);
+          else if (!event.detail) props.edit.pick(cue.at, ms);
+        }}>
+        {props.edit && <small>{cue.slot + 1}</small>}
         <span>{name}</span>
       </Button>;
     })}

@@ -7,20 +7,18 @@ import { Button, Select } from '../ui';
 
 type Props = {
   rig: LightingDesk;
-  sample: boolean;
   locked: boolean;
   accept: (rig: LightingDesk, ids: string[]) => boolean;
   fail: (e: unknown) => void;
 };
 const batch = 32;
-function StagePreview({ rig, sample, locked, snapshot, accept, reset }: Props & { snapshot: DeskStageSnapshot; reset: () => void }) {
+function StagePreview({ rig, locked, snapshot, accept, reset }: Props & { snapshot: DeskStageSnapshot; reset: () => void }) {
   const [base, setBase] = useState<0 | 1>(1);
   const [group, pick] = useState(0);
   const [page, at] = useState(0);
   const [ignored, exclude] = useState(new Set<string>());
   const [mapping, assign] = useState(new Map<string, DeskMapping>());
-  const target = useMemo(() => sample ? { ...rig, fixtures: [], scenes: [] } : rig, [rig, sample]);
-  const rows = useMemo(() => deskStageRows(target, snapshot.inventory, base), [target, snapshot, base]);
+  const rows = useMemo(() => deskStageRows(rig, snapshot.inventory, base), [rig, snapshot, base]);
   const groups = snapshot.inventory.candidates.filter(g => g.source === 'group' && g.group);
   const members = new Set(groups.find(g => g.group === group)?.ids);
   const visible = group ? rows.filter(row => members.has(row.source.id)) : rows;
@@ -30,7 +28,7 @@ function StagePreview({ rig, sample, locked, snapshot, accept, reset }: Props & 
     assign(new Map(mapping).set(type, { profile: '', mount: '', ...mapping.get(type), ...patch }));
   }
   const preview = () => {
-    try { return { next: importDeskStage(target, selected, mapping) }; }
+    try { return { next: importDeskStage(rig, selected, mapping) }; }
     catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
   };
   const { next, error } = preview();
@@ -46,7 +44,7 @@ function StagePreview({ rig, sample, locked, snapshot, accept, reset }: Props & 
       </Select>
       <Button size="sm" variant="ghost" onClick={reset}>取消导入</Button>
     </div>
-    <p>{!groups.length && '未读到灯组。'}{sample ? '只采用导入的灯具，不带入示例场景。' : '只追加新灯，保留已有灯具和场景。'}
+    <p>{!groups.length && '未读到灯组。'}只追加新灯，保留已有灯具和场景。
       请核对域和地址，按灯型选择安装方向。水平和俯仰从 0° 开始，导入后可在配接里调整。</p>
     <div className="dmx-stage-map">
       {types.map(type => <div className="dmx-row" key={type}><span>{type}</span>
@@ -88,7 +86,7 @@ function StagePreview({ rig, sample, locked, snapshot, accept, reset }: Props & 
   </section>;
 }
 
-export function DeskStageImport(props: Props & { children: React.ReactNode }) {
+export function DeskStageImport(props: Props & { children: (buttons: React.ReactNode, busy: boolean) => React.ReactNode }) {
   const input = useRef<HTMLInputElement>(null);
   const gate = useShowGate('desk.configure');
   const [snapshot, display] = useState<DeskStageSnapshot>();
@@ -105,14 +103,14 @@ export function DeskStageImport(props: Props & { children: React.ReactNode }) {
   return <>
     {gate.kind === 'wait' && <p>{gate.message}</p>}
     {snapshot ? <StagePreview {...props} locked={locked} snapshot={snapshot} reset={() => display(undefined)} /> :
-      <><div className="dmx-row">
+      props.children(<>
         <Button size="sm" variant="secondary" disabled={busy || locked} onClick={() => void read()}>读取本机 MA2 灯位</Button>
         <Button size="sm" variant="secondary" disabled={busy || locked} onClick={() => input.current?.click()}>导入 MA2 XML</Button>
         <input type="file" hidden ref={input} accept=".xml" multiple aria-label="灯具和灯组 XML" onChange={e => {
           const files = Array.from(e.target.files ?? []); e.target.value = '';
           if (files.length) void read(files);
         }} />
-        <span>{busy ? '正在读取灯位…' : '在 onPC 选本机盘，或同时选择 Fixture 和 Group 文件。灯组可选。'}</span>
-      </div>{!busy && props.children}</>}
+        {busy && <span>正在读取灯位…</span>}
+      </>, busy)}
   </>;
 }

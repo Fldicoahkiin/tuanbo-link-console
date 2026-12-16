@@ -5,13 +5,22 @@ import { ma2PendingChanges } from './ma2-pending-changes';
 import { padSongCommand, padSongRender, songPaddingLimits } from './song-padding';
 import { acceptMusicStructure } from './music-structure';
 import { rundownItemSchema, createEmptyLinkProject, lightingDeskSchema, parseLinkProject, serializeLinkProject, type DeskTrack } from '@tb/schema';
-import { demoDesk, deskDefault, deskEditCommand, deskIdle, deskPoint, deskToggle, patchDesk, renderDesk } from './desk';
+import { demoDesk, emptyDesk, deskDefault, deskEditCommand, deskIdle, deskPoint, deskToggle, patchDesk, renderDesk } from './desk';
 import { deskEffects, deskValues } from './desk-effects';
 import { deskArrange, deskMusic, editDeskCue } from './desk-score';
 import { applyProjectItemsChange, projectItemsChange } from './project-version-change';
 
 describe('独立软件控台', () => {
   const rig = demoDesk();
+  it('空舞台只保留灯型，不预置灯具、场景和地址', () => {
+    const blank = lightingDeskSchema.parse(emptyDesk());
+    expect(blank.profiles).toEqual(rig.profiles);
+    expect(blank.fixtures).toEqual([]);
+    expect(blank.scenes).toEqual([]);
+    expect(renderDesk(blank, deskIdle, 0).universes.size).toBe(0);
+    expect(rig.fixtures).toHaveLength(22);
+    expect(rig.scenes).toHaveLength(13);
+  });
   const track: DeskTrack = {
     bpm: 120,
     delay: 200,

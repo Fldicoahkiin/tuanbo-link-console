@@ -55,6 +55,7 @@ import { EditorTrackHeadings } from './EditorTrackHeadings';
 import { ContentTracks, type ContentEditRules } from './ContentTracks';
 import type { Airtime } from './timeline-air';
 import { useTimelineViewport } from './useTimelineViewport';
+import { TimelineRulerTicks } from './TimelineRulerTicks';
 import { timelineLayout, timelineMusicLayout, timelineRulerHeight } from './timeline-layout';
 import { LightingHeadings, LightingLanes, type LightingTimelineProps } from './LightingTimeline';
 import { TimelineMarkers } from './TimelineMarkers';
@@ -374,7 +375,7 @@ export function ReferenceTimeline(source: Props): JSX.Element {
           {props.lightingWorkspace ? <AudioRowResizeHandle height={audioHeight} rulerHeight={rulerHeight} onChange={setAudioHeight} /> : null}
           <div className="timeline-ruler" data-sections={sectionRow} data-music={musicRow} {...lanePointer}>
             {sectionRow && props.lighting ? <LightingMusicSectionRow onChange={props.lighting.onChange} candidates={undefined} document={props.lighting.document} left={viewport.view.left} width={viewport.view.width} pixelsPerSecond={viewport.pixelsPerSecond} onSeek={ms => { if (!props.playing) seekTo(ms, true, false); }} /> : null}
-            {viewport.ticks.filter(tick => (props.lightingWorkspace || props.lighting?.document.music?.ruler !== 'beats') && Math.round(tick.left / viewport.gridSize) % Math.ceil(104 / viewport.gridSize) === 0).map((tick) => <span key={tick.milliseconds} style={{ left: tick.left }}>{props.lightingWorkspace || tick.milliseconds % 1000 ? formatTimelineTimecode(tick.milliseconds, props.frameRate) : formatTimelineTimecode(tick.milliseconds, props.frameRate, true).slice(tick.milliseconds < 3600000 ? 3 : 0, -3)}</span>)}
+            {(props.lightingWorkspace || props.lighting?.document.music?.ruler !== 'beats') && <TimelineRulerTicks viewport={viewport} frameRate={props.frameRate} showFrames={!!props.lightingWorkspace} />}
             <strong ref={playheadTime} className="timeline-current-time" style={{ left: playing ? 0 : drawnPlayhead.timeLeft, visibility: drawnPlayhead.visible ? 'visible' : 'hidden' }}>{formatTimelineTimecode(playhead.read(), props.frameRate)}</strong>
             {props.lighting && (!props.lightingWorkspace || musicDisplay.markers) ? <TimelineMarkers {...props.lighting} hideAnalysis={props.lightingWorkspace === true} pixelsPerSecond={viewport.pixelsPerSecond} timeAtClientX={viewport.editTimeAtClientX} onSeek={ms => seekPosition(ms, true)} /> : null}
             {showAudioTracks && <MusicBeatMarkers beats={beatSegments} view={viewport.view} scroll={scroll} viewportWidth={viewportWidth} pixelsPerSecond={viewport.pixelsPerSecond} top={sectionRow ? 24 : 0} rulerHeight={rulerHeight} showSegments={musicDisplay.sections} showBeats={musicDisplay.rawAnalysis} density={props.lightingWorkspace ? DEFAULT_TIMELINE_BEAT_LEVEL : props.audioEditor?.level ?? DEFAULT_TIMELINE_BEAT_LEVEL} disabled={props.playing} onSeek={ms => seekTo(ms, true, false)} />}
@@ -408,7 +409,7 @@ export function ReferenceTimeline(source: Props): JSX.Element {
   </section>;
 }
 
-function snap(
+export function snap(
   props: Pick<Props, 'durationMs' | 'frameRate'> & Partial<Pick<Props, 'lightingWorkspace' | 'lighting'>>,
   milliseconds: number,
   enabled: boolean,

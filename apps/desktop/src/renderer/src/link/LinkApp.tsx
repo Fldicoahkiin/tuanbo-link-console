@@ -126,7 +126,7 @@ export function LinkApp(): JSX.Element {
   // The window's one key listener (keys/key-router.ts). While the connection and settings page is open, the window's
   // playback keys wait and Escape there only closes the page (0.5.9; useKeyOverlay below).
   useKeyRouter();
-  usePageScope(page === 'desk' ? 'project' : page === 'stage' || page === 'pixel' ? 'cues' : page);
+  usePageScope(page === 'desk' ? 'lighting' : page === 'stage' || page === 'pixel' ? 'cues' : page);
 
   const midiMonitor = useDesktopIntegrationEvents(notify); useEffect(() => { try { useDisplayPreferences.getState().load(); } catch (error) { notify(`显示设置读取失败：${String(error)}`, 'error'); } }, [notify]);
   useMa2Sync(notify);

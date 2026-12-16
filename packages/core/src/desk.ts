@@ -85,7 +85,7 @@ function profile(name: string, attributes: DeskAttribute[]): DeskProfile {
     }))
   };
 }
-export function demoDesk(): LightingDesk {
+export function emptyDesk(): LightingDesk {
   const rgb: DeskAttribute[] = ['dimmer', 'red', 'green', 'blue'];
   const spot: DeskAttribute[] = [...rgb, 'pan', 'panFine', 'tilt', 'tiltFine', 'zoom', 'strobe', 'prism', 'gobo', 'shutter'];
   const profiles = [
@@ -95,6 +95,12 @@ export function demoDesk(): LightingDesk {
     profile('光束 13', spot),
     profile('切割 18', [...spot, 'bladeTop', 'bladeRight', 'bladeBottom', 'bladeLeft', 'rotation'])
   ];
+  return { width: 16, depth: 10, profiles, fixtures: [], scenes: [] };
+}
+
+export function demoDesk(): LightingDesk {
+  const desk = emptyDesk();
+  const { profiles } = desk;
   let address = 1;
   const fixtures: DeskFixture[] = Array.from({ length: 22 }, (_, i) => {
     const row = i < 7 ? 0 : i < 14 ? 1 : i < 18 ? 2 : 3;
@@ -140,7 +146,7 @@ export function demoDesk(): LightingDesk {
     slot: 8,
     layers: [{ ...deskDefault, fixtures: fixtures.map((f) => f.id), brightness: 0 }]
   });
-  return { width: 16, depth: 10, profiles, fixtures, scenes };
+  return { ...desk, fixtures, scenes };
 }
 
 export function deskPatchIssue(rig: LightingDesk, count?: number) {

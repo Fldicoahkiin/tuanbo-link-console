@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { deskArrange, deskCueTime, deskMusic, deskPoint, editDeskCue, songDurationMs } from '@tb/core/link';
 import type { DeskTrack, RundownItem } from '@tb/schema';
-import { useDragSession } from './useDragSession';
+import { DeskSongTimeline } from './DeskSongTimeline';
 import { useKeyCommands } from '../keys/useKeyCommands';
 import { currentShowWait, useShowGate } from '../stores/show-state-store';
 import { deskSending, useDeskStatusStore } from '../stores/desk-status-store';
@@ -11,7 +11,7 @@ import { linkDesktopViewModel as desktop } from '../view-models/link-desktop-vie
 import { Button, Select, TextInput } from '../ui';
 import { useTimelineMusic } from './ReferenceTimeline';
 import { useReferenceAudioUrl } from './useCueWorkspaceSetup';
-import { useSongWaveform, useSongWaveformSource, WaveformCanvas } from './ReferenceWaveform';
+import { useSongWaveform, useSongWaveformSource } from './ReferenceWaveform';
 import type { ProjectPlayer } from './ProjectPlayerControls';
 import type { DeskEdit } from './DeskPatch';
 import type { DeskMix } from './DeskScenes';
@@ -86,14 +86,14 @@ export function DeskTimeline({ player, item, position, seek, commit, rig, live, 
   const length = item?.referenceAudio ? songDurationMs(item.referenceAudio) : 0;
   const track = useMemo<DeskTrack>(() => item?.deskTrack ?? { bpm: beats.data?.bpm ?? 120, cues: [], delay: 0 },
     [item?.deskTrack, beats.data?.bpm]);
-  const [slot, setSlot] = useState(0), [chosen, choose] = useState<number | null>(null);
+  const [slot, setSlot] = useState<number | null>(null), [chosen, choose] = useState<number | null>(null);
+  useEffect(() => { if (live.base !== null) setSlot(live.base); }, [live.base]);
   const [range, mark] = useState<[number, number] | null>(null);
   const [model, setModel] = useState('qwen3:8b');
   const { busy, generate } = useDeskArrangement({
     item, commit, rig, locked: locked || planGate.kind === 'wait', fail, waveform: wave.waveform, track, length, model, range
   });
   const file = useRef<HTMLInputElement>(null);
-  const { drag, current, begin, update: move, end, lostCapture } = useDragSession<{ from: number; to: number; cue: number | null; x: number }>();
   const clock = useSyncExternalStore(player.view.subscribeClock, player.view.readClock);
   const held = item && state.itemId === item.id && (state.status === 'playing' || state.status === 'paused');
   const now = held ? clock.positionMs : position;
@@ -101,15 +101,11 @@ export function DeskTimeline({ player, item, position, seek, commit, rig, live, 
   const selected = track.cues.find(c => c.at === chosen);
   const names = useMemo(() => new Map(rig.scenes.map(s => [s.slot, s.name])), [rig.scenes]);
   const name = (n: number) => names.get(n);
-  const cueSlot = selected?.slot ?? (name(slot) ? slot : rig.scenes[0]?.slot);
+  const cueSlot = selected?.slot ?? (slot !== null && name(slot) ? slot : rig.scenes[0]?.slot);
   const shift = (old: number, at: number) => {
     const cue = track.cues.find(c => c.at === old);
     if (!cue || at < 0 || at >= length) return;
     try { if (commit(editDeskCue(track, old, { ...cue, at }))) choose(at); } catch (e) { fail(e); }
-  };
-  const percent = useCallback((ms: number) => 100 * ms / Math.max(1, length) + '%', [length]);
-  const cursor = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect(); return Math.max(0, Math.min(length - 1, Math.round((e.clientX - rect.left) * length / rect.width)));
   };
   const jump = useCallback((ms: number) => {
     if (ms >= length) { fail('延迟后已超出歌曲时长，请提前灯光点或减小延迟'); return; }
@@ -117,11 +113,6 @@ export function DeskTimeline({ player, item, position, seek, commit, rig, live, 
     else seek(ms);
   }, [length, held, controller, seek, fail]);
   // Only the cursor and readout follow the clock. Long songs can have thousands of rows.
-  const markers = useMemo(() => track.cues.map(c => {
-    const at = deskCueTime(track, c);
-    return <b key={c.at} data-at={c.at} data-chosen={c.at === chosen} title={(at / 1000).toFixed(3) + ' · ' + names.get(c.slot)}
-      style={{ left: percent(Math.min(length, at)) }}>{c.slot + 1}</b>;
-  }), [track, chosen, names, length, percent]);
   const cueRows = useMemo(() => {
     if (!expanded) return null;
     const moods = new Map(track.analysis?.map(a => [a.start, a.mood]));
@@ -135,7 +126,22 @@ export function DeskTimeline({ player, item, position, seek, commit, rig, live, 
     });
   }, [expanded, track, jump, names, length]);
   const error = wave.error || beats.error || analysis.error || beats.stale;
-  const disabled = locked || busy || !wave.waveform || !item || planGate.kind === 'wait';
+  const disabled = locked || busy || !project?.desk || !wave.waveform || !item || planGate.kind === 'wait';
+  const canArrange = !disabled && rig.scenes.some(s => s.slot < 24);
+  const canEdit = !locked && !!project?.desk;
+  const last = track.cues.at(-1);
+  const outside = last && deskCueTime(track, last) >= length;
+  const add = () => {
+    if (!canEdit || cueSlot === undefined || !length) return;
+    const at = Math.min(length - 1, Math.round(now));
+    try { if (commit(editDeskCue(track, null, { at, slot: cueSlot, fade: 0, auto: false }))) choose(at); } catch (e) { fail(e); }
+  };
+  const remove = () => {
+    if (canEdit && selected && commit(editDeskCue(track, chosen, null))) choose(null);
+  };
+  const pause = () => {
+    if (held && state.status === 'playing') void controller?.pause().catch(fail);
+  };
   const play = () => pressHomePlayButton(button, state.status, {
     pause: () => void controller?.pause().catch(fail),
     resume: () => void controller?.resume().catch(fail),
@@ -145,10 +151,13 @@ export function DeskTimeline({ player, item, position, seek, commit, rig, live, 
     }
   }, fail);
   const resetPosition = () => seek(item?.playback?.startMs ?? 0);
-  useKeyCommands('home', {
+  useKeyCommands('lighting', {
     'transport.playPause': play,
-    'transport.stop': press => { resetPosition(); press.global(); }
+    ...(canEdit && selected ? { 'edit.delete': remove } : {})
   });
+  useKeyCommands('lighting', canEdit && cueSlot !== undefined && length ? { 'lighting.stamp': add } : null,
+    ({ target }) => !!target?.closest('.dmx-wave'));
+  useKeyCommands('timeline', { 'transport.stop': press => { resetPosition(); press.global(); } });
   return <div className="dmx-timeline" data-expanded={expanded}>
     <div className="dmx-row">
       <input type="file" multiple hidden ref={file} accept=".wav,.mp3,.m4a,.flac" onChange={e => { const files = [...e.target.files ?? []]; e.target.value = ''; void importProgramFiles(files, 'all', notify); }} />
@@ -157,51 +166,28 @@ export function DeskTimeline({ player, item, position, seek, commit, rig, live, 
       <Button size="sm" variant="secondary" disabled={!controller} onClick={() => { resetPosition(); void controller?.stop().catch(fail); }}>停止</Button>
       <Button size="sm" variant="secondary" disabled={!controller || !held} onClick={() => void controller?.skip(1).catch(fail)}>下一首</Button>
       <Button size="sm" variant="secondary" aria-pressed={live.follow} onClick={() => mix({ ...live, follow: !live.follow, base: null, programmer: null })}>跟随节目</Button>
-      {held && <strong>{item.title}</strong>}
       <strong>{(now / 1000).toFixed(2)} / {(length / 1000).toFixed(2)} s</strong>
-      <span>{point.cue ? name(point.cue.slot) : '待命'} → {point.next ? name(point.next.slot) : '结束'}</span>
+      {!!track.cues.length && <span>{point.cue ? name(point.cue.slot) : '待命'} → {point.next ? name(point.next.slot) : '结束'}</span>}
       {item && <Button size="sm" variant="secondary" disabled={locked || beats.busy || beats.blocked || !source} onClick={beats.simple.offer === 'ready' ? beats.simple.run : beats.start}>{beats.busy ? '识别中' : beats.simple.offer === 'ready' ? '简易检测' : beats.data?.bpm ? Math.round(beats.data.bpm) + ' BPM' : '识别节拍'}</Button>}
-      <Button variant="secondary" size="sm" disabled={disabled} onClick={() => void generate('local')}>{range ? '重排选区' : '一键编排'}</Button>
+      <Button variant="secondary" size="sm" disabled={!canArrange} onClick={() => void generate('local')}>{range ? '重排选区' : '一键编排'}</Button>
     </div>
     {error && <div role="alert">{error}</div>}
+    {outside && <div role="alert">有灯光点超出歌曲时长，请在「节目单」中提前灯光点或减小延迟。</div>}
     {!item && <span>请导入音乐，或从左侧选择节目</span>}
     {project?.playbackSource === 'p1' && <span>P1 跟随时可离线编排，GO 和实灯输出需要联动台播放模式。</span>}
-    {!!length && <>
-      <div className="dmx-wave" title="点击定位，拖动框选，拖动灯光点调整时间" onPointerDown={e => {
-        const n = (e.target as HTMLElement).dataset.at;
-        const cue = n === undefined ? undefined : track.cues.find(c => c.at === Number(n));
-        const at = cue ? deskCueTime(track, cue) : cursor(e);
-        begin(e, { from: at, to: at, cue: cue?.at ?? null, x: e.clientX }); choose(cue?.at ?? null);
-      }} onPointerMove={e => {
-        const value = current();
-        if (value) move({ ...value, to: Math.abs(e.clientX - value.x) < 3 ? value.from : cursor(e) });
-      }} onLostPointerCapture={lostCapture} onPointerCancel={end}
-        onPointerUp={() => {
-          const drag = current(); if (!drag) return; end();
-          if (drag.cue !== null) {
-            if (drag.from === drag.to) jump(drag.from);
-            else if (!locked) shift(drag.cue, Math.max(0, drag.to - track.delay));
-          }
-          else if (drag.to === drag.from) { mark(null); jump(drag.from); } else mark([Math.min(drag.from, drag.to), Math.max(drag.from, drag.to)]);
-        }}>
-        {wave.waveform && <WaveformCanvas waveform={wave.waveform} display="waveform" startSample={0} endSample={wave.waveform.sampleCount} fill={.8} normalize />}
-        {beats.data?.beats.filter(b => b.strong).slice(0, 1800).map(b => <i key={b.id} style={{ left: percent(b.atMs) }} />)}
-        {beats.data?.segments.map(s => <span key={s.id} style={{ left: percent(s.startMs), width: percent(s.endMs - s.startMs) }}>{s.name}</span>)}
-        {range && <div className="dmx-region" style={{ left: percent(range[0]), width: percent(range[1] - range[0]) }} />}
-        {markers}
-        <i className="dmx-now" style={{ left: percent(drag?.to ?? now) }} />
-      </div>
-      <fieldset disabled={locked} className="dmx-row">
+    {item && !length && <span>「{item.title}」还没有音乐，请先添加音频。</span>}
+    {!!length && item && project && <>
+      <DeskSongTimeline song={item.id} title={item.title} durationMs={length} frameRate={project.timebase.frameRate}
+        waveform={wave.waveform} beats={beats} now={now} playing={!!held && state.status === 'playing'}
+        play={play} pause={pause} seek={jump} track={track} selected={chosen} choose={choose}
+        locked={!canEdit} shift={shift} range={range} mark={mark} />
+      <fieldset disabled={!canEdit} className="dmx-row">
         <Select width="auto" aria-label="灯光点场景" value={cueSlot ?? ''} onChange={e => {
           const slot = +e.target.value; setSlot(slot); if (selected) commit(editDeskCue(track, selected.at, { ...selected, slot }));
-        }}>{rig.scenes.map(s => <option key={s.slot} value={s.slot}>{s.name}</option>)}</Select>
-        <Button variant="secondary" size="sm" disabled={cueSlot === undefined} onClick={() => {
-          if (cueSlot === undefined) return;
-          const at = Math.min(length - 1, Math.round(now));
-          try { if (commit(editDeskCue(track, null, { at, slot: cueSlot, fade: 0, auto: false }))) choose(at); } catch (e) { fail(e); }
-        }}>加 Cue</Button>
+        }}>{!rig.scenes.length && <option value="">暂无场景</option>}{rig.scenes.map(s => <option key={s.slot} value={s.slot}>{s.name}</option>)}</Select>
+        <Button variant="secondary" size="sm" disabled={cueSlot === undefined} onClick={add}>加 Cue</Button>
         {[-10, 10].map(n => <Button key={n} size="sm" variant="secondary" disabled={!selected} onClick={() => selected && shift(selected.at, selected.at + n)}>{n > 0 ? '+10' : '−10'} ms</Button>)}
-        <Button size="sm" variant="ghost" disabled={!selected} onClick={() => { if (commit(editDeskCue(track, chosen, null))) choose(null); }}>删除点</Button>
+        <Button size="sm" variant="ghost" disabled={!selected} onClick={remove}>删除点</Button>
         {selected && <label>渐变 ms<TextInput type="number" value={selected.fade} min={0} max={86400000} onChange={e => { if (e.target.validity.valid) commit(editDeskCue(track, selected.at, { ...selected, fade: +e.target.value })); }} /></label>}
         <label>延迟 ms<TextInput type="number" min={0} max={2000} value={track.delay} onChange={e => { if (e.target.validity.valid) commit({ ...track, delay: +e.target.value }); }} /></label>
       </fieldset>
@@ -211,7 +197,7 @@ export function DeskTimeline({ player, item, position, seek, commit, rig, live, 
       }}><option value="next">顺序连播</option><option value="stop">播完停止</option><option value="pause">播完暂停</option><option value="loop">单曲循环</option></Select>
         <label>本机 Ollama 模型<TextInput value={model} onChange={e => setModel(e.target.value)} /></label>
         <Button variant="secondary" size="sm" disabled={disabled} onClick={() => void generate('listen')}>AI 分析乐句</Button>
-        <Button variant="secondary" size="sm" disabled={disabled || !rig.scenes.some(s => s.slot < 24)} loading={busy} onClick={() => void generate('ai')}>AI 编排</Button>
+        <Button variant="secondary" size="sm" disabled={!canArrange} loading={busy} onClick={() => void generate('ai')}>AI 编排</Button>
         <span>只发送乐句特征和场景名称 · 拖动波形框选，点击取消选区</span></div>
         {track.analysis?.some(a => a.notes) && <details><summary>乐句分析 · {track.analysis.length} 段</summary>
           {track.analysis.map(a => <div className="dmx-row" key={a.start}>
