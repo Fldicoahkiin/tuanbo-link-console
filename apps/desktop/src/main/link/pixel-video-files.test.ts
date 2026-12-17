@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -26,6 +26,22 @@ it('视频随工程和素材副本跨目录，首次打开按帧读取；收藏�
   await rm(folder, { recursive: true });
   expect(await readPixelVideo(other, video, 0)).toEqual(rgb.subarray(0, 3));
   await expect(readPixelVideo(other, video, 2)).rejects.toThrow('超出范围');
+});
+
+it.runIf(process.platform === 'win32')('缓存上级目录大小写不同也能保存，仍拒绝通过目录联接读取', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tblamp-')); folders.push(root);
+  const local = join(root, 'LocalData'), cache = join(local, 'cache');
+  await mkdir(cache, { recursive: true });
+  const rgb = Buffer.from([3, 4, 5]);
+  const video = { width: 1, height: 1, sha256: createHash('sha256').update(rgb).digest('hex'), frames: 1, name: '单帧.mp4' };
+  await writeFile(cachedVideo(cache, video), rgb);
+  const project = join(root, '演出.tblink');
+  await saveVideo(join(root, 'LOCALDATA', 'cache'), project, video);
+  expect(await readPixelVideo(join(root, 'other'), video, 0, project)).toEqual(rgb);
+  const link = join(root, 'link'), copy = join(root, 'copy');
+  await symlink(local, link, 'junction');
+  await mkdir(copy);
+  await expect(saveVideo(join(link, 'cache'), join(copy, '副本.tblink'), video)).rejects.toThrow('指向其他位置');
 });
 
 it('2:1 视频导入 4:1 灯箱保留原比例，按时间读取不同画面', async () => {

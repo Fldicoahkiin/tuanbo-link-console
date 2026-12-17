@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs';
-import { rename, mkdir, open, realpath, stat, unlink } from 'node:fs/promises';
+import { lstat, rename, mkdir, open, realpath, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
@@ -35,6 +35,18 @@ export async function publishVideo(temp: string, path: string): Promise<void> {
   // Both names live on the same volume. Concurrent writers for this digest have identical bytes.
   await rename(temp, path);
 }
+// Windows 可用不同大小写或 8.3 短名访问同一缓存目录。只规范目录的写法，
+// 路径中仍不允许符号链接和目录联接，文件本身由 transfer 单独核对。
+async function cacheSource(cache: string, video: PixelVideo): Promise<string> {
+  const folder = resolve(cache);
+  const actual = await realpath(folder);
+  if (actual !== folder) {
+    for (let dir = folder; dir !== dirname(dir); dir = dirname(dir)) {
+      if ((await lstat(dir)).isSymbolicLink()) throw new Error('灯箱视频文件夹指向其他位置');
+    }
+  }
+  return cachedVideo(actual, video);
+}
 async function transfer(source: string, dest: string, video: PixelVideo, progress?: () => void): Promise<void> {
   if (await present(dest, video)) return;
   if (await realpath(source) !== resolve(source)) throw new Error('灯箱视频文件指向其他位置');
@@ -58,7 +70,7 @@ export async function saveVideo(cache: string, document: string, video: PixelVid
   if (await present(dest, video)) return;
   if (origin && !(await present(cachedVideo(cache, video), video))) {
     await transfer(await projectVideoPath(origin, video, false), dest, video, progress);
-  } else await transfer(cachedVideo(cache, video), dest, video, progress);
+  } else await transfer(await cacheSource(cache, video), dest, video, progress);
 }
 export async function readPixelVideo(cache: string, video: PixelVideo, frame: number, document?: string | null): Promise<Buffer> {
   if (!Number.isInteger(frame) || frame < 0 || frame >= video.frames) throw new Error('灯箱视频帧超出范围');
