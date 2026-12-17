@@ -130,7 +130,7 @@ export function VjOutputMapping({ onMapped, outputs, configuration, save, assets
     }} />, preview.outputHost) : null;
   return <div className="vj-live-input">
     {layout}
-    <Field stacked label="VJ 显示器">{field => <Select {...field} value={selected} disabled={!displays?.monitors.length || busy}
+    <Field stacked label="OBS 投影显示器">{field => <Select {...field} value={selected} disabled={!displays?.monitors.length || busy}
       onChange={event => {
         const next = event.currentTarget.value;
         liveDrag.cancel(); setLogical(null); setSelected(next); setRegionId(''); setReceipt(''); setError('');

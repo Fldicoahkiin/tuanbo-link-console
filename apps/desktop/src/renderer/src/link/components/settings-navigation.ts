@@ -1,10 +1,11 @@
-import { Grid2X2, AudioLines, Cable, MonitorUp, Palette, Monitor, SlidersHorizontal, Wrench, Play, Keyboard, Timer, Download, KeyRound, FileText, ListMusic, FolderArchive, LifeBuoy, MessageSquareWarning, FolderOpen, type LucideIcon } from 'lucide-react';
+import { MonitorPlay, Grid2X2, AudioLines, Cable, MonitorUp, Palette, Monitor, SlidersHorizontal, Wrench, Play, Keyboard, Timer, Download, KeyRound, FileText, ListMusic, FolderArchive, LifeBuoy, MessageSquareWarning, FolderOpen, type LucideIcon } from 'lucide-react';
 
 /**
  * Where each setting is saved decides its group (2026-10-30 rework): devices, playing and picture are
  * saved on this computer; 当前工程 is saved in the project file and travels with it.
  */
 export const SETTINGS_GROUPS = [
+  { id: 'vj-screen', name: '外接大屏', icon: MonitorPlay },
   { id: 'devices', name: '设备连接', icon: Cable },
   { id: 'project', name: '当前工程', icon: FolderOpen },
   { id: 'playback', name: '播放', icon: AudioLines },
@@ -23,6 +24,7 @@ const allSections = [
   { id: 'pixel', group: 'devices', scope: 'machine', name: '灯箱输出', detail: '设置灯箱接收器和输出域，检查本机发送网卡', icon: Grid2X2 },
   { id: 'virtual', group: 'devices', scope: 'machine', name: '虚拟 MIDI', detail: '让同一台电脑上的软件传递 MIDI 信号', icon: Cable },
   { id: 'maintenance', group: 'devices', scope: 'machine', name: '程序维护', detail: '修复 OBS 预览、设置程序启动位置', icon: Wrench },
+  { id: 'vj-screen', group: 'vj-screen', scope: 'project', name: '外接大屏', detail: 'VJ 直接输出到外接大屏，无需连接 OBS。选屏和尺寸随工程保存。', icon: MonitorPlay },
   { id: 'songs', group: 'project', scope: 'project', name: '歌曲导入', detail: '导入 P1 工程或本地歌曲，建立节目单', icon: ListMusic },
   { id: 'source', group: 'project', scope: 'project', name: '播放主控', detail: '联动台播放或跟随 P1，视频素材要不要出声', icon: Play },
   { id: 'timecode', group: 'project', scope: 'project', name: '时间码', detail: '帧率、发送接口和每首歌的起始时间码都在这里', icon: Timer },

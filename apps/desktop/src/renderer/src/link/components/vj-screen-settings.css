@@ -1,0 +1,30 @@
+@layer pages {
+  .settings-form[data-settings-section="vj-screen"] .settings-page-body > .settings-primary-form {
+    padding: var(--space-3);
+  }
+  .vj-screen-header, .vj-screen-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+  .vj-screen-header { justify-content: space-between; }
+  .vj-screen-header > .ui-field { flex: 1 1 18em; max-width: 32em; align-items: center; }
+  .vj-screen-actions > span, .vj-screen-header > span, [data-settings-section="vj-screen"] .ui-card-body > p {
+    margin: 0; color: var(--color-text-secondary); font: 400 var(--type-control)/1.5 var(--font-ui);
+  }
+  .vj-screen-monitors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14em), 1fr)); gap: var(--space-2); }
+  .vj-screen-monitors > .ui-button {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-2); row-gap: var(--space-half);
+    height: auto; padding: var(--space-2); text-align: left; white-space: normal; justify-items: start;
+  }
+  .vj-screen-monitors > .ui-button[aria-pressed="true"] {
+    background: var(--color-selection); border-color: var(--color-selection-border); color: var(--color-text-strong);
+  }
+  .vj-screen-monitors svg { grid-row: span 2; }
+  .vj-screen-monitors small { font-size: var(--type-caption); font-weight: 400; color: var(--color-text-secondary); }
+  .vj-screen-dimensions { display: grid; gap: var(--space-2); align-items: end; grid-template-columns: minmax(12em, 1.6fr) minmax(7em, 1fr) auto minmax(7em, 1fr) auto; }
+  .vj-screen-dimensions .ui-input[type="number"] { width: 100%; max-width: none; }
+  .vj-screen-actions .ui-field { display: flex; align-items: center; gap: var(--space-1); }
+  .vj-screen-actions .ui-field-label, .vj-screen-header .ui-field-label { padding: 0; }
+  .vj-screen-actions .ui-field-control { min-width: 10em; }
+  @container settings-card (max-width: 620px) {
+    .vj-screen-dimensions { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+    .vj-screen-dimensions > :first-child, .vj-screen-dimensions > :last-child { grid-column: 1 / -1; }
+  }
+}

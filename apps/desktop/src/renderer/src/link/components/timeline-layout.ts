@@ -26,14 +26,13 @@ export function timelineMusicLayout(props: { lightingWorkspace?: boolean; musicR
 }
 
 export function timelineRulerHeight(props: Pick<LayoutInput, 'lightingWorkspace' | 'workspaceMode' | 'lighting' | 'sectionRow' | 'musicRow'>): number {
-  return (props.lightingWorkspace || props.workspaceMode === 'stage' ? 44 : 28) + (props.lighting?.document.markers.some(marker => !props.lightingWorkspace || !/^(analysis:|music-beat:)/.test(marker.id)) ? 16 : 0) + (props.sectionRow ? 24 : 0) + (props.musicRow ? 24 : 0);
+  return (props.lightingWorkspace ? 44 : 28) + (props.lighting?.document.markers.some(marker => !props.lightingWorkspace || !/^(analysis:|music-beat:)/.test(marker.id)) ? 16 : 0) + (props.sectionRow ? 24 : 0) + (props.musicRow ? 24 : 0);
 }
 
 export function timelineLayout(props: LayoutInput, contentWidth: number, pixelsPerSecond: number, gridSize: number) {
   const ruler = timelineRulerHeight(props), audioHeight = props.audioRowHeight ?? 76;
-  const showAudioTracks = props.workspaceMode !== 'stage';
-  const audio = showAudioTracks ? props.audioEditor?.tracks.map(track => 'a:' + track.id) ?? [] : [];
-  if (showAudioTracks && !audio.length) audio.push('a:');
+  const audio = props.audioEditor?.tracks.map(track => 'a:' + track.id) ?? [];
+  if (!audio.length) audio.push('a:');
   const visual = props.layers.map(layer => 'v:' + layer.id);
   const lightingIndex = Math.min(visual.length, props.lighting?.document.laneIndex ?? 0);
   const lightingHeight = props.lighting && !props.lightingWorkspace ? TRACK_HEIGHT : 0;
@@ -53,10 +52,10 @@ export function timelineLayout(props: LayoutInput, contentWidth: number, pixelsP
   });
   if (props.deskRow) rows.push(TRACK_HEIGHT + 'px');
   if (props.pixelRow) rows.push(TRACK_HEIGHT + 'px');
-  rows.push(props.lightingWorkspace ? 'minmax(0, 1fr)' : showAudioTracks ? 'minmax(90px, 1fr)' : 'minmax(36px, 1fr)');
+  rows.push(props.lightingWorkspace ? 'minmax(0, 1fr)' : 'minmax(90px, 1fr)');
   const contentStyle: TimelineStyle = { width: contentWidth, gridTemplateRows: rows.join(' '), '--timeline-grid-size': `${gridSize}px` };
   return {
-    order, positions, showAudioTracks, audioTop: audio.length ? Math.min(...audio.map(key => tops.get(key)!)) : ruler, contentStyle,
+    order, positions, audioTop: Math.min(...audio.map(key => tops.get(key)!)), contentStyle,
     headingStyle: { gridTemplateRows: contentStyle.gridTemplateRows },
     visualTracks: { start: ruler + audio.length * audioHeight, lightingIndex, lightingHeight, coveredTop: ruler,
       tops: visual.map(key => tops.get(key)!), orders: visual.map(key => positions.get(key)!), bottom }

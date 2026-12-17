@@ -36,7 +36,7 @@ describe('link project schema', () => {
     expect(requiredSchemaVersion(empty)).toBe(1);
     expect(requiredSchemaVersion(lit)).toBe(2);
     expect(requiredSchemaVersion(beat)).toBe(3);
-    expect(latestSchemaVersion).toBe(23);
+    expect(latestSchemaVersion).toBe(24);
     const deskTrack = { bpm: 120, delay: 0, cues: [] };
     const withTrack = { ...beat, rundown: [{ ...beat.rundown[0]!, deskTrack }] };
     expect(requiredSchemaVersion(withTrack)).toBe(23);
@@ -55,9 +55,19 @@ describe('link project schema', () => {
     expect(() => parseLinkProject({ ...beat, schemaVersion: 2 })).toThrow('必须使用 schema 3');
     expect(linkProjectSchema.safeParse({ ...empty, schemaVersion: latestSchemaVersion + 1 }).success).toBe(false);
     expect(linkProjectSchema.safeParse({ ...lit, schemaVersion: 1 }).success).toBe(false);
-    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23] as const) {
+    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] as const) {
       expect(parseLinkProject(JSON.parse(serializeLinkProject({ ...empty, schemaVersion }))).schemaVersion).toBe(schemaVersion);
     }
+  });
+
+  it('只有内嵌画面的工程需要 24 版，原始图层编号完整保留', () => {
+    const empty = createEmptyLinkProject('演出');
+    const phosphorScene = '{"version":1,"layers":[{"id":97304452777112233}]}';
+    expect(requiredSchemaVersion({ ...empty, phosphorScene })).toBe(24);
+    expect(() => parseLinkProject({ ...empty, schemaVersion: 23, phosphorScene })).toThrow('必须使用 schema 24');
+    const project = parseLinkProject({ ...empty, schemaVersion: 24, phosphorScene });
+    expect(parseLinkProject(JSON.parse(serializeLinkProject(project))).phosphorScene).toBe(phosphorScene);
+    expect(() => parseLinkProject({ ...project, phosphorScene: '{}' })).toThrow('VJ');
   });
 
   it('VJ 工程使用 10 版保护混合设置和屏幕配置', () => {

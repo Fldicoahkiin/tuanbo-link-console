@@ -16,7 +16,7 @@ import {
   splitContentCommand,
   timecodeToMilliseconds,
   trimContentCommand,
-  isVjTimelineAction, vjTrackIds,
+  isVjTimelineAction, vjActionOutput, vjTrackIds, vjTrackOutputs,
   type VjTimelineAction,
   type ContentRef,
   type ContentTrackTarget
@@ -32,7 +32,7 @@ import { useDocumentStore } from '../stores/document-store';
 import type { LinkRuntimeCoordinator } from '../runtime/link-runtime-coordinator';
 import { formatMilliseconds } from './media-utils';
 import type { ObsResource } from './ResourceLibrary';
-import { runMutation, createIntegrationActions, actionsFromObsResource, importWorkspaceMedia, placeVjFiles, type WorkspaceMediaImportMode } from './workspace-action-helpers';
+import { runMutation, createIntegrationActions, actionsFromObsResource, importWorkspaceMedia, placeVjFiles, type WorkspaceMediaImportMode, type WorkspaceMediaSource } from './workspace-action-helpers';
 import { importVideoAudio, mediaPlacement } from './video-audio-import';
 
 export type WorkspaceActionsInput = {
@@ -73,8 +73,14 @@ export function createWorkspaceActions(input: WorkspaceActionsInput) {
   const mediaActions = createMediaActions(input);
   const cueActions = createCueActions(input, mediaActions.addAssetClip);
   return {
-    importVjToTimeline: (files: File[], at: number, layerId?: string | null) =>
-      mediaActions.importMedia(files, null, 'vj-library', placeVjFiles(input, cueActions.addVjCue, at, layerId)),
+    importVjToTimeline: (files: WorkspaceMediaSource[], at: number, layerId?: string | null, native = false) =>
+      mediaActions.importMedia(files, null, 'vj-timeline', placeVjFiles(input, cueActions.addVjCue, at, layerId, native)),
+    placeStageAsset: (assetId: string, at: number, track?: string | null) => {
+      const asset = input.project.mediaAssets.find(entry => entry.id === assetId);
+      if (!asset) { input.notify('找不到这个素材，请重新选择。', 'error'); return; }
+      void placeVjFiles(input, cueActions.addVjCue, at, track, true)(assetId, asset.name)
+        .catch((error: unknown) => input.notify(toMessage(error), 'error'));
+    },
     ...mediaActions,
     clipGroup: {
       editPicture: (ids: readonly string[], edit: ClipPictureEdit, gesture?: string) => {
@@ -115,8 +121,8 @@ export function createWorkspaceActions(input: WorkspaceActionsInput) {
 }
 
 function createMediaActions(input: WorkspaceActionsInput) {
-  const importMedia = async (files: File[], folderId: string | null, destination?: WorkspaceMediaImportMode | { start: number; layer: string | null; pictureOnly: boolean },
-    place?: (assetId: string, name: string) => void): Promise<void> => {
+  const importMedia = async (files: WorkspaceMediaSource[], folderId: string | null, destination?: WorkspaceMediaImportMode | { start: number; layer: string | null; pictureOnly: boolean },
+    place?: (assetId: string, name: string) => void | Promise<void>): Promise<void> => {
     const drop = typeof destination === 'object' ? destination : undefined;
     const mode = typeof destination === 'string' ? destination : 'library';
     if (!input.projectPath) {
@@ -131,8 +137,8 @@ function createMediaActions(input: WorkspaceActionsInput) {
     await importWorkspaceMedia({
       projectPath: input.projectPath, files, folderId, documentId: input.documentId,
       execute: input.execute, mode, onImported: place ?? input.setSelectedAssetId, notify: input.notify,
+      isCurrent: () => input.isCurrent?.() !== false,
       ...(drop ? {
-        isCurrent: () => input.isCurrent?.() !== false,
         pictureOnly: drop.pictureOnly,
         place: async (entries, library) => {
           if (useDocumentStore.getState().project !== input.project) throw new Error('工程已修改，请重新拖入');
@@ -293,11 +299,12 @@ function createClipActions(input: WorkspaceActionsInput) {
 }
 
 function createCueActions(input: WorkspaceActionsInput, addAssetClip: (assetId: string, startMs: number, layerId?: string | null) => boolean) {
-  const insertCue = (actions: LinkAction[], label: string, target: ContentTrackTarget = 'top', select = true, at = input.playheadMs): boolean => {
+  const insertCue = (actions: LinkAction[], label: string, target: ContentTrackTarget = 'top', select = true, at = input.playheadMs, durationMs?: number): boolean => {
     const item = input.item;
     if (!item) return false;
     return runMutation(input, () => {
       const next = createCue(input, at, actions);
+      if (durationMs && durationMs > 0) next.durationMs = durationMs;
       input.execute(placeContentCommand(item.id, { cue: next }, target, label));
       if (select) { input.setSelectedCueId(next.id); input.setSelectedClipId(null); }
     });
@@ -345,11 +352,14 @@ function createCueActions(input: WorkspaceActionsInput, addAssetClip: (assetId: 
       input.setSelectedClipId(null);
     });
   };
-  const addTrigger = (action: Extract<LinkAction, { kind: 'midi.noteOn' }> | VjTimelineAction, at = input.playheadMs, layerId?: string | null): boolean => {
+  const addTrigger = (action: Extract<LinkAction, { kind: 'midi.noteOn' }> | VjTimelineAction, at = input.playheadMs, layerId?: string | null, durationMs?: number): boolean => {
     const item = useDocumentStore.getState().project?.rundown.find(song => song.id === input.item?.id);
-    const stageLayers = vjTrackIds(item?.cues ?? []);
-    const layer = item?.visualLayers.find(layer => stageLayers.has(layer.id) && layer.visible && !layer.locked);
-    return insertCue([action], '添加 VJ 触发点', layerId && stageLayers.has(layerId) ? { track: layerId } : layerId !== null && layer ? { track: layer.id } : { newTrack: 'bottom' }, !isVjTimelineAction(action), at);
+    const tracks = vjTrackOutputs(item?.cues ?? []);
+    const output = vjActionOutput(action);
+    const matches = (id: string) => output !== undefined && tracks.get(id) === output;
+    const layer = item?.visualLayers.find(layer => matches(layer.id) && layer.visible && !layer.locked);
+    const track = layerId && matches(layerId) ? layerId : layerId !== null ? layer?.id : undefined;
+    return insertCue([action], '添加 VJ 触发点', track ? { track } : { newTrack: 'bottom' }, action.kind === 'vj.phosphorColumn' || !isVjTimelineAction(action), at, durationMs);
   };
   return { addCue: () => insertCue([], '添加 Cue'), addMidiCue: addTrigger, addVjCue: addTrigger,
     addObsResource, moveCue, removeCue, duplicateCue };

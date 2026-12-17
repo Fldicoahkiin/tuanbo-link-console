@@ -133,7 +133,7 @@ export function StageCanvas({ still, mixer, deck, selectDeck, assets, config, ra
     send({ ...drag.initialSettings, placement: next }, false, drag.layer);
   };
   return <>
-    <section className="stage-composition" aria-label="VJ 混合画布" data-over={over}
+    <section className="stage-composition" aria-label="OBS 混合画布" data-over={over}
       onDragOver={event => { if (!event.dataTransfer.types.some(type => type === 'Files' || type === MEDIA_DRAG_TYPE)) return;
         event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'copy'; setOver(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) setOver(false); }}

@@ -158,6 +158,17 @@ describe('拖入 OBS 场景', () => {
     useDocumentStore.getState().undo();
     expect(useDocumentStore.getState().project).toEqual(before);
   });
+  it('外接大屏与 OBS 混合各占自己的轨道，落到另一种输出的轨道也不共用显隐开关', () => {
+    const { actions } = fixture();
+    const native = { id: 'screen', kind: 'vj.phosphorColumn' as const, label: '背景', column: 1 };
+    const obs = { id: 'mix', kind: 'vj.launch' as const, label: '混合', assetId: 'video', deck: 'A' as const, take: true, loop: true };
+    const track = (id: string) => useDocumentStore.getState().project!.rundown[0]!.cues.find(c => c.actions.some(a => a.id === id))!.layerId;
+    expect(actions.addVjCue(native, 0, null, 1000)).toBe(true);
+    expect(actions.addVjCue(obs, 2000, track('screen'), 1000)).toBe(true);
+    expect(track('screen')).not.toBe(track('mix'));
+    expect(actions.addVjCue({ ...native, id: 'next' }, 4000, track('mix'), 1000)).toBe(true);
+    expect(track('next')).toBe(track('screen'));
+  });
   it('循环视频每次从头静音播放，整个区间用同一轨，一次撤销', () => {
     const { actions } = fixture();
     const before = useDocumentStore.getState().project;

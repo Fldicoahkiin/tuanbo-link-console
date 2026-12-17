@@ -106,6 +106,7 @@ export type DocumentStoreState = {
   /** What went wrong with the last edit, or what it waits for (a wait reads as one, isShowWait): shown once. */
   error: string | null;
   setProject: (project: LinkProject | null, path: string | null, opening?: DocumentOpening) => void;
+  markPhosphorEdited: (sessionId: string) => void;
   markSaved: (path: string, stateId: string, documentId: number) => void;
   markConsoleSynced: (documentId: number) => void;
   execute: (command: LinkCommand) => void;
@@ -167,6 +168,8 @@ const documentState: StateCreator<DocumentStoreState> = (set, get) => {
         };
       });
     },
+    markPhosphorEdited: key => set(state => key !== state.sessionId || !state.project ? state
+      : { dirty: true, stateId: crypto.randomUUID(), savedStateId: null, consoleSynced: false }),
     markSaved: (path, stateId, documentId) => set((state) => documentId !== state.documentId
       ? state
       : { path, savedStateId: stateId, dirty: state.stateId !== stateId, upgradeBackupPending: false, consoleSynced: false, error: null }),

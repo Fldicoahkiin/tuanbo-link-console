@@ -39,7 +39,7 @@ import { installObsPlugins } from './link/obs-live-install';
 import { obsPluginFiles } from './link/obs-plugin-files';
 import { portablePluginEnvironment } from './link/obs-portable-plugins';
 import { existsSync } from 'node:fs';
-import { phosphorPanelSchema, phosphorTargetSchema, vjEditorBoundsSchema } from '@tb/schema';
+import { phosphorScreenRequestSchema, phosphorMediaSchema, phosphorPanelSchema, phosphorTargetSchema, vjEditorBoundsSchema } from '@tb/schema';
 import { PhosphorDropBridge } from './link/phosphor-drop';
 import { PhosphorColumns } from './link/phosphor-columns';
 import { installQlc } from './link/qlc-install';
@@ -54,7 +54,7 @@ import { prepareOriginalVideoCollection, supportsOriginalVideo, type MediaCollec
 import { localObsConnectionResultSchema } from '@tb/schema';
 import { confirmObsWindow, localObsConnectFailure, waitForObsEndpoint } from './link/obs-startup';
 import { obsLiveEditSchema, obsMediaPreparationSchema, obsProjectorSelectionSchema } from '@tb/schema';
-import { vjDeckSchema, vjFrameTargetSchema, vjGeometryDragSchema, vjGroupLaunchSchema, vjLaunchSchema, vjMapOutputSchema, vjMixSchema, vjTestPatternSchema, type VjGroupLaunch, type VjDeck, type VjLaunch } from '@tb/schema';
+import { vjLocateSchema, vjDeckSchema, vjFrameTargetSchema, vjGeometryDragSchema, vjGroupLaunchSchema, vjLaunchSchema, vjMapOutputSchema, vjMixSchema, vjTestPatternSchema, type VjGroupLaunch, type VjDeck, type VjLaunch } from '@tb/schema';
 import { VjStageControl, type LaunchVjMedia } from './link/vj-timeline-output';
 import type { ResolvedVjRegionAsset } from './link/obs-vj-engine';
 import { vjScreenTarget } from '@tb/core/link';
@@ -1526,7 +1526,7 @@ function registerIpc(
     new Map((await Promise.all(media.map(resolveVjClip))).map(asset => [asset.assetId, asset]));
   const ensureVjAccess = async (): Promise<void> => {
     await authorizeOutput();
-    if (obs.getSnapshot().status !== 'connected') throw new Error('请先连接本机 OBS，再触发 VJ 素材');
+    if (obs.getSnapshot().status !== 'connected') throw new Error('请先连接本机 OBS，再切换 OBS 混合画面');
     const profile = await requireProfile(profileStore);
     if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(profile.obs.webSocketUrl).hostname)) throw new Error('播放工程素材需要连接同一台电脑的 OBS');
   };
@@ -1548,14 +1548,50 @@ function registerIpc(
     screen.off('display-added', checkStageDisplays);
     screen.off('display-metrics-changed', checkStageDisplays);
   });
-  const vjControl = new VjStageControl(manual => obs.vj.setManual(manual), song => obs.vj.setSong(song));
-  const phosphorData = join(app.getPath('appData'), 'Phosphor Profile tblink-vj/data');
-  const columns = new PhosphorColumns(join(phosphorData, 'ai-link.json'));
-  const phosphor = async (column: number, current: () => boolean, layer?: string) => {
+  const drops = new PhosphorDropBridge(offer => {
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+    if ('placement' in offer) { sendToRenderer('link:phosphor-drop', offer); return; }
+    const pt = screen.screenToDipPoint(offer), bounds = mainWindow.getContentBounds(), zoom = mainWindow.webContents.getZoomFactor();
+    sendToRenderer('link:phosphor-drop', { id: offer.id, x: (pt.x - bounds.x) / zoom, y: (pt.y - bounds.y) / zoom });
+  }, error => { void logger.record({ level: 'error', category: 'device', device: 'VJ', message: error.message }); });
+  const vjParent = () => mainWindow!.getNativeWindowHandle().readBigUInt64LE().toString();
+  const columns = new PhosphorColumns(drops, () => phosphorWorkspace!.position(vjParent(), null, true),
+    key => sendToRenderer('link:phosphor-edited', key), () => {
+      void rendererSaves.request().then(result => {
+        if (result.status === 'failed') sendToRenderer('link:phosphor-error', result.message);
+      }).catch((error: unknown) => logger.record({ level: 'error', category: 'device', device: 'VJ', message: String(error) }));
+    });
+  const vjControl = new VjStageControl(manual => obs.vj.setManual(manual), song => obs.vj.setSong(song),
+    async (targets, current, projectId, scope, positionMs, paused) => {
+      await authorizeOutput();
+      if (current()) await columns.locate(targets, current, projectId, scope, positionMs, paused);
+    });
+  handle('link:phosphor-capture', (_event, value: unknown) => columns.capture(z.string().uuid().parse(value)));
+  const phosphor = async (column: number, current: () => boolean, layer?: string, projectId?: string) => {
     await authorizeOutput();
-    await columns.trigger(column, current, layer);
-    if (current()) await logger.record({ level: 'info', category: 'device', device: 'VJ', message: '已向 Phosphor 发送第 ' + column + (layer ? ' 列片段触发，图层 ' + layer : ' 列触发') });
+    await columns.trigger(column, current, layer, projectId);
+    if (current()) await logger.record({ level: 'info', category: 'device', device: 'VJ', message: 'VJ 已选中第 ' + column + (layer ? ' 列片段，图层 ' + layer : ' 列') });
   };
+  handle('link:phosphor-screens', async (_event, value: unknown) => {
+    const request = phosphorScreenRequestSchema.parse(value);
+    const kind = request.action.kind;
+    try {
+      if (kind === 'open' || kind === 'identify') await authorizeOutput();
+      return await columns.screens(request, () => {
+        if (request.sessionId !== documentState.sessionId) throw new Error('当前工程已切换，请重新选择显示器。');
+        if (kind !== 'read' && kind !== 'close') holdForShow(showGateNow, 'settings.devices');
+      });
+    } catch (error) {
+      await logger.record({ level: 'error', category: 'device', device: 'VJ', message: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+  });
+  handle('link:phosphor-media', async (_event, value: unknown) => {
+    const input = phosphorMediaSchema.parse(value);
+    if (input.sessionId !== documentState.sessionId || input.projectPath !== documentState.projectPath) throw new Error('当前工程已切换，未添加大屏素材。');
+    const asset = await resolveVjClip(input);
+    return columns.placeMedia(input.sessionId, asset.path, asset.label);
+  });
   handle('link:phosphor-columns', async () => (await columns.inspect()).columns);
   handle('link:phosphor-trigger', (_event, value: unknown) => {
     const target = phosphorTargetSchema.parse(value);
@@ -2160,6 +2196,13 @@ function registerIpc(
     const state = linkDocumentStateSchema.parse(stateValue);
     requireApprovedOrUnnamed(state.projectPath);
     documentState = state;
+    if (state.sessionId) {
+      void columns.bind(state.sessionId, state.projectId, state.phosphorScene).catch((error: unknown) => {
+        const message = '恢复 VJ 画面失败。' + (error instanceof Error ? error.message : String(error));
+        void logger.record({ level: 'error', category: 'device', device: 'VJ', message });
+        if (documentState?.sessionId === state.sessionId) sendToRenderer('link:phosphor-error', message);
+      });
+    }
     await projectAccess.show(state.projectPath);
   });
   handle('link:resolve-unsaved-changes', (_event, reasonValue: unknown) => unsavedChanges.resolve(linkUnsavedChangesReasonSchema.parse(reasonValue)));
@@ -2808,24 +2851,24 @@ function registerIpc(
     });
     handle('link:madrix-download', () => shell.openExternal('https://www.madrix.com/download/MADRIX_Full_Install.exe'));
   }
-  const drops = new PhosphorDropBridge(offer => {
-    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
-    const pt = screen.screenToDipPoint(offer), bounds = mainWindow.getContentBounds(), zoom = mainWindow.webContents.getZoomFactor();
-    sendToRenderer('link:phosphor-drop', { id: offer.id, x: (pt.x - bounds.x) / zoom, y: (pt.y - bounds.y) / zoom });
-  }, error => { void logger.record({ level: 'error', category: 'device', device: 'VJ', message: error.message }); });
   handle('link:phosphor-panel', async (_event, title: unknown) => {
-    try { await drops.showPanel(phosphorPanelSchema.parse(title)); }
+    try {
+      const panel = phosphorPanelSchema.parse(title);
+      await columns.open();
+      await drops.showPanel(panel);
+    }
     catch (error) {
       await logger.record({ level: 'error', category: 'device', device: 'VJ', message: error instanceof Error ? error.message : String(error) });
       throw error;
     }
   });
-  handle('link:phosphor-drop-accept', (_event, id: unknown) => drops.accept(z.string().uuid().parse(id)));
+  handle('link:phosphor-drop-accept', (_event, id: unknown) => drops.accept(z.string().uuid().parse(id), chosenFiles));
   phosphorWorkspace = new NativeEditorWorkspace(editorHost, join(app.getPath('userData'), 'phosphor-runtime.json'),
     message => sendToRenderer('link:phosphor-closed', message), 'Phosphor', drops);
   handle('link:phosphor-position', async (_event, value: unknown) => {
     const bounds = vjEditorBoundsSchema.nullable().parse(value);
-    await phosphorWorkspace!.position(mainWindow!.getNativeWindowHandle().readBigUInt64LE().toString(), bounds);
+    if (bounds) await columns.open();
+    await phosphorWorkspace!.position(vjParent(), bounds);
   });
   handle('link:phosphor-choose', async () => {
     const choice = await dialog.showOpenDialog(mainWindow!, { title: '选择 Phosphor 编辑器', properties: ['openFile'],
@@ -2838,6 +2881,27 @@ function registerIpc(
     ? obs.vj.readSetup(() => obs.readProjectorDisplays()) : obs.vj.snapshot());
   obs.vj.subscribe(state => sendToRenderer('link:vj-engine-state', state));
   handle('link:vj-frame', (_event, target: unknown) => obs.readVjFrame(vjFrameTargetSchema.parse(target)));
+  handle('link:vj-locate', async (_event, value: unknown) => {
+    const { sessionId, projectId, itemId, positionMs, scrubbing, targets, scope, picture } = vjLocateSchema.parse(value);
+    if (documentState?.sessionId !== sessionId || documentState.projectId !== projectId) return;
+    // While the internal player owns the song it must resolve the drag against its own version.
+    const stopped = scrubbing ? null : showState!.beginPictureEdit('editor.preview');
+    const latest = stopped ? vjControl.editorPosition() : null;
+    const current = () => documentState?.sessionId === sessionId && (!stopped || stopped()) && (!latest || latest());
+    const obsCurrent = vjControl.obsPosition(current);
+    try {
+      if (scrubbing === 'finish') return await vjControl.finishDrag(projectId, itemId);
+      if (scrubbing) return await vjControl.scrub(projectId, itemId, positionMs);
+      await Promise.all([vjControl.locate(projectId, targets, current, scope, positionMs, true),
+        picture && obsCurrent() && obs.getSnapshot().status === 'connected' ? launchVjMedia(picture, obsCurrent, true) : undefined]);
+    } catch (error) {
+      if (!current()) return;
+      const message = '大屏定位失败。' + (error instanceof Error ? error.message : String(error));
+      obs.vj.reportCueFault(message);
+      await logger.record({ level: 'error', category: 'device', device: 'VJ', message });
+      throw error;
+    }
+  });
   handle('link:vj-resume', async () => { await vjControl.resume(); return obs.vj.snapshot(); });
   handle('link:vj-canvas-transport', async (_event, value: unknown) => {
     const action = z.enum(['prepare', 'play', 'pause']).parse(value);

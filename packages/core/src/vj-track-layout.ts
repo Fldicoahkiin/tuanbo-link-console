@@ -2,8 +2,29 @@ import type { LinkAction, LinkCue, RundownItem } from '@tb/schema';
 
 export const VJ_MIDI_OUTPUT = 'vj-output';
 
+export function vjActionOutput(action: LinkAction) {
+  if (action.kind === 'vj.phosphorColumn') return 'VJ' as const;
+  if (action.kind === 'vj.launch' || action.kind === 'vj.group') return 'OBS' as const;
+  if (action.kind === 'midi.noteOn' && action.portProfileId === VJ_MIDI_OUTPUT) return 'MIDI' as const;
+  return undefined;
+}
+
 function stageAction(action: LinkAction): boolean {
-  return action.kind === 'vj.launch' || action.kind === 'vj.group' || action.kind === 'vj.phosphorColumn' || action.kind === 'midi.noteOn' && action.portProfileId === VJ_MIDI_OUTPUT;
+  return vjActionOutput(action) !== undefined;
+}
+
+/** Keep old shared tracks intact. Newly placed clips use a track for their own output. */
+export function vjTrackOutputs(cues: readonly LinkCue[]) {
+  const tracks = new Map<string, NonNullable<ReturnType<typeof vjActionOutput>> | '混合'>();
+  for (const cue of cues) {
+    if (!cue.layerId || !isVjTrackCue(cue)) continue;
+    for (const action of cue.actions) {
+      const output = vjActionOutput(action)!;
+      const prior = tracks.get(cue.layerId);
+      tracks.set(cue.layerId, prior && prior !== output ? '混合' : output);
+    }
+  }
+  return tracks;
 }
 
 export function isVjTrackCue(cue: LinkCue): boolean {

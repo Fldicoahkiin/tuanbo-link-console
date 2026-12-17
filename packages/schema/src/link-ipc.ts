@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { phosphorSceneSchema } from './vj-configuration';
 import { integrationProfileSchema } from './integration-profile';
 import { linkMediaAssetSchema, linkMediaKindSchema, linkProjectSchema, clipFrameTransformSchema, referenceMediaClipSchema, referenceAudioSourceSchema, audioTracksSchema } from './link-project';
 import { audioSegmentSchema } from './audio-edit';
@@ -18,7 +19,8 @@ export const linkProjectNameSchema = z.string().trim().min(1, '工程名称不�
 export const linkFilePathSchema = z.string().min(1, '文件路径不能为空');
 export const linkOptionalFilePathSchema = linkFilePathSchema.nullable();
 /** What the main process needs to protect the open document on quit: reported by the window on every change. */
-export const linkDocumentStateSchema = z.object({ version: z.literal(1), dirty: z.boolean(), consoleSynced: z.boolean(),
+export const linkDocumentStateSchema = z.object({ version: z.literal(1),
+  sessionId: z.string().uuid().optional(), phosphorScene: phosphorSceneSchema.optional(), dirty: z.boolean(), consoleSynced: z.boolean(),
   name: z.string().max(512).nullable(), projectPath: z.string().min(1).max(4096).nullable(), projectId: z.string().min(1).max(200).nullable() }).strict();
 export type LinkDocumentState = z.infer<typeof linkDocumentStateSchema>;
 /** Actions in the window that replace the open document ask the same 保存 / 不保存 / 取消 question as quitting. */

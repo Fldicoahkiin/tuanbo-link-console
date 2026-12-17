@@ -163,7 +163,7 @@ test('VJ 在窄侧栏挑视频、拖放静音片段，与实时场景和输出�
   await library.getByText('Live.png', { exact: true }).click();
   await expect(page.getByRole('region', { name: 'VJ 素材预览' }).getByRole('img', { name: 'Live.png' })).toBeVisible();
   await button('触发 B').click();
-  await expect(page.getByText('尚未确认舞台屏，请在屏幕设置中识别显示器')).toBeVisible();
+  await expect(page.getByText('请到 OBS 投影设置中确认显示器')).toBeVisible();
   expect(await page.evaluate('window.vjCalls.find(c=>c[0]==="launch")[1]')).toMatchObject({deck:'B', kind:'image'});
   await button('触发矩阵').click();
   await page.getByRole('group', { name:'现场触发矩阵' }).getByRole('button', { name:'Live.png', exact:true }).click();
@@ -183,7 +183,7 @@ test('VJ 在窄侧栏挑视频、拖放静音片段，与实时场景和输出�
   await expect.poll(() => page.evaluate('window.vjCalls.filter(c=>c[0]==="mix").at(-1)?.[1].B.effects.map(e=>e.kind)')).toEqual(['color','sharpen']);
   await button('LED 输出').click();
   await checkPanelWidth();
-  const mapDisplay = page.getByLabel('VJ 显示器');
+  const mapDisplay = page.getByLabel('OBS 投影显示器');
   await mapDisplay.selectOption('1');
   await page.getByText('分区或校正', {exact:true}).click();
   await page.getByLabel('右边界（%）').fill('50');
@@ -195,7 +195,7 @@ test('VJ 在窄侧栏挑视频、拖放静音片段，与实时场景和输出�
   await button('输出到此屏').click();
   expect(await page.evaluate('window.vjCalls.filter(c=>c[0]==="mapping").map(c=>[c[1].monitor.monitorIndex,c[1].slice.left,c[1].slice.right])')).toEqual([[1,0,50],[2,50,100]]);
   await page.getByLabel('大屏监看来源').selectOption('2');
-  await expect(page.getByRole('img', { name: 'VJ 显示器输出' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'OBS 投影画面' })).toBeVisible();
   expect(await page.evaluate('window.vjCalls.filter(c=>c[0]==="mapping").at(-1)[1].mesh[4]')).toEqual({x:65,y:50});
   expect(await page.evaluate('window.vjCalls.filter(c=>c[0]==="frame").at(-1)[1]')).toBe(2);
   await button('添加区域').click();
@@ -214,7 +214,7 @@ test('VJ 在窄侧栏挑视频、拖放静音片段，与实时场景和输出�
   await page.getByRole('switch', {name:'启用遮罩'}).check();
   await button('应用映射').click();
   await expect.poll(() => page.evaluate('window.vjConfiguration().screens.find(s=>s.index===2).regions[1].mask.length')).toBe(4);
-  await expect(page.getByRole('img', { name: 'VJ 区域输出' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'OBS 区域输出' })).toBeVisible();
   await expect.poll(() => page.evaluate('window.vjCalls.filter(c=>c[0]==="frame").at(-1)[1]')).toMatchObject({monitorIndex:2,regionId:expect.any(String)});
   expect(await page.evaluate('window.vjConfiguration().screens.find(s=>s.index===2).regions[1]')).toMatchObject({
     source:{kind:'asset',assetId:'still'}, look:{x:18,y:-12.5,scaleY:125,flipX:true,flipY:true}
@@ -274,14 +274,14 @@ test('VJ 在窄侧栏挑视频、拖放静音片段，与实时场景和输出�
   await button('关闭校正测试图').click();
   await button('显示屏幕编号').click();
   await button('就是这块屏').click();
-  await page.getByLabel('大屏来源').selectOption('scene');
+  await page.getByLabel('OBS 投影来源').selectOption('scene');
   const display = page.getByLabel('LED 显示器');
   await expect(display).toHaveValue('');
-  await expect(button('投到大屏')).toBeDisabled();
+  await expect(button('投影到所选显示器')).toBeDisabled();
   await display.selectOption('1');
-  await expect(button('投到大屏')).toBeDisabled();
-  await page.getByRole('combobox', {name:'VJ 大屏场景'}).selectOption({label:'VJ Live'});
-  await button('投到大屏').click();
+  await expect(button('投影到所选显示器')).toBeDisabled();
+  await page.getByRole('combobox', {name:'OBS 投影场景'}).selectOption({label:'VJ Live'});
+  await button('投影到所选显示器').click();
   expect(await page.evaluate('window.vjCalls.filter(c=>c[0]==="projector").map(c=>[c[1].sceneName,c[1].monitor.monitorIndex])')).toEqual([['VJ Live',1]]);
   await button('刷新显示器').click();
   await expect(display).toHaveValue('');

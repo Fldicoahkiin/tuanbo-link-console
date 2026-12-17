@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
 
-test('编辑器和灯光工作台共享软件控台场景，点击定位，播放时只读', async ({ page }) => {
+test('编辑器、灯光工作台和 VJ 共用软件控台场景，点击定位，播放时只读', async ({ page }) => {
   const bundle = await build({
     stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
       import './src/renderer/src/styles/layers.css';
@@ -32,7 +32,7 @@ test('编辑器和灯光工作台共享软件控台场景，点击定位，播�
       const playhead=new EditorPlayhead();
       const report=ms=>{playhead.set(ms);document.getElementById('status').textContent=String(ms);};
       const show=(mode,playing=false)=>root.render(<div className={mode==='lighting'?'lighting-workbench':''} style={{height:520,display:'grid',gridTemplateRows:'0 0 1fr'}}>
-        <ReferenceTimeline key={mode} workspaceMode={mode} lightingWorkspace={mode==='lighting'}
+        <ReferenceTimeline key={mode} workspaceMode={mode} lightingWorkspace={mode==='lighting'} phosphor={mode==='stage'}
           projectPath={null} assets={[]} clips={[]} cues={[]} layers={item.visualLayers} timelineState={timeline} geometry={timeline}
           airtime={new Map()} onAirtime={null} pending={new Set()} pendingMark={{}} editRules={contentEditRules(project,item.id)}
           playhead={playhead} playheadMs={0} frameRate={project.timebase.frameRate}
@@ -84,6 +84,11 @@ test('编辑器和灯光工作台共享软件控台场景，点击定位，播�
   await page.locator('#running').click();
   await expect(points.first()).toBeDisabled();
   await page.locator('#stage').click();
-  await expect(points).toHaveCount(0);
+  await expect(points).toHaveCount(2);
+  await expect(points.first()).toBeEnabled();
+  await expect(page.locator('.desk-cue-lane')).not.toHaveAttribute('tabindex', '0');
+  await checkPosition();
+  await points.first().click();
+  await expect(page.locator('#status')).toHaveText('1200');
   expect(errors).toEqual([]);
 });

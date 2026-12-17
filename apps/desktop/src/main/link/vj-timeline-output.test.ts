@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createEmptyLinkProject, DEFAULT_VJ_CONFIGURATION, FULL_VJ_SLICE, parseLinkProject, requiredSchemaVersion, type LinkCue, type LinkProject, type VjGroupLaunch, type VjLaunch } from '@tb/schema';
+import { createEmptyLinkProject, DEFAULT_VJ_CONFIGURATION, FULL_VJ_SLICE, parseLinkProject, type LinkCue, type LinkProject, type VjGroupLaunch, type VjLaunch } from '@tb/schema';
 import type { ProgramClock } from '@tb/core/link';
 import { VjStageControl, VjTimelineOutput } from './vj-timeline-output';
 
@@ -10,20 +10,20 @@ function cue(id: string, seconds: number, enabled = true, layerId = 'visible'): 
 
 function fixture(cues: LinkCue[], config?: LinkProject['vj'], control?: VjStageControl) {
   const empty = createEmptyLinkProject('VJ');
-  const project: LinkProject = parseLinkProject({ ...empty, schemaVersion: 18, ...(config ? { schemaVersion: requiredSchemaVersion({ ...empty, vj: config }), vj: config } : {}),
+  const project: LinkProject = parseLinkProject({ ...empty, schemaVersion: 24, ...(config ? { vj: config } : {}),
     mediaAssets: ['start', 'later', 'hidden', 'off'].map(id => ({
     id, name: id, kind: id === 'off' ? 'video' : 'image', durationMs: id === 'off' ? 1000 : undefined,
     relativePath: `assets/reference-media/${id}.png`, width: 640, height: 360, byteLength: 1, sha256: '1'.repeat(64)
   })), rundown: [{ id: 'song', title: '歌曲', enabled: true, visualLayers: [
     { id: 'visible', name: '时间线' }, { id: 'muted', name: '隐藏轨', visible: false }
-  ], cues }] });
-  const launch = vi.fn<(payload: VjLaunch | VjGroupLaunch, current: () => boolean) => Promise<void>>().mockResolvedValue(undefined);
+  ], cues }, { id: 'next', title: '下一首', enabled: true, cues: [] }] });
+  const launch = vi.fn<(payload: VjLaunch | VjGroupLaunch, current: () => boolean, editing?: boolean) => Promise<void>>().mockResolvedValue(undefined);
   const failed = vi.fn();
   const column = vi.fn<(index: number, current: () => boolean, layer?: string) => Promise<void>>().mockResolvedValue(undefined);
   const host = new VjTimelineOutput(clock => clock.sessionId === 'session' ? project : null, 'C:/show.tblink', launch, failed, control, undefined, column);
   const clock = (positionMs: number, state: ProgramClock['state'] = 'running', generation = 1, source: ProgramClock['source'] = 'internal'): ProgramClock =>
     ({ sessionId: 'session', source, itemId: 'song', generation, positionMs, state, observedAtMs: positionMs, reason: null });
-  return { launch, failed, host, clock, column };
+  return { launch, failed, host, clock, column, project };
 }
 
 describe('独立 VJ 跟歌触发', () => {
@@ -54,12 +54,144 @@ describe('独立 VJ 跟歌触发', () => {
     expect(launch).not.toHaveBeenCalled();
   });
 
+  it.each(['internal', 'p1'] as const)('%s 进入空档立即清掉本歌的画面，跨过相邻片段没有中间黑帧', source => {
+    const locate = vi.fn<NonNullable<ConstructorParameters<typeof VjStageControl>[2]>>().mockResolvedValue(undefined);
+    const control = new VjStageControl(vi.fn(), undefined, locate);
+    const effect = (at: number, column: number): LinkCue => ({ ...cue('层' + column, at), durationMs: 1000,
+      actions: [{ kind: 'vj.phosphorColumn', id: '特效' + column, column, layer: '54', label: '画面' + column }] });
+    const { host, clock, failed } = fixture([effect(1, 1), effect(2, 2), effect(4, 3)], undefined, control);
+    for (const t of [0, 900, 1000, 1999, 2000, 2600, 3000, 3500, 4000, 5010]) host.observe(clock(t, 'running', 1, source));
+    expect(locate.mock.calls.map(([targets]) => targets)).toEqual([
+      [], [{ column: 1, layer: '54', offsetMs: 0 }], [{ column: 2, layer: '54', offsetMs: 0 }], [], [{ column: 3, layer: '54', offsetMs: 0 }], []
+    ]);
+    expect(locate.mock.calls[0]![3]).toHaveLength(3);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('拖动定位独立大屏，OBS 手动接管只管 OBS，其他节目和 P1 不被拖动打断', async () => {
+    const locate = vi.fn<NonNullable<ConstructorParameters<typeof VjStageControl>[2]>>().mockResolvedValue(undefined);
+    const control = new VjStageControl(vi.fn(), undefined, locate);
+    const { host, clock, project } = fixture([{ ...cue('单片', 2), durationMs: 3000,
+      actions: [{ id: 's', kind: 'vj.phosphorColumn', column: 3, layer: '54', label: '粒子' }] }], undefined, control);
+    host.observe(clock(0));
+    await control.scrub(project.projectId, 'song', 3333);
+    expect(locate.mock.calls.at(-1)?.[0]).toEqual([{ column: 3, layer: '54', offsetMs: 1333 }]);
+    expect(locate.mock.calls.at(-1)?.slice(-2)).toEqual([3333, true]);
+    host.observe(clock(2123));
+    expect(locate.mock.calls.at(-1)?.[0]).toEqual([{ column: 3, layer: '54', offsetMs: 1333 }]);
+    await control.finishDrag(project.projectId, 'song');
+    expect(locate.mock.calls.at(-1)?.slice(-2)).toEqual([2123, false]);
+    await control.scrub(project.projectId, 'song', 5000);
+    expect(locate.mock.calls.at(-1)?.[0]).toEqual([]);
+    locate.mockClear();
+    await control.scrub(project.projectId, 'other', 2100);
+    await control.scrub('other', 'song', 2100);
+    expect(locate).not.toHaveBeenCalled();
+    control.take();
+    await control.scrub(project.projectId, 'song', 2100);
+    expect(locate.mock.calls.at(-1)?.[0]).toEqual([{ column: 3, layer: '54', offsetMs: 100 }]);
+    await control.resume();
+    expect(locate).toHaveBeenCalledTimes(1);
+    host.observe(clock(2500, 'running', 2, 'p1'));
+    locate.mockClear();
+    await control.scrub(project.projectId, 'song', 5000);
+    expect(locate).not.toHaveBeenCalled();
+  });
+
+  it.each(['internal', 'p1'] as const)('%s 切到没有 VJ 的节目，开始才撤上一首的限时画面，待命和丢码不撤', async source => {
+    const locate = vi.fn<NonNullable<ConstructorParameters<typeof VjStageControl>[2]>>().mockResolvedValue(undefined);
+    const control = new VjStageControl(vi.fn(), undefined, locate);
+    const { host, launch, clock, project, failed } = fixture([
+      { ...cue('start', 0), durationMs: 5000 },
+      { ...cue('特效', 0), durationMs: 5000, actions: [{ id: 'fx', kind: 'vj.phosphorColumn', label: '光', column: 2 }] }
+    ], undefined, control);
+    host.observe(clock(0, 'running', 1, source));
+    await Promise.resolve();
+    host.hold();
+    const next = new VjTimelineOutput(() => project, 'C:/show.tblink', launch, failed, control);
+    const tick = (state: ProgramClock['state'], ms = 0) => next.observe({ ...clock(ms, state, 2, source), itemId: 'next' });
+    tick('ready');
+    expect(locate).toHaveBeenCalledTimes(1);
+    expect(launch).toHaveBeenCalledTimes(1);
+    tick('running');
+    tick('running', 100);
+    await Promise.resolve();
+    expect(locate).toHaveBeenCalledTimes(2);
+    expect(locate).toHaveBeenLastCalledWith([], expect.any(Function), project.projectId, [], 0, false);
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(launch).toHaveBeenLastCalledWith(expect.objectContaining({ clips: [] }), expect.any(Function), false);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('手动接管后切到空节目再交回，不清手动画面', async () => {
+    const control = new VjStageControl(vi.fn());
+    const { host, launch, clock } = fixture([{ ...cue('start', 0), durationMs: 5000 }], undefined, control);
+    host.observe(clock(0));
+    await Promise.resolve();
+    control.take();
+    host.observe({ ...clock(0, 'running', 2), itemId: 'next' });
+    await control.resume();
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['internal', 'p1'] as const)('%s 两路片段交错时只切换到达边界的那一路，不中断另一条在途指令', source => {
+    const locate = vi.fn<NonNullable<ConstructorParameters<typeof VjStageControl>[2]>>().mockResolvedValue(undefined);
+    const control = new VjStageControl(vi.fn(), undefined, locate);
+    const { host, launch, clock } = fixture([
+      { ...cue('start', 0), durationMs: 3000 },
+      { ...cue('特效', 1), durationMs: 3000, actions: [{ id: 'fx', kind: 'vj.phosphorColumn', label: '光', column: 2 }] }
+    ], undefined, control);
+    const tick = (ms: number) => host.observe(clock(ms, 'running', 1, source));
+    tick(0);
+    tick(1000);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(launch.mock.calls[0]![1]()).toBe(true);
+    tick(3000);
+    expect(locate).toHaveBeenCalledTimes(2);
+    expect(locate.mock.calls[1]![1]()).toBe(true);
+    tick(4000);
+    expect(locate.mock.calls.map(call => call[4])).toEqual([0, 1000, 4000]);
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(launch.mock.calls[1]![1]()).toBe(true);
+    expect(locate.mock.calls[1]![1]()).toBe(false);
+  });
+
+  it('OBS 混合退出片段后只撤下自有图层，重复时钟不重复切换', () => {
+    const { host, clock, launch } = fixture([{ ...cue('start', 0), durationMs: 1500 }], undefined, new VjStageControl(vi.fn()));
+    for (const t of [0, 500, 1499, 1500, 1800]) host.observe(clock(t));
+    expect(launch.mock.calls.map(([payload]) => 'clips' in payload ? payload.clips.length : -1)).toEqual([1, 0]);
+  });
+
   it('单个 Phosphor 片段只触发对应图层', () => {
-    const { host, clock, column } = fixture([{ ...cue('单片', 1), actions: [
+    const { host, clock, column, project } = fixture([{ ...cue('单片', 1), actions: [
       { id: 's', kind: 'vj.phosphorColumn', column: 3, layer: '54', label: '粒子' }] }]);
     host.observe(clock(0));
     host.observe(clock(1000));
-    expect(column).toHaveBeenCalledWith(3, expect.any(Function), '54');
+    expect(column).toHaveBeenCalledWith(3, expect.any(Function), '54', project.projectId);
+  });
+
+  it('暂停定位使用当前歌曲画面和段内时间，恢复时继续，单层只取最后一次切换', () => {
+    const locate = vi.fn().mockResolvedValue(undefined);
+    const control = new VjStageControl(vi.fn(), undefined, locate);
+    const effect = (at: number, column: number): LinkCue => ({ ...cue('层' + column, at),
+      actions: [{ kind: 'vj.phosphorColumn', id: '特效' + column, column, layer: '54', label: '画面' + column }] });
+    const { host, launch, clock, project, column } = fixture([cue('off', 1), effect(2, 1), effect(3, 2)], undefined, control);
+    host.observe(clock(0));
+    host.observe(clock(3450, 'held', 2));
+    host.observe(clock(3450, 'held', 2));
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(launch.mock.calls[0]![2]).toBe(true);
+    expect(launch.mock.calls[0]![0]).toMatchObject({ clips: [{ offsetMs: 450 }] });
+    expect(locate).toHaveBeenCalledWith([{ column: 2, layer: '54' }], expect.any(Function), project.projectId, [], 3450, true);
+    expect(column).not.toHaveBeenCalled();
+    host.observe(clock(3490, 'running', 2));
+    expect(launch.mock.calls[1]![2]).toBe(false);
+    expect(launch.mock.calls[1]![0]).toMatchObject({ clips: [{ offsetMs: 490 }] });
+    control.take();
+    host.observe(clock(2200, 'held', 3));
+    expect(locate).toHaveBeenCalledTimes(3);
+    expect(locate.mock.calls.at(-1)?.[0]).toEqual([{ column: 1, layer: '54' }]);
+    expect(launch).toHaveBeenCalledTimes(2);
   });
 
   it('手动接管使在途触发失效，交回只应用一组当前画面，循环视频从段内位置继续', async () => {

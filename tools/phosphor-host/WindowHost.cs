@@ -179,7 +179,14 @@ internal static class WindowHost {
                         if (process.HasExited) break;
                         var line = read.Result;
                         if (line == null || line == "close") break;
-                        if (line == "hide") ShowWindow(window, 0);
+                        if (line == "hide") {
+                            // A hidden winit window can stop receiving redraws. Keep this child
+                            // entirely outside its parent's client area so output and seeks keep running.
+                            Rect size;
+                            if (GetAncestor(window, 1) != parent || !GetWindowRect(window, out size) ||
+                                !SetWindowPos(window, IntPtr.Zero, -Math.Max(1, size.Right - size.Left) - 1, 0, 0, 0, 0x55))
+                                throw new InvalidOperationException("无法将 VJ 切到后台，请检查编辑器窗口。");
+                        }
                         else {
                             var rect = Array.ConvertAll(line.Split(' '), int.Parse);
                             if (!SetWindowPos(window, IntPtr.Zero, rect[0], rect[1], rect[2], rect[3], 0x70))

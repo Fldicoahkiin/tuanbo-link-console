@@ -11,16 +11,18 @@ import type { WorkspaceActionsInput } from './workspace-actions';
 import { detectMediaKind, formatMilliseconds } from './media-utils';
 import type { ObsResource } from './ResourceLibrary';
 
-export type WorkspaceMediaImportMode = 'library' | 'vj-library' | 'vj-at-playhead';
+export type WorkspaceMediaImportMode = 'library' | 'vj-library' | 'vj-timeline' | 'vj-at-playhead';
+
+export type WorkspaceMediaSource = File | { name: string; nativePath: string };
 
 type ImportRequest = {
   projectPath: string;
   mode?: WorkspaceMediaImportMode;
-  files: File[];
+  files: WorkspaceMediaSource[];
   folderId: string | null;
   documentId: number;
   execute: (command: LinkCommand) => void;
-  onImported: (assetId: string, assetName: string) => void;
+  onImported: (assetId: string, assetName: string) => void | Promise<void>;
   notify: (message: string, tone?: 'info' | 'error') => void;
   pictureOnly?: boolean;
   place?: (entries: PreparedMedia[], library?: LinkCommand) => Promise<void>;
@@ -46,12 +48,12 @@ async function prepareFiles(input: ImportRequest) {
   const errors: string[] = [];
   for (const [index, file] of input.files.entries()) {
     checkImport(input);
-    input.notify(`正在导入 ${index + 1}/${input.files.length}　${file.name}`);
+    if (input.mode !== 'vj-timeline' || input.files.length > 1) input.notify(`正在导入 ${index + 1}/${input.files.length}　${file.name}`);
     try {
       const kind = detectMediaKind(file);
-      if (input.mode?.startsWith('vj-') && kind === 'audio') throw new Error('请选择视频或图片作为 VJ 素材');
+      if ((input.mode?.startsWith('vj-') || 'nativePath' in file) && kind === 'audio') throw new Error('请选择视频或图片作为 VJ 素材');
       const imported = await linkDesktopViewModel.importMediaAsset({
-        projectPath: input.projectPath, sourcePath: linkFileViewModel.getPathForFile(file), name: file.name, kind
+        projectPath: input.projectPath, sourcePath: 'nativePath' in file ? file.nativePath : linkFileViewModel.getPathForFile(file), name: file.name, kind
       });
       checkImport(input);
       const existing = known.get(imported.sha256);
@@ -70,7 +72,7 @@ async function prepareFiles(input: ImportRequest) {
     } catch (error) {
       const message = file.name + (input.mode?.startsWith('vj-') ? '：' : '　') + toMessage(error);
       // Skipping a file in a sequence would move every later cut.
-      if (input.place) throw new Error(message + '。这批素材没有放到时间线');
+      if (input.place || input.mode === 'vj-timeline') throw new Error(message + '。这批素材没有放到时间线');
       errors.push(message);
     }
   }
@@ -90,8 +92,9 @@ export async function importWorkspaceMedia(input: ImportRequest): Promise<void> 
     if (input.place) await input.place(entries, command);
     else {
       if (command) input.execute(command);
-      const selected = input.mode === 'vj-library' ? entries : entries.slice(-1);
-      for (const { asset } of selected) input.onImported(asset.id, asset.name);
+      const selected = input.mode === 'vj-library' || input.mode === 'vj-timeline' ? entries : entries.slice(-1);
+      for (const { asset } of selected) await input.onImported(asset.id, asset.name);
+      if (input.mode === 'vj-timeline') return;
       if (input.mode === 'vj-library') {
         if (errors.length) input.notify(errors.join('。'), 'error');
         else if (entries.length === 1 && !added.length) input.notify('素材库已有「' + entries[0]!.asset.name + '」，已选中。');
@@ -120,18 +123,32 @@ export async function importWorkspaceMedia(input: ImportRequest): Promise<void> 
 }
 
 /** A multi-file drop starts on the chosen frame and keeps the remaining clips on the first clip's track. */
-export function placeVjFiles(input: Pick<WorkspaceActionsInput, 'item' | 'documentId' | 'notify'>,
-  schedule: (action: VjTimelineAction, at: number, target?: string | null) => boolean, start: number, target?: string | null) {
+export function placeVjFiles(input: Pick<WorkspaceActionsInput, 'item' | 'documentId' | 'notify' | 'isCurrent'>,
+  schedule: (action: VjTimelineAction, at: number, target?: string | null, durationMs?: number) => boolean,
+  start: number, target?: string | null, native = false) {
   const songId = input.item?.id;
   const song = () => assertDocumentSession(input.documentId).project?.rundown.find(item => item.id === songId);
-  return (assetId: string, name: string): void => {
-    const asset = assertDocumentSession(input.documentId).project?.mediaAssets.find(entry => entry.id === assetId);
-    if (!song() || !asset) throw new Error('节目或素材已移除，请重新拖入。');
-    const action: VjTimelineAction = { kind: 'vj.launch', id: crypto.randomUUID(), assetId, label: name, deck: 'A', loop: true, take: true };
-    if (!schedule(action, start, target)) return;
-    target = song()?.cues.find(cue => cue.actions.some(entry => entry.id === action.id))?.layerId;
-    input.notify(`已在 ${formatMilliseconds(start)} 添加 VJ 画面「${name}」。`);
-    start += asset.durationMs ?? 5000;
+  return async (assetId: string, name: string): Promise<void> => {
+    const { project, path, sessionId } = assertDocumentSession(input.documentId);
+    const asset = project?.mediaAssets.find(entry => entry.id === assetId);
+    if (!song() || !asset || input.isCurrent?.() === false) throw new Error('节目或素材已变更，请重新拖入。');
+    if (asset.kind === 'audio') throw new Error('请选择视频或图片作为大屏素材。');
+    const id = crypto.randomUUID();
+    let action: VjTimelineAction;
+    if (native) {
+      if (!path) throw new Error('请先保存工程，再添加大屏素材。');
+      const slot = await linkDesktopViewModel.placePhosphorMedia({ sessionId, projectPath: path, relativePath: asset.relativePath, label: name });
+      const current = assertDocumentSession(input.documentId);
+      if (!song() || input.isCurrent?.() === false || current.path !== path || !current.project?.mediaAssets.some(entry => entry.id === assetId && entry.relativePath === asset.relativePath)) throw new Error('节目或工程已切换，未添加大屏片段。');
+      action = { kind: 'vj.phosphorColumn', id, label: name, ...slot };
+    } else {
+      action = { kind: 'vj.launch', id, assetId, label: name, deck: 'A', loop: true, take: true };
+    }
+    if (!schedule(action, start, target, asset.durationMs)) return;
+    const placed = song()?.cues.find(cue => cue.actions.some(entry => entry.id === id));
+    target = placed?.layerId;
+    input.notify(`已在 ${formatMilliseconds(start)} 添加${native ? '大屏画面' : 'OBS 混合画面'}「${name}」。`);
+    start += placed?.durationMs ?? asset.durationMs ?? 5000;
   };
 }
 

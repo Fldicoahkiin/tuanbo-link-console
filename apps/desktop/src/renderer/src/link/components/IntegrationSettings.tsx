@@ -13,6 +13,7 @@ import { LoopMidiSettings } from './LoopMidiSettings';
 import { PlaybackPreferences } from './PlaybackPreferences';
 import { PlaybackSourceSettings } from './ProjectSettings';
 import { PixelOutputSettings } from './PixelOutputSettings';
+import { VjScreenSettings } from './VjScreenSettings';
 import { PictureSettings } from './PictureSettings';
 import { SettingsPage } from './SettingsPage';
 import { SETTINGS_SECTIONS, type SettingsCategory } from './settings-navigation';
@@ -71,6 +72,7 @@ export function IntegrationSettingsDialog({ category, busy, runtimeActive, secur
     switch (id) {
       case 'audio': return <AudioMidiSettings {...common} internal={internal} onRefreshMidi={onRefreshMidi} onNavigate={onNavigate} />;
       case 'obs': return children;
+      case 'vj-screen': return category === id && <VjScreenSettings onCreate={onCreate} onOpen={onOpen} busy={busy} />;
       case 'ma2': return <Ma2Settings {...common} onNavigate={onNavigate} />;
       case 'pixel': return includesPixelDesk && <PixelOutputSettings disabled={disabled} onBusy={onBusy} />;
       case 'virtual': return <LoopMidiSettings {...common} onChoosePorts={() => onNavigate('audio')} onRefreshMidi={onRefreshMidi} />;

@@ -48,7 +48,7 @@ export class ProjectDocumentService {
   }
   /** Saving `content` at `path` would turn a file 0.5.8 and earlier open into one they cannot: the name its backup
    * would get. Null when the save needs no question. */
-  async olderFormat(path: string, content: string): Promise<{ backupName: string; pictureEffects?: boolean | 'expanded' | 'camera' | 'combined' | undefined; reasons: SchemaVersion3Reason[] } | null> {
+  async olderFormat(path: string, content: string): Promise<{ backupName: string; pictureEffects?: boolean | 'expanded' | 'camera' | 'combined' | 'phosphor' | undefined; reasons: SchemaVersion3Reason[] } | null> {
     const response = await this.request({ kind: 'check-save', path, content });
     if (response.kind !== 'save-checked') throw new Error('工程保存检查返回类型不正确');
     return response.olderFormat;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react';
-import type { LinkProjectFile } from '@tb/core/link';
+import { setPhosphorSceneCommand, type LinkProjectFile } from '@tb/core/link';
 import type { LinkDocumentState } from '@tb/schema';
 import { useDocumentStore, type DocumentStoreState, type SongMusicOpening } from './stores/document-store';
 import { projectCodec } from './stores/project-codec';
@@ -22,7 +22,18 @@ export function saveDocument(mode: 'save' | 'save-as' = 'save'): Promise<SaveOut
 }
 
 async function writeDocument(mode: 'save' | 'save-as'): Promise<SaveOutcome> {
-  const state = useDocumentStore.getState();
+  let state = useDocumentStore.getState();
+  if (state.project) {
+    try {
+      const scene = await linkDesktopViewModel.capturePhosphor(state.sessionId);
+      const latest = useDocumentStore.getState();
+      if (latest.documentId !== state.documentId) throw new Error('工程已切换，这次没有保存');
+      if (scene && scene !== latest.project?.phosphorScene) {
+        latest.executeForDocument(state.documentId, setPhosphorSceneCommand(scene));
+      }
+      state = useDocumentStore.getState();
+    } catch (error) { return failed(error, true); }
+  }
   if (!state.project) return { status: 'failed', message: '保存失败：还没有打开工程' };
   const { project, path, stateId, documentId, upgradeBackupPending } = state;
   let content: string;
@@ -145,8 +156,8 @@ export function reportDocumentState(): Promise<void> {
 export function reportDocumentStateChanges(notify: (message: string, tone?: 'info' | 'error') => void): () => void {
   let last: LinkDocumentState | null = null;
   const report = (state: DocumentStoreState): void => {
-    const next = stateReport(state);
-    if (last && last.dirty === next.dirty && last.consoleSynced === next.consoleSynced && last.name === next.name
+    const next = stateReport(state, state.sessionId !== last?.sessionId);
+    if (last && last.sessionId === next.sessionId && last.dirty === next.dirty && last.consoleSynced === next.consoleSynced && last.name === next.name
       && last.projectPath === next.projectPath && last.projectId === next.projectId) return;
     last = next;
     void linkDesktopViewModel.setDocumentState(next)
@@ -156,8 +167,10 @@ export function reportDocumentStateChanges(notify: (message: string, tone?: 'inf
   return useDocumentStore.subscribe(report);
 }
 
-function stateReport(state: DocumentStoreState): LinkDocumentState {
-  return { version: 1, dirty: state.dirty, consoleSynced: state.consoleSynced, name: state.project?.name ?? null,
+function stateReport(state: DocumentStoreState, opening = false): LinkDocumentState {
+  return { version: 1, sessionId: state.sessionId,
+    ...(opening && state.project?.phosphorScene ? { phosphorScene: state.project.phosphorScene } : {}),
+    dirty: state.dirty, consoleSynced: state.consoleSynced, name: state.project?.name ?? null,
     projectPath: state.path, projectId: state.project?.projectId ?? null };
 }
 
@@ -166,6 +179,8 @@ function stateReport(state: DocumentStoreState): LinkDocumentState {
  * save requests (quit, reload, update) with the same save as Ctrl+S.
  */
 export function useDocumentStateReport(notify: (message: string, tone?: 'info' | 'error') => void): void {
+  useEffect(() => linkDesktopViewModel.onPhosphorEdited(key => useDocumentStore.getState().markPhosphorEdited(key)), []);
+  useEffect(() => linkDesktopViewModel.onPhosphorError(message => notify(message, 'error')), [notify]);
   useEffect(() => reportDocumentStateChanges(notify), [notify]);
   useEffect(() => linkDesktopViewModel.onSaveRequest(async () => {
     const outcome = await saveDocumentWithRecovery();

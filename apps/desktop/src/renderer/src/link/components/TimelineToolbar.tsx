@@ -53,7 +53,6 @@ type Props = {
   outputControl?: ReactNode;
   displayControl?: ReactNode;
   compact?: boolean;
-  stage?: boolean;
   wheelSeek?: { speed: number; setSpeed: (speed: number) => void } | undefined;
   frameRate: MtcFrameRate;
   durationMs: number;
@@ -184,14 +183,14 @@ export function TimelineToolbar(props: Props): JSX.Element {
     {props.transportHost ? createPortal(controls, props.transportHost) : controls}
 
     <div className="timeline-view-controls" role="group" aria-label="时间线视图">
-      {!props.stage && props.displayControl}
+      {props.displayControl}
       {props.wheelSeek ? <TimelinePanelButton label="时间线设置" icon={SlidersHorizontal}>
         <Field stacked label="滚轮移动速度">{(field) => <Select {...field} value={props.wheelSeek?.speed} onChange={event => props.wheelSeek?.setSpeed(Number(event.currentTarget.value))}>{[0.1, 0.25, 0.5, 1, 2].map(speed => <option key={speed} value={speed}>{speed}×</option>)}</Select>}</Field>
         <p className="timeline-panel-note">选中 Cue：滚轮移动 Cue<br />未选中：滚轮移动播放头<br />Shift + 滚轮：平移<br />Ctrl + 滚轮：缩放</p>
       </TimelinePanelButton> : null}
       {/* Icons only on both pages, so the editor's row keeps room for 音乐识别 at 1280×720 (0.5.9 E11). */}
       <IconButton className="timeline-snap-state" label={snapLabel} title={snapTitle} icon={Magnet} aria-pressed={props.snapEnabled} onClick={() => props.onSnapEnabledChange(!props.snapEnabled)} />
-      {!props.compact && !props.stage ? <Select width="auto" className="timeline-snap-distance" aria-label="吸附强度" title="片段两端、机位边缘和播放头之间的吸附距离" value={props.snapDistance} disabled={!props.snapEnabled} onChange={(event) => props.onSnapDistanceChange(Number(event.currentTarget.value))}><option value={8}>轻 · 8 px</option><option value={14}>标准 · 14 px</option><option value={22}>强 · 22 px</option></Select> : null}
+      {!props.compact ? <Select width="auto" className="timeline-snap-distance" aria-label="吸附强度" title="片段两端、机位边缘和播放头之间的吸附距离" value={props.snapDistance} disabled={!props.snapEnabled} onChange={(event) => props.onSnapDistanceChange(Number(event.currentTarget.value))}><option value={8}>轻 · 8 px</option><option value={14}>标准 · 14 px</option><option value={22}>强 · 22 px</option></Select> : null}
       <IconButton label="缩小时间线" title={withKey('缩小时间线', 'view.zoomOut', 'timeline')} icon={ZoomOut} onClick={() => props.onZoomOut()} />
       {props.zoom && <input type="range" className="timeline-zoom" aria-label="时间线缩放" min={Math.log2(MIN_TIMELINE_PIXELS_PER_SECOND)}
         max={Math.log2(MAX_TIMELINE_PIXELS_PER_SECOND)} step="any" value={Math.log2(Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, props.zoom.scale))}

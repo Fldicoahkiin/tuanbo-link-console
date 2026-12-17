@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ProjectPlayer } from './ProjectPlayerControls';
 import { useSelectedProgram } from '../useSelectedProgram';
 import { useDocumentStore } from '../stores/document-store';
+import { finishVjDrag, previewVjPosition, type PreviousVjSong } from '../runtime/editor-vj-preview';
 import { LatestPosition } from '../runtime/latest-position';
 import { useMa2SyncStore } from '../stores/ma2-sync-store';
 import type { LinkRuntimeCoordinator } from '../runtime/link-runtime-coordinator';
@@ -18,11 +19,38 @@ export function useEditorProgram(player: ProjectPlayer, external: boolean, notif
   return heldItemId ?? selected;
 }
 
+function usePreviewVjEdits(itemId: string | null, stagePreview: 'stage' | 'visual' | undefined, notify: (message: string, tone?: 'info' | 'error') => void,
+  activeRef: { current: boolean }, dragPosition: { current: number | null }, cursorRef: { current: number }): void {
+  const lastSong = useRef<PreviousVjSong | undefined>(undefined);
+  useEffect(() => {
+    if (!stagePreview || !itemId) { lastSong.current = undefined; return; }
+    let revision = 0;
+    const update = (): void => {
+      const { project } = useDocumentStore.getState();
+      const previous = lastSong.current;
+      if (!project) { lastSong.current = undefined; return; }
+      if (previous?.project === project && previous.itemId === itemId) return;
+      lastSong.current = { project, itemId };
+      const version = ++revision;
+      if (!previous || previous.project.projectId !== project.projectId || activeRef.current || dragPosition.current !== null) return;
+      const current = () => revision === version && !activeRef.current && currentShowGate('editor.preview').kind === 'allow';
+      if (!current()) return;
+      const position = previous.itemId === itemId ? cursorRef.current : 0;
+      void previewVjPosition(itemId, position, current, false, previous).catch(error => {
+        if (current()) notify(error instanceof Error ? error.message : String(error), 'error');
+      });
+    };
+    update();
+    const unsubscribe = useDocumentStore.subscribe(update);
+    return () => { revision++; unsubscribe(); };
+  }, [itemId, stagePreview, notify, activeRef, dragPosition, cursorRef]);
+}
+
 /** The editor owns only its stopped cursor; the formal player owns audio and output.
  * The playhead is an EditorPlayhead, outside React (0.5.9 E2): while 联动台播放 holds this
  * song it follows the player's clock once a frame, otherwise the editor's own cursor. */
 export function useEditorTransport(player: ProjectPlayer, itemId: string | null, external: boolean,
-  notify: (message: string, tone?: 'info' | 'error', key?: string) => void, previewCoordinator: LinkRuntimeCoordinator | null = null, localAudioReady = true) {
+  notify: (message: string, tone?: 'info' | 'error', key?: string) => void, previewCoordinator: LinkRuntimeCoordinator | null = null, localAudioReady = true, stagePreview: 'visual' | 'stage' | undefined = undefined) {
   const [playhead] = useState(() => new EditorPlayhead());
   const cursorRef = useRef(0);
   const [localTransport, setLocalTransport] = useState<'stopped' | 'playing' | 'paused'>('stopped');
@@ -31,10 +59,27 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   useEffect(() => { useMa2SyncStore.setState({ previewPlaying: localPlaying }); return () => { useMa2SyncStore.setState({ previewPlaying: false }); }; }, [localPlaying]);
   const [seeking, setSeeking] = useState(false);
   const seekQueue = useRef<LatestPosition | null>(null);
+  const displayDrag = useRef<LatestPosition | null>(null);
   const runningSeek = useRef<Promise<void> | null>(null);
   const dragPosition = useRef<number | null>(null);
   const resumeAfterSeek = useRef(false);
-  useEffect(() => { setSeeking(false); return () => { seekQueue.current?.cancel(); seekQueue.current = null; runningSeek.current = null; dragPosition.current = null; }; }, [itemId, player.controller, previewCoordinator]);
+  const dragSong = useRef<string | null>(null);
+  const reportDrag = useRef(notify);
+  reportDrag.current = notify;
+  const finishDrag = useCallback(() => {
+    const song = dragSong.current;
+    dragSong.current = null;
+    if (song) void finishVjDrag(song).catch(error => reportDrag.current(error instanceof Error ? error.message : String(error), 'error'));
+  }, []);
+  useEffect(() => {
+    setSeeking(false);
+    return () => {
+      displayDrag.current?.cancel(); displayDrag.current = null;
+      seekQueue.current?.cancel(); seekQueue.current = null;
+      runningSeek.current = null; dragPosition.current = null;
+      finishDrag();
+    };
+  }, [itemId, player.controller, previewCoordinator, stagePreview, finishDrag]);
   // The song 联动台播放 holds, as the picture marks see it (view-models/picture-on-air).
   const active = itemId !== null && songInPlayer(player.state, external) === itemId;
   // The player's clock shows while it holds this song and no seek is under way; the cursor otherwise.
@@ -56,35 +101,57 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   useEffect(() => { if (external && player.state.error) notify(player.state.error, 'error'); }, [external, player.state.error, notify]);
   useEffect(() => { if (external) notify(player.state.status === 'preparing' ? '' : player.state.notice ?? '', 'info', 'player-notice'); }, [external, player.state.notice, player.state.status, notify]);
   const report = (error: unknown): void => notify(error instanceof Error ? error.message : String(error), 'error');
+  usePreviewVjEdits(itemId, stagePreview, notify, activeRef, dragPosition, cursorRef);
   const reset = useCallback((startMs = 0) => {
+    displayDrag.current?.cancel(); displayDrag.current = null;
     seekQueue.current?.cancel(); seekQueue.current = null; runningSeek.current = null; dragPosition.current = null; setSeeking(false); cursorRef.current = startMs; setLocalTransport('stopped');
     if (!activeRef.current) playhead.set(startMs);
   }, [playhead]);
   /** A seek starts: the cursor shows at once, before the render that stops following the clock. */
   const showSeek = (position: number): void => { followRef.current = false; setSeeking(true); playhead.set(position); };
   const setPlayheadMs = (position: number, pointer?: 'moving' | 'released' | 'cancelled'): void => {
+    if (pointer !== 'moving' && displayDrag.current) {
+      displayDrag.current.cancel();
+      displayDrag.current = null;
+    }
     if (pointer === 'cancelled') {
       if (dragPosition.current === null) return;
+      finishDrag();
       dragPosition.current = null; seekQueue.current?.cancel(); seekQueue.current = null; setSeeking(false);
       return;
     }
     if (pointer === 'released' && dragPosition.current === null || !pointer && !external && localPlaying && dragPosition.current !== null) return;
-    const alreadyPlaced = !playing && pointer === 'released' && dragPosition.current === position && seekQueue.current === null;
+    const alreadyPlaced = !stagePreview && !playing && pointer === 'released' && dragPosition.current === position && seekQueue.current === null;
     dragPosition.current = pointer === 'moving' ? position : null;
     cursorRef.current = position;
+    // The ruler already emits at most one position per frame. Do not wait for a pause
+    // in the drag to update the stage. Music and the OBS editor keep their own seek rules.
+    if (stagePreview && pointer === 'moving' && itemId && (active || currentShowGate('editor.preview').kind === 'allow')) {
+      if (active) dragSong.current = itemId;
+      displayDrag.current ??= new LatestPosition(
+        (target, current) => previewVjPosition(itemId, target, current, active),
+        () => { displayDrag.current = null; }, report);
+      displayDrag.current.push(position);
+      if (stagePreview === 'stage' || active) { showSeek(position); return; }
+    }
     if (playing && pointer === 'moving') { showSeek(position); return; }
     if (localPlaying && pointer === 'released') { playhead.set(position); setSeeking(false); return; }
     if (!followRef.current) playhead.set(position);
     if (alreadyPlaced || !itemId || !pointer && !external && localPlaying) return;
     if (!active) {
-      if (!previewCoordinator) return;
+      if (!previewCoordinator && !stagePreview) return;
       const gate = currentShowGate('editor.preview');
       if (gate.kind === 'wait') { notify(gate.message, 'info'); return; }
       showSeek(position);
       if (!seekQueue.current) {
         resumeAfterSeek.current = false;
         seekQueue.current = new LatestPosition(
-          (target, current) => previewCoordinator.previewEditor(itemId, target, useDisplayPreferences.getState().preciseSeeking, current),
+          async (target, current) => {
+            await Promise.all([
+              stagePreview === 'stage' ? undefined : previewCoordinator?.previewEditor(itemId, target, useDisplayPreferences.getState().preciseSeeking, current),
+              stagePreview && pointer !== 'moving' ? previewVjPosition(itemId, target, current) : undefined
+            ]);
+          },
           () => { seekQueue.current = null; setSeeking(false); if (resumeAfterSeek.current) setPlaying(true); },
           // A failed picture preview must not cancel the operator's play. The program owns audio and
           // timecode and reports its picture separately; pause/stop still cancel the pending play.
@@ -93,11 +160,11 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
       seekQueue.current.push(position, pointer === 'moving');
       return;
     }
-    if (!player.controller) return;
+    if (!player.controller) { finishDrag(); return; }
     const controller = player.controller;
     const item = useDocumentStore.getState().project?.rundown.find((entry) => entry.id === itemId);
     const endMs = item?.playback?.endMs || item?.referenceAudio?.durationMs;
-    if (!endMs) return;
+    if (!endMs) { finishDrag(); return; }
     const target = Math.max(item?.playback?.startMs ?? 0, Math.min(position, endMs - 1));
     showSeek(position);
     if (playing) {
@@ -106,7 +173,7 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
       void request.catch(report).finally(() => {
         if (runningSeek.current !== request) return;
         runningSeek.current = null;
-        if (dragPosition.current === null) setSeeking(false);
+        if (dragPosition.current === null) { finishDrag(); setSeeking(false); }
       });
       return;
     }
@@ -114,7 +181,7 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
       resumeAfterSeek.current = playing;
       seekQueue.current = new LatestPosition(
         (position) => controller.scrub(itemId, position),
-        () => { seekQueue.current = null; setSeeking(false); if (resumeAfterSeek.current) void controller.resume().catch(report); },
+        () => { seekQueue.current = null; if (dragPosition.current === null) finishDrag(); setSeeking(false); if (resumeAfterSeek.current) void controller.resume().catch(report); },
         (error) => { resumeAfterSeek.current = false; report(error); });
     }
     seekQueue.current.push(target, pointer === 'moving');

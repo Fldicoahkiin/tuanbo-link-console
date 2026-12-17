@@ -4,9 +4,9 @@ import { createEmptyLinkProject } from '@tb/schema';
 import { useDocumentStore } from './stores/document-store';
 import { reportDocumentStateChanges, requireProjectLocation, requireSavedProjectPath, revertToSaved, saveDocument, saveDocumentWithRecovery } from './project-document';
 
-const bridge = vi.hoisted(() => ({ setDocumentState: vi.fn(), saveProjectDocument: vi.fn(), confirmProjectLocation: vi.fn(), recordLog: vi.fn(), encode: vi.fn(), confirmRevertToSaved: vi.fn(), openProject: vi.fn(), discardRecoveryCopy: vi.fn(),
+const bridge = vi.hoisted(() => ({ capture: vi.fn(), setDocumentState: vi.fn(), saveProjectDocument: vi.fn(), confirmProjectLocation: vi.fn(), recordLog: vi.fn(), encode: vi.fn(), confirmRevertToSaved: vi.fn(), openProject: vi.fn(), discardRecoveryCopy: vi.fn(),
   workerState: vi.fn(), restartWorker: vi.fn(), codecFailure: vi.fn(), codecRestart: vi.fn() }));
-vi.mock('./view-models/link-desktop-view-model', () => ({ linkDesktopViewModel: { setDocumentState: bridge.setDocumentState, confirmProjectLocation: bridge.confirmProjectLocation, recordLog: bridge.recordLog,
+vi.mock('./view-models/link-desktop-view-model', () => ({ linkDesktopViewModel: { capturePhosphor: bridge.capture, setDocumentState: bridge.setDocumentState, confirmProjectLocation: bridge.confirmProjectLocation, recordLog: bridge.recordLog,
   confirmRevertToSaved: bridge.confirmRevertToSaved, openProject: bridge.openProject, discardRecoveryCopy: bridge.discardRecoveryCopy,
   projectDocumentWorkerState: bridge.workerState, restartProjectDocumentWorker: bridge.restartWorker } }));
 vi.mock('./stores/project-codec', () => ({ projectCodec: { encode: bridge.encode, failureReason: bridge.codecFailure, restart: bridge.codecRestart }, isWorkerValidatedProject: () => false }));
@@ -19,12 +19,43 @@ function open(path: string | null): void {
 beforeEach(() => {
   vi.stubGlobal('window', { tbLink: { saveProjectDocument: bridge.saveProjectDocument } });
   bridge.encode.mockImplementation((project: { name: string }) => Promise.resolve(JSON.stringify(project)));
+  bridge.capture.mockResolvedValue(null);
   bridge.recordLog.mockResolvedValue(undefined);
   open('C:\\shows\\保存.tblink');
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); });
 
 describe('saveDocument', () => {
+  it('原生编辑标为未保存，随工程保存，撤销节目编辑不回退 VJ 图层', async () => {
+    const doc = useDocumentStore.getState();
+    doc.markPhosphorEdited('previous');
+    expect(useDocumentStore.getState().dirty).toBe(false);
+    doc.markPhosphorEdited(doc.sessionId);
+    expect(useDocumentStore.getState().dirty).toBe(true);
+    doc.execute(renameProjectCommand('新的节目'));
+    const scene = JSON.stringify({ version: 1, layers: [{ id: 54 }] });
+    bridge.capture.mockResolvedValue(scene);
+    bridge.saveProjectDocument.mockResolvedValue(doc.path);
+    expect((await saveDocument()).status).toBe('saved');
+    expect(bridge.capture).toHaveBeenCalledWith(doc.sessionId);
+    expect(JSON.parse(String(bridge.saveProjectDocument.mock.calls[0]![1]))).toMatchObject({ schemaVersion: 24, phosphorScene: scene });
+    expect(useDocumentStore.getState().dirty).toBe(false);
+    doc.undo();
+    expect(useDocumentStore.getState().project).toMatchObject({ name: '保存测试', phosphorScene: scene });
+    doc.redo();
+    expect(useDocumentStore.getState().project).toMatchObject({ name: '新的节目', phosphorScene: scene });
+  });
+
+  it('VJ 读取失败或切换了工程，不覆盖原文件', async () => {
+    bridge.capture.mockRejectedValueOnce(new Error('画面丢失'));
+    const failure = await saveDocument();
+    expect(failure.status === 'failed' && failure.message).toContain('画面丢失');
+    bridge.capture.mockImplementationOnce(() => { open(null); return Promise.resolve('{"version":1,"layers":[]}'); });
+    expect(await saveDocument()).toMatchObject({ status: 'failed' });
+    expect(bridge.saveProjectDocument).not.toHaveBeenCalled();
+    expect(useDocumentStore.getState().project?.phosphorScene).toBeUndefined();
+  });
+
   it('保存当前内容到原路径并清除改动标记', async () => {
     useDocumentStore.getState().execute(renameProjectCommand('已改'));
     bridge.saveProjectDocument.mockResolvedValue('C:\\shows\\保存.tblink');

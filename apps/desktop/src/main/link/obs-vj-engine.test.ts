@@ -168,6 +168,8 @@ describe('独立 VJ 引擎', () => {
     const clip = { kind: 'video' as const, deck: 'B' as const, path: 'C:/show/movie.mp4', label: '排练', loop: true, canvasMix: DEFAULT_VJ_MIX };
     expect((await engine.launch(clip, () => true, true)).canvasPlaying).toBe(false);
     expect(writes.at(-1)).toMatchObject({ requestType: 'SetMediaInputCursor', requestData: { mediaCursor: 0 } });
+    await engine.launchGroup([{ ...clip, offsetMs: 1560 }], DEFAULT_VJ_MIX, () => true, [], new Map(), true);
+    expect(writes.at(-1)).toMatchObject({ requestType: 'SetMediaInputCursor', requestData: { mediaCursor: 1560 } });
     expect((await engine.canvasTransport('play')).canvasPlaying).toBe(true);
     expect((await engine.canvasTransport('pause')).canvasPlaying).toBe(false);
     expect(writes.at(-1)).toMatchObject({ requestType: 'TriggerMediaInputAction', requestData: { mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PAUSE' } });
@@ -299,6 +301,24 @@ describe('独立 VJ 引擎', () => {
     expect(state.mix.blackout).toBe(true);
     expect(writes.slice(requestsBefore).filter(entry => entry.requestType === 'SetSceneItemEnabled' && entry.requestData?.sceneItemEnabled === true)).toHaveLength(6);
     expect(call.mock.calls.some(([operation]) => operation === 'SetCurrentProgramScene')).toBe(false);
+  });
+
+  it('大屏独立区域定位后暂停到段内位置，进入空白时撤下区域视频', async () => {
+    const { engine, writes } = fixture();
+    const video = { assetId: 'clip', kind: 'video' as const, label: '区域视频', path: 'C:/show/clip.mp4' };
+    const local: VjRegion = { id: 'baab32af-a86b-4780-afa3-599ace1c60c8', name: '左区', slice: FULL_VJ_SLICE, destination: { left: 0, top: 0, right: 50, bottom: 100 },
+      source: { kind: 'asset', assetId: video.assetId, loop: true } };
+    const output = { connection: 1, monitor, slice: FULL_VJ_SLICE, open: false, regions: [local],
+      regionOffsets: [{ region: local.id, screen: 1, offsetMs: 1234 }] };
+    await engine.launchGroup([], DEFAULT_VJ_MIX, () => true, [output], new Map([[video.assetId, video]]), true);
+    expect(writes.filter(request => request.requestType === 'SetMediaInputCursor').at(-1)?.requestData).toMatchObject({ mediaCursor: 1234 });
+    const before = writes.length;
+    await engine.launchGroup([], DEFAULT_VJ_MIX);
+    const cleared = writes.slice(before);
+    expect(cleared.some(request => request.requestType === 'SetSourceFilterSettings'
+      && JSON.stringify(request.requestData?.filterSettings) === JSON.stringify({ opacity: 0 }))).toBe(true);
+    expect(cleared.some(request => request.requestType === 'TriggerMediaInputAction'
+      && request.requestData?.mediaAction === 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP')).toBe(true);
   });
 
   it('同一屏幕切换独立素材和推子前图层，区域画布调节保留视频播放位置', async () => {

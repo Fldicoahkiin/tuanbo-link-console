@@ -7,6 +7,7 @@ import { linkCueSchema, referenceMediaClipSchema, validateItemRelations, type Li
 import { frameNumberToTimecode, millisecondsToFrameNumber, playbackFramesPerSecond, timecodeToFrameNumber, timecodeToMilliseconds } from './mtc-timecode';
 import { commitItemContent, createItemContentCommand, draftItemContent, type LinkCommand } from './link-command';
 
+import { withSchemaVersion } from './project-schema-version';
 import { hasSharedVjTracks, isVjTrackCue, separateVjTracks, vjTrackIds } from './vj-track-layout';
 
 /*
@@ -33,10 +34,13 @@ export type ContentTrackTarget = { track: string } | 'top' | { newTrack: 'top' |
 
 const DEFAULT_LENGTH_MS = 5_000;
 
-/** A cue takes time when it puts a picture on air: a camera scene, or (in
- * older projects) a shown OBS source. Every other cue is an instant. */
+/** Only pictures have edges. MIDI notes on a VJ device remain one-shot actions. */
 export function cueTakesTime(cue: LinkCue): boolean {
-  return cue.actions.some(action => action.kind === 'obs.setProgramScene' || action.kind === 'obs.setSceneItemEnabled' && action.enabled);
+  return isVjPicture(cue) || cue.actions.some(action => action.kind === 'obs.setProgramScene' || action.kind === 'obs.setSceneItemEnabled' && action.enabled);
+}
+
+function isVjPicture(cue: LinkCue): boolean {
+  return isVjTrackCue(cue) && cue.actions.every(action => action.kind !== 'midi.noteOn');
 }
 
 export function isCameraCue(cue: LinkCue): boolean {
@@ -87,7 +91,18 @@ export function impliedSceneEnds(project: Pick<LinkProject, 'mediaAssets' | 'tim
   const kinds = new Map(project.mediaAssets.map(asset => [asset.id, asset.kind]));
   const pictures = item.referenceMediaClips.filter(clip => kinds.get(clip.assetId) !== 'audio' && onShownTrack(clip.layerId))
     .map(clip => clipSpan(clip, frameRate));
-  const starts = [
+  // A legacy VJ switch held its destination until the next switch or the end of the music.
+  const vjStarts = new Map<string, number[]>();
+  const destination = (cue: LinkCue) => cue.actions.map(action => action.kind === 'vj.phosphorColumn' ? 'native:' + (action.layer ?? '*')
+    : action.kind === 'vj.launch' ? 'deck:' + action.deck : action.kind).join(',');
+  for (const cue of item.cues) if (isVjPicture(cue) && cue.enabled && onShownTrack(cue.layerId)) {
+    const key = destination(cue);
+    const times = vjStarts.get(key) ?? [];
+    times.push(timecodeToFrameNumber(cue.timecode, frameRate));
+    vjStarts.set(key, times);
+  }
+  for (const times of vjStarts.values()) times.sort((a, b) => a - b);
+  const cameraStarts = [
     ...pictures.map(span => span.start),
     ...item.cues.filter(cue => cue.enabled && isCameraCue(cue) && onShownTrack(cue.layerId)).map(cue => timecodeToFrameNumber(cue.timecode, frameRate))
   ].sort((a, b) => a - b);
@@ -96,6 +111,7 @@ export function impliedSceneEnds(project: Pick<LinkProject, 'mediaAssets' | 'tim
   const programmeEnd = spansOf(item, frameRate).reduce((end, span) => Math.max(end, span.end), audioEnd);
   return new Map(open.map((cue) => {
     const start = timecodeToFrameNumber(cue.timecode, frameRate);
+    const starts = isVjPicture(cue) ? vjStarts.get(destination(cue)) ?? [] : cameraStarts;
     let low = 0, high = starts.length;
     while (low < high) {
       const middle = Math.floor((low + high) / 2);
@@ -210,7 +226,11 @@ export function placeContentCommand(itemId: string, entry: { clip: ReferenceMedi
     if (cue) {
       if (item.cues.some(candidate => candidate.id === cue.id)) throw new Error('这个 Cue 已经在时间线上了');
       const placed = structuredClone(cue);
-      if (cueTakesTime(placed) && placed.durationMs === undefined) placed.durationMs = DEFAULT_LENGTH_MS;
+      if (cueTakesTime(placed) && placed.durationMs === undefined) {
+        const action = placed.actions[0];
+        const media = action?.kind === 'vj.launch' ? project.mediaAssets.find(asset => asset.id === action.assetId) : undefined;
+        placed.durationMs = media?.durationMs || DEFAULT_LENGTH_MS;
+      }
       const start = timecodeToFrameNumber(placed.timecode, frameRate);
       const span = cueSpan(placed, frameRate);
       placed.layerId = claimTrack(item, frameRate, span ?? { ref: { kind: 'cue', id: placed.id }, start, end: start + 1 }, target, !span, isVjTrackCue(placed));
@@ -872,7 +892,7 @@ function normalizeItem(project: LinkProject, source: RundownItem): RundownItem {
   const frameRate = project.timebase.frameRate;
   const item = draftItemContent(source);
   separateVjTracks(item);
-  const ends = impliedSceneEnds(project, source);
+  const ends = impliedSceneEnds(project, item);
   for (const cue of item.cues) {
     const end = ends.get(cue.id);
     if (end !== undefined) cue.durationMs = framesToMs(end - timecodeToFrameNumber(cue.timecode, frameRate), frameRate);
@@ -926,8 +946,9 @@ export function normalizeContentTimeline(project: LinkProject): LinkProject {
     normalized.add(tidy);
     return tidy;
   }) };
-  for (const item of normalized) validateItemRelations(next, item);
-  return next;
+  const versioned = withSchemaVersion(next);
+  for (const item of normalized) validateItemRelations(versioned, item);
+  return versioned;
 }
 
 /** Every edit leaves the content timeline under its rules, in the same undo step. */

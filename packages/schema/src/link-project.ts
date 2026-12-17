@@ -9,7 +9,7 @@ import { songMusicSchema } from './song-music';
 import { ma2ReadStateSchema } from './ma2-catalog';
 import { ma2EffectLibrarySchema } from './ma2-effect-library';
 import { lightingUserLibrarySchema } from './lighting-library';
-import { phosphorLayerSchema, phosphorColumnSchema, vjConfigurationSchema, vjDeckSchema, type VjScreen } from './vj-configuration';
+import { phosphorSceneSchema, phosphorLayerSchema, phosphorColumnSchema, vjConfigurationSchema, vjDeckSchema, type VjScreen } from './vj-configuration';
 
 export const LINK_PROJECT_SCHEMA_VERSION = 1 as const;
 
@@ -524,7 +524,7 @@ export const rundownItemSchema = z.object({
 export const rundownItemContentSchema = rundownItemSchema.pick({ editorTracks: true, visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23)], { error: issue => newerProjectMessage(issue.input) }),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24)], { error: issue => newerProjectMessage(issue.input) }),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -545,6 +545,7 @@ export const linkProjectSchema = z.object({
   pixelStage: pixelStageSchema.optional(),
   desk: lightingDeskSchema.optional(),
   vj: vjConfigurationSchema.optional(),
+  phosphorScene: phosphorSceneSchema.optional(),
   ma2MaterialLibrary: z.object({ version: z.union([z.literal(1), z.literal(2)]), source: z.string().min(1), library: ma2EffectLibrarySchema.optional(), userLibrary: lightingUserLibrarySchema.optional() }).strict().superRefine((value, context) => {
     if (value.version === 1 && (!value.library || value.userLibrary)) context.addIssue({ code: 'custom', message: '旧素材目录必须包含控台数据且不能包含新版分类' });
     if (value.version === 2 && !value.userLibrary) context.addIssue({ code: 'custom', message: '新版素材目录缺少分类库' });
@@ -658,7 +659,7 @@ function isSafeProjectPath(value: string): boolean {
 export type LinkProjectSchemaVersion = z.infer<typeof linkProjectSchema>['schemaVersion'];
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
-export const latestSchemaVersion: LinkProjectSchemaVersion = 23;
+export const latestSchemaVersion: LinkProjectSchemaVersion = 24;
 function newerProjectMessage(version: unknown): string | undefined {
   if (typeof version === 'number' && version > latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
   return undefined;
@@ -722,7 +723,9 @@ function pictureSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2Ma
   return undefined;
 }
 
-export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown' | 'vj' | 'pixelStage' | 'desk'>): LinkProjectSchemaVersion {
+export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown' | 'vj' | 'pixelStage' | 'desk' | 'phosphorScene'>): LinkProjectSchemaVersion {
+  if (project.phosphorScene || project.rundown.some(item => item.cues.some(cue => cue.durationMs !== undefined &&
+    cue.actions.length > 0 && cue.actions.every(action => action.kind.startsWith('vj.'))))) return 24;
   const effects = pictureSchemaVersion(project);
   if (project.desk || project.rundown.some(item => item.deskTrack)) return 23;
   if (effects && (project.vj || project.pixelStage || project.rundown.some(item => item.pixelTrack || item.cues.some(cue => cue.actions.some(action => action.kind.startsWith("vj.")))))) return 23;

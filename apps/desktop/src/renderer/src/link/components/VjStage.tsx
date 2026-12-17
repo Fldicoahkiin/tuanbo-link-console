@@ -105,9 +105,9 @@ export function VjOutputStage({ mixer, lowPower, followControl, mappingPreview =
     return () => { active = false; clearTimeout(timer); };
   }, [running, restart, target, index, regionId]);
   const url = ready && !lowPower && frame?.key === target ? frame.url : null;
-  const waiting = !mixer.connected ? '连接 OBS 后可监看' : !screens.length ? '尚未确认舞台屏，请在屏幕设置中识别显示器'
+  const waiting = !mixer.connected ? '连接 OBS 后可监看' : !screens.length ? '请到 OBS 投影设置中确认显示器'
     : !display ? '请选择要监看的舞台屏' : lowPower ? '低功耗模式暂停监看' : paused ? '监看已暂停' : '正在读取舞台屏画面…';
-  return <section className="vj-stage-panel" aria-label="VJ 大屏监看">
+  return <section className="vj-stage-panel" aria-label="OBS 投影监看">
     <header><span>{mappingPreview ? '屏幕布局预览' : '大屏信号监看'}{display && ' · ' + display.label}</span>{followControl}
       {ready && !lowPower && <IconButton size="sm" icon={paused ? Play : Pause} label={paused ? '继续监看' : '暂停监看'} onClick={() => setPaused(value => !value)} />}
       {error && ready && <IconButton size="sm" label="重新读取大屏画面" icon={RefreshCw}
@@ -122,7 +122,7 @@ export function VjOutputStage({ mixer, lowPower, followControl, mappingPreview =
         {output.regions?.map(region => <option key={region.id} value={`${output.index}:${region.id}`}>{region.name}</option>)}
       </optgroup>)}
     </Select>}
-    <div className="vj-stage-picture vj-output-picture">{url ? <img src={url} alt={regionId ? 'VJ 区域输出' : 'VJ 显示器输出'} />
+    <div className="vj-stage-picture vj-output-picture">{url ? <img src={url} alt={regionId ? 'OBS 区域输出' : 'OBS 投影画面'} />
       : <p><Monitor />{waiting}</p>}
       <div className="vj-output-layout-host" ref={mixer.setOutputHost} />
     </div>

@@ -1,6 +1,7 @@
+import { formatMilliseconds } from './media-utils';
 import { TimelineFilmstrip } from './TimelineFilmstrip';
 import { memo } from 'react';
-import { cueTakesTime, resolveTimelineClipSpan, resolveTimelineCueSpan, timecodeToMilliseconds, type FrameRange, type TimelineSpan } from '@tb/core/link';
+import { isVjTrackCue, vjActionOutput, cueTakesTime, resolveTimelineClipSpan, resolveTimelineCueSpan, timecodeToMilliseconds, type FrameRange, type TimelineSpan } from '@tb/core/link';
 import type { LinkCue, LinkMediaAsset, MtcFrameRate, ReferenceMediaClip } from '@tb/schema';
 import { formatTimelineTimecode, timelineSpanWidth } from './timeline-geometry';
 import { offAirParts, offAirTitle, type OffAirPart } from './timeline-air';
@@ -73,6 +74,7 @@ export function timelineCueSpan(cue: LinkCue, frameRate: MtcFrameRate): Timeline
 /** A cue's small line at this place and length: a camera's length, an instant's actions and time; none for a scene. */
 export function cueLabel(cue: LinkCue, timed: boolean, startMs: number, durationMs: number, frameRate: MtcFrameRate): string | null {
   if (cue.actions.some((action) => action.kind === 'obs.setProgramScene')) return null;
+  if (!timed && isVjTrackCue(cue)) return formatMilliseconds(startMs) + ' 开始';
   return timed ? `时长 ${(durationMs / 1_000).toFixed(2)}s` : `${cue.actions.length} · ${formatTimelineTimecode(startMs, frameRate)}`;
 }
 
@@ -84,11 +86,12 @@ export const TimelineCue = memo(function TimelineCue(props: ItemProps & { cue: L
   const startMs = span?.startMs ?? timecodeToMilliseconds(cue.timecode, props.frameRate);
   const durationMs = span?.durationMs ?? 0;
   const settled = props.held === null;
-  const offAir = settled && span ? offAirParts(span, props.onAir) : [];
-  const summary = cue.actions.length === 0 ? `${cue.name} · 待配置动作` : `${cue.name} · ${cue.actions.length} 个动作`;
+  const offAir = settled && span && !isVjTrackCue(cue) ? offAirParts(span, props.onAir) : [];
+  const output = isVjTrackCue(cue) ? [...new Set(cue.actions.map(vjActionOutput))].join(' / ') : undefined;
+  const summary = output ? output + ' · ' + cue.name + ' · ' + formatMilliseconds(startMs) + ' 切换画面' : cue.actions.length === 0 ? `${cue.name} · 待配置动作` : `${cue.name} · ${cue.actions.length} 个动作`;
   const trimmable = span !== undefined && !props.locked;
   const label = cueLabel(cue, span !== undefined, startMs, durationMs, props.frameRate);
-  return <button aria-pressed={props.selected} data-kind="cue" data-id={cue.id}
+  return <button aria-pressed={props.selected} data-vj={output ? true : undefined} data-kind="cue" data-id={cue.id}
     className={`timeline-cue cue-kind-${cueActionKind(cue)} ${span ? 'visual-obs-clip' : ''} ${props.selected ? 'is-selected' : ''} ${props.active ? 'is-active' : ''} ${props.pending ? 'is-pending' : ''} ${props.pending === PENDING_REPLAY ? 'is-pending-replay' : ''} ${props.locked ? 'is-locked' : ''} ${props.held === 'drag' ? 'is-dragging' : ''}`}
     data-off-air={offAirState(offAir)}
     style={{ left: startMs / 1000 * props.pixelsPerSecond, top: 2, ...(span ? { width: timelineSpanWidth(durationMs, props.pixelsPerSecond) } : {}) }}

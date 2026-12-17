@@ -16,12 +16,12 @@ export function StageOutputButton({ mixer, settings, notify }: { mixer: ReturnTy
     try {
       const displays = await desktop.readObsProjectorDisplays();
       const monitor = displays.monitors.find(entry => sameObsProjectorMonitor(entry, screen.monitor!));
-      if (displays.monitors.length < 2 || !monitor) throw new Error('请连接大屏并在 Windows 中选择扩展显示，再到屏幕设置确认。');
+      if (displays.monitors.length < 2 || !monitor) throw new Error('请连接大屏并在 Windows 中选择扩展显示，再到 OBS 投影设置确认。');
       await desktop.openObsProjector({ connection: displays.connection, monitor, sceneName: vjOutputSceneName(monitor.monitorIndex) });
       notify('OBS 已接受投影请求，请在' + screen.label + '确认画面。');
     } catch (reason) { notify(reason instanceof Error ? reason.message : String(reason), 'error'); }
     finally { setOpening(false); }
   };
   return <Button size="sm" variant="primary" icon={MonitorPlay} loading={opening} disabled={!mixer.connected || !screens.length}
-    title={screens.length ? '将当前混合投到已确认的舞台屏' : '接入大屏后，在屏幕设置中识别并确认'} onClick={() => void open()}>输出到大屏</Button>;
+    title={screens.length ? '将 OBS 混合画面投到选定的显示器' : '接入大屏后，在 OBS 投影设置中识别并确认'} onClick={() => void open()}>打开 OBS 投影</Button>;
 }

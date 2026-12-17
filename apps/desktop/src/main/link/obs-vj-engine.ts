@@ -77,6 +77,8 @@ export class ObsVjEngine {
   private soundPending = false;
   private soundBlocked = false;
   private readonly mapped = new Map<number, ScreenMapping>();
+  private readonly songScreens = new Map<number, ScreenMapping>();
+  private readonly silencedRegions = new Set<string>();
   private readonly listeners = new Set<(state: VjDeckState) => void>();
 
   constructor(private readonly client: OBSWebSocket, private readonly deps: Dependencies) {}
@@ -97,6 +99,8 @@ export class ObsVjEngine {
     this.sound.clear();
     this.soundBlocked = false;
     this.mapped.clear();
+    this.songScreens.clear();
+    this.silencedRegions.clear();
     this.publish();
   }
 
@@ -255,6 +259,20 @@ export class ObsVjEngine {
     const scene = await this.mixerScene();
     const next = replace ? {} : { ...this.active };
     const switches: Batch = [];
+    const gap = replace && !assets.length && !outputs.length && !this.manual;
+    const stopping: Slot[] = [];
+    if (gap) {
+      // A region may feed its own file and bypass the mixer. Only withdraw screens
+      // this song still owns. Keep the projector, calibration and manual mappings.
+      for (const [index, mapping] of this.songScreens) {
+        if (this.mapped.get(index) !== mapping) continue;
+        for (const slot of mapping.assets.values()) {
+          stopping.push(slot);
+          switches.push(this.filterRequest(slot.name, { opacity: 0 }));
+          if (slot.video) switches.push(this.stopVideo(slot));
+        }
+      }
+    }
     for (const asset of assets) {
       const previous = this.active[asset.deck];
       const settings = vjLayerSettings(mix, asset.deck);
@@ -288,18 +306,33 @@ export class ObsVjEngine {
     if (!current()) return this.snapshot();
     await this.deps.guard(current, () => this.switchDeck([...controls, ...switches, ...prepared.flatMap(screen => screen.requests)],
       replace ? '整组切换 VJ 画面' : '切换 VJ 片段', current));
+    if (gap) {
+      for (const slot of stopping) this.silencedRegions.add(slot.name);
+      this.songScreens.clear();
+    }
     this.uncertainMix = false;
     this.active = next;
     this.canvasPlaying = undefined;
     await this.rememberMix(scene, mix);
     this.mix = mix;
     if (editCanvas) {
-      const loaded = new Set(assets.map(asset => next[asset.deck]!.name));
-      try { await this.controlCanvasVideos(false, loaded); }
+      const loaded = new Map(assets.map(asset => [next[asset.deck]!.name, asset.offsetMs ?? 0]));
+      const regionClips: Slot[] = [];
+      for (const { output, mapping } of prepared) {
+        for (const [id, slot] of mapping.assets) {
+          if (!slot.video) continue;
+          regionClips.push(slot);
+          loaded.set(slot.name, output.regionOffsets?.find(offset => offset.region === id)?.offsetMs ?? 0);
+        }
+      }
+      try { await this.controlCanvasVideos(false, loaded, regionClips); }
       catch (error) { this.reportCueFault(error instanceof Error ? error.message : String(error)); throw error; }
     }
     this.cueFault = undefined;
-    for (const screen of prepared) this.acceptScreen(screen);
+    for (const screen of prepared) {
+      this.acceptScreen(screen);
+      if (!this.manual) this.songScreens.set(screen.output.monitor.monitorIndex, screen.mapping);
+    }
     for (const { output, mapping } of prepared) await this.saveMapping(output, mapping);
     return this.publish();
   }
@@ -322,8 +355,8 @@ export class ObsVjEngine {
     throw new Error(label + '超时，请检查素材文件。');
   }
 
-  private async controlCanvasVideos(playing: boolean, newClips: ReadonlySet<string> = new Set()): Promise<void> {
-    const videos = Object.values(this.active).filter(slot => slot.video);
+  private async controlCanvasVideos(playing: boolean, newClips: ReadonlyMap<string, number> = new Map(), regions: readonly Slot[] = []): Promise<void> {
+    const videos = [...Object.values(this.active).filter(slot => slot.video), ...regions];
     const read = (slot: Slot) => this.deps.request(() => this.client.call('GetMediaInputStatus', { inputName: slot.name }), '核对 VJ 素材播放状态');
     const states = await Promise.all(videos.map(read));
     const requests: Batch = [];
@@ -341,9 +374,9 @@ export class ObsVjEngine {
     // A newly paused ffmpeg_source can report PAUSED before presenting its first frame.
     // Only newly inserted clips need a seek. An ordinary pause retains the decoder's current frame.
     const stills: Batch = videos.filter(slot => newClips.has(slot.name)).map(slot => ({
-      requestType: 'SetMediaInputCursor', requestData: { inputName: slot.name, mediaCursor: 0 }
+      requestType: 'SetMediaInputCursor', requestData: { inputName: slot.name, mediaCursor: newClips.get(slot.name) ?? 0 }
     }));
-    await this.batch(stills, '显示新素材的第一帧');
+    await this.batch(stills, '显示时间线位置的画面');
     this.canvasPlaying = playing && videos.length > 0;
   }
 
@@ -358,7 +391,7 @@ export class ObsVjEngine {
   private async applyMix(mix: VjMix): Promise<VjDeckState> {
     const scene = this.mixer;
     const assetBlackout: Batch = mix.blackout === this.mix.blackout ? [] : [...this.mapped.values()].flatMap(screen =>
-      [...screen.assets.values()].map(slot => this.filterRequest(slot.name, { opacity: mix.blackout ? 0 : 1 })));
+      [...screen.assets.values()].map(slot => this.filterRequest(slot.name, { opacity: mix.blackout || this.silencedRegions.has(slot.name) ? 0 : 1 })));
     if (scene) {
       const next = { ...this.active };
       const removed: Batch = [];
@@ -753,6 +786,7 @@ export class ObsVjEngine {
   }
 
   private acceptScreen({ output, mapping }: PreparedScreen): void {
+    for (const slot of mapping.assets.values()) this.silencedRegions.delete(slot.name);
     this.preparedScreens.delete(output.monitor.monitorIndex);
     if (this.geometryDrag?.selection.monitorIndex === output.monitor.monitorIndex) this.geometryDrag = null;
     const previous = this.mapped.get(output.monitor.monitorIndex);

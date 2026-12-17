@@ -18,6 +18,7 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
     import './src/renderer/src/link/components/vj-resource-panel.css';
     const calls = window.stageCalls = [];
     const playhead = new EditorPlayhead(0);
+    window.moveStageCursor = ms => playhead.set(ms);
     const asset = id => ({ id, name:id, kind:id.endsWith('.mp4')?'video':'image', relativePath:'assets/'+id+(id.endsWith('.mp4')?'':'.png'), width:1280,height:720,...(id.endsWith('.mp4')?{durationMs:5000}:{}),byteLength:1,sha256:'1'.repeat(64) });
     const project = parseLinkProject({...createEmptyLinkProject('排练'),mediaAssets:[asset('开场'),asset('副歌')],rundown:[{id:'s',title:'第一首'}]});
     useDocumentStore.getState().setProject(project, null);
@@ -27,10 +28,10 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
     const monitor = {monitorName:'舞台 LED',monitorIndex:2,monitorWidth:1920,monitorHeight:1080,monitorPositionX:1920,monitorPositionY:0};
     window.stageScreen = confirmed => { state = {...state,outputs:[{index:2,label:'舞台 LED',monitor,confirmed}]}; publish(state); };
     Object.assign(desktop, {
-      readVjEngine: async () => state, onVjEngineState: listener => { publish=listener; return () => {}; },
+      readVjEngine: async () => { calls.push('读取 OBS 混合'); return state; }, onVjEngineState: listener => { publish=listener; return () => {}; },
       readVjFrame: async index => { frames.push(index); return null; },
       showPhosphorPanel: async title => { calls.push('面板 ' + title); },
-      readPhosphorColumns: async () => [1, 3],
+      readPhosphorColumns: async () => { calls.push('读取列'); return window.stageColumns ?? [1, 3]; },
       positionPhosphor: async bounds => { calls.push(bounds ? '显示原版工作区' : '收起原版工作区'); },
       onPhosphorClosed: () => () => {},
       controlVjCanvas: async action => state = { ...state, canvasPlaying: action === 'play' },
@@ -43,11 +44,12 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
       resumeVjFollow: async () => { calls.push('交回'); return state={...state,manual:false}; }
     });
     function Desk() {
-      const [tab,setTab]=useState('phosphor'), mixer=useVjMixer('connected');
+      const [tab,setTab]=useState('phosphor'), mixer=useVjMixer(tab==='phosphor'?'disconnected':'connected');
+      window.openEditorMix=()=>setTab('desk');
       const current = useDocumentStore(state => state.project);
       return <StageWorkspace project={current} path="C:/show.tblink" itemId="s" playhead={playhead}
         mixer={mixer} tab={tab} changeTab={setTab} sidebar={document.querySelector('#library')} lowPower={false} inventory={null}
-        midi={null} details={null} inspect={()=>{}} locked={false} schedule={action=>{calls.push('编排'+action.label);return true;}}
+        midi={null} details={null} inspect={()=>{}} locked={false} schedule={(action, at)=>{calls.push('编排'+action.label);if (action.kind==='vj.phosphorColumn') calls.push('列'+action.column+'@'+at);return true;}}
         importFiles={(files,place)=>{for(const file of files){const doc=useDocumentStore.getState();doc.setProject({...doc.project,mediaAssets:[...doc.project.mediaAssets,asset(file.name)]},null);place?.(file.name);}}}
         notify={message=>calls.push(message)} />;
     }
@@ -68,18 +70,38 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
   await expect(page.getByLabel('Phosphor VJ 编辑器')).toHaveAttribute('data-ready', 'true');
   await expect.poll(() => page.evaluate('window.stageCalls.at(-1)')).toBe('显示原版工作区');
   await expect(button('读取素材列')).toHaveCount(0);
-  await button('预设库').click();
+  await expect(button('读取特效列')).toHaveCount(0);
+  await page.getByText('高级工具', { exact: true }).click();
+  await page.getByRole('combobox', { name: '打开 VJ 面板' }).selectOption('Presets');
   await page.getByRole('combobox', { name: '打开 VJ 面板' }).selectOption('Designer');
   await expect.poll(() => page.evaluate('window.stageCalls.includes("面板 Presets") && window.stageCalls.includes("面板 Designer")')).toBe(true);
-  await button('读取特效列').click();
-  await page.getByRole('combobox', { name: '特效列' }).selectOption('3');
-  await page.getByRole('textbox', { name: '时间线名称' }).fill('入场光束');
-  await button('加到播放头').click();
-  await expect.poll(() => page.evaluate('window.stageCalls.includes("编排入场光束")')).toBe(true);
-  await button('返回编排台').click();
-  const canvas = page.getByRole('region', { name: 'VJ 混合画布' });
+  await expect(page.getByRole('textbox', { name: '片段名称' })).toHaveCount(0);
+  await expect(button('刷新特效列')).toHaveCount(0);
+  expect(await page.evaluate('window.stageCalls.includes("读取列")')).toBe(false);
+  await button('添加整列画面').click();
+  await page.getByRole('combobox', { name: '片段区列号' }).selectOption('3');
+  await page.getByRole('textbox', { name: '片段名称' }).fill('入场光束');
+  await page.evaluate('window.moveStageCursor(4250)');
+  await button('添加到 00:04.250').click();
+  expect(await page.evaluate('window.stageCalls.slice(-2)')).toEqual(['编排入场光束', '列3@4250']);
+  await expect(page.getByRole('textbox', { name: '片段名称' })).toHaveCount(0);
+  await page.evaluate('window.stageColumns = []');
+  await button('添加整列画面').click();
+  await expect(page.getByText('片段区还没有画面。先把素材放进空格。')).toBeVisible();
+  await page.evaluate('window.stageColumns = [7]');
+  await button('添加整列画面').click();
+  await expect(page.getByRole('combobox', { name: '片段区列号' })).toHaveValue('7');
+  await button('取消').click();
+  expect(await page.evaluate('window.stageCalls.filter(v=>v.startsWith("列"))')).toEqual(['列3@4250']);
+  await expect(button('OBS 大屏工具')).toHaveCount(0);
+  await button('外接大屏').click();
+  await expect.poll(() => page.evaluate('window.stageCalls.at(-1)')).toBe('面板 Output & Stats');
+  expect(await page.evaluate('window.stageCalls.includes("读取 OBS 混合")')).toBe(false);
+  await page.evaluate('window.openEditorMix()');
+  await expect.poll(() => page.evaluate('window.stageCalls.includes("读取 OBS 混合")')).toBe(true);
+  const canvas = page.getByRole('region', { name: 'OBS 混合画布' });
   await expect(canvas).toBeVisible();
-  await expect(button('输出到大屏')).toBeDisabled();
+  await expect(button('打开 OBS 投影')).toBeDisabled();
   await expect.poll(() => page.evaluate('window.stageFrames.length')).toBeGreaterThan(0);
   expect(await page.evaluate('window.stageFrames.every(frame => frame === null)')).toBe(true);
   await button('开场').dragTo(canvas);
@@ -113,7 +135,7 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
   const alpha = page.getByRole('slider', { name: /不透明度/ });
   await alpha.focus(); await alpha.press('ArrowLeft');
   await expect(alpha).toHaveValue('99');
-  await button('加入大屏轨').click();
+  await button('添加混合片段').click();
   await expect.poll(() => page.evaluate('window.stageCalls.includes("编排从文件夹拖入.mp4")')).toBe(true);
   await alpha.focus();
   await page.keyboard.press('Delete');
@@ -130,21 +152,21 @@ test('不接大屏也能拖入文件与素材、编辑两层并编排，只在�
   await button('副歌').dragTo(button('放入素材 · 第 6 列图层 B'));
   await expect(button('预览 副歌 · 图层 B')).toHaveAttribute('aria-pressed', 'true');
   await page.evaluate('window.stageScreen(true)');
-  await expect(button('输出到大屏')).toBeEnabled();
+  await expect(button('打开 OBS 投影')).toBeEnabled();
   expect(await page.evaluate('window.stageCalls.some(call => call.startsWith("投影"))')).toBe(false);
-  await button('输出到大屏').click();
+  await button('打开 OBS 投影').click();
   await expect.poll(() => page.evaluate('window.stageCalls.filter(call => call.startsWith("投影"))')).toEqual(['投影 2']);
   await button('恢复跟歌').click();
   await expect(page.getByText('等待节目播放', { exact: true })).toBeVisible();
-  await button('屏幕设置').click();
-  await expect(page.getByLabel('VJ 显示器')).toBeVisible();
+  await button('OBS 投影设置').click();
+  await expect(page.getByLabel('OBS 投影显示器')).toBeVisible();
   await page.evaluate(() => {
     const dialog = document.createElement('section');
     dialog.setAttribute('role', 'dialog');
     dialog.hidden = true;
     document.body.append(dialog);
   });
-  await button('高级特效').click();
+  await button('返回编辑器').click();
   await expect(page.getByLabel('Phosphor VJ 编辑器')).toHaveAttribute('data-ready', 'true');
   await page.evaluate(() => { document.querySelector<HTMLElement>('section[role="dialog"][hidden]')!.hidden = false; });
   await expect.poll(() => page.evaluate('window.stageCalls.at(-1)')).toBe('收起原版工作区');

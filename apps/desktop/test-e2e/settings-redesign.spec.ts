@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LinkUpdateStatus } from '@tb/core/link';
 import type { Ma2NetworkStatus, Ma2NetworkSave } from '@tb/schema';
-import { createEmptyLinkProject } from '@tb/schema';
+import { createEmptyLinkProject, type PhosphorScreens, type PhosphorScreenRequest } from '@tb/schema';
 import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from '../src/renderer/src/link/components/settings-navigation';
 import { closeDiscarding } from './save-questions';
 import { createDefaultIntegrationProfile } from '../src/renderer/src/link/view-models/local-integration-profile';
@@ -27,6 +27,31 @@ async function installSettingsDevices(app: ElectronApplication): Promise<void> {
       'link:ma2-network-disconnect': () => ({ state: 'disconnected', settings: null, passwordSaved: false, profiles: [], version: null, error: null })
     };
     for (const [channel, handler] of Object.entries(handlers)) { ipcMain.removeHandler(channel); ipcMain.handle(channel, handler); }
+    const displayState: PhosphorScreens = {
+      canvasWidth: 1920, canvasHeight: 1080, first: null,
+      screens: [
+        { token: 'main', key: '操作屏', width: 1920, height: 1080, x: 0, y: 0, main: true },
+        { token: 'stage', key: '舞台 LED', width: 1920, height: 1080, x: 1920, y: 0, main: false }
+      ],
+      outputs: [{ id: '12', name: 'Output 1', width: 0, height: 0, screen: '', enabled: true, open: false, fullscreen: false }]
+    };
+    ipcMain.removeHandler('link:phosphor-screens');
+    ipcMain.handle('link:phosphor-screens', (_event, { action }: PhosphorScreenRequest) => {
+      displayState.first = null;
+      const output = displayState.outputs[0]!;
+      if (action.kind === 'apply') {
+        output.screen = action.target?.key ?? '';
+        output.width = action.width; output.height = action.height;
+      }
+      if (action.kind === 'open' || action.kind === 'close') output.open = action.kind === 'open';
+      if (action.kind === 'split') {
+        displayState.first = String(displayState.outputs.length + 12);
+        for (let index = 0; index < action.cols * action.rows; index++) {
+          displayState.outputs.push({ ...output, id: String(displayState.outputs.length + 12), name: 'Screen ' + (index + 1), screen: '', open: false });
+        }
+      }
+      return displayState;
+    });
     ipcMain.removeHandler('link:save-profile');
     ipcMain.handle('link:save-profile', (_event, payload: { profile: typeof profile }) => { saved = payload.profile; });
   }, initial);
@@ -489,5 +514,69 @@ test('设备页常用操作直接可见，虚拟 MIDI 可以直接选择接口',
     await select(page, 'virtual');
     await page.getByRole('button', { name: '选择 MIDI 接口' }).click();
     await expect(page.getByRole('region', { name: '音频与 MIDI设置', exact: true })).toBeVisible();
+  } finally { await closeDiscarding(app); }
+});
+
+test('外接大屏一级入口、设置尺寸和拼接，只有操作员开启才创建输出窗口', async ({}, info) => {
+  const app = await electron.launch({ args: [`--user-data-dir=${info.outputPath('profile')}`, join(process.cwd(), 'out/main/index.cjs')] });
+  try {
+    const page = await app.firstWindow();
+    await installSettingsDevices(app);
+    await page.reload();
+    const file = info.outputPath('vj-screen.tblink');
+    await writeFile(file, JSON.stringify({ ...createEmptyLinkProject('外接大屏'), playbackSource: 'internal' }));
+    await app.evaluate(({ dialog, BrowserWindow }, path) => {
+      const win = BrowserWindow.getAllWindows()[0]!;
+      win.unmaximize();
+      win.setContentSize(1280, 720);
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] });
+    }, file);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const settings = page.getByRole('navigation', { name: '主要工作区' }).getByRole('button', { name: '设置', exact: true });
+    await settings.click();
+    await expect(button('外接大屏')).toBeInViewport();
+    await select(page, 'vj-screen');
+    const form = page.locator('[data-settings-section="vj-screen"]');
+    await form.getByRole('button', { name: '打开工程' }).click();
+    await settings.click();
+    await select(page, 'vj-screen');
+    const width = form.getByLabel('宽度', { exact: true });
+    const height = form.getByLabel('高度', { exact: true });
+    const start = button('开启大屏');
+    await expect(start).toBeInViewport();
+    await expect(start).toBeDisabled();
+    await form.getByRole('button', { name: /操作屏/ }).click();
+    await button('应用设置').click();
+    await expect(start).toBeDisabled();
+    await form.getByRole('switch', { name: /允许在主屏/ }).check();
+    await expect(start).toBeEnabled();
+    await form.getByRole('button', { name: /舞台 LED/ }).click();
+    await width.fill('8193');
+    await expect(button('应用设置')).toBeDisabled();
+    await width.fill('448');
+    await height.fill('960');
+    await button('交换宽高').click();
+    await expect(width).toHaveValue('960');
+    await button('交换宽高').click();
+    await expect(start).toBeDisabled();
+    await button('应用设置').click();
+    await expect(start).toBeEnabled();
+    await select(page, 'obs');
+    await select(page, 'vj-screen');
+    await expect(width).toHaveValue('448');
+    await expect(height).toHaveValue('960');
+    await expect(form.getByText('输出已关闭')).toBeVisible();
+    expect(await audit(page)).toMatchObject({ overflow: [], pageOverflow: false });
+    await start.click();
+    await expect(width).toBeDisabled();
+    await button('显示编号 3 秒').click();
+    await expect(form.getByText(/核对输出编号/)).toBeVisible();
+    await button('关闭大屏').click();
+    await expect(width).toBeEnabled();
+    await form.getByText('多屏拼接', { exact: true }).click();
+    await button('新增拼接输出').click();
+    await expect(form.getByRole('combobox', { name: 'VJ 输出' }).locator('option')).toHaveCount(3);
+    await expect(start).toBeDisabled();
+    expect(await audit(page)).toMatchObject({ overflow: [], pageOverflow: false });
   } finally { await closeDiscarding(app); }
 });

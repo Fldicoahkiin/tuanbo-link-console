@@ -5,7 +5,7 @@ import type { useLayerReorder } from './useLayerReorder';
 
 export type TrackControl = { value: boolean; change: () => void; disabled?: boolean };
 type Props = {
-  id: string; label: string; icon: LucideIcon; className: string; grip?: string;
+  id: string; label: string; shortLabel?: string | undefined; icon: LucideIcon; className: string; grip?: string;
   position: number; count: number; reorder: ReturnType<typeof useLayerReorder>;
   lock: TrackControl; show?: TrackControl | undefined; mute?: TrackControl | undefined; solo?: TrackControl | undefined;
   move: (key: string, target: number) => void;
@@ -39,6 +39,7 @@ export function TimelineLayerHeading(props: Props): ReactNode {
         const rect = event.currentTarget.getBoundingClientRect();
         setMenu({ x: rect.left, y: rect.bottom });
       }} />
+    {props.shortLabel && <span className="track-label">{props.shortLabel}</span>}
     <Toggle {...lock} icon={lock.value ? Lock : LockOpen} name={(lock.value ? '解锁' : '锁定') + label} />
     {show && <Toggle {...show} icon={show.value ? Eye : EyeOff} name={(show.value ? '隐藏' : '显示') + label} />}
     {mute && <Toggle {...mute} icon={mute.value ? VolumeX : Volume2} name={(mute.value ? '取消静音' : '静音') + label} />}

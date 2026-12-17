@@ -850,7 +850,9 @@ it('同一首的 VJ 和机位互拖时分轨，互不接管输出，重新读取
   const source = project({ visualLayers: ['camera', 'wall'].map(id => ({ id, name: id, visible: true, locked: false })), cues: [origin] });
   source.schemaVersion = 15;
   song(source).cues.push(stage);
-  const checked = parseLinkProject(source);
+  const checked = normalizeContentTimeline(parseLinkProject(source));
+  expect(checked.schemaVersion).toBe(24);
+  expect(song(checked).cues.find(cue => cue.id === stage.id)?.durationMs).toBeGreaterThan(0);
   for (const [id, track] of [['stage', 'camera'], ['cam', 'wall']] as const) {
     const changed = moveContentCommand('song', { kind: 'cue', id }, 2000, { track }).execute(checked);
     const item = song(changed);

@@ -483,9 +483,15 @@ export type LinkDesktopApi = {
   downloadMadrix(): Promise<void>;
   onQlcClosed(listener: (message: string) => void): () => void;
   onMadrixClosed(listener: (message: string) => void): () => void;
+  locateVj(payload: import('@tb/schema').VjLocate): Promise<void>;
+  capturePhosphor(sessionId: string): Promise<string | null>;
+  onPhosphorEdited(listener: (sessionId: string) => void): () => void;
+  onPhosphorError(listener: (message: string) => void): () => void;
   positionPhosphor(bounds: import('@tb/schema').VjEditorBounds | null): Promise<void>;
   showPhosphorPanel(title: import('@tb/schema').PhosphorPanel): Promise<void>;
   choosePhosphor(): Promise<boolean>;
+  phosphorScreens(input: import('@tb/schema').PhosphorScreenRequest): Promise<import('@tb/schema').PhosphorScreens>;
+  placePhosphorMedia(input: import('@tb/schema').PhosphorMedia): Promise<{ column: number; layer: string }>;
   readPhosphorColumns(): Promise<number[]>;
   onPhosphorDrop(listener: (offer: import('@tb/schema').PhosphorDropOffer) => void): () => void;
   acceptPhosphorDrop(id: string): Promise<import('@tb/schema').PhosphorDropResult>;

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { createEmptyLinkProject, createLightingDocument, createLightingUserLibrary, parseLinkProject, serializeLinkProject, type LinkProject } from '@tb/schema';
 import { loadMa2Sequence, storeMa2Sequence } from './ma2-sequence-snapshot';
-import { demoDesk, deskEditCommand, editReferenceAudioCommand } from '@tb/core/link';
+import { setPhosphorSceneCommand, demoDesk, deskEditCommand, editReferenceAudioCommand } from '@tb/core/link';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LinkProjectService, readProjectText } from './link-project-service';
 import { writeFileAtomically } from './atomic-file';
@@ -23,6 +23,28 @@ afterEach(async () => {
 });
 
 describe('LinkProjectService', () => {
+  it('带 VJ 的工程首次升级保留原件，重开及另存保留原生片段', async () => {
+    const directory = await createTestDirectory();
+    const path = join(directory, '返场.tblink'), backup = join(directory, '返场（旧版本可打开的备份）.tblink');
+    const copy = join(directory, '另存.tblink');
+    cleanupFiles.push(path, backup, copy);
+    const old = parseLinkProject({ ...createEmptyLinkProject('返场'), schemaVersion: 23 });
+    const before = serializeLinkProject(old);
+    await writeFile(path, before);
+    const service = new LinkProjectService();
+    const scene = JSON.stringify({ version: 1, layers: [{ id: 54, clips: [{ name: '圆环' }] }] });
+    const next = setPhosphorSceneCommand(scene).execute(old);
+    await expect(service.olderFormatFile(path, next.schemaVersion)).resolves.toMatchObject({ pictureEffects: 'phosphor' });
+    await expect(service.save(path, next)).rejects.toThrow('需要确认');
+    expect(await readFile(path, 'utf8')).toBe(before);
+    expect(await service.save(path, next, { replaceOlderFormat: true })).toBe(backup);
+    expect(await readFile(backup, 'utf8')).toBe(before);
+    const reopened = await new LinkProjectService().open(path);
+    expect(reopened.phosphorScene).toBe(scene);
+    await service.save(copy, reopened);
+    expect((await service.open(copy)).phosphorScene).toBe(scene);
+  });
+
   it('首次保存软件控台原样备份 v19，重开 v23 保留舞台、场景和灯光点', async () => {
     const directory = await createTestDirectory();
     const path = join(directory, '舞台.tblink'), backup = join(directory, '舞台（旧版本可打开的备份）.tblink');
@@ -64,7 +86,7 @@ describe('LinkProjectService', () => {
     const project = createEmptyLinkProject('排练');
     const fields = Object.fromEntries(Object.entries(project).filter(([key]) => key !== 'schemaVersion'));
     const original = JSON.stringify({ ...fields, rundown: [{ id: 'song', title: '节目', notes: '大段内容'.repeat(60_000),
-      pixelTrack: { width: 16, height: 16, cues: [] } }], schemaVersion: 24 });
+      pixelTrack: { width: 16, height: 16, cues: [] } }], schemaVersion: 25 });
     await writeFile(path, original);
     const service = new LinkProjectService();
     const reason = '请用创建它的版本打开';
@@ -112,7 +134,7 @@ describe('LinkProjectService', () => {
     const directory = await createTestDirectory(), path = join(directory, '旧版.tblink');
     cleanupFiles.push(path);
     const old = createEmptyLinkProject('先打开的版本');
-    const future = JSON.stringify({ ...old, schemaVersion: 24 });
+    const future = JSON.stringify({ ...old, schemaVersion: 25 });
     await writeFile(path, serializeLinkProject(old));
     const service = new LinkProjectService(undefined, async (destination, content, beforeReplace) => {
       await writeFileAtomically(destination, content, async () => {

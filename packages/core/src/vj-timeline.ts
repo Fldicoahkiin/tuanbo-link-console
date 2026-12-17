@@ -5,7 +5,7 @@ import { songBeats } from './song-beats';
 type ClipAction = Extract<LinkAction, { kind: 'vj.launch' }>;
 type GroupAction = Extract<LinkAction, { kind: 'vj.group' }>;
 export type VjTimelineAction = ClipAction | GroupAction | Extract<LinkAction, { kind: 'vj.phosphorColumn' }>;
-export type VjTimelineCue = { at: number; action: VjTimelineAction };
+export type VjTimelineCue = { at: number; action: VjTimelineAction; until?: number; track?: number };
 
 export function isVjTimelineAction(action: LinkAction): action is VjTimelineAction {
   return action.kind === 'vj.launch' || action.kind === 'vj.group' || action.kind === 'vj.phosphorColumn';
@@ -15,6 +15,7 @@ export function vjTimelineCues(project: LinkProject, itemId: string): VjTimeline
   const item = project.rundown.find(entry => entry.id === itemId);
   if (!item?.cues.some(cue => cue.actions.some(isVjTimelineAction))) return [];
   const rate = project.timebase.frameRate;
+  const order = new Map(item.visualLayers.map((layer, index) => [layer.id, index]));
   const config = project.vj ?? DEFAULT_VJ_CONFIGURATION;
   const starts = new Map(config.clips.map(clip => [clip.assetId, clip.start]));
   const groups = new Map(config.groups.map(group => [group.id, group]));
@@ -36,17 +37,20 @@ export function vjTimelineCues(project: LinkProject, itemId: string): VjTimeline
     const at = frameToMilliseconds(scheduledFrame, rate);
     const start = action.kind === 'vj.group' ? groupStart(action.groupId)
       : action.kind === 'vj.launch' ? starts.get(action.assetId) ?? 'immediate' : 'immediate';
-    if (start === 'immediate') return { action, at };
+    const placed = (position: number): VjTimelineCue => cue.durationMs === undefined ? { action, at: position }
+      : { action, at: position, until: position + cue.durationMs, track: order.get(cue.layerId ?? '') ?? 0 };
+    if (start === 'immediate') return placed(at);
     if (!beats) {
       const music = songBeats(item);
       beats = music.state === 'ready' ? music.beats : [];
     }
     const grid = start === 'bar' ? (strong ??= beats.filter(beat => beat.strong)) : beats;
-    return { action, at: alignVjCue(item, at, config.tempo, start, grid) };
+    const aligned = alignVjCue(item, at, config.tempo, start, grid);
+    return placed(aligned);
   })).sort((a, b) => a.at - b.at);
 }
 
-export function nextVjCueIndex(cues: readonly VjTimelineCue[], position: number): number {
+export function nextVjCueIndex(cues: readonly { at: number }[], position: number): number {
   let low = 0;
   let high = cues.length;
   while (low < high) {
@@ -55,6 +59,40 @@ export function nextVjCueIndex(cues: readonly VjTimelineCue[], position: number)
     else high = middle;
   }
   return low;
+}
+
+/** Rows that belong to timed clips, even on a seek into a gap after restoring the project. */
+export function phosphorScope(cues: readonly VjTimelineCue[]) {
+  const scope = new Map<string, { column: number; layer?: string }>();
+  for (const { action, until } of cues) {
+    if (action.kind !== 'vj.phosphorColumn' || until === undefined) continue;
+    scope.set((action.layer ?? '*') + ':' + action.column, action.layer ? { column: action.column, layer: action.layer } : { column: action.column });
+  }
+  return [...scope.values()];
+}
+
+/** The editor's top track is the last to write to any shared layer or deck. */
+export function activeVjCues(cues: readonly VjTimelineCue[], position: number): VjTimelineCue[] {
+  const active: VjTimelineCue[] = [];
+  for (const cue of cues) {
+    if (cue.at > position) break;
+    if (cue.until === undefined || position < cue.until) active.push(cue);
+  }
+  return active.sort((a, b) => (b.track ?? 0) - (a.track ?? 0));
+}
+
+/** Last write wins for each row or column. The embedded editor resolves sparse columns against
+ * its actual matrix in one pass; a seek must never flash any intermediate pictures. */
+export function phosphorPictureAt(cues: readonly VjTimelineCue[], position: number) {
+  const result = new Map<string, { column: number; layer?: string; offsetMs?: number }>();
+  for (const { at, action, until } of activeVjCues(cues, position)) {
+    if (action.kind !== 'vj.phosphorColumn') continue;
+    const key = action.layer ? 'layer:' + action.layer : 'column:' + action.column;
+    result.delete(key);
+    result.set(key, { column: action.column, ...(action.layer ? { layer: action.layer } : {}),
+      ...(until === undefined ? {} : { offsetMs: position - at }) });
+  }
+  return [...result.values()];
 }
 
 export function vjTimelineMedia(project: Pick<LinkProject, 'mediaAssets' | 'vj'>, projectPath: string, action: Pick<ClipAction, 'assetId' | 'label' | 'deck' | 'loop' | 'take'>, bpm?: number): VjLaunch {
@@ -112,7 +150,7 @@ function alignVjCue(item: RundownItem, at: number, tempo: number, start: 'beat' 
 }
 
 /** Rebuild the visible layers at the playhead without firing the actions crossed during a takeover. */
-export function vjPictureAt(project: LinkProject, path: string, itemId: string, cues: readonly VjTimelineCue[], position: number): VjGroupLaunch | null {
+export function vjPictureAt(project: LinkProject, path: string, itemId: string, cues: readonly VjTimelineCue[], position: number, clearPrevious = false): VjGroupLaunch | null {
   const item = project.rundown.find(entry => entry.id === itemId);
   if (!item) return null;
   type ClipAt = { action: Pick<ClipAction, 'assetId' | 'label' | 'deck' | 'loop' | 'take'>; at: number };
@@ -121,8 +159,7 @@ export function vjPictureAt(project: LinkProject, path: string, itemId: string, 
   for (const screen of project.vj?.screens ?? []) screens.set(screen.index, { screen, at: 0 });
   let mix = project.vj?.mix ?? DEFAULT_VJ_CONFIGURATION.mix;
   let started = false;
-  for (const { action, at } of cues) {
-    if (at > position) break;
+  for (const { action, at } of activeVjCues(cues, position)) {
     if (action.kind === 'vj.phosphorColumn') continue;
     started = true;
     if (action.kind === 'vj.group') {
@@ -138,7 +175,8 @@ export function vjPictureAt(project: LinkProject, path: string, itemId: string, 
       if (!mix.layered && (action.deck === 'A' || action.deck === 'B') && (action.take || empty)) mix = { ...mix, crossfade: action.deck === 'A' ? 0 : 1 };
     }
   }
-  if (!started) return null;
+  if (!started) return clearPrevious || cues.some(cue => cue.until !== undefined && cue.action.kind !== 'vj.phosphorColumn')
+    ? { clips: [], mix } : null;
   const cursor = (assetId: string, at: number, loop: boolean, speed?: number): number => {
     const duration = project.mediaAssets.find(asset => asset.id === assetId)?.durationMs;
     const elapsed = Math.max(0, Math.round((position - at) * (speed ?? 100) / 100));

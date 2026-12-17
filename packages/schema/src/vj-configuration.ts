@@ -1,13 +1,31 @@
 import { z } from 'zod';
 
+// An opaque native scene preserves integer IDs and effect parameters exactly.
+// Validate the envelope here. Phosphor parses and normalizes its own format on restore.
+export const phosphorSceneSchema = z.string().min(2).max(8 * 1024 * 1024, 'VJ 画面超过 8 MB，请精简后再保存。').refine(raw => {
+  if (raw.length > 8 * 1024 * 1024) return false;
+  try {
+    const scene: unknown = JSON.parse(raw);
+    return !!scene && typeof scene === 'object' && 'layers' in scene && Array.isArray(scene.layers)
+      && 'version' in scene && scene.version === 1;
+  } catch { return false; }
+}, 'VJ 画面无法读取，请检查工程备份。');
+
 export const phosphorLayerSchema = z.string().regex(/^[1-9][0-9]{0,19}$/);
-export const phosphorPanelSchema = z.enum(['Presets', 'Media', 'Inputs', 'Online', 'Effects', 'LFOs & Modulators', 'Designer', 'Shader Editor', 'Preview', 'Stack', 'Layers', 'Clips', 'Inspector', 'Mixer', 'Layer Windows', 'Scopes', 'Timeline', 'Cues', 'Set List', 'Audio', 'MIDI / OSC', 'Control Surface', 'Notes', 'Mapping', 'Mapping Studio', 'Stage', 'Devices', 'Lasers', 'Output & Stats', 'Session', 'Stream & Record', 'Account']);
+export const phosphorPanelSchema = z.enum(['Presets', 'Media', 'Inputs', 'Online', 'Effects', 'LFOs & Modulators', 'Designer', 'Shader Editor', 'Preview', 'Stack', 'Layers', 'Clips', 'Inspector', 'Mixer', 'Layer Windows', 'Scopes', 'Timeline', 'Cues', 'Set List', 'Audio', 'MIDI / OSC', 'Control Surface', 'Notes', 'Mapping', 'Mapping Studio', 'Stage', 'Devices', 'Lasers', 'Output & Stats', 'Session', 'Stream & Record']);
 export type PhosphorPanel = z.infer<typeof phosphorPanelSchema>;
-export const phosphorDropOfferSchema = z.object({ id: z.string().uuid(), x: z.number().finite(), y: z.number().finite() });
+export const phosphorPlayheadSchema = z.strictObject({ placement: z.literal('playhead') });
+export const phosphorDropOfferSchema = z.union([
+  z.strictObject({ id: z.string().uuid(), x: z.number().finite(), y: z.number().finite() }),
+  phosphorPlayheadSchema.extend({ id: z.string().uuid() })
+]);
 export type PhosphorDropOffer = z.infer<typeof phosphorDropOfferSchema>;
 export const phosphorColumnSchema = z.number().int().min(1).max(65535);
 export const phosphorTargetSchema = z.object({ column: phosphorColumnSchema, layer: phosphorLayerSchema.optional() });
-export const phosphorDropResultSchema = phosphorTargetSchema.extend({ label: z.string().min(1).max(512) });
+export const phosphorDropResultSchema = z.union([
+  phosphorTargetSchema.extend({ label: z.string().min(1).max(512) }).strict(),
+  z.strictObject({ mediaPath: z.string().min(1).max(32767).regex(/^[A-Za-z]:[\\/]/) })
+]);
 export type PhosphorDropResult = z.infer<typeof phosphorDropResultSchema>;
 
 export const VJ_DECKS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;

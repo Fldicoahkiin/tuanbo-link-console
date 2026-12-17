@@ -49,6 +49,7 @@ const noScenes: ObsResource[] = [];
 export type ResourceSection = 'local' | 'obs';
 type Props = ({ section: ResourceSection } | { section: 'vj'; hasProgram: boolean; vjWorkspace: VjWorkspace; midiTrigger: React.ReactNode;
   onAddVjMaterial: (assetId: string, count: number, stillDurationMs?: number) => void }) & {
+  onOpenObsMixer?: () => void;
   onSection: ((section: ResourceSection) => void) | undefined;
   folders: LinkMediaFolder[];
   assets: LinkMediaAsset[];
@@ -180,6 +181,8 @@ export function ResourceLibrary(props: Props): JSX.Element {
         {filters.map(([value, label]) => <Button key={value} variant="ghost" size="sm" aria-pressed={filter === value}
           onClick={() => setFilter(value)}>{label}</Button>)}
       </div>}
+      {section === 'obs' && props.onOpenObsMixer && <Button variant="secondary" size="sm" icon={MonitorPlay}
+        title="编辑 OBS 混合画面和投影" onClick={props.onOpenObsMixer}>OBS 混合</Button>}
       <div className="asset-actions">
         {local && <Button variant="primary" size="sm" icon={Import} onClick={() => requestImport(filter === 'folder' ? 'all' : filter, selectedFolderId)}>导入</Button>}
         <AssetSearch label="搜索素材" placeholder={local ? '搜索' : '搜索机位'} query={query} setQuery={setQuery} />

@@ -20,7 +20,7 @@ export function formatBytes(value: number): string {
     : `${Math.max(1, Math.round(value / 1_024))} KB`;
 }
 
-export function detectMediaKind(file: File): LinkMediaKind {
+export function detectMediaKind(file: Pick<File, 'name'>): LinkMediaKind {
   return mediaKindForPath(file.name);
 }
 

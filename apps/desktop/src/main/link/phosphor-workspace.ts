@@ -42,9 +42,9 @@ export class NativeEditorWorkspace {
     return statSync(official, { throwIfNoEntry: false })?.isFile() ? official : portable || official;
   }
 
-  position(parent: string, bounds: VjEditorBounds | null): Promise<void> {
+  position(parent: string, bounds: VjEditorBounds | null, prepare = false): Promise<void> {
     const work = this.tail.then(async () => {
-      if (!bounds && !this.child) return;
+      if (!bounds && !this.child && !prepare) return;
       if (!this.child) {
         const saved = statSync(this.settings, { throwIfNoEntry: false });
         const bundled = join(dirname(this.helper), 'Phosphor', 'Phosphor.exe');

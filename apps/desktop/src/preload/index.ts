@@ -11,7 +11,7 @@ import { ma2RangeSourceSchema, ma2TimecodeRangesSchema, ma2SongCheckRequestSchem
 import { songStageSourceSchema, songStageSnapshotSchema, lightingSongSourceSchema, songLightMaterialSchema, liveRigSchema, rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, presetMaterialReceiptSchema, selectedLightRequestSchema, selectedLightPreviewSchema, selectedCueSaveSchema, selectedCueReceiptSchema } from '@tb/schema';
 import { lightingDecisionSchema, lightingBriefSchema, stageSaveResultSchema, stageSessionSchema, stageSaveSchema, stageCalibrationSchema, stageIdentifySchema, stageIdentifyReceiptSchema, stageIdentifyStateSchema, stageStopResultSchema } from '@tb/schema';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { phosphorPanelSchema, phosphorDropOfferSchema, phosphorDropResultSchema, phosphorTargetSchema, phosphorColumnSchema, vjEditorBoundsSchema } from '@tb/schema';
+import { phosphorScreensSchema, phosphorScreenRequestSchema, phosphorMediaSchema, vjLocateSchema, phosphorSceneSchema, phosphorPanelSchema, phosphorDropOfferSchema, phosphorDropResultSchema, phosphorTargetSchema, phosphorColumnSchema, vjEditorBoundsSchema } from '@tb/schema';
 import { z } from 'zod';
 import { deskRequestSchema, deskResultSchema } from '@tb/schema';
 import { ma2RenameRequestSchema, ma2RenameResultSchema } from '@tb/schema';
@@ -442,8 +442,22 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
     return () => ipcRenderer.removeListener('link:madrix-closed', wrapped);
   },
   positionPhosphor: bounds => invoke('link:phosphor-position', vjEditorBoundsSchema.nullable().parse(bounds)),
+  locateVj: data => invoke('link:vj-locate', vjLocateSchema.parse(data)),
+  capturePhosphor: async key => phosphorSceneSchema.nullable().parse(await invoke('link:phosphor-capture', z.string().uuid().parse(key))),
+  onPhosphorEdited: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, key: unknown) => listener(z.string().uuid().parse(key));
+    ipcRenderer.on('link:phosphor-edited', wrapped);
+    return () => ipcRenderer.removeListener('link:phosphor-edited', wrapped);
+  },
+  onPhosphorError: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, message: unknown) => listener(z.string().parse(message));
+    ipcRenderer.on('link:phosphor-error', wrapped);
+    return () => ipcRenderer.removeListener('link:phosphor-error', wrapped);
+  },
   showPhosphorPanel: title => invoke('link:phosphor-panel', phosphorPanelSchema.parse(title)),
   choosePhosphor: async () => z.boolean().parse(await invoke('link:phosphor-choose')),
+  phosphorScreens: async input => phosphorScreensSchema.parse(await invoke('link:phosphor-screens', phosphorScreenRequestSchema.parse(input))),
+  placePhosphorMedia: async input => phosphorTargetSchema.required().parse(await invoke('link:phosphor-media', phosphorMediaSchema.parse(input))),
   readPhosphorColumns: async () => z.array(phosphorColumnSchema).parse(await invoke('link:phosphor-columns')),
   onPhosphorDrop: listener => {
     const wrapped = (_event: Electron.IpcRendererEvent, offer: unknown) => listener(phosphorDropOfferSchema.parse(offer));

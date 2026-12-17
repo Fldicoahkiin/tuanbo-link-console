@@ -1,36 +1,785 @@
+diff --git a/crates/phosphor/src/account.rs b/crates/phosphor/src/account.rs
+index a75855f..6abfa71 100644
+--- a/crates/phosphor/src/account.rs
++++ b/crates/phosphor/src/account.rs
+@@ -214,5 +214,5 @@ impl Default for Account {
+         let base = std::env::var("PHOSPHOR_CLOUD_URL").unwrap_or_else(|_| "https://phosphorfx.com".into());
+         let mut a = Self { base, user: None, ent: Entitlements::default(), projects: Vec::new(), storage: None, error: String::new(), told: String::new(), busy: 0, checked: false, need_code: false, started: false, docs: Default::default(), token: String::new(), browser: None, tx, rx };
+-        a.token = load_token();
++        if !crate::menu::embedded() { a.token = load_token(); }
+         a
+     }
+diff --git a/crates/phosphor/src/app/areas.rs b/crates/phosphor/src/app/areas.rs
+index 9414597..e4364ab 100644
+--- a/crates/phosphor/src/app/areas.rs
++++ b/crates/phosphor/src/app/areas.rs
+@@ -12,5 +12,5 @@ use crate::panels::Tab;
+ /// The Library's panels (opened together by the Library button).
+ // (Online is inside Media now: its sources' Search libraries. The tab still opens in saved layouts.)
+-pub(crate) const LIBRARY: &[Tab] = &[Tab::Media, Tab::Inputs, Tab::Library, Tab::Presets];
++pub(crate) const LIBRARY: &[Tab] = &[Tab::Presets, Tab::Media, Tab::Library, Tab::Inputs];
+ 
+ /// The area a panel belongs to by default (None: any area, e.g. the Library or rarely used panels).
+@@ -61,4 +61,5 @@ impl PhosphorApp {
+     /// it is (or add it here when it has no home area, e.g. the Library).
+     pub(crate) fn show_tab_anywhere(&mut self, tab: Tab) {
++        if !tab.available() { return; }
+         let here = self.dock.find_tab(&tab).is_some() || self.detached.contains(&tab);
+         if !here && let Some(a) = area_of(tab).filter(|a| Some(*a) != self.workspace) {
+@@ -77,4 +78,5 @@ impl PhosphorApp {
+             self.dock = make();
+             self.detached.clear();
++            super::layout::retain_available(&mut self.dock, &mut self.detached);
+         }
+     }
 diff --git a/crates/phosphor/src/app/frame.rs b/crates/phosphor/src/app/frame.rs
-index c1cce36..6f3d9c9 100644
+index c1cce36..6e9035f 100644
 --- a/crates/phosphor/src/app/frame.rs
 +++ b/crates/phosphor/src/app/frame.rs
-@@ -91,4 +91,17 @@ impl PhosphorApp {
+@@ -30,7 +30,9 @@ impl PhosphorApp {
+         self.state.comp.sync_media_bin();
+         self.state.thumbs.poll(&ctx);
+-        self.account_events(&ctx);
+-        self.state.updater.in_show = self.state.output.lock().is_ok_and(|m| m.values().any(|o| o.open));
+-        self.state.updater.tick(&ctx, now);
++        if !crate::menu::embedded() {
++            self.account_events(&ctx);
++            self.state.updater.in_show = self.state.output.lock().is_ok_and(|m| m.values().any(|o| o.open));
++            self.state.updater.tick(&ctx, now);
++        }
+         #[cfg(not(target_arch = "wasm32"))]
+         if let Some(engine) = self.state.core.lock().engine.as_mut() {
+@@ -91,4 +93,33 @@ impl PhosphorApp {
          crate::panels::modulator_windows(&ctx, &mut self.state);
          crate::panels::drag_ghost(&ctx, &self.state);
 +        #[cfg(windows)]
 +        crate::tblink_timeline::frame(&ctx, &mut self.state);
 +        #[cfg(windows)]
-+        if let Some(request) = crate::tblink_timeline::panel_request(&ctx) {
-+            let mut visible = false;
-+            if !self.lock.active && let Some(tab) = crate::panels::Tab::ALL.into_iter()
-+                .find(|tab| *tab != crate::panels::Tab::Leds && tab.title() == request.title) {
-+                self.show_tab_anywhere(tab);
-+                visible = self.dock.find_tab(&tab).is_some_and(|path|
-+                    self.dock[path.surface][path.node].get_leaf().is_some_and(|leaf| leaf.active == path.tab));
++        {
++            crate::tblink_timeline::observe(&self.state);
++            while let Some(request) = crate::tblink_timeline::panel_request(&ctx) {
++                let mut reply = if let Some(title) = request.message["title"].as_str() {
++                    let mut visible = false;
++                    if !self.lock.active && let Some(tab) = crate::panels::Tab::ALL.into_iter()
++                        .find(|tab| tab.available() && tab.title() == title) {
++                        self.show_tab_anywhere(tab);
++                        visible = self.dock.find_tab(&tab).is_some_and(|path|
++                            self.dock[path.surface][path.node].get_leaf().is_some_and(|leaf| leaf.active == path.tab));
++                    }
++                    serde_json::json!({"title":title,"visible":visible})
++                } else {
++                    let blocked = self.lock.active && request.message["op"] == "screen" && request.message["action"]["kind"] != "read";
++                    let result = if blocked { Err("Unlock VJ before changing the output.") } else {
++                        crate::tblink_timeline::session(&mut self.state, &request, now)
++                    };
++                    match result {
++                        Ok(value) => serde_json::json!({"result":value}),
++                        Err(message) => serde_json::json!({"error":crate::i18n::tr(message)}),
++                    }
++                };
++                reply["id"] = request.message["id"].clone();
++                if request.result.send(reply).is_err() { log::error!("VJ session disconnected"); }
 +            }
-+            if request.result.send(visible).is_err() { log::warn!("VJ panel request expired"); }
 +        }
          #[cfg(not(target_arch = "wasm32"))]
          crate::panels::online_poll(&ctx, &mut self.state);
+@@ -101,5 +132,5 @@ impl PhosphorApp {
+         crate::panels::ai_shader_window(&ctx, &mut self.state);
+         // Once: what Phosphor sends by itself, with Keep sharing / Turn off.
+-        crate::support::privacy_notice(&ctx, &mut self.state, self.bench.is_some());
++        crate::support::privacy_notice(&ctx, &mut self.state, self.bench.is_some() || std::env::var_os("TBLINK_VJ_DROP_PIPE").is_some());
+         // Something dropped onto a slice on the mapping canvas: a file or input gets a layer of its own there, a
+         // layer is shown there.
+@@ -425,10 +456,12 @@ impl PhosphorApp {
+         crate::panels::file_info_window(&ctx, &mut self.state);
+         self.save_layout_window(&ctx);
+-        self.account_windows(&ctx);
+-        crate::support::bug_window(&ctx, &mut self.state);
+-        self.welcome_window(&ctx);
++        if !crate::menu::embedded() {
++            self.account_windows(&ctx);
++            crate::support::bug_window(&ctx, &mut self.state);
++            self.welcome_window(&ctx);
++            crate::update::update_window(&ctx, &mut self.state.updater);
++        }
+         self.templates_window(&ctx);
+         self.projects_window(&ctx);
+-        crate::update::update_window(&ctx, &mut self.state.updater);
+         #[cfg(not(target_arch = "wasm32"))]
+         {
 diff --git a/crates/phosphor/src/app/init.rs b/crates/phosphor/src/app/init.rs
-index 0e0d31c..d9e8bbd 100644
+index 0e0d31c..5e3ea0b 100644
 --- a/crates/phosphor/src/app/init.rs
 +++ b/crates/phosphor/src/app/init.rs
-@@ -50,5 +50,5 @@ impl PhosphorApp {
+@@ -48,7 +48,8 @@ impl PhosphorApp {
+         }
+         // The interface language: as chosen, else the computer's (PHOSPHOR_LANG=de for a bench).
++        let embedded = crate::menu::embedded();
          let lang = std::env::var("PHOSPHOR_LANG").ok().or_else(|| stored(KEY_LANGUAGE)).map_or(crate::i18n::Lang::Auto, |c| crate::i18n::Lang::from_code(&c));
          crate::i18n::set_language(&cc.egui_ctx, lang);
 -        let accent = stored(KEY_ACCENT).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
 +        let accent = stored(KEY_ACCENT).and_then(|s| s.parse::<usize>().ok()).unwrap_or(5);
          #[cfg(not(target_arch = "wasm32"))]
          let snapshot = if bench.is_none() { crate::recovery::begin_session() } else { None };
+@@ -56,4 +57,5 @@ impl PhosphorApp {
+         let snapshot: Option<()> = None;
+         let comp = match &bench {
++            None if embedded => Composition::default(),
+             Some(cfg) => cfg.composition(),
+             None => {
+@@ -139,4 +141,6 @@ impl PhosphorApp {
+         }
+ 
++        super::layout::retain_available(&mut dock, &mut detached);
++        for (d, t) in area_docks.values_mut() { super::layout::retain_available(d, t); }
+         let comp_bpm = comp.bpm;
+         let render_state = cc.wgpu_render_state.clone();
+@@ -209,5 +213,5 @@ impl PhosphorApp {
+                 clip_cells: Vec::new(),
+                 audio: AudioInput::new(),
+-                control: ControlHub::with_settings(stored(KEY_CONTROL).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()),
++                control: ControlHub::with_settings(crate::control::ControlSettings::initial(stored(KEY_CONTROL), embedded)),
+                 listen_for: None,
+                 row_learn: None,
+@@ -221,5 +225,5 @@ impl PhosphorApp {
+                 pad: Default::default(),
+                 auto_run: Default::default(),
+-                bug: crate::support::BugReport::new(stored(KEY_SEND_PROBLEMS).is_none_or(|v| v != "0"), stored(KEY_PRIVACY_NOTICE).is_some_and(|v| v == "1")),
++                bug: crate::support::BugReport::new(!embedded && stored(KEY_SEND_PROBLEMS).is_none_or(|v| v != "0"), stored(KEY_PRIVACY_NOTICE).is_some_and(|v| v == "1")),
+                 #[cfg(not(target_arch = "wasm32"))]
+                 rhythm: Default::default(),
+@@ -309,6 +313,6 @@ impl PhosphorApp {
+                 controls_locked: false,
+                 fx_fades: Vec::new(),
+-                project_path: stored(KEY_PROJECT_PATH).filter(|p| !p.is_empty()),
+-                autosave: stored(KEY_AUTOSAVE).is_some_and(|v| v == "1"),
++                project_path: stored(KEY_PROJECT_PATH).filter(|p| !embedded && !p.is_empty()),
++                autosave: !embedded && stored(KEY_AUTOSAVE).is_some_and(|v| v == "1"),
+                 autosave_at: 0.0,
+                 saved_hash: 0,
+@@ -322,5 +326,5 @@ impl PhosphorApp {
+                 cloud_project: None,
+                 account_window: false,
+-                account_hello: bench.is_none() && !cfg!(target_arch = "wasm32") && stored(KEY_ACCOUNT_HELLO).is_none(),
++                account_hello: !embedded && bench.is_none() && !cfg!(target_arch = "wasm32") && stored(KEY_ACCOUNT_HELLO).is_none(),
+                 // Ticked from the start: the card shows once, then never again unless they untick it.
+                 account_hello_never: true,
+@@ -455,4 +459,5 @@ impl PhosphorApp {
+         #[cfg(not(target_arch = "wasm32"))]
+         match snapshot {
++            _ if embedded => {}
+             Some(s) => app.restore(s),
+             // A normal start (not a test, not an exported show): back where it was when it last closed.
+@@ -466,8 +471,8 @@ impl PhosphorApp {
+         app.install_native_menu();
+         // A fresh install (nothing saved yet): say hello once.
+-        app.welcome_open = fresh_install;
++        app.welcome_open = !embedded && fresh_install;
+         // The Projects window at start (not on the very first launch, in tests or in an exported show).
+         // (Not over a show just brought back after a crash, either.)
+-        app.state.projects.open = app.state.projects.at_start && !fresh_install && app.recovered.is_none() && app.bench.is_none() && !cfg!(target_arch = "wasm32") && {
++        app.state.projects.open = !embedded && app.state.projects.at_start && !fresh_install && app.recovered.is_none() && app.bench.is_none() && !cfg!(target_arch = "wasm32") && {
+             #[cfg(not(target_arch = "wasm32"))]
+             let show = crate::show::bundled().is_some();
+@@ -577,5 +582,5 @@ impl PhosphorApp {
+         // Listen for other Phosphors from the start, so the Devices panel has them when opened.
+         #[cfg(not(target_arch = "wasm32"))]
+-        crate::control::discovery::players();
++        if !embedded { crate::control::discovery::players(); }
+         if app.bench.as_ref().is_some_and(|b| b.cfg.ndi) {
+             #[cfg(any(target_os = "macos", windows))]
+diff --git a/crates/phosphor/src/app/layout.rs b/crates/phosphor/src/app/layout.rs
+index d270fbf..22e6747 100644
+--- a/crates/phosphor/src/app/layout.rs
++++ b/crates/phosphor/src/app/layout.rs
+@@ -3,4 +3,13 @@
+ use super::*;
+ 
++/// Old or imported layouts can still contain panels owned by the host.
++pub(crate) fn retain_available(dock: &mut DockState<Tab>, detached: &mut Vec<Tab>) {
++    if !crate::menu::embedded() { return; }
++    for tab in Tab::ALL.into_iter().filter(|t| !t.available()) {
++        while let Some(path) = dock.find_tab(&tab) { dock.remove_tab(path); }
++    }
++    detached.retain(|t| t.available());
++}
++
+ impl PhosphorApp {
+     /// Switches workspace (a built-in layout): the one you leave keeps how you arranged it, for this session.
+@@ -27,4 +36,5 @@ impl PhosphorApp {
+             self.dock = dock;
+             self.detached = detached;
++            retain_available(&mut self.dock, &mut self.detached);
+         }
+     }
+@@ -126,4 +136,5 @@ impl PhosphorApp {
+     /// Brings a panel to the front, reopening it if it was closed.
+     pub(crate) fn show_tab(&mut self, tab: Tab) {
++        if !tab.available() { return; }
+         if self.detached.contains(&tab) {
+             return;
+@@ -252,5 +263,5 @@ pub(crate) fn ensure_new_tabs(dock: &mut DockState<Tab>, known: &[Tab], area: us
+     }
+     for tab in Tab::ALL {
+-        if !known.contains(&tab) && super::areas::area_of(tab) == Some(area) && dock.find_tab(&tab).is_none() {
++        if tab.available() && !known.contains(&tab) && super::areas::area_of(tab) == Some(area) && dock.find_tab(&tab).is_none() {
+             dock.push_to_focused_leaf(tab);
+         }
+diff --git a/crates/phosphor/src/app/menus.rs b/crates/phosphor/src/app/menus.rs
+index 1496814..164e839 100644
+--- a/crates/phosphor/src/app/menus.rs
++++ b/crates/phosphor/src/app/menus.rs
+@@ -27,4 +27,5 @@ impl PhosphorApp {
+         log::info!("menu: {a:?}");
+         use crate::menu::Action as A;
++        if crate::menu::embedded() && !crate::menu::host_action(a) { return; }
+         if self.lock.active && !super::lock::allowed_when_locked(&a) {
+             return;
+@@ -48,4 +49,10 @@ impl PhosphorApp {
+                 }
+             }
++            #[cfg(windows)]
++            A::Save if crate::menu::embedded() => {
++                if !crate::tblink_timeline::save_bound_project() {
++                    st.notice = Some(crate::ui::notice::failure(crate::i18n::tr("No VJ project bound.")));
++                }
++            }
+             A::Save => {
+                 st.save_project();
+@@ -234,5 +241,5 @@ impl PhosphorApp {
+             }
+             A::Panel(i) => {
+-                if let Some(tab) = Tab::ALL.get(i).copied() {
++                if let Some(tab) = Tab::ALL.get(i).copied().filter(|t| t.available()) {
+                     self.toggle_panel(tab);
+                 }
+@@ -283,4 +290,7 @@ impl PhosphorApp {
+         egui::Panel::top("top_bar").show(ui, |ui| {
+             crate::ui::bar_row(ui, |ui| {
++                #[cfg(windows)]
++                crate::tblink_timeline::program_menu(ui, &mut self.state);
++                #[cfg(not(windows))]
+                 ui.label(theme::logo(13.5));
+                 let now = ui.ctx().input(|i| i.time);
+@@ -292,5 +302,5 @@ impl PhosphorApp {
+                 // Out of room even with icon buttons (level 2), or a small window: the menus fold into one ☰ button.
+                 let squeeze: u8 = ui.ctx().data(|d| d.get_temp(egui::Id::new("top_bar_squeezed"))).unwrap_or(0);
+-                let folded = squeeze >= 2 || ui.ctx().content_rect().width() < 1100.0;
++                let folded = squeeze >= 2 || ui.ctx().content_rect().width() < if crate::menu::embedded() { 830.0 } else { 1100.0 };
+                 if in_window {
+                     let clicked = self.menu_bar(ui, folded);
+@@ -307,5 +317,5 @@ impl PhosphorApp {
+                     let (glyph, text, tip) = match *name {
+                         "Show" => (icon::PLAY_CIRCLE, "Show", "Build and play: preview, layers, clips, media, effects, mixer, cues"),
+-                        "Outputs" => (icon::PROJECTOR_SCREEN, "Outputs", "Outputs and inputs: every output, mapping, screens, streaming, session, LEDs, audio in"),
++                        "Outputs" => (icon::PROJECTOR_SCREEN, "Outputs", if crate::menu::embedded() { "Outputs, mapping, monitors and inputs" } else { "Outputs and inputs: every output, mapping, screens, streaming, session, LEDs, audio in" }),
+                         "Control" => (icon::SLIDERS_HORIZONTAL, "Control", "Controllers: MIDI / OSC, TouchOSC, Control Surface, modulators"),
+                         "Designer" => (icon::GRAPH, "Designer", "Build a comp as boxes wired together: pictures, effects, mixes"),
+@@ -313,11 +323,5 @@ impl PhosphorApp {
+                     };
+                     let tip = format!("{tip} ({}). Drag any panel to rearrange this area; it remembers. View > Reset Layout restores it.", crate::menu::shortcut_of(crate::menu::Action::Area(i)));
+-                    // Each area in its color: the show in the accent, outputs and controllers in theirs (their panels' tabs match).
+-                    let color = match *name {
+-                        "Outputs" => theme::Hue::Output.color(),
+-                        "Control" => theme::Hue::Control.color(),
+-                        "Designer" => theme::Hue::Effect.color(),
+-                        _ => theme::accent(),
+-                    };
++                    let color = if self.workspace == Some(i) { theme::accent() } else { ui.visuals().text_color() };
+                     if crate::ui::section_tab(ui, self.workspace == Some(i), &format!("{glyph} {text}"), color).on_hover_text(tip).clicked() {
+                         self.switch_workspace(i);
+@@ -364,105 +368,25 @@ impl PhosphorApp {
+                 let left_end = ui.cursor().left();
+                 let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+-                    account_button(ui, &mut self.state, compact);
+-                    if !compact {
+-                        crate::support::donate_button(ui);
+-                    }
+-                    // Only while a new version is waiting: right next to Donate, filled so it stands out.
+-                    self.state.updater.top_bar_button(ui);
+-                    // Help: the manual lives on the website (always the latest), in the app's language.
+-                    if crate::ui::command(ui, icon::QUESTION).on_hover_text("Help: the user manual on phosphorfx.com, always up to date").clicked() {
+-                        ui.ctx().open_url(egui::OpenUrl::new_tab(crate::support::manual_url()));
+-                    }
+-                    let before = self.ui_brightness;
+-                    crate::ui::field_menu(ui, icon::SUN, |ui| {
+-                        ui.label(egui::RichText::new("Interface brightness").strong());
+-                        crate::ui::Level::percent(&mut self.ui_brightness, "Brightness").default(theme::DEFAULT_BRIGHTNESS).width(220.0).show(ui);
+-                        crate::ui::toolbar(ui, |ui| {
+-                            for (name, b) in theme::BRIGHTNESS_PRESETS {
+-                                if crate::ui::pick_item(ui, (self.ui_brightness - b).abs() < 0.01, *name).clicked() {
+-                                    self.ui_brightness = *b;
+-                                }
+-                            }
+-                        });
+-                        crate::ui::help(ui, "Darker for dark rooms and shows, lighter for daylight.");
+-                        ui.horizontal(|ui| {
+-                            ui.label(egui::RichText::new("Accent").small());
+-                            for (k, (name, dark, _)) in theme::ACCENTS.iter().enumerate() {
+-                                let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+-                                ui.painter().circle_filled(r.center(), 7.0, egui::Color32::from_rgb(dark[0], dark[1], dark[2]));
+-                                if theme::accent_index() == k {
+-                                    ui.painter().circle_stroke(r.center(), 8.5, egui::Stroke::new(1.5, ui.visuals().strong_text_color()));
+-                                }
+-                                if resp.on_hover_text(*name).clicked() {
+-                                    theme::set_accent(k);
+-                                    theme::set_brightness(ui.ctx(), self.ui_brightness);
+-                                }
+-                            }
+-                        });
+-                        ui.separator();
+-                        crate::ui::toolbar(ui, |ui| {
+-                            let mut icons = crate::ui::help_icons();
+-                            if crate::ui::toggle(ui, &mut icons, "Help icons").on_hover_text("Help sentences in the panels shrink to a small (i): hover or click it to read them").changed() {
+-                                crate::ui::set_help_icons(icons);
+-                            }
+-                            let mut jump = crate::ui::sliders_jump();
+-                            if crate::ui::toggle(ui, &mut jump, "Sliders jump to the click").on_hover_text("On: a click puts the slider where you clicked. Off: drag to move it from where it is (a click alone leaves it)").changed() {
+-                                crate::ui::set_sliders_jump(jump);
+-                            }
+-                            let mut ask = crate::ui::confirm_removes();
+-                            if crate::ui::toggle(ui, &mut ask, "Ask before removing").on_hover_text("On: an \"are you sure?\" before a watched folder, a collection or its folder is removed. Ticking \"Don't ask again\" there switches this off").changed() {
+-                                crate::ui::set_confirm_removes(ask);
+-                            }
+-                            let mut click_plays = crate::panels::media_click_plays();
+-                            if crate::ui::toggle(ui, &mut click_plays, "A click in Media plays").on_hover_text("Off (the usual): a click on a file in Media picks it, a double-click or a drag plays it. On: a single click puts it on air").changed() {
+-                                crate::panels::set_media_click_plays(click_plays);
+-                            }
+-                            let mut launches = crate::history::undo_playback();
+-                            if crate::ui::toggle(ui, &mut launches, "Undo includes clip launches").on_hover_text("Off (the usual): Undo steps through your edits (settings, effects, values, layout) and leaves what's playing on each layer alone. On: launching a clip or changing a layer's source is an undo step too").changed() {
+-                                crate::history::set_undo_playback(launches);
+-                            }
+-                            let mut donate = crate::support::donate_shown();
+-                            if crate::ui::toggle(ui, &mut donate, "Donate button").on_hover_text("The orange Donate button in the top bar (right-click it to hide it). Donating is always in the Help menu").changed() {
+-                                crate::support::set_donate_shown(donate);
+-                            }
+-                            let mut tips = theme::tooltips_on();
+-                            if crate::ui::toggle(ui, &mut tips, "Tooltips").on_hover_text("Off: no hover text over buttons (for people who know the app). (i) help still opens on a click").changed() {
+-                                theme::set_tooltips(ui.ctx(), tips);
+-                            }
+-                        });
+-                        #[cfg(not(target_arch = "wasm32"))]
+-                        crate::panels::cache::cache_rows(ui, &mut self.state);
+-                        #[cfg(not(target_arch = "wasm32"))]
+-                        {
+-                            ui.separator();
+-                            crate::support::privacy_section(ui, &mut self.state);
+-                            ui.separator();
++                    if !crate::menu::embedded() {
++                        account_button(ui, &mut self.state, compact);
++                        // Support remains in Help. Keep the strip for show controls.
++                        // Only while a new version is waiting: right next to Donate, filled so it stands out.
++                        self.state.updater.top_bar_button(ui);
++                        // Help: the manual lives on the website (always the latest), in the app's language.
++                        if crate::ui::command(ui, icon::QUESTION).on_hover_text("Help: the user manual on phosphorfx.com, always up to date").clicked() {
++                            ui.ctx().open_url(egui::OpenUrl::new_tab(crate::support::manual_url()));
++                        }
++                        let before = self.ui_brightness;
++                        crate::ui::field_menu(ui, icon::SUN, |ui| {
++                            self.appearance_controls(ui);
++                        })
++                        .response
++                        .on_hover_text("Interface brightness: from darkest to light");
++                        if self.ui_brightness != before {
++                            theme::set_brightness(ui.ctx(), self.ui_brightness);
++                        }
++                        if crate::ui::command(ui, icon::BUG).on_hover_text("Report a bug").clicked() {
++                            self.state.bug.open = true;
+                         }
+-                        crate::ui::field(ui, &format!("{} Language", icon::TRANSLATE), |ui| {
+-                            let now = crate::i18n::chosen();
+-                            let shown = if now == crate::i18n::Lang::Auto { format!("{} ({})", now.name(), if now.drawable() { now.resolved() } else { crate::i18n::Lang::English }.name()) } else { now.name().to_string() };
+-                            let mut pick = None;
+-                            crate::ui::pick_list(ui, "language", shown, 150.0, |ui| {
+-                                for lang in crate::i18n::Lang::ALL.into_iter().filter(|l| *l == crate::i18n::Lang::Auto || l.drawable()) {
+-                                    if crate::ui::pick_item(ui, lang == now, lang.name()).clicked() {
+-                                        pick = Some(lang);
+-                                        ui.close();
+-                                    }
+-                                }
+-                            });
+-                            if let Some(lang) = pick {
+-                                crate::i18n::set_language(ui.ctx(), lang);
+-                                // The Mac menu bar isn't drawn by us: built again in the new language.
+-                                self.install_native_menu();
+-                            }
+-                        });
+-                    })
+-                    .response
+-                    .on_hover_text("Interface brightness: from darkest to light");
+-                    if self.ui_brightness != before {
+-                        theme::set_brightness(ui.ctx(), self.ui_brightness);
+-                    }
+-                    if crate::ui::command(ui, icon::BUG).on_hover_text("Report a bug").clicked() {
+-                        self.state.bug.open = true;
+                     }
+                     // Frame rate and CPU live in the status line (bottom right), where there's room.
+@@ -488,21 +412,111 @@ impl PhosphorApp {
+     }
+ 
++    fn appearance_controls(&mut self, ui: &mut egui::Ui) {
++        ui.label(egui::RichText::new("Interface brightness").strong());
++        crate::ui::Level::percent(&mut self.ui_brightness, "Brightness").default(theme::DEFAULT_BRIGHTNESS).width(220.0).show(ui);
++        crate::ui::toolbar(ui, |ui| {
++            for (name, b) in theme::BRIGHTNESS_PRESETS {
++                if crate::ui::pick_item(ui, (self.ui_brightness - b).abs() < 0.01, *name).clicked() {
++                    self.ui_brightness = *b;
++                }
++            }
++        });
++        crate::ui::help(ui, "Darker for dark rooms and shows, lighter for daylight.");
++        ui.horizontal(|ui| {
++            ui.label(egui::RichText::new("Accent").small());
++            for (k, (name, dark, _)) in theme::ACCENTS.iter().enumerate() {
++                let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
++                ui.painter().circle_filled(r.center(), 7.0, egui::Color32::from_rgb(dark[0], dark[1], dark[2]));
++                if theme::accent_index() == k {
++                    ui.painter().circle_stroke(r.center(), 8.5, egui::Stroke::new(1.5, ui.visuals().strong_text_color()));
++                }
++                if resp.on_hover_text(*name).clicked() {
++                    theme::set_accent(k);
++                    theme::set_brightness(ui.ctx(), self.ui_brightness);
++                }
++            }
++        });
++        ui.separator();
++        crate::ui::toolbar(ui, |ui| {
++            let mut icons = crate::ui::help_icons();
++            if crate::ui::toggle(ui, &mut icons, "Help icons").on_hover_text("Help sentences in the panels shrink to a small (i): hover or click it to read them").changed() {
++                crate::ui::set_help_icons(icons);
++            }
++            let mut jump = crate::ui::sliders_jump();
++            if crate::ui::toggle(ui, &mut jump, "Sliders jump to the click").on_hover_text("On: a click puts the slider where you clicked. Off: drag to move it from where it is (a click alone leaves it)").changed() {
++                crate::ui::set_sliders_jump(jump);
++            }
++            let mut ask = crate::ui::confirm_removes();
++            if crate::ui::toggle(ui, &mut ask, "Ask before removing").on_hover_text("On: an \"are you sure?\" before a watched folder, a collection or its folder is removed. Ticking \"Don't ask again\" there switches this off").changed() {
++                crate::ui::set_confirm_removes(ask);
++            }
++            let mut click_plays = crate::panels::media_click_plays();
++            if crate::ui::toggle(ui, &mut click_plays, "A click in Media plays").on_hover_text("Off (the usual): a click on a file in Media picks it, a double-click or a drag plays it. On: a single click puts it on air").changed() {
++                crate::panels::set_media_click_plays(click_plays);
++            }
++            let mut launches = crate::history::undo_playback();
++            if crate::ui::toggle(ui, &mut launches, "Undo includes clip launches").on_hover_text("Off (the usual): Undo steps through your edits (settings, effects, values, layout) and leaves what's playing on each layer alone. On: launching a clip or changing a layer's source is an undo step too").changed() {
++                crate::history::set_undo_playback(launches);
++            }
++            if !crate::menu::embedded() {
++                let mut donate = crate::support::donate_shown();
++                if crate::ui::toggle(ui, &mut donate, "Donate button").on_hover_text("The orange Donate button in the top bar (right-click it to hide it). Donating is always in the Help menu").changed() {
++                    crate::support::set_donate_shown(donate);
++                }
++            }
++            let mut tips = theme::tooltips_on();
++            if crate::ui::toggle(ui, &mut tips, "Tooltips").on_hover_text("Off: no hover text over buttons (for people who know the app). (i) help still opens on a click").changed() {
++                theme::set_tooltips(ui.ctx(), tips);
++            }
++        });
++        #[cfg(not(target_arch = "wasm32"))]
++        crate::panels::cache::cache_rows(ui, &mut self.state);
++        #[cfg(not(target_arch = "wasm32"))]
++        {
++            if !crate::menu::embedded() {
++                ui.separator();
++                crate::support::privacy_section(ui, &mut self.state);
++                ui.separator();
++            }
++        }
++        if !crate::menu::embedded() {
++            crate::ui::field(ui, &format!("{} Language", icon::TRANSLATE), |ui| {
++                let now = crate::i18n::chosen();
++                let shown = if now == crate::i18n::Lang::Auto { format!("{} ({})", now.name(), if now.drawable() { now.resolved() } else { crate::i18n::Lang::English }.name()) } else { now.name().to_string() };
++                let mut pick = None;
++                crate::ui::pick_list(ui, "language", shown, 150.0, |ui| {
++                    for lang in crate::i18n::Lang::ALL.into_iter().filter(|l| *l == crate::i18n::Lang::Auto || l.drawable()) {
++                        if crate::ui::pick_item(ui, lang == now, lang.name()).clicked() {
++                            pick = Some(lang);
++                            ui.close();
++                        }
++                    }
++                });
++                if let Some(lang) = pick {
++                    crate::i18n::set_language(ui.ctx(), lang);
++                    // The Mac menu bar isn't drawn by us: built again in the new language.
++                    self.install_native_menu();
++                }
++            });
++        }
++    }
++
+     /// File / Edit / View / Output / Help inside the window (same actions as the macOS menu bar). `folded`: one
+     /// menu button (☰) holding them all as submenus, for a top bar that has run out of room.
+     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui, folded: bool) -> Vec<crate::menu::Action> {
+-        use crate::menu::MENUS;
++        use crate::menu::menus;
+         let mut clicked = Vec::new();
+         if folded {
+             ui.menu_button(icon::LIST, |ui| {
+-                for (title, entries) in MENUS {
++                for (title, entries) in menus() {
+                     ui.menu_button(*title, |ui| self.menu_entries(ui, entries, &mut clicked));
+                 }
+             })
+             .response
+-            .on_hover_text("Menu: File, Edit, Quick, View, Output, Help");
++            .on_hover_text(if crate::menu::embedded() { "File, Edit, Quick, View and Output" } else { "Menu: File, Edit, Quick, View, Output, Help" });
+         } else {
+             // Like any menu bar: once one menu is open, moving onto the next title opens that one (no second click).
+             let mut bar: Vec<(egui::Id, bool)> = Vec::new();
+-            for (title, entries) in MENUS {
++            for (title, entries) in menus() {
+                 let r = ui.menu_button(*title, |ui| self.menu_entries(ui, entries, &mut clicked)).response;
+                 bar.push((egui::Popup::default_response_id(&r), r.contains_pointer()));
+@@ -566,8 +580,15 @@ impl PhosphorApp {
+                     });
+                 }
++                Entry::Dynamic("Host appearance") => {
++                    ui.menu_button("Appearance and controls", |ui| {
++                        let before = self.ui_brightness;
++                        self.appearance_controls(ui);
++                        if self.ui_brightness != before { theme::set_brightness(ui.ctx(), self.ui_brightness); }
++                    });
++                }
+                 Entry::Dynamic("Panels") => {
+                     ui.menu_button("Panels", |ui| {
+                         crate::ui::help(ui, "Drag any tab to move it; drag it outside to float it.");
+-                        for (i, tab) in Tab::ALL.iter().enumerate() {
++                        for (i, tab) in Tab::ALL.iter().enumerate().filter(|(_, t)| t.available()) {
+                             let open = self.detached.contains(tab) || self.dock.find_tab(tab).is_some();
+                             if crate::ui::pick_item(ui, open, tab.title()).clicked() {
+diff --git a/crates/phosphor/src/app/mod.rs b/crates/phosphor/src/app/mod.rs
+index 13fdbc1..7e4bd88 100644
+--- a/crates/phosphor/src/app/mod.rs
++++ b/crates/phosphor/src/app/mod.rs
+@@ -634,4 +634,5 @@ impl State {
+     /// The project's copy in the account, by its file: known again after it's opened from the file.
+     fn link_from_file(&mut self, path: &str) {
++        if crate::menu::embedded() { self.cloud_project = None; return; }
+         #[cfg(not(target_arch = "wasm32"))]
+         {
+diff --git a/crates/phosphor/src/app/panel_browser.rs b/crates/phosphor/src/app/panel_browser.rs
+index 639340f..80cbbbb 100644
+--- a/crates/phosphor/src/app/panel_browser.rs
++++ b/crates/phosphor/src/app/panel_browser.rs
+@@ -44,5 +44,5 @@ impl PhosphorApp {
+             .copied()
+             .chain((0..pages.min(255)).map(|p| Tab::MyPanel(p as u8)))
+-            .filter(|t| !here.iter().any(|(h, ..)| h == t) && !detached.contains(t))
++            .filter(|t| t.available() && !here.iter().any(|(h, ..)| h == t) && !detached.contains(t))
+             .collect();
+         egui::Window::new(RichText::new(format!("{} Panels", icon::SQUARES_FOUR)).strong()).open(&mut open).default_pos(egui::pos2(40.0, 70.0)).default_width(320.0).resizable(true).collapsible(false).show(ctx, |ui| {
+diff --git a/crates/phosphor/src/app/projects.rs b/crates/phosphor/src/app/projects.rs
+index 61be16f..831ab65 100644
+--- a/crates/phosphor/src/app/projects.rs
++++ b/crates/phosphor/src/app/projects.rs
+@@ -172,5 +172,5 @@ impl PhosphorApp {
+             }
+         }
+-        if st.account.signed_in() && !st.projects.cloud_asked {
++        if !crate::menu::embedded() && st.account.signed_in() && !st.projects.cloud_asked {
+             st.projects.cloud_asked = true;
+             st.account.refresh(ctx);
+@@ -225,4 +225,5 @@ impl PhosphorApp {
+         let (signed_in, cloud_busy) = (st.account.signed_in(), st.account.busy > 0);
+         let ui_state = &mut st.projects;
++        if crate::menu::embedded() && ui_state.source == Some(Source::Account) { ui_state.source = None; }
+         let source = *ui_state.source.get_or_insert(if recent.is_empty() { Source::ThisMac } else { Source::Recent });
+ 
+@@ -268,12 +269,15 @@ impl PhosphorApp {
+                     let places = [(Source::Recent, format!("{} Recent", icon::CLOCK_COUNTER_CLOCKWISE), counts[0]), (Source::ThisMac, format!("{} This computer & drives", icon::HARD_DRIVES), counts[1]), (Source::Account, format!("{} Your account", icon::CLOUD), counts[2])];
+                     for (s, name, n) in places {
++                        if crate::menu::embedded() && s == Source::Account { continue; }
+                         if crate::ui::list_row(ui, source == s, &name, &n.to_string(), false).clicked() {
+                             ui_state.source = Some(s);
+                         }
+                     }
++                    if !crate::menu::embedded() {
+                     ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                         ui.add_space(4.0);
+                         crate::ui::toggle(ui, &mut ui_state.at_start, "Show at start").on_hover_text("Open this window when Phosphor starts");
+                     });
++                    }
+                 });
+                 // The cards.
+diff --git a/crates/phosphor/src/app/recovery.rs b/crates/phosphor/src/app/recovery.rs
+index 2772a63..ac6dc44 100644
+--- a/crates/phosphor/src/app/recovery.rs
++++ b/crates/phosphor/src/app/recovery.rs
+@@ -106,5 +106,5 @@ impl PhosphorApp {
+                     }
+                     // Opt-in crash report: the bug window, filled in, with the end of crash.log in its diagnostics.
+-                    if crate::ui::command(ui, format!("{} Report it", icon::BUG)).on_hover_text("Opens Report a Bug with what happened filled in; nothing is sent until you send it").clicked() {
++                    if !crate::menu::embedded() && crate::ui::command(ui, format!("{} Report it", icon::BUG)).on_hover_text("Opens Report a Bug with what happened filled in; nothing is sent until you send it").clicked() {
+                         let bug = &mut self.state.bug;
+                         bug.open = true;
+diff --git a/crates/phosphor/src/app/render.rs b/crates/phosphor/src/app/render.rs
+index 3432726..1e1bed6 100644
+--- a/crates/phosphor/src/app/render.rs
++++ b/crates/phosphor/src/app/render.rs
+@@ -404,5 +404,9 @@ impl PhosphorApp {
+         let t0 = web_time::Instant::now();
+         // (Beside the render thread, it drew the frame: what's below reads that one.)
+-        let info = (!beside).then(|| engine.render(comp, show as f32, mod_inputs));
++        #[cfg(windows)]
++        let visual_time = crate::tblink_timeline::visual_time(show as f32);
++        #[cfg(not(windows))]
++        let visual_time = show as f32;
++        let info = (!beside).then(|| engine.render(comp, visual_time, mod_inputs));
+         #[cfg(not(target_arch = "wasm32"))]
+         if info.is_some() {
+diff --git a/crates/phosphor/src/app/status.rs b/crates/phosphor/src/app/status.rs
+index 50f636c..18294b8 100644
+--- a/crates/phosphor/src/app/status.rs
++++ b/crates/phosphor/src/app/status.rs
+@@ -134,5 +134,5 @@ impl PhosphorApp {
+                 }
+                 #[cfg(not(target_arch = "wasm32"))]
+-                if st.comp.dmx.enabled {
++                if crate::panels::Tab::Leds.available() && st.comp.dmx.enabled {
+                     outs.push(("DMX", crate::panels::Tab::Leds, Flow::Count(st.dmx.packets), "DMX out to the lights (Art-Net / sACN / USB)".to_string()));
+                 }
+diff --git a/crates/phosphor/src/control/mod.rs b/crates/phosphor/src/control/mod.rs
+index 877a03d..f8b1b00 100644
+--- a/crates/phosphor/src/control/mod.rs
++++ b/crates/phosphor/src/control/mod.rs
+@@ -147,4 +147,7 @@ pub fn also_moves(comp: &Composition, source: &ControlSource, target: &ControlTa
+ 
+ pub struct ControlHub {
++    pub inputs_requested: bool,
++    pub connect_on_start: bool,
++    pub osc_listening: bool,
+     rx: mpsc::Receiver<Incoming>,
+     tx: mpsc::Sender<Incoming>,
+@@ -271,4 +274,5 @@ pub const DMX_IN_MAX_UNIVERSES: u16 = 256;
+ #[serde(default)]
+ pub struct ControlSettings {
++    pub connect_on_start: bool,
+     pub osc_port: u16,
+     pub osc_extra_ports: Vec<u16>,
+@@ -297,5 +301,5 @@ pub struct ControlSettings {
+ impl Default for ControlSettings {
+     fn default() -> Self {
+-        Self { osc_port: DEFAULT_OSC_PORT, osc_extra_ports: Vec::new(), feedback: true, feedback_port: DEFAULT_FEEDBACK_PORT, soft_takeover: true, pickup_near: PICKUP_NEAR, takeover_glide: false, clip_lights: CLIP_LIGHTS[0].1, clock_out_port: String::new(), mtc_out_port: String::new(), mtc_time_of_day: false, ltc_out_pair: None, dmx_in: false, dmx_in_universes: 32, arduino_port: String::new(), stream_deck: false, send_all: String::new() }
++        Self { connect_on_start: true, osc_port: DEFAULT_OSC_PORT, osc_extra_ports: Vec::new(), feedback: true, feedback_port: DEFAULT_FEEDBACK_PORT, soft_takeover: true, pickup_near: PICKUP_NEAR, takeover_glide: false, clip_lights: CLIP_LIGHTS[0].1, clock_out_port: String::new(), mtc_out_port: String::new(), mtc_time_of_day: false, ltc_out_pair: None, dmx_in: false, dmx_in_universes: 32, arduino_port: String::new(), stream_deck: false, send_all: String::new() }
+     }
+ }
+@@ -333,4 +337,34 @@ pub(crate) const PICKUP_NEAR: f32 = 0.03;
+ const TAKEOVER_GLIDE_SECS: f32 = 0.3;
+ 
++impl ControlSettings {
++    // Profiles saved before the opt-in switch keep their original automatic connection.
++    pub fn initial(saved: Option<String>, embedded: bool) -> Self {
++        if let Some(raw) = saved {
++            match serde_json::from_str(&raw) {
++                Ok(value) => return value,
++                Err(e) => log::error!("Could not read controller settings: {e}"),
++            }
++        }
++        Self { connect_on_start: !embedded, ..Self::default() }
++    }
++}
++
++#[test]
++fn tblink_presets_external_controllers_are_optional() {
++    assert!(ControlSettings::initial(None, false).connect_on_start);
++    let previous = ControlSettings::initial(Some(r#"{"osc_port":18575}"#.into()), true);
++    assert!(previous.connect_on_start);
++    assert_eq!(previous.osc_port, 18575);
++    let mut hub = ControlHub::with_settings(ControlSettings::initial(None, true));
++    assert!(!hub.inputs_requested && !hub.osc_listening && !hub.connect_on_start);
++    assert!(hub.watch_midi_devices().is_none() && hub.midi_watch.is_none());
++    assert!(hub.oscquery.is_none() && hub.midi_ports.is_empty());
++    for enabled in [false, true] {
++        hub.connect_on_start = enabled;
++        let saved = serde_json::to_string(&hub.settings()).unwrap();
++        assert_eq!(ControlSettings::initial(Some(saved), true).connect_on_start, enabled);
++    }
++}
++
+ impl ControlHub {
+     /// Opens MIDI and OSC with saved settings.
+@@ -350,5 +384,10 @@ impl ControlHub {
+         hub.ltc_out_pair = s.ltc_out_pair;
+         hub.send_all = s.send_all;
+-        hub.reconnect();
++        if s.connect_on_start {
++            hub.reconnect();
++        } else {
++            #[cfg(not(target_arch = "wasm32"))]
++            if !cfg!(test) { native::start_gamepads(hub.tx.clone()); }
++        }
+         hub.dmx_in_universes = s.dmx_in_universes.clamp(1, DMX_IN_MAX_UNIVERSES);
+         hub.set_dmx_in(s.dmx_in);
+@@ -359,5 +398,5 @@ impl ControlHub {
+ 
+     pub fn settings(&self) -> ControlSettings {
+-        ControlSettings { osc_port: self.osc_port, osc_extra_ports: self.osc_extra_ports.clone(), feedback: self.feedback, feedback_port: self.feedback_port, soft_takeover: self.soft_takeover, pickup_near: self.pickup_near, takeover_glide: self.takeover_glide, clip_lights: self.clip_lights, clock_out_port: self.clock_out_port.clone(), mtc_out_port: self.mtc_out_port.clone(), mtc_time_of_day: self.mtc_time_of_day, ltc_out_pair: self.ltc_out_pair, dmx_in: self.dmx_in(), dmx_in_universes: self.dmx_in_universes, arduino_port: self.arduino_port(), stream_deck: self.stream_deck_on(), send_all: self.send_all.clone() }
++        ControlSettings { connect_on_start: self.connect_on_start, osc_port: self.osc_port, osc_extra_ports: self.osc_extra_ports.clone(), feedback: self.feedback, feedback_port: self.feedback_port, soft_takeover: self.soft_takeover, pickup_near: self.pickup_near, takeover_glide: self.takeover_glide, clip_lights: self.clip_lights, clock_out_port: self.clock_out_port.clone(), mtc_out_port: self.mtc_out_port.clone(), mtc_time_of_day: self.mtc_time_of_day, ltc_out_pair: self.ltc_out_pair, dmx_in: self.dmx_in(), dmx_in_universes: self.dmx_in_universes, arduino_port: self.arduino_port(), stream_deck: self.stream_deck_on(), send_all: self.send_all.clone() }
+     }
+ 
+@@ -498,4 +537,7 @@ impl ControlHub {
+             midi_clock: Default::default(),
+             mtc: Default::default(),
++            inputs_requested: false,
++            osc_listening: false,
++            connect_on_start: false,
+             midi_ports: Vec::new(),
+             midi_all: Vec::new(),
+@@ -579,4 +621,6 @@ impl ControlHub {
+     /// (Re)opens every MIDI input and the OSC listener.
+     pub fn reconnect(&mut self) {
++        if !self.inputs_requested { self.connect_on_start = true; }
++        self.inputs_requested = true;
+         #[cfg(not(target_arch = "wasm32"))]
+         {
+@@ -585,5 +629,7 @@ impl ControlHub {
+             self.midi_ports = open;
+             self.local_ip = local_ip();
+-            self.osc_status = match self.backend.open_osc(self.osc_port, &self.osc_extra_ports, self.tx.clone(), self.text_tx.clone(), self.ask_tx.clone(), self.local_ip.as_deref(), self.activity.clone()) {
++            let listener = self.backend.open_osc(self.osc_port, &self.osc_extra_ports, self.tx.clone(), self.text_tx.clone(), self.ask_tx.clone(), self.local_ip.as_deref(), self.activity.clone());
++            self.osc_listening = listener.is_ok();
++            self.osc_status = match listener {
+                 Ok(failed) => {
+                     let also: Vec<String> = self.osc_extra_ports.iter().filter(|p| **p != self.osc_port).map(|p| p.to_string()).collect();
+@@ -598,8 +644,19 @@ impl ControlHub {
+                     status.join(" · ")
+                 }
+-                Err(e) => format!("OSC failed: {e}"),
++                Err(e) => {
++                    log::error!("OSC input port {}: {e}", self.osc_port);
++                    format!("OSC failed: {e}")
++                }
+             };
+             self.oscquery = None;
+-            self.oscquery = oscquery::Server::start(self.osc_port, self.local_ip.as_deref()).ok();
++            if self.osc_listening {
++                match oscquery::Server::start(self.osc_port, self.local_ip.as_deref()) {
++                    Ok(server) => self.oscquery = Some(server),
++                    Err(e) => {
++                        log::error!("OSC Query: {e}");
++                        self.osc_status.push_str(&format!(" · OSC Query failed: {e}"));
++                    }
++                }
++            }
+             native::start_gamepads(self.tx.clone());
+             self.next_query = 0.0;
+@@ -621,4 +678,5 @@ impl ControlHub {
+     #[cfg(not(target_arch = "wasm32"))]
+     pub fn watch_midi_devices(&mut self) -> Option<String> {
++        if !self.inputs_requested { return None; }
+         let rx = self.midi_watch.get_or_insert_with(|| {
+             let (tx, rx) = mpsc::channel();
+diff --git a/crates/phosphor/src/explorer.rs b/crates/phosphor/src/explorer.rs
+index 6f229ec..8dddc5f 100644
+--- a/crates/phosphor/src/explorer.rs
++++ b/crates/phosphor/src/explorer.rs
+@@ -1469,5 +1469,5 @@ fn commands(st: &State) -> Vec<(String, Command)> {
+         out.push((format!("{} {}", q.icon(), q.label()), Command::Quick(q)));
+     }
+-    for tab in Tab::ALL {
++    for tab in Tab::ALL.into_iter().filter(|t| t.available()) {
+         out.push((format!("{} Show panel: {}", icon::APP_WINDOW, tab.title()), Command::OpenTab(tab)));
+     }
 diff --git a/crates/phosphor/src/gdrop.rs b/crates/phosphor/src/gdrop.rs
 index d68fbeb..a222301 100644
 --- a/crates/phosphor/src/gdrop.rs
@@ -73,6 +822,128 @@ index 5e0d2b7..99e30cd 100644
 +mod tblink_presets;
  mod audio;
  mod bench;
+diff --git a/crates/phosphor/src/media.rs b/crates/phosphor/src/media.rs
+index 6350d05..14a2d45 100644
+--- a/crates/phosphor/src/media.rs
++++ b/crates/phosphor/src/media.rs
+@@ -873,4 +873,16 @@ impl MediaManager {
+ 
+     /// Jumps a layer's video to `t` seconds (or remembers it until the video has opened).
++    #[cfg(windows)]
++    pub(crate) fn locate_movie(&mut self, id: u64, source: &SourceSpec, t: f64) {
++        self.pending_seek.remove(&id);
++        if !matches!(source, SourceSpec::Movie { .. }) { return; }
++        if self.loaded.get(&id) == Some(source) {
++            self.seek(id, t);
++        } else {
++            // The player for the old file can still be attached until the next render.
++            self.pending_seek.insert(id, t);
++        }
++    }
++
+     pub fn seek(&mut self, layer: u64, t: f64) {
+         #[cfg(not(target_arch = "wasm32"))]
+diff --git a/crates/phosphor/src/menu.rs b/crates/phosphor/src/menu.rs
+index d732d55..1518cc2 100644
+--- a/crates/phosphor/src/menu.rs
++++ b/crates/phosphor/src/menu.rs
+@@ -98,5 +98,5 @@ pub fn action_key(a: Action) -> String {
+ /// Every menu item that can be mapped: (action, "File › Save").
+ pub fn mappable() -> Vec<(Action, String)> {
+-    MENUS
++    menus()
+         .iter()
+         .flat_map(|(group, entries)| entries.iter().filter_map(move |e| match e {
+@@ -115,4 +115,5 @@ pub fn action_for(key: &str) -> Option<Action> {
+ pub type Shortcut = Option<(bool, Key)>;
+ 
++#[derive(Clone, Copy)]
+ pub enum Entry {
+     Item(Action, &'static str, Shortcut),
+@@ -248,4 +249,69 @@ pub const MENUS: &[(&str, &[Entry])] = &[
+ ];
+ 
++/// Embedded mode uses the host's document, support, language and update controls.
++/// Keep the same list for menu buttons, controller mapping and keyboard shortcuts.
++pub(crate) fn embedded() -> bool {
++    static HOST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *HOST.get_or_init(|| cfg!(windows) && std::env::var_os("TBLINK_VJ_DROP_PIPE").is_some())
++}
++
++pub(crate) fn host_action(a: Action) -> bool {
++    !matches!(a, A::Account | A::SaveToAccount | A::OpenFromAccount | A::Donate | A::CheckUpdates |
++        A::Manual | A::Notes | A::Roadmap | A::Website | A::ReportBug | A::Quit | A::Autosave)
++}
++
++type MenuGroup = (&'static str, Vec<Entry>);
++
++fn menu_groups(host: bool) -> Vec<MenuGroup> {
++    let mut groups = Vec::new();
++    for &(group, entries) in MENUS {
++        if !host { groups.push((group, entries.to_vec())); continue; }
++        if group == "Help" { continue; }
++        let mut items = Vec::new();
++        for &entry in entries {
++            let entry = match entry {
++                I(a, _, _) if !host_action(a) => continue,
++                I(A::Save, _, key) => I(A::Save, "Save linked project", key),
++                I(A::SaveAs, _, key) => I(A::SaveAs, "Save VJ file as…", key),
++                I(A::Open, _, key) => I(A::Open, "Load VJ file…", key),
++                I(A::NewProject, _, key) => I(A::NewProject, "New VJ composition", key),
++                I(A::Projects, _, key) => I(A::Projects, "Local VJ files…", key),
++                I(A::MergeProject, _, key) => I(A::MergeProject, "Merge VJ file…", key),
++                S if items.is_empty() || matches!(items.last(), Some(S)) => continue,
++                _ => entry,
++            };
++            items.push(entry);
++        }
++        if matches!(items.last(), Some(S)) { items.pop(); }
++        if group == "File" {
++            items.extend([S, I(A::ShaderFolder, "Open shader folder", None), I(A::LutFolder, "Open color grade folder", None)]);
++        }
++        if group == "View" { items.extend([S, D("Host appearance")]); }
++        groups.push((group, items));
++    }
++    groups
++}
++
++pub(crate) fn menus() -> &'static [MenuGroup] {
++    static CURRENT: std::sync::OnceLock<Vec<MenuGroup>> = std::sync::OnceLock::new();
++    CURRENT.get_or_init(|| menu_groups(embedded()))
++}
++
++#[test]
++fn tblink_presets_embedded_menu_routes() {
++    let host = menu_groups(true);
++    assert_eq!(host.iter().map(|g| g.0).collect::<Vec<_>>(), ["File","Edit","Quick","View","Output"]);
++    let actions: Vec<_> = host.iter().flat_map(|g| g.1.iter()).filter_map(|e| match e {
++        I(a, _, _) => Some(*a), _ => None
++    }).collect();
++    for required in [A::Save, A::SaveAs, A::Open, A::Import, A::FindMissing, A::ShaderFolder, A::LutFolder, A::ToggleOutput, A::Blackout] {
++        assert_eq!(actions.iter().filter(|a| **a == required).count(), 1);
++    }
++    for hidden in [A::Quit, A::ReportBug, A::Manual, A::Donate, A::Account, A::CheckUpdates, A::OpenFromAccount, A::SaveToAccount] {
++        assert!(!actions.contains(&hidden));
++    }
++    assert!(menu_groups(false).iter().any(|g| g.0 == "Help"));
++}
++
+ /// "⌘S" / "Shift ⌘S" (⇧ has no glyph in the UI font; or "Ctrl+S" off the Mac).
+ pub fn shortcut_text(s: Shortcut) -> String {
+@@ -266,5 +332,5 @@ pub fn shortcut_text(s: Shortcut) -> String {
+ /// The shortcut of a menu action as words ("⌘B", "Ctrl+B"), or "" when it has none.
+ pub fn shortcut_of(a: Action) -> String {
+-    MENUS
++    menus()
+         .iter()
+         .flat_map(|(_, entries)| entries.iter())
+@@ -294,5 +360,5 @@ pub fn pressed(ctx: &egui::Context) -> Vec<Action> {
+     // Shift variants first, so ⇧⌘S isn't also read as ⌘S.
+     for shift in [true, false] {
+-        for (_, entries) in MENUS {
++        for (_, entries) in menus() {
+             for e in entries.iter() {
+                 let I(action, _, Some((s, key))) = e else { continue };
 diff --git a/crates/phosphor/src/panels/clip_grid.rs b/crates/phosphor/src/panels/clip_grid.rs
 index 0af9b7f..1e528ba 100644
 --- a/crates/phosphor/src/panels/clip_grid.rs
@@ -91,6 +962,89 @@ index 0af9b7f..1e528ba 100644
 +        let resp = crate::tblink_timeline::clip(&resp, layer.id, c, clip.filter(|k| !k.is_empty()).map(|k| k.id));
          let active = clip.is_some_and(|k| !k.is_empty() && layer.active_clip == Some(k.id));
          // An effect tile needs a clip to go on; a source tile can fill an empty cell.
+diff --git a/crates/phosphor/src/panels/clips.rs b/crates/phosphor/src/panels/clips.rs
+index 31f5265..0c92720 100644
+--- a/crates/phosphor/src/panels/clips.rs
++++ b/crates/phosphor/src/panels/clips.rs
+@@ -47,6 +47,6 @@ pub fn launch_controls(ui: &mut egui::Ui, comp: &mut phosphor_engine::Compositio
+         .on_hover_text("The show runs itself: the next column with clips every few bars (on the launch quantise), and Surprise when the music drops");
+     if auto.enabled {
+-        ui.label("every");
+-        guarded!(ui, auto.bars, egui::DragValue::new(&mut auto.bars).range(1..=64).suffix(" bars"));
++        ui.label(crate::i18n::tr("every"));
++        guarded!(ui, auto.bars, egui::DragValue::new(&mut auto.bars).range(1..=64).suffix(crate::i18n::tr(" bars")));
+         toggle(ui, &mut auto.surprise_on_drops, "Surprise on drops").on_hover_text("A jump in the music's level fires Surprise (at most every 8 s)");
+         toggle(ui, &mut auto.react, "React").on_hover_text("Every layer's generator and effects follow the music (re-applied after each Surprise)");
+@@ -422,5 +422,5 @@ fn row_header(ui: &mut egui::Ui, layer: &mut phosphor_engine::LayerState, thumb:
+         let mut badges = super::layers::mark_list(&m);
+         if m.fx > 0 {
+-            badges.insert(0, (format!("{} fx", m.fx), "The layer's own effects"));
++            badges.insert(0, (crate::i18n::tr(&format!("{} fx", m.fx)), "The layer's own effects"));
+         }
+         // A movie taking real CPU (30% of a core and up) says how much on its picture.
+diff --git a/crates/phosphor/src/panels/control.rs b/crates/phosphor/src/panels/control.rs
+index 2f908d9..3c9c2da 100644
+--- a/crates/phosphor/src/panels/control.rs
++++ b/crates/phosphor/src/panels/control.rs
+@@ -6,5 +6,7 @@ pub(crate) fn control(ui: &mut egui::Ui, st: &mut State) {
+     let control = &mut st.control;
+     crate::ui::heading(ui, "MIDI");
+-    if control.midi_ports.is_empty() {
++    if !control.inputs_requested {
++        hint(ui, "External MIDI and OSC are off.");
++    } else if control.midi_ports.is_empty() {
+         crate::ui::empty_note(ui, "No MIDI inputs found. Plug in a controller and press Reconnect.");
+     } else {
+@@ -25,14 +27,17 @@ pub(crate) fn control(ui: &mut egui::Ui, st: &mut State) {
+         )
+         .on_hover_text("More ports to listen on, for apps that only send to their own port (e.g. 8000, 9001); press Reconnect");
+-        if crate::ui::command(ui, label(icon::ARROWS_CLOCKWISE, "Reconnect")).clicked() {
++        if crate::ui::command(ui, label(icon::ARROWS_CLOCKWISE, if control.inputs_requested { "Reconnect" } else { "Connect MIDI and OSC" })).clicked() {
+             control.reconnect();
+         }
+     });
+-    hint(ui, &control.osc_status);
++    if crate::menu::embedded() && control.inputs_requested {
++        crate::ui::toggle(ui, &mut control.connect_on_start, "Connect MIDI and OSC on startup");
++    }
++    if control.inputs_requested { hint(ui, &control.osc_status); }
+     ui.add_space(4.0);
+-    super::phone_section(ui, st);
++    if control.osc_listening { super::phone_section(ui, st); }
+     ui.add_space(4.0);
+     #[cfg(not(target_arch = "wasm32"))]
+-    ai_assistants(ui);
++    if st.control.osc_listening { ai_assistants(ui); }
+     let control = &mut st.control;
+     // What a fader does when it disagrees with the screen.
+diff --git a/crates/phosphor/src/panels/devices.rs b/crates/phosphor/src/panels/devices.rs
+index f48a7c6..cd1bf0a 100644
+--- a/crates/phosphor/src/panels/devices.rs
++++ b/crates/phosphor/src/panels/devices.rs
+@@ -133,10 +133,10 @@ pub(crate) fn devices(ui: &mut egui::Ui, st: &mut State) {
+         crate::ui::toolbar(ui, |ui| {
+             crate::ui::heading(ui, format!("{} MIDI inputs", icon::PIANO_KEYS));
+-            if crate::ui::small_command(ui, label(icon::ARROWS_CLOCKWISE, "Rescan")).clicked() {
++            if crate::ui::small_command(ui, label(icon::ARROWS_CLOCKWISE, if st.control.inputs_requested { "Rescan" } else { "Connect MIDI and OSC" })).clicked() {
+                 st.control.reconnect();
+             }
+         });
+         let all = st.control.midi_all.clone();
+-        if all.is_empty() {
++        if st.control.inputs_requested && all.is_empty() {
+             hint(ui, "No MIDI devices found.");
+         }
+diff --git a/crates/phosphor/src/panels/groups.rs b/crates/phosphor/src/panels/groups.rs
+index b04d345..ca2218e 100644
+--- a/crates/phosphor/src/panels/groups.rs
++++ b/crates/phosphor/src/panels/groups.rs
+@@ -136,5 +136,5 @@ pub(crate) fn fx_count_badge(ui: &mut egui::Ui, fx: usize, bypass: &mut bool) ->
+     let mut active = !*bypass;
+     let color = if active { accent() } else { crate::theme::faint() };
+-    let r = crate::ui::icon_toggle(ui, &mut active, RichText::new(format!("{fx} fx")).small().color(color)).on_hover_text("Click to bypass these effects · right-click to map");
++    let r = crate::ui::icon_toggle(ui, &mut active, RichText::new(crate::i18n::tr(&format!("{fx} fx"))).small().color(color)).on_hover_text("Click to bypass these effects · right-click to map");
+     if r.changed() {
+         *bypass = !active;
 diff --git a/crates/phosphor/src/panels/inputs.rs b/crates/phosphor/src/panels/inputs.rs
 index 31ba6c5..6151dcb 100644
 --- a/crates/phosphor/src/panels/inputs.rs
@@ -116,6 +1070,52 @@ index 2837b92..ef0c6b0 100644
 +                    if crate::ui::pick_item(ui, now.as_deref() == Some(p), crate::i18n::tr(p)).clicked() {
                          layer.source = crate::gdrop::source(Some(p));
                          ui.close();
+diff --git a/crates/phosphor/src/panels/mod.rs b/crates/phosphor/src/panels/mod.rs
+index f87b1fc..0ef38af 100644
+--- a/crates/phosphor/src/panels/mod.rs
++++ b/crates/phosphor/src/panels/mod.rs
+@@ -201,4 +201,8 @@ pub enum Tab {
+ 
+ impl Tab {
++    pub(crate) fn available(self) -> bool {
++        !crate::menu::embedded() || !matches!(self, Tab::Account | Tab::Leds)
++    }
++
+     pub const ALL: [Tab; 33] = [
+         Tab::Preview,
+@@ -325,11 +329,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
+     /// panel last clicked gets a faint wash of it too (owner, 2026-11-04: a solid fill was too loud); the others
+     /// dimmed, so which one is open (and which one you're in) shows without shouting.
+-    fn tab_style_override(&self, tab: &Tab, global: &egui_dock::TabStyle) -> Option<egui_dock::TabStyle> {
+-        let hue = match tab {
+-            Tab::MyPanel(_) => Some(crate::theme::Hue::Control),
+-            _ => tab.hue(),
+-        };
+-        let full = hue.map_or(crate::theme::ON_PICTURE, |h| h.color());
+-        let dim = hue.map_or(crate::theme::faint(), |h| h.color().gamma_multiply(0.6));
++    fn tab_style_override(&self, _tab: &Tab, global: &egui_dock::TabStyle) -> Option<egui_dock::TabStyle> {
++        let full = crate::theme::accent();
++        let dim = crate::theme::weak();
+         let mut style = global.clone();
+         // No outline on the open tab (owner, 2026-11-04): the color of the words says which one is open.
+@@ -340,5 +340,5 @@ impl egui_dock::TabViewer for Viewer<'_> {
+         // The panel last clicked (where keys and clicks go): a faint wash of its color under the words.
+         for s in [&mut style.focused, &mut style.focused_with_kb_focus] {
+-            s.bg_fill = full.gamma_multiply(0.18);
++            s.bg_fill = full.gamma_multiply(0.12);
+             s.text_color = full;
+             s.outline_color = Color32::TRANSPARENT;
+diff --git a/crates/phosphor/src/panels/output.rs b/crates/phosphor/src/panels/output.rs
+index 19bbab2..ca743e0 100644
+--- a/crates/phosphor/src/panels/output.rs
++++ b/crates/phosphor/src/panels/output.rs
+@@ -183,5 +183,5 @@ pub(crate) fn outputs_list(ui: &mut egui::Ui, st: &mut State) {
+     #[cfg(not(target_arch = "wasm32"))]
+     super::projector::all_projectors_row(ui, &st.comp.outputs, &mut st.projectors);
+-    if st.comp.outputs.iter().any(|o| !o.screen.is_empty()) {
++    if !crate::menu::embedded() && st.comp.outputs.iter().any(|o| !o.screen.is_empty()) {
+         #[cfg(any(target_os = "macos", windows))]
+         {
 diff --git a/crates/phosphor/src/panels/preset_list.rs b/crates/phosphor/src/panels/preset_list.rs
 index c138b91..1178431 100644
 --- a/crates/phosphor/src/panels/preset_list.rs
@@ -127,12 +1127,56 @@ index c138b91..1178431 100644
 +        crate::tblink_presets::gallery(ui, st);
          let State { presets, preset_name, layer_presets, layer_preset_name, chain_presets, chain_preset_name, comp, .. } = &mut *st;
          crate::ui::section_help(ui, "presets_Looks", "Looks", Some("The whole project: layers, effects, mapping."), true, |ui| {
+diff --git a/crates/phosphor/src/panels/preview.rs b/crates/phosphor/src/panels/preview.rs
+index ff2a80c..24edaae 100644
+--- a/crates/phosphor/src/panels/preview.rs
++++ b/crates/phosphor/src/panels/preview.rs
+@@ -72,4 +72,14 @@ pub(crate) fn preview(ui: &mut egui::Ui, st: &mut State) {
+         }
+     }
++    if st.texture.is_some() && std::env::var_os("TBLINK_VJ_DROP_PIPE").is_some() {
++        let hint = if st.comp.blackout_on { "Blackout on. Click Blackout above to resume." }
++            else if st.comp.master_fade <= 0.0 { "Raise the master fade below to see the picture." }
++            else if st.comp.layers.iter().any(|l| st.comp.in_open_comp(l) && l.enabled && l.opacity > 0.0 && l.source != phosphor_engine::SourceSpec::None) { "" }
++            else if st.comp.layers.iter().any(|l| st.comp.in_open_comp(l) && l.clips.iter().any(|c| !c.is_empty())) { "Click a clip to preview or drag it to the song timeline." }
++            else { "Drag a preset from the left to the song timeline." };
++        if !hint.is_empty() {
++            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, crate::i18n::tr(hint), egui::FontId::proportional(14.0), crate::theme::ON_PICTURE_WEAK);
++        }
++    }
+     let resp = ui.interact(rect, egui::Id::new("preview_area"), if st.mouse_to_shaders { Sense::click_and_drag() } else { Sense::click() });
+     if st.mouse_to_shaders
+diff --git a/crates/phosphor/src/render_thread/mod.rs b/crates/phosphor/src/render_thread/mod.rs
+index 3af7e96..ec643a5 100644
+--- a/crates/phosphor/src/render_thread/mod.rs
++++ b/crates/phosphor/src/render_thread/mod.rs
+@@ -253,5 +253,9 @@ fn frame(job: &FrameJob, now: f64, core: &Core, presenter: &mut blit::Presenter)
+         mods.shared = phosphor_engine::evaluate(&comp.modulators, &mods, mod_phases);
+         let t0 = web_time::Instant::now();
+-        let info = engine.render(comp, mods.time, &mods);
++        #[cfg(windows)]
++        let visual_time = crate::tblink_timeline::visual_time(mods.time);
++        #[cfg(not(windows))]
++        let visual_time = mods.time;
++        let info = engine.render(comp, visual_time, &mods);
+         let render_secs = t0.elapsed().as_secs_f64();
+         crate::present::note_engine();
+diff --git a/crates/phosphor/src/support.rs b/crates/phosphor/src/support.rs
+index 1e4c889..e9f9fa9 100644
+--- a/crates/phosphor/src/support.rs
++++ b/crates/phosphor/src/support.rs
+@@ -255,4 +255,5 @@ pub fn problem_reports_toggle(ui: &mut egui::Ui, st: &mut State) -> egui::Respon
+     let r = crate::ui::toggle(ui, &mut st.bug.send_problems, "Share problem reports and anonymous counts").on_hover_text(SHARING_HELP);
+     if r.changed() {
++        if std::env::var_os("TBLINK_VJ_DROP_PIPE").is_some() { st.bug.notice_seen = true; }
+         crate::crash_report::set_sharing(st.bug.send_problems && st.bug.notice_seen);
+     }
 diff --git a/crates/phosphor/src/tblink_presets.rs b/crates/phosphor/src/tblink_presets.rs
 new file mode 100644
-index 0000000..763a034
+index 0000000..657ea79
 --- /dev/null
 +++ b/crates/phosphor/src/tblink_presets.rs
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,201 @@
 +//! Search the engine's own preset tables. Only create an idle clip, never launch it.
 +use crate::{app::State, i18n::tr};
 +use eframe::egui;
@@ -159,7 +1203,7 @@ index 0000000..763a034
 +        let search = format!("{label} {name} {source}").to_lowercase();
 +        entries.push(Entry { kind, name: tr(name), section, label, search });
 +    };
-+    for (items, generator, group) in [(shaders::GENERATORS, true, "生成器"), (shaders::EFFECTS, false, "图层效果")] {
++    for (items, generator, group) in [(shaders::GENERATORS, true, "Generators"), (shaders::EFFECTS, false, "Layer effects")] {
 +        for desc in items {
 +            for preset in builtin_presets(desc) {
 +                let name = preset.name.clone();
@@ -168,19 +1212,27 @@ index 0000000..763a034
 +        }
 +    }
 +    for name in crate::gdrop::presets() {
-+        push(Kind::Audio(name), "音乐可视化", "G-Drop", name);
++        push(Kind::Audio(name), "Music visualizers", "G-Drop", name);
 +    }
 +    entries
 +}
 +
 +impl Entry {
++    pub fn effect(id: &str, setup: Option<(Vec<f32>, Vec<phosphor_engine::ParamMod>, f32)>) -> Option<Self> {
++        let desc = shaders::effect(id)?;
++        let (values, mods, mix) = setup.unwrap_or_else(|| (desc.defaults(), Vec::new(), 1.0));
++        let preset = ShaderPreset::of(desc, desc.name, &values, &mods, mix, Default::default());
++        let name = tr(desc.name);
++        Some(Self { kind: Kind::Shader(desc, preset, false), label: name.clone(), name, section: "Layer effects", search: String::new() })
++    }
++
 +    pub fn place(&self, comp: &mut Composition, layer: Option<u64>) -> Result<(u64, usize), String> {
 +        let selected = match layer {
-+            Some(id) => Some(comp.layer(id).filter(|l| comp.in_open_comp(l)).ok_or("原图层已切换，请重新选择。")?),
++            Some(id) => Some(comp.layer(id).filter(|l| comp.in_open_comp(l)).ok_or("The original layer changed. Select it again.")?),
 +            None => None,
 +        };
 +        let slot = selected.map_or(0, |l| l.clips.iter().position(|k| k.is_empty()).unwrap_or(l.clips.len()));
-+        if slot >= 65535 { return Err("当前图层的片段格已满。".into()) }
++        if slot >= 65535 { return Err("This layer has no more clip slots.".into()) }
 +        let (mut values, mut mods, mut fx) = (Vec::new(), Vec::new(), None);
 +        let source = match &self.kind {
 +            Kind::Audio(name) => crate::gdrop::source(Some(name)),
@@ -189,11 +1241,11 @@ index 0000000..763a034
 +                SourceSpec::Generator(preset.shader.clone())
 +            }
 +            Kind::Shader(desc, preset, false) => {
-+                let l = selected.filter(|l| l.source != SourceSpec::None).ok_or("先选一个正在显示素材的图层，再添加效果预设。")?;
++                let l = selected.filter(|l| l.source != SourceSpec::None).ok_or("Select a layer with a source before adding an effect preset.")?;
 +                let source = l.source.clone();
 +                values = l.generator_values.clone();
 +                mods = l.generator_mods.clone();
-+                let mut effect = comp.new_effect(desc.id).ok_or("找不到原效果。")?;
++                let mut effect = comp.new_effect(desc.id).ok_or("The original effect was not found.")?;
 +                preset.apply(desc, &mut effect.values, &mut effect.mods, |_| false);
 +                effect.mix = preset.mix;
 +                effect.blend = preset.blend;
@@ -203,9 +1255,9 @@ index 0000000..763a034
 +        };
 +        let layer = layer.unwrap_or_else(|| comp.add_layer().id);
 +        if comp.place_clips(layer, slot, vec![(self.name.clone(), source)]) != 1 {
-+            return Err("添加预设失败，请检查图层和空格。".into());
++            return Err("Could not add the preset. Check the layer and its clip slots.".into());
 +        }
-+        let clip = comp.layer_mut(layer).ok_or("找不到目标图层。")?.clip_slot_mut(slot);
++        let clip = comp.layer_mut(layer).ok_or("Target layer not found.")?.clip_slot_mut(slot);
 +        clip.generator_values = values;
 +        clip.mods = mods;
 +        if let Some(effect) = fx { clip.effects.push(effect); }
@@ -217,21 +1269,21 @@ index 0000000..763a034
 +    use std::sync::OnceLock;
 +    static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
 +    let entries = ENTRIES.get_or_init(catalog);
-+    crate::ui::section(ui, "tblink_presets", format!("节目预设 · {}", entries.len()), false, |ui| {
++    crate::ui::section(ui, "tblink_presets", format!("Program presets · {}", entries.len()), true, |ui| {
 +        let id = ui.make_persistent_id("tblink_preset_search");
 +        let mut query: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
-+        if crate::ui::text_field(ui, &mut query, "搜中文名、原名或效果名", None).changed() {
++        if crate::ui::text_field(ui, &mut query, "Search by preset or effect in Chinese or English", None).changed() {
 +            ui.ctx().data_mut(|d| d.insert_temp(id, query.clone()));
 +        }
-+        ui.small("拖到节目时间线，或点名称放进空格。效果会沿用所选图层的来源。");
 +        let filter = query.trim().to_lowercase();
 +        let mut found = false;
-+        for group in ["生成器", "图层效果", "音乐可视化"] {
++        for group in ["Generators", "Layer effects", "Music visualizers"] {
 +            let list = entries.iter().filter(|p| p.section == group && p.search.contains(&filter));
 +            let count = list.clone().count();
 +            if count == 0 { continue }
 +            found = true;
-+            crate::ui::section(ui, ("tblink_group", group, !filter.is_empty()), format!("{group} · {count}"), !filter.is_empty(), |ui| {
++            crate::ui::section(ui, ("tblink_group", group, !filter.is_empty()), format!("{} · {count}", tr(group)), !filter.is_empty() || group == "Generators", |ui| {
++                egui::ScrollArea::vertical().id_salt(group).max_height(176.0).show(ui, |ui| {
 +                for entry in list {
 +                    let r = ui.add(egui::Label::new(&entry.label).truncate().sense(egui::Sense::click_and_drag()));
 +                    r.dnd_set_drag_payload(entry.clone());
@@ -241,15 +1293,16 @@ index 0000000..763a034
 +                            Ok((layer, slot)) => {
 +                                st.selected = Some(layer);
 +                                st.selected_clip = Some((layer, slot));
-+                                st.notice = Some(format!("已将「{}」放入第 {} 列，尚未播放。", entry.name, slot + 1));
++                                st.notice = Some(format!("Added {0} to column {1} without playing it.", entry.name, slot + 1));
 +                            }
 +                            Err(e) => st.notice = Some(crate::ui::notice::failure(e)),
 +                        }
 +                    }
 +                }
++                });
 +            });
 +        }
-+        if !found { ui.small("没有找到预设，请换个词试试。"); }
++        if !found { ui.small("No matching preset. Try another name."); }
 +    });
 +}
 +
@@ -269,6 +1322,23 @@ index 0000000..763a034
 +        let saved = comp.layer(layer).unwrap().clips[first].clone();
 +        assert_eq!(audio.place(&mut comp, Some(layer)).unwrap(), (layer, first + 1));
 +        assert_eq!(comp.layer(layer).unwrap().clips[first], saved);
++    }
++
++    #[test]
++    fn tblink_presets_drag_effect_tiles() {
++        for desc in shaders::EFFECTS {
++            let mut comp = Composition::default();
++            let layer = comp.add_layer().id;
++            let entry = Entry::effect(desc.id, Some((desc.defaults(), Vec::new(), 0.4))).unwrap();
++            assert!(entry.place(&mut comp, Some(layer)).is_err());
++            let source = SourceSpec::Generator("rings".into());
++            comp.layer_mut(layer).unwrap().source = source.clone();
++            let (_, slot) = entry.place(&mut comp, Some(layer)).unwrap();
++            let clip = &comp.layer(layer).unwrap().clips[slot];
++            assert_eq!(clip.source, source);
++            assert_eq!(clip.effects[0].effect, desc.id);
++            assert_eq!(clip.effects[0].mix, 0.4);
++        }
 +    }
 +
 +    #[test]
@@ -310,10 +1380,10 @@ index 0000000..763a034
 +}
 diff --git a/crates/phosphor/src/tblink_timeline.rs b/crates/phosphor/src/tblink_timeline.rs
 new file mode 100644
-index 0000000..835f8dd
+index 0000000..1d7dad8
 --- /dev/null
 +++ b/crates/phosphor/src/tblink_timeline.rs
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,741 @@
 +//! Windows embedding. Only an explicit drop on the host timeline may create a clip.
 +use crate::{app::State, explorer::PaletteDrag, panels::{MediaDrag, SourceDrag}};
 +use eframe::egui::{self, DragAndDrop};
@@ -332,6 +1402,8 @@ index 0000000..835f8dd
 +#[derive(Clone)]
 +enum Source {
 +    Preset(crate::tblink_presets::Entry),
++    File(String),
++    Current,
 +    Column(usize),
 +    Clip(u64, usize, u64),
 +    Material(String, SourceSpec),
@@ -372,12 +1444,16 @@ index 0000000..835f8dd
 +    if let Some(p) = DragAndDrop::payload::<crate::tblink_presets::Entry>(ctx) { return Some(Source::Preset((*p).clone())) }
 +    if let Some(m) = DragAndDrop::payload::<MediaDrag>(ctx) {
 +        let media = st.comp.media_bin.get(m.0)?;
-+        return Some(Source::Material(media.name.clone(), crate::media::spec_for_path(&media.path)))
++        return Some(Source::File(media.path.clone()))
 +    }
 +    if let Some(s) = DragAndDrop::payload::<SourceDrag>(ctx) {
 +        return Some(Source::Material(s.name.clone(), s.source.clone()))
 +    }
-+    DragAndDrop::payload::<PaletteDrag>(ctx).filter(|p| p.generator.is_some()).map(|p| Source::Generator(*p))
++    let palette = DragAndDrop::payload::<PaletteDrag>(ctx)?;
++    if let Some(id) = palette.effect {
++        return crate::tblink_presets::Entry::effect(id, st.explorer.setup_for(id)).map(Source::Preset);
++    }
++    palette.generator.map(|_| Source::Generator(*palette))
 +}
 +
 +fn drop_point(owner: usize) -> Option<POINT> {
@@ -394,9 +1470,10 @@ index 0000000..835f8dd
 +    Some(p)
 +}
 +
-+fn authorize(path: &str, held: Held, p: POINT) -> Result<Option<Approved>, String> {
++fn authorize(path: &str, held: Held, position: Option<POINT>) -> Result<Option<Approved>, String> {
 +    let mut connection = OpenOptions::new().read(true).write(true).open(path).map_err(|e| e.to_string())?;
-+    writeln!(connection, "{}", json!({"x":p.x,"y":p.y})).map_err(|e| e.to_string())?;
++    let target = position.map_or_else(|| json!({"placement":"playhead"}), |p| json!({"x":p.x,"y":p.y}));
++    writeln!(connection, "{target}").map_err(|e| e.to_string())?;
 +    let mut answer = String::new();
 +    BufReader::new(&connection).read_line(&mut answer).map_err(|e| e.to_string())?;
 +    Ok((answer.trim() == "accept").then_some(Approved { held, connection }))
@@ -405,50 +1482,63 @@ index 0000000..835f8dd
 +fn material_layer(st: &mut State, wanted: Option<u64>) -> Result<u64, String> {
 +    match wanted {
 +        Some(id) if st.comp.layer(id).is_some() => Ok(id),
-+        Some(_) => Err("拖动的目标图层已移除。".into()),
++        Some(_) => Err("The target layer has been removed.".into()),
 +        None => Ok(st.add_layer())
 +    }
 +}
++// Stage media has its own silent clip. Never mute or overwrite an existing performance cell.
++fn place_material(comp: &mut phosphor_engine::Composition, layer: u64, name: String, source: SourceSpec, silent: bool) -> Result<usize, &'static str> {
++    let clips = &comp.layer(layer).ok_or("The target layer has been removed.")?.clips;
++    let (own, muted, effects) = comp.media_memory(&source).unwrap_or_default();
++    if let Some(existing) = clips.iter().position(|k| k.name == name && k.source == source && k.own == own && k.muted == (silent || muted) && k.effects == effects
++        && k.trigger == Default::default() && k.mods.is_empty() && k.generator_values.is_empty()) {
++        return Ok(existing);
++    }
++    let slot = clips.iter().position(|k| k.is_empty()).unwrap_or(clips.len());
++    if slot >= 65535 || comp.place_clips(layer, slot, vec![(name,source)]) != 1 {
++        return Err("Could not place the source in the Phosphor grid.");
++    }
++    if silent {
++        comp.layer_mut(layer).ok_or("The target layer has been removed.")?.clip_slot_mut(slot).muted = true;
++    }
++    Ok(slot)
++}
++
 +fn prepare(ctx: &egui::Context, st: &mut State, held: Held) -> Result<Value, String> {
-+    if st.project_path != held.path || st.comp.open_comp != held.comp { return Err("Phosphor 工程已切换。".into()) }
++    if st.project_path != held.path || st.comp.open_comp != held.comp { return Err("The Phosphor project has changed.".into()) }
 +    let (layer, slot) = match held.source {
 +        Source::Preset(entry) => entry.place(&mut st.comp, held.layer)?,
++        Source::File(path) => return Ok(json!({"mediaPath":path})),
++        Source::Current => {
++            let slot = current_column(&mut st.comp)?;
++            return Ok(json!({"column":slot+1, "label":crate::i18n::tr(&format!("Layer sources · Column {}",slot+1))}))
++        }
 +        Source::Column(c) => {
 +            if !st.comp.layers.iter().filter(|l| st.comp.in_open_comp(l)).any(|l| l.clips.get(c).is_some_and(|k| !k.is_empty())) {
-+                return Err("这一列还没有素材。".into())
++                return Err("This column is empty.".into())
 +            }
-+            return Ok(json!({"column": c+1, "label":format!("第 {} 列",c+1)}))
++            return Ok(json!({"column": c+1, "label":crate::i18n::tr(&format!("Column {}",c+1))}))
 +        }
 +        Source::Clip(id, c, expected) => {
 +            if !st.comp.layer(id).and_then(|l| l.clips.get(c)).is_some_and(|k| !k.is_empty() && k.id == expected) {
-+                return Err("这个片段已移动或移除。".into())
++                return Err("The clip was moved or removed.".into())
 +            }
 +            (id,c)
 +        }
 +        Source::Material(name, source) => {
 +            let layer = material_layer(st, held.layer)?;
-+            let clips = &st.comp.layer(layer).unwrap().clips;
-+            let slot = clips.iter().position(|k| k.is_empty()).unwrap_or(clips.len());
-+            let (own, muted, effects) = st.comp.media_memory(&source).unwrap_or_default();
-+            if let Some(existing) = clips.iter().position(|k| k.name == name && k.source == source && k.own == own && k.muted == muted && k.effects == effects
-+                && k.trigger == Default::default() && k.mods.is_empty() && k.generator_values.is_empty()) {
-+                return Ok(json!({"column":existing+1,"layer":layer.to_string(),"label":name}))
-+            }
-+            if slot >= 65535 || st.comp.place_clips(layer, slot, vec![(name,source)]) != 1 {
-+                return Err("无法将这个素材放入 Phosphor 片段格。".into())
-+            }
-+            (layer,slot)
++            (layer, place_material(&mut st.comp, layer, name, source, false)?)
 +        }
 +        Source::Generator(palette) => {
 +            let layer = material_layer(st, held.layer)?;
 +            let clips = &st.comp.layer(layer).unwrap().clips;
 +            let slot = clips.iter().position(|k| k.is_empty()).unwrap_or(clips.len());
-+            if slot >= 65535 { return Err("片段格已满。".into()) }
++            if slot >= 65535 { return Err("The clip grid is full.".into()) }
 +            crate::explorer::drop_on_clip(ctx, st, palette, layer, slot);
 +            (layer,slot)
 +        }
 +    };
-+    let clip = st.comp.layer(layer).and_then(|l| l.clips.get(slot)).filter(|c| !c.is_empty()).ok_or("这个片段是空的。")?;
++    let clip = st.comp.layer(layer).and_then(|l| l.clips.get(slot)).filter(|c| !c.is_empty()).ok_or("This clip is empty.")?;
 +    let label = if clip.name.is_empty() { clip.source.label() } else { clip.name.clone() };
 +    Ok(json!({"column":slot+1,"layer":layer.to_string(),"label":label.chars().take(240).collect::<String>()}))
 +}
@@ -459,12 +1549,15 @@ index 0000000..835f8dd
 +        if let Some(waiting) = &gesture.waiting {
 +            match waiting.try_recv() {
 +                Ok(Ok(mut accepted)) => {
-+                    let result = prepare(ctx, st, accepted.held).unwrap_or_else(|error| json!({"error":error}));
-+                    if let Err(e) = writeln!(accepted.connection, "{result}") { st.notice = Some(format!("时间线拖放失败：{e}")); }
++                    let result = prepare(ctx, st, accepted.held).unwrap_or_else(|error| json!({"error":crate::i18n::tr(&error)}));
++                    if let Err(e) = writeln!(accepted.connection, "{result}") { st.notice = Some(crate::ui::notice::failure(format!("Timeline placement failed: {e}"))); }
 +                    gesture.waiting = None;
 +                }
-+                Ok(Err(e)) => { st.notice = Some(format!("时间线拖放失败：{e}")); gesture.waiting = None; }
-+                Err(mpsc::TryRecvError::Disconnected) => gesture.waiting = None,
++                Ok(Err(e)) => { st.notice = Some(crate::ui::notice::failure(format!("Timeline placement failed: {e}"))); gesture.waiting = None; }
++                Err(mpsc::TryRecvError::Disconnected) => {
++                    st.notice = Some(crate::ui::notice::failure(crate::i18n::tr("Timeline connection closed. Reopen VJ.")));
++                    gesture.waiting = None;
++                }
 +                Err(mpsc::TryRecvError::Empty) => {}
 +            }
 +        }
@@ -482,26 +1575,453 @@ index 0000000..835f8dd
 +                path: st.project_path.clone(), comp: st.comp.open_comp, layer });
 +        }
 +        if !down && let Some(held) = gesture.held.take() && released && let Some(p) = drop_point(held.owner) && gesture.waiting.is_none() {
-+            let (tx, rx) = mpsc::channel();
-+            gesture.waiting = Some(rx);
-+            let repaint = ctx.clone();
-+            thread::spawn(move || {
-+                match authorize(pipe, held, p) {
-+                    Ok(Some(ok)) => { let _ = tx.send(Ok(ok)); },
-+                    Ok(None) => {},
-+                    Err(e) => { let _ = tx.send(Err(e)); },
-+                }
-+                repaint.request_repaint();
-+            });
++            offer(gesture, pipe, ctx, held, Some(p));
 +        }
 +    });
 +}
 +
-+// A separate connection on the host's per-window pipe only selects a panel.
-+// No playback, output, project, or control action is accepted here.
++// The timeline owns the active song and the insertion point. A menu click goes through
++// the same approval as a drag. Nothing in the editor can start playback on the host.
++fn offer(gesture: &mut Gesture, pipe: &'static str, ctx: &egui::Context, held: Held, position: Option<POINT>) {
++    let (tx, rx) = mpsc::channel();
++    gesture.waiting = Some(rx);
++    let repaint = ctx.clone();
++    thread::spawn(move || {
++        let result = match authorize(pipe, held, position) {
++            Ok(Some(ok)) => Ok(ok),
++            Ok(None) => Err("Select a song with an editable VJ timeline first.".to_owned()),
++            Err(error) => Err(error),
++        };
++        if tx.send(result).is_err() { log::warn!("VJ timeline closed during insertion"); }
++        repaint.request_repaint();
++    });
++}
++
++pub(crate) fn program_menu(ui: &mut egui::Ui, st: &mut State) {
++    let Some(pipe) = pipe() else { return };
++    let mut request = None;
++    let selected = st.selected_clip.and_then(|(id, slot)| {
++        let layer = st.comp.layer(id).filter(|l| st.comp.in_open_comp(l))?;
++        let clip = layer.clips.get(slot).filter(|c| !c.is_empty())?;
++        Some((id, slot, clip.id))
++    });
++    let title = egui::RichText::new("Add to program timeline").color(crate::theme::accent()).strong();
++    ui.menu_button(title, |ui| {
++        ui.separator();
++        if let Some((layer, slot, clip)) = selected {
++            if crate::ui::command(ui, "Selected clip").clicked() {
++                request = Some(Source::Clip(layer, slot, clip));
++            }
++            if crate::ui::command(ui, format!("Entire column · {}", slot+1)).clicked() {
++                request = Some(Source::Column(slot));
++            }
++        } else {
++            ui.weak("Select a clip cell to add one clip or its whole column.");
++        }
++        if crate::ui::command(ui, "Save active layer sources to a new column").on_hover_text("Keeps sources, generator settings and opacity. Layer effects and mapping stay in this project.").clicked() {
++            request = Some(Source::Current);
++        }
++        if request.is_some() { ui.close(); }
++    });
++    if let Some(source) = request {
++        GESTURE.with_borrow_mut(|gesture| {
++            if gesture.waiting.is_some() { st.notice = Some("Adding to the timeline. Please wait.".to_owned()); return; }
++            let held = Held { owner: 0, source, path: st.project_path.clone(), comp: st.comp.open_comp, layer: st.selected };
++            offer(gesture, pipe, ui.ctx(), held, None);
++        });
++    }
++}
++
++fn current_column(comp: &mut phosphor_engine::Composition) -> Result<usize, String> {
++    let layers: Vec<_> = comp.layers.iter()
++        .filter(|l| comp.in_open_comp(l) && l.enabled && !l.designer && l.source != SourceSpec::None)
++        .map(|l| l.id).collect();
++    if layers.is_empty() { return Err("Add a picture to an active layer first.".to_owned()); }
++    // A column can reach other compositions as well. Never reuse a slot another layer needs.
++    let slot = comp.layers.iter().filter_map(|l| l.clips.iter().rposition(|c| !c.is_empty())).max().map_or(0, |i| i+1);
++    if slot >= 65535 { return Err("The clip columns are full.".to_owned()); }
++    for id in layers {
++        let l = comp.layer(id).ok_or("The source layer has been removed.")?;
++        let item = (l.name.clone(), l.source.clone());
++        let (values, mods, opacity) = (l.generator_values.clone(), l.generator_mods.clone(), l.opacity);
++        if comp.place_clips(id, slot, vec![item]) != 1 { return Err("Could not place a clip in the grid.".to_owned()); }
++        let clip = comp.layer_mut(id).ok_or("Source layer not found.")?.clip_slot_mut(slot);
++        clip.generator_values = values;
++        clip.mods = mods;
++        clip.opacity = Some(opacity);
++    }
++    Ok(slot)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn tblink_presets_program_column_does_not_launch_or_overwrite() {
++        let mut comp = phosphor_engine::Composition::default();
++        comp.layers.clear();
++        assert!(current_column(&mut comp).is_err());
++        let layer = comp.add_layer();
++        let first = layer.id;
++        layer.source = SourceSpec::Generator("plasma".to_owned());
++        layer.generator_values = vec![0.3, 0.7];
++        layer.opacity = 0.4;
++        let second = comp.add_layer().id;
++        comp.place_clips(second, 2, vec![("Original clip".to_owned(), SourceSpec::Generator("plasma".to_owned()))]);
++        let before = comp.layer(second).unwrap().clips[2].clone();
++        assert_eq!(current_column(&mut comp), Ok(3));
++        let restored = phosphor_engine::Composition::from_json(&comp.to_json()).unwrap();
++        let clip = &restored.layer(first).unwrap().clips[3];
++        assert_eq!(clip.generator_values, vec![0.3, 0.7]);
++        assert_eq!(clip.opacity, Some(0.4));
++        assert_eq!(restored.layer(second).unwrap().clips[2], before);
++        assert_eq!(restored.layer(second).unwrap().source, SourceSpec::None);
++    }
++}
++
++
++// The desktop process owns the active document. Never select a project using
++// a filename, the last opened project, or another running editor's OSC port.
 +pub(crate) struct PanelRequest {
-+    pub title: String,
-+    pub result: mpsc::Sender<bool>,
++    pub message: Value,
++    pub result: mpsc::Sender<Value>,
++}
++
++struct Binding {
++    key: String,
++    generation: u64,
++    dirty: bool,
++    has_scene: bool,
++}
++
++thread_local! {
++    static PLAYING: RefCell<std::collections::BTreeMap<u64, u64>> = const { RefCell::new(std::collections::BTreeMap::new()) };
++    static BINDING: RefCell<Option<Binding>> = const { RefCell::new(None) };
++}
++
++fn notify_host(message: Value) {
++    let Some(path) = pipe() else { return };
++    thread::spawn(move || {
++        let sent = OpenOptions::new().read(true).write(true).open(path)
++            .and_then(|mut file| writeln!(file, "{message}"));
++        if let Err(error) = sent { log::error!("VJ notification failed: {error}"); }
++    });
++}
++
++pub(crate) fn save_bound_project() -> bool {
++    BINDING.with_borrow(|binding| binding.as_ref().is_some_and(|b| {
++        notify_host(json!({"save": b.key}));
++        true
++    }))
++}
++
++fn release_manual_layers(comp: &phosphor_engine::Composition) {
++    PLAYING.with_borrow_mut(|playing| {
++        if playing.is_empty() { return; }
++        playing.retain(|id, clip| comp.layer(*id).and_then(|l| l.active_clip) == Some(*clip));
++        if playing.is_empty() {
++            *SONG_TIME.lock().unwrap() = None;
++        }
++    });
++}
++
++pub(crate) fn observe(st: &State) {
++    release_manual_layers(&st.comp);
++    BINDING.with_borrow_mut(|binding| {
++        if let Some(b) = binding && !b.dirty && (st.history.generation() != b.generation || st.history.edit_pending()) {
++            b.dirty = true;
++            notify_host(json!({"edited": b.key}));
++        }
++    });
++}
++
++// Keep the visual composition and its media references. Neither a projector
++// password nor a device connection should travel with a show or start on load.
++fn visual(mut c: phosphor_engine::Composition) -> phosphor_engine::Composition {
++    for output in &mut c.outputs {
++        output.projector = None;
++        output.syphon = false;
++    }
++    c.outputs_on_open = false;
++    c.syphon = false;
++    c.spout = false;
++    c.ndi = Default::default();
++    c.web_control_off = true;
++    c.control_prefs = Default::default();
++    c.control_sends.clear();
++    c.play = Default::default();
++    c.lasers = Default::default();
++    c.dmx = Default::default();
++    c.tracking = Default::default();
++    c.live_data = Default::default();
++    c
++}
++
++fn load_scene(scene: &Value) -> Result<phosphor_engine::Composition, &'static str> {
++    if scene.is_null() {
++        let mut comp = phosphor_engine::Composition::default();
++        comp.add_layer().name = crate::i18n::tr("Picture 1");
++        return Ok(visual(comp));
++    }
++    let raw = scene.as_str().ok_or("Invalid VJ scene format.")?;
++    let c = phosphor_engine::Composition::from_json(raw).map_err(|_| "Cannot read the VJ scene. Check the backup.")?;
++    if c.made_by_newer() { return Err("Open this VJ scene in a newer editor."); }
++    Ok(visual(c))
++}
++
++// Only the visual renderer uses the song position. Device and beat clocks stay independent.
++static SONG_TIME: std::sync::Mutex<Option<(f32, Option<std::time::Instant>)>> = std::sync::Mutex::new(None);
++
++pub(crate) fn visual_time(free: f32) -> f32 {
++    match *SONG_TIME.lock().unwrap() {
++        Some((position, start)) => position + start.map_or(0.0, |s| s.elapsed().as_secs_f32()),
++        None => free,
++    }
++}
++
++fn launch(comp: &mut phosphor_engine::Composition, req: &Value, now: f32) -> Result<Value, &'static str> {
++    // A seek supplies the last reference to each column / individual row, in timeline order.
++    // Resolve them against the live grid before changing any layer; no intermediate launches.
++    let requests = req["targets"].as_array().map_or(std::slice::from_ref(req), |items| items.as_slice());
++    let mut targets = std::collections::BTreeMap::new();
++    for item in requests {
++        let Some(column @ 1..=65535) = item["column"].as_u64() else { return Err("Invalid VJ column.") };
++        let slot = column as usize - 1;
++        let layer = match &item["layer"] {
++            Value::Null => None,
++            Value::String(s) => Some(s.parse::<u64>().map_err(|_| "Invalid VJ layer.")?),
++            _ => return Err("Invalid VJ layer."),
++        };
++        let mut matched = false;
++        for l in comp.layers.iter().filter(|l| layer.is_none_or(|id| l.id == id)) {
++            if let Some(clip) = l.clips.get(slot).filter(|c| !c.is_empty()) {
++                matched = true;
++                targets.insert(l.id, (slot, clip.id));
++            }
++        }
++        if !matched { return Err("VJ clip missing. Drag it to the song timeline again."); }
++    }
++    // Stop only rows controlled by this timeline. A manual launch of another clip stays put.
++    // A restored project can have a saved source but no runtime active_clip.
++    if req["targets"].is_array() {
++        let scope = req["scope"].as_array().map_or(&[][..], |items| items.as_slice());
++        PLAYING.with_borrow_mut(|playing| {
++            for l in &mut comp.layers {
++                if targets.contains_key(&l.id) { continue; }
++                let prior = playing.remove(&l.id);
++                let controlled = scope.iter().any(|item| {
++                    if item["layer"].as_str().is_some_and(|id| id.parse::<u64>().ok() != Some(l.id)) { return false; }
++                    let Some(column @ 1..=65535) = item["column"].as_u64() else { return false };
++                    l.clips.get(column as usize - 1).is_some_and(|c|
++                        !c.is_empty() && l.active_clip.map_or(l.source == c.source, |id| c.id == id))
++                });
++                if controlled || (prior.is_some() && prior == l.active_clip) {
++                    l.stop(now, 0.0);
++                    l.transition = None;
++                    l.flash_return = None;
++                }
++            }
++        });
++    }
++    // A program column is visual only. trigger_column also launches lasers.
++    for (&id, &(slot, _)) in &targets { comp.trigger_clip(id, slot, now); }
++    if !targets.iter().all(|(&id, &(_, clip))| comp.layer(id).is_some_and(|l| l.active_clip == Some(clip))) {
++        return Err("VJ clip selection not confirmed. Check the layer.");
++    }
++    PLAYING.with_borrow_mut(|playing| {
++        for (&id, &(_, clip)) in &targets { playing.insert(id, clip); }
++    });
++    Ok(json!({"selected": targets.len()}))
++}
++
++fn mark_edited() {
++    BINDING.with_borrow_mut(|binding| {
++        if let Some(b) = binding && !b.dirty {
++            b.dirty = true;
++            notify_host(json!({"edited": b.key}));
++        }
++    });
++}
++
++fn screen_token(d: &crate::screens::Display) -> String {
++    format!("{}:{}:{}:{}:{}:{}", d.id, d.at_px.0, d.at_px.1, d.pixels.0, d.pixels.1, d.main)
++}
++
++fn selected_display(displays: &[crate::screens::Display], target: &Value) -> Result<crate::screens::Display, &'static str> {
++    let error = "Display changed. Refresh the screens and select again.";
++    let key = target["key"].as_str().ok_or(error)?;
++    let current = crate::screens::find_screen(displays, key).ok_or(error)?;
++    if screen_token(&current) != target["token"] { return Err(error); }
++    Ok(current)
++}
++
++fn screen_size(req: &Value) -> Result<(u32, u32), &'static str> {
++    match (req["width"].as_u64(), req["height"].as_u64()) {
++        (Some(0), Some(0)) => Ok((0, 0)),
++        (Some(w @ 1..=8192), Some(h @ 1..=8192)) => Ok((w as u32, h as u32)),
++        _ => Err("Choose a valid output size."),
++    }
++}
++
++// Both the host settings and the editor operate on the very same output objects.
++// Reading, setting a size or assigning a screen never opens an output window.
++fn screens(st: &mut State, req: &Value, now: f64) -> Result<Value, &'static str> {
++    let kind = req["kind"].as_str().ok_or("Unknown operation.")?;
++    let stale = "Output changed. Refresh the screens and select again.";
++    st.comp.ensure_outputs();
++    st.displays = crate::screens::displays();
++    let mut first = None;
++    match kind {
++        "read" => {}
++        "split" => {
++            let (Some(cols @ 1..=3), Some(rows @ 1..=3)) = (req["cols"].as_u64(), req["rows"].as_u64()) else { return Err("Choose a valid output size."); };
++            if cols * rows < 2 || st.comp.outputs.len() + (cols * rows) as usize > 32 { return Err("Too many outputs. Check the mapping studio."); }
++            first = st.comp.split_across(cols as u32, rows as u32).first().map(u64::to_string);
++            mark_edited();
++        }
++        _ => {
++            let id = req["output"].as_str().and_then(|s| s.parse::<u64>().ok()).ok_or(stale)?;
++            let open = st.output_window_open(id);
++            let o = st.comp.output_mut(id).ok_or(stale)?;
++            match kind {
++                "apply" => {
++                    if open { return Err("Close this output before changing its screen or size."); }
++                    let (width, height) = screen_size(req)?;
++                    let name = if req["target"].is_null() { String::new() } else {
++                        let d = selected_display(&st.displays, &req["target"])?;
++                        crate::screens::screen_key(&st.displays, &d)
++                    };
++                    if (width, height) != (o.width, o.height) || o.screen != name {
++                        (o.width, o.height, o.screen) = (width, height, name);
++                        mark_edited();
++                    }
++                }
++                "open" => {
++                    if open || !o.enabled { return Err(stale); }
++                    let d = selected_display(&st.displays, &req["target"])?;
++                    if crate::screens::find_screen(&st.displays, &o.screen).is_none_or(|s| s.id != d.id) { return Err(stale); }
++                    if d.main && req["mainConfirmed"] != true { return Err("Confirm the main display before going fullscreen."); }
++                    if st.output.lock().unwrap().values().any(|w| w.open && w.display == Some(d.id)) {
++                        return Err("This display is already used by another VJ output.");
++                    }
++                    st.send_output_id_to(id, d);
++                }
++                "close" => {
++                    if open { st.toggle_output_window(id); }
++                }
++                "identify" => {
++                    let mut windows = st.output.lock().unwrap();
++                    let window = windows.get_mut(&id).filter(|w| w.open).ok_or(stale)?;
++                    window.identify_until = now + 3.0;
++                }
++                _ => return Err("Unknown operation."),
++            }
++        }
++    }
++    let displays: Vec<_> = st.displays.iter().map(|d| json!({
++        "key":crate::screens::screen_key(&st.displays, d), "token":screen_token(d),
++        "width":d.pixels.0, "height":d.pixels.1, "main":d.main, "x":d.at_px.0, "y":d.at_px.1
++    })).collect();
++    let windows = st.output.lock().unwrap();
++    let outputs: Vec<_> = st.comp.outputs.iter().map(|o| {
++        let key = crate::screens::find_screen(&st.displays, &o.screen)
++            .map(|d| crate::screens::screen_key(&st.displays, &d)).unwrap_or_else(|| o.screen.clone());
++        let window = windows.get(&o.id).filter(|w| w.open);
++        json!({"id":o.id.to_string(), "name":o.name, "enabled":o.enabled, "screen":key, "width":o.width, "height":o.height,
++            "open":window.is_some(), "fullscreen":window.is_some_and(|w| w.fullscreen && w.place.is_none())})
++    }).collect();
++    Ok(json!({"screens":displays,"outputs":outputs,"first":first,"canvasWidth":st.comp.width,"canvasHeight":st.comp.height}))
++}
++
++#[test]
++fn tblink_presets_screen_settings_validate_and_retain_sizes() {
++    assert_eq!(screen_size(&json!({"width":0,"height":0})), Ok((0,0)));
++    for (w,h) in [(448,960), (1080,1920), (8192,1)] {
++        let mut c = phosphor_engine::Composition::default();
++        c.ensure_outputs();
++        let o = &mut c.outputs[0];
++        (o.width,o.height) = screen_size(&json!({"width":w,"height":h})).unwrap();
++        o.screen = "LED wall".into();
++        let loaded = load_scene(&json!(visual(c).to_json_compact())).unwrap();
++        assert_eq!(loaded.outputs[0].size((1920,1080)),(w,h));
++        assert_eq!(loaded.outputs[0].screen, "LED wall");
++        assert!(!loaded.outputs_on_open);
++    }
++    for (w,h) in [(8193,960),(0,1080),(-20,20),(1080,0)] {
++        assert!(screen_size(&json!({"width":w,"height":h})).is_err());
++    }
++    assert!(selected_display(&[], &json!({"key":"LED wall","token":"old"})).is_err());
++}
++
++pub(crate) fn session(st: &mut State, request: &PanelRequest, now: f64) -> Result<Value, &'static str> {
++    let req = &request.message;
++    let key = req["key"].as_str().ok_or("No VJ project bound.")?;
++    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "Invalid system time.")?;
++    if time.as_millis() > u128::from(req["until"].as_u64().unwrap_or_default()) { return Err("VJ command timed out."); }
++    let op = req["op"].as_str().ok_or("Unknown operation.")?;
++    if op == "restore" {
++        let comp = load_scene(&req["scene"])?;
++        st.project_path = None;
++        st.load_composition(comp);
++        PLAYING.with_borrow_mut(|playing| playing.clear());
++        *SONG_TIME.lock().unwrap() = None;
++    } else if !BINDING.with_borrow(|b| b.as_ref().is_some_and(|b| b.key == key)) {
++        return Err("Project changed. Open VJ for this song again.");
++    }
++    match op {
++        "restore" | "capture" => {
++            let has_scene = if op == "restore" { !req["scene"].is_null() } else {
++                BINDING.with_borrow(|b| b.as_ref().is_some_and(|b| b.has_scene || b.dirty || st.history.edit_pending() || b.generation != st.history.generation()))
++            };
++            BINDING.replace(Some(Binding { key: key.into(), generation: st.history.generation(), dirty: false, has_scene }));
++            if op == "restore" { return Ok(json!({"restored":true})); }
++            if !has_scene { return Ok(json!({"scene":Value::Null})); }
++            Ok(json!({"scene":visual(st.comp.clone()).to_json_compact()}))
++        }
++        "screen" => screens(st, &req["action"], now),
++        "media" => {
++            let path = req["path"].as_str().ok_or("Choose a video or image for the screen.")?;
++            if !crate::media::is_movie(path) && !crate::media::is_picture(path) {
++                return Err("Choose a video or image for the screen.");
++            }
++            let selected = st.selected.filter(|id| st.comp.layer(*id).is_some_and(|l| st.comp.in_open_comp(l)));
++            let layer = selected.unwrap_or_else(|| st.add_layer());
++            let name = req["label"].as_str().filter(|s| !s.trim().is_empty()).ok_or("Choose a video or image for the screen.")?;
++            let slot = place_material(&mut st.comp, layer, name.to_owned(), crate::media::spec_for_path(path), true)?;
++            mark_edited();
++            Ok(json!({"layer":layer.to_string(),"column":slot+1}))
++        }
++        "inspect" => {
++            let slots: Vec<_> = st.comp.layers.iter().flat_map(|l| l.clips.iter().enumerate()
++                .filter(|(_, c)| !c.is_empty()).map(|(i, _)| json!({"layer":l.id.to_string(), "column":i+1}))).collect();
++            Ok(json!({"slots": slots}))
++        }
++        "trigger" | "locate" => {
++            let result = launch(&mut st.comp, req, now as f32)?;
++            let mut time = None;
++            if let (Some(targets), Some(ms)) = (req["targets"].as_array(), req["positionMs"].as_f64()) {
++                let paused = req["paused"].as_bool().unwrap_or(true);
++                let mut core = st.core.lock();
++                for l in &mut st.comp.layers {
++                    let Some(active) = l.active_clip else { continue; };
++                    let Some(item) = targets.iter().rev().find(|item| {
++                        let Some(column @ 1..=65535) = item["column"].as_u64() else { return false };
++                        item["layer"].as_str().is_none_or(|id| id.parse::<u64>().ok() == Some(l.id)) &&
++                            l.clips.get(column as usize - 1).is_some_and(|c| !c.is_empty() && c.id == active)
++                    }) else { continue };
++                    l.transition = None;
++                    if matches!(l.source, SourceSpec::Movie { .. }) {
++                        l.playing = !paused;
++                        core.media.locate_movie(l.id, &l.source, item["offsetMs"].as_f64().unwrap_or(0.0) / 1000.0);
++                    }
++                    time = Some(((ms / 1000.0) as f32, (!paused).then(std::time::Instant::now)));
++                }
++            }
++            *SONG_TIME.lock().unwrap() = time;
++            Ok(result)
++        },
++        _ => Err("Unknown VJ command."),
++    }
 +}
 +
 +pub(crate) fn panel_request(ctx: &egui::Context) -> Option<PanelRequest> {
@@ -516,25 +2036,97 @@ index 0000000..835f8dd
 +                Ok(stream) => BufReader::new(stream),
 +                Err(error) => { log::error!("VJ panel connection: {error}"); return; }
 +            };
-+            if writeln!(stream.get_mut(), "{}", json!({"panels":1})).is_err() { return; }
++            // A blocking ReadFile also locks DuplicateHandle copies of this handle on Windows.
++            // Replies use this same thread. Unsolicited edits use independent short connections.
++            if writeln!(stream.get_mut(), "{}", json!({"panels":1,"session":1})).is_err() { return; }
 +            loop {
 +                let mut line = String::new();
-+                if !matches!(stream.read_line(&mut line), Ok(1..)) || line.len() > 512 { break; }
-+                let Ok(request) = serde_json::from_str::<Value>(&line) else { break };
-+                let (Some(id), Some(title)) = (request["id"].as_str(), request["title"].as_str()) else { break };
-+                let (result, confirmed) = mpsc::channel();
-+                if tx.send(PanelRequest { title: title.to_owned(), result }).is_err() { break; }
++                if !matches!(stream.read_line(&mut line), Ok(1..)) || line.len() > 40 * 1024 * 1024 { break; }
++                let Ok(message) = serde_json::from_str::<Value>(&line) else { break };
++                if !message["id"].is_string() { break; }
++                let (result, replies) = mpsc::channel::<Value>();
++                if tx.send(PanelRequest { message, result }).is_err() { break; }
 +                wake.request_repaint();
-+                let Ok(visible) = confirmed.recv_timeout(std::time::Duration::from_secs(4)) else { break };
-+                if writeln!(stream.get_mut(), "{}", json!({"id":id, "title":title, "visible":visible})).is_err() { break; }
++                let Ok(reply) = replies.recv_timeout(std::time::Duration::from_secs(10)) else { break; };
++                if writeln!(stream.get_mut(), "{reply}").is_err() { break; }
 +            }
 +        });
 +        std::sync::Mutex::new(rx)
 +    });
 +    rx.lock().ok()?.try_recv().ok()
 +}
++
++#[test]
++fn tblink_presets_screen_media_is_silent_and_independent() {
++    for path in ["D:/stage/sky.png", "D:/stage/cloud.mp4"] {
++        let mut c = phosphor_engine::Composition::default();
++        let layer = c.add_layer().id;
++        let src = crate::media::spec_for_path(path);
++        let name = crate::media::clip_name(path);
++        let original = place_material(&mut c, layer, name.clone(), src.clone(), false).unwrap();
++        let slot = place_material(&mut c, layer, name.clone(), src.clone(), true).unwrap();
++        assert_ne!(slot, original);
++        assert_eq!(place_material(&mut c, layer, name, src.clone(), true).unwrap(), slot);
++        let row = c.layer(layer).unwrap();
++        assert!(!row.clips[original].muted && row.clips[slot].muted);
++        assert!(row.active_clip.is_none());
++        launch(&mut c, &json!({"targets":[{"column":slot+1,"layer":layer.to_string()}]}), 0.0).unwrap();
++        assert_eq!(c.layer(layer).unwrap().source, src);
++        launch(&mut c, &json!({"targets":[]}), 0.2).unwrap();
++        assert_eq!(c.layer(layer).unwrap().source, SourceSpec::None);
++    }
++}
++
++#[test]
++fn tblink_presets_manual_takeover_releases_paused_clock() {
++    let mut c = load_scene(&Value::Null).unwrap();
++    let layer = c.layers.last().unwrap().id;
++    c.place_clips(layer, 0, vec![("A".into(), SourceSpec::Generator("rings".into())), ("B".into(), SourceSpec::Generator("plasma".into()))]);
++    launch(&mut c, &json!({"targets":[{"column":1}]}), 0.0).unwrap();
++    *SONG_TIME.lock().unwrap() = Some((2.0, None));
++    release_manual_layers(&c);
++    assert!(SONG_TIME.lock().unwrap().is_some());
++    c.trigger_clip(layer, 1, 1.0);
++    release_manual_layers(&c);
++    assert!(SONG_TIME.lock().unwrap().is_none());
++}
++
++#[test]
++fn tblink_presets_scene_and_visual_launch() {
++    let mut c = load_scene(&Value::Null).unwrap();
++    let layer = c.layers.last().unwrap().id;
++    let second = c.add_layer().id;
++    for id in [layer, second] {
++        c.place_clips(id, 1, vec![("Test".into(), SourceSpec::Generator("plasma".into()))]);
++    }
++    c.outputs_on_open = true;
++    let mut c = load_scene(&json!(c.to_json_compact())).unwrap();
++    assert!(!c.outputs_on_open);
++    assert!(launch(&mut c, &json!({"column":1}), 0.0).is_err());
++    assert!(launch(&mut c, &json!({"column":2, "layer":"9999"}), 0.0).is_err());
++    assert_eq!(launch(&mut c, &json!({"column":2, "layer":layer.to_string()}), 0.0).unwrap()["selected"], 1);
++    assert!(c.layer(second).unwrap().active_clip.is_none());
++    assert_eq!(launch(&mut c, &json!({"column":2}), 0.1).unwrap()["selected"], 2);
++    let third = c.layer_mut(second).unwrap().clip_slot_mut(2);
++    third.id = 999;
++    third.source = SourceSpec::Generator("rings".into());
++    let target = json!({"targets":[{"column":2}, {"column":3,"layer":second.to_string()}]});
++    assert_eq!(launch(&mut c, &target, 0.2).unwrap()["selected"], 2);
++    assert_eq!(c.layer(second).unwrap().active_clip, Some(999));
++    assert!(launch(&mut c, &json!({"targets":[{"column":2},{"column":8}]}), 0.3).is_err());
++    assert_eq!(c.layer(second).unwrap().active_clip, Some(999));
++    assert_eq!(launch(&mut c, &json!({"targets":[]}), 0.4).unwrap()["selected"], 0);
++    assert_eq!(c.layer(second).unwrap().source, SourceSpec::None);
++    assert!(!c.layer(second).unwrap().clips[2].is_empty());
++    c.trigger_clip(layer, 1, 0.5);
++    c.trigger_clip(second, 2, 0.5);
++    launch(&mut c, &json!({"targets":[], "scope":[{"column":2}]}), 0.6).unwrap();
++    assert!(c.layer(layer).unwrap().active_clip.is_none());
++    assert_eq!(c.layer(second).unwrap().active_clip, Some(999));
++    assert!(load_scene(&json!("bad")).is_err());
++}
 diff --git a/crates/phosphor/src/theme.rs b/crates/phosphor/src/theme.rs
-index 8b4ce3c..1006171 100644
+index 8b4ce3c..b900536 100644
 --- a/crates/phosphor/src/theme.rs
 +++ b/crates/phosphor/src/theme.rs
 @@ -143,5 +143,5 @@ static ACCENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
@@ -544,8 +2136,79 @@ index 8b4ce3c..1006171 100644
 +pub const ACCENTS: [(&str, [u8; 3], [u8; 3]); 6] = [
      ("Green", [120, 255, 170], [16, 138, 74]),
      ("Cyan", [90, 225, 255], [0, 118, 150]),
-@@ -149,3 +149,4 @@ pub const ACCENTS: [(&str, [u8; 3], [u8; 3]); 5] = [
+@@ -149,4 +149,5 @@ pub const ACCENTS: [(&str, [u8; 3], [u8; 3]); 5] = [
      ("Pink", [255, 140, 200], [176, 40, 110]),
      ("Ice", [200, 230, 255], [60, 100, 150]),
 +    ("Blue", [78, 164, 255], [0, 102, 204]),
  ];
+ 
+@@ -322,13 +323,13 @@ pub fn apply(ctx: &egui::Context) {
+         s.text_styles = [
+             // (10.5, was 9: status words, badges and counts are read at a glance in a dark room.)
+-            (TextStyle::Small, FontId::proportional(10.5)),
+-            (TextStyle::Body, FontId::proportional(11.5)),
+-            (TextStyle::Button, FontId::proportional(11.5)),
++            (TextStyle::Small, FontId::proportional(11.0)),
++            (TextStyle::Body, FontId::proportional(12.0)),
++            (TextStyle::Button, FontId::proportional(12.0)),
+             (TextStyle::Heading, FontId::proportional(14.0)),
+             (TextStyle::Monospace, FontId::monospace(10.5)),
+         ]
+         .into();
+-        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
+-        s.spacing.button_padding = egui::vec2(7.0, 3.0);
++        s.spacing.item_spacing = egui::vec2(4.0, 4.0);
++        s.spacing.button_padding = egui::vec2(8.0, 4.0);
+         s.spacing.slider_width = 150.0;
+         s.spacing.slider_rail_height = 10.0;
+@@ -405,5 +406,5 @@ pub fn set_brightness(ctx: &egui::Context, b: f32) {
+     v.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.18 };
+     v.window_corner_radius = CornerRadius::same(8);
+-    v.menu_corner_radius = CornerRadius::same(6);
++    v.menu_corner_radius = CornerRadius::same(8);
+     for w in [
+         &mut v.widgets.noninteractive,
+@@ -413,5 +414,5 @@ pub fn set_brightness(ctx: &egui::Context, b: f32) {
+         &mut v.widgets.open,
+     ] {
+-        w.corner_radius = CornerRadius::same(5);
++        w.corner_radius = CornerRadius::same(4);
+         // Nothing grows when hovered or pressed (egui's default is a pixel each side): buttons stay put; hover and
+         // press show in their color and outline.
+@@ -424,4 +425,25 @@ pub fn set_brightness(ctx: &egui::Context, b: f32) {
+         }
+     }
++    // Match the host's styles/tokens.css at the default brightness. Custom brightness remains adjustable.
++    if b == DEFAULT_BRIGHTNESS {
++        v.panel_fill = Color32::from_rgb(14, 14, 17);
++        v.window_fill = Color32::from_rgb(21, 21, 26);
++        v.extreme_bg_color = Color32::from_rgb(8, 8, 10);
++        v.faint_bg_color = v.window_fill;
++        v.widgets.noninteractive.bg_fill = v.panel_fill;
++        v.widgets.noninteractive.weak_bg_fill = v.panel_fill;
++        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_white_alpha(18));
++        v.widgets.inactive.bg_fill = v.window_fill;
++        v.widgets.inactive.weak_bg_fill = v.window_fill;
++        v.widgets.hovered.bg_fill = Color32::from_rgb(29, 29, 35);
++        v.widgets.hovered.weak_bg_fill = v.widgets.hovered.bg_fill;
++        v.widgets.open.bg_fill = Color32::from_rgb(37, 37, 45);
++        let ink = Color32::from_rgb(232, 233, 236);
++        v.widgets.noninteractive.fg_stroke.color = ink;
++        v.widgets.inactive.fg_stroke.color = ink;
++        let secondary = Color32::from_rgb(161, 166, 175);
++        v.weak_text_color = Some(secondary);
++        WEAK.store(secondary, std::sync::atomic::Ordering::Relaxed);
++    }
+     let theme = if light { egui::Theme::Light } else { egui::Theme::Dark };
+     ctx.set_visuals_of(theme, v);
+diff --git a/crates/phosphor/src/ui/notice.rs b/crates/phosphor/src/ui/notice.rs
+index 06a2019..d36f807 100644
+--- a/crates/phosphor/src/ui/notice.rs
++++ b/crates/phosphor/src/ui/notice.rs
+@@ -105,5 +105,5 @@ pub(crate) fn notice_bar(ctx: &egui::Context, st: &mut State, now: f64) {
+                 ui.label(egui::RichText::new(glyph).color(color));
+                 ui.add(egui::Label::new(&text).wrap());
+-                if kind == Kind::Failure && crate::ui::command(ui, format!("{} Report a problem", icon::BUG)).on_hover_text("Tell the Phosphor team: opens the report with this message filled in").clicked() {
++                if kind == Kind::Failure && !crate::menu::embedded() && crate::ui::command(ui, format!("{} Report a problem", icon::BUG)).on_hover_text("Tell the Phosphor team: opens the report with this message filled in").clicked() {
+                     let bug = &mut st.bug;
+                     bug.open = true;

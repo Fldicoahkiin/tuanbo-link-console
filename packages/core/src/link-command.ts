@@ -444,6 +444,18 @@ export function removeMediaAssetCommand(assetId: string, now?: TimestampProvider
   }, now);
 }
 
+/** Native edits have their own undo stack. A song undo must never roll the matrix back. */
+export function setPhosphorSceneCommand(scene: string): LinkCommand {
+  const rebaseHistory = (project: LinkProject): LinkProject => {
+    const next = { ...project, phosphorScene: scene };
+    return { ...next, schemaVersion: requiredSchemaVersion(next) };
+  };
+  return {
+    ...createCommand('保存 VJ 画面', project => Object.assign(project, rebaseHistory(project))),
+    historyRebaseKey: 'phosphorScene', rebaseHistory
+  };
+}
+
 export function setVjConfigurationCommand(configuration: VjConfiguration): LinkCommand {
   return createCommand('修改 VJ 配置', project => {
     project.vj = structuredClone(configuration);

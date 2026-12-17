@@ -3,8 +3,14 @@ import type { LinkProject, VisualLayer } from '@tb/schema';
 import { placeStageClip } from './StageWorkspace';
 import type { useWorkspaceActions } from './workspace-actions';
 
-export function timelineClipHandlers(actions: NonNullable<ReturnType<typeof useWorkspaceActions>>, project: LinkProject, itemId: string, run: (command: LinkCommand) => boolean) {
-  return { onStageClipDrop: placeStageClip(project, actions.addVjCue),
+export function timelineClipHandlers(actions: NonNullable<ReturnType<typeof useWorkspaceActions>>, project: LinkProject, itemId: string, run: (command: LinkCommand) => boolean, phosphor = false) {
+  const place = placeStageClip(project, actions.addVjCue, (path, at, layer) => {
+    const name = path.split(/[\\/]/).pop() || path;
+    void actions.importVjToTimeline([{ name, nativePath: path }], at, layer, true);
+  }, phosphor ? actions.placeStageAsset : undefined);
+  return { phosphor,
+    importStageFiles: (files: File[], at: number, layer?: string | null) => void actions.importVjToTimeline(files, at, layer, phosphor),
+    onStageClipDrop: place,
     onTrackCommand: run, onUpdateLayer: (layer: VisualLayer) => { run(updateVisualLayerCommand(itemId, layer)); },
     onDeleteLayer: (id: string) => { run(removeVisualLayerCommand(itemId, id)); },
     onDropAsset: actions.addAssetClip, onDropObsResource: actions.addObsResource, onMoveClip: actions.moveClip,

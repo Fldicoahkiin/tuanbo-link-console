@@ -62,6 +62,7 @@ export function useContentEditRules(project: LinkProject | null, item: RundownIt
 }
 
 export type ContentTracksProps = {
+  stageOutput?: NewLayerDrop['stageOutput'];
   pictureRows?: PictureRows | undefined;
   renderPictures?: ((newLayer: NewLayerDrop) => JSX.Element) | undefined;
   blade?: ((id: string, timeMs: number) => void) | undefined;
@@ -273,7 +274,7 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
     itemDrag.drag?.kind === kind ? itemDrag.drag.id : null, trim.drag?.ref.kind === kind ? trim.drag.ref.id : null];
   const pinnedClips = pinned('clip'), pinnedCues = pinned('cue');
 
-  const newLayer: NewLayerDrop = { active: moving?.target.layerId === null, onDrop: event => drop(event) };
+  const newLayer: NewLayerDrop = { stageOutput: props.stageOutput, active: moving?.target.layerId === null, onDrop: event => drop(event) };
   return <>
     {/* Painted in the frames of a drag or trim (paintGuide, the trim's length note), hidden otherwise. */}
     <div ref={guideLine} className="timeline-snap-guide" hidden><span>已吸附</span></div>
