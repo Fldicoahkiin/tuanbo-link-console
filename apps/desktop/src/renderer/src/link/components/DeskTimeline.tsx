@@ -98,7 +98,9 @@ export function DeskTimeline({ player, item, rig, live, mix, fail, locked, notif
     if (wasHeld.current && !held) resetSong?.();
     wasHeld.current = !!held;
   }, [held, resetSong]);
-  const point = deskPoint(track, now);
+  const draft = editor?.arrangement.draft;
+  const preview = draft?.kind === 'desk' ? draft : null;
+  const point = deskPoint(preview?.track ?? track, now);
   const names = useMemo(() => new Map(rig.scenes.map(s => [s.slot, s.name])), [rig.scenes]);
   const name = (n: number) => names.get(n);
   const jump = useCallback((ms: number) => editor?.jump(ms), [editor]);
@@ -151,7 +153,8 @@ export function DeskTimeline({ player, item, rig, live, mix, fail, locked, notif
       <Button size="sm" variant="secondary" disabled={!controller || !held} onClick={() => void controller?.skip(1).catch(fail)}>下一首</Button>
       <Button size="sm" variant="secondary" aria-pressed={live.follow} onClick={() => mix({ ...live, follow: !live.follow, base: null, programmer: null })}>跟随节目</Button>
       <strong>{(now / 1000).toFixed(2)} / {(length / 1000).toFixed(2)} s</strong>
-      {!!track.cues.length && <span>{point.cue ? name(point.cue.slot) : '待命'} → {point.next ? name(point.next.slot) : '结束'}</span>}
+      {preview ? <span>草稿 · {preview.rig.scenes.find(s => s.slot === point.cue?.slot)?.name ?? '待命'}</span> :
+        !!track.cues.length && <span>{point.cue ? name(point.cue.slot) : '待命'} → {point.next ? name(point.next.slot) : '结束'}</span>}
     </div>
     {error && <div role="alert">{error}</div>}
     {outside && <div role="alert">有灯光点超出歌曲时长，请在「节目单」中提前灯光点或减小延迟。</div>}

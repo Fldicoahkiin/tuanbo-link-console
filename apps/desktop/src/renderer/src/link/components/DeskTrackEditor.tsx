@@ -7,7 +7,7 @@ import { Button, Select, TextInput } from '../ui';
 import { useKeyCommands } from '../keys/useKeyCommands';
 import type { ReferenceWaveformSource } from './ReferenceWaveform';
 import type { EditorPlayhead } from './editor-playhead';
-import { ArrangementButton } from './LightingArrangement';
+import { ArrangementButton, ArrangementTools, useLightingArrangement } from './LightingArrangement';
 import './desk-cue-lane.css';
 
 export type DeskTransport = { playing: (next: boolean) => void; stop: () => void };
@@ -84,7 +84,7 @@ function useTrackEditor(input: Input) {
     visible: !!length && (software || !!rig || target || selecting || !!range) };
 }
 export type DeskEditor = ReturnType<typeof useTrackEditor>;
-const TrackContext = createContext<DeskEditor | null>(null);
+const TrackContext = createContext<(DeskEditor & { arrangement: ReturnType<typeof useLightingArrangement> }) | null>(null);
 export const useDeskTrack = () => useContext(TrackContext);
 export function DeskTrackHost({ item, ...input }: Omit<Input, 'item'> & { item: RundownItem | null; children: ReactNode }) {
   return item ? <DeskTrackProvider {...input} item={item} /> : <>{input.children}</>;
@@ -92,21 +92,23 @@ export function DeskTrackHost({ item, ...input }: Omit<Input, 'item'> & { item: 
 
 function DeskTrackProvider({ children, ...input }: Input & { children: ReactNode }) {
   const editor = useTrackEditor(input);
-  return <TrackContext.Provider value={editor}>{children}</TrackContext.Provider>;
+  const arrangement = useLightingArrangement(editor);
+  return <TrackContext.Provider value={{ ...editor, arrangement, visible: editor.visible || !!arrangement.draft }}>{children}</TrackContext.Provider>;
 }
 
 export function DeskTrackControls() {
   const editor = useDeskTrack();
-  useKeyCommands('lighting', editor?.canEdit && editor.selected ? { 'edit.delete': editor.remove } : null,
+  useKeyCommands('lighting', editor?.canEdit && !editor.arrangement.active && editor.selected ? { 'edit.delete': editor.remove } : null,
     ({ target }) => !!target?.closest('.desk-cue-lane'));
   if (!editor?.length) return null;
+  if (editor.arrangement.active) return <ArrangementTools editor={editor} />;
   const { selected, track, commit, shift, scenes, canEdit, cueSlot, setSlot, aim, target } = editor;
   return <div className="desk-track-tools">
     <label>打点轨道<Select width="auto" aria-label="打点轨道" value={target ? 'desk' : 'ma2'}
       onChange={e => { aim(e.target.value === 'desk'); editor.setSelecting(false); }}>
       <option value="ma2">MA2 灯光</option><option value="desk">软件控台</option>
     </Select></label>
-    <ArrangementButton key={JSON.stringify([editor.item.id, editor.software, target])} editor={editor} />
+    <ArrangementButton editor={editor} />
     {!target && !editor.range && <Button size="sm" variant="secondary" aria-pressed={editor.selecting}
       onClick={() => editor.setSelecting(!editor.selecting)}>{editor.selecting ? '拖波形选区' : '框选编排'}</Button>}
     {editor.range && <Button size="sm" variant="ghost" onClick={editor.reset}>取消选区</Button>}

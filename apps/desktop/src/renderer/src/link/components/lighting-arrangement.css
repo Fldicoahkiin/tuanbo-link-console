@@ -1,62 +1,55 @@
 @layer pages {
   .lighting-arrangement {
-    display: grid;
-    min-width: 0;
-    gap: var(--space-2);
+    padding: var(--space-half) var(--space-2);
+    border-top: 1px solid var(--color-separator);
     font-size: var(--type-control);
+    color: var(--color-text-secondary);
   }
-  .lighting-arrangement > label, .arrange-counts {
+  .arrange-tools {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    align-items: center;
-  }
-  .lighting-arrangement p { margin: 0; }
-  .lighting-arrangement [role='alert'] { color: var(--color-danger); }
-  .lighting-arrangement .ui-select.arrange-sequence { flex: 1; max-inline-size: 32rem; }
-  .arrange-counts, .arrange-rows :is(small,span) { color: var(--color-text-secondary); }
-  .arrange-counts strong { color: var(--color-text-strong); }
-  .arrange-studio {
-    display: grid;
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-    gap: var(--space-2);
-  }
-  .arrange-stage {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-1);
-    min-height: 250px;
+    align-items: center;
+    white-space: nowrap;
+    min-inline-size: 0;
   }
-  .arrange-stage label { display: grid; gap: var(--space-1); }
-  .arrange-stage input { width: 100%; accent-color: var(--color-accent); }
-  .arrange-rows {
-    overflow: auto;
-    max-height: min(46vh, 420px);
-    border: 1px solid var(--color-separator);
-    border-radius: var(--radius-md);
+  .arrange-tools strong { color: var(--color-accent); margin-inline-end: var(--space-1); }
+  .arrange-tools .ui-select { max-inline-size: 14em; flex: 0 1 12em; }
+  .arrange-tools .arrange-sequence { flex-basis: 17em; max-inline-size: 19em; }
+  .arrange-tools .arrange-point { flex-basis: 19em; max-inline-size: 21em; }
+  .arrange-tools .arrange-replace { flex-basis: 9em; }
+  .arrange-tools .ui-button { flex-shrink: 0; }
+  .arrange-tools .ui-button:first-of-type { margin-inline-start: auto; }
+  .arrange-counts {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--type-caption);
+    margin-inline: var(--space-1);
   }
-  .arrange-rows > * {
-    width: 100%;
-    padding: var(--space-1) var(--space-2);
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: var(--space-half) var(--space-2);
-    text-align: start;
-    border: 0;
-    border-bottom: 1px solid var(--color-separator);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    overflow-wrap: anywhere;
+  .lighting-arrangement [role='alert'] { color: var(--color-danger); }
+  .dmx .dmx-main:has(> .dmx-scenes[data-preview=true]) {
+    grid-template-rows: minmax(0, 1fr) min(40%, 150px);
   }
-  .arrange-rows span { font-variant-numeric: tabular-nums; }
-  .arrange-rows small { grid-column: 2; }
-  .arrange-rows .arrange-cue { grid-template-columns: max-content minmax(0, 1fr) max-content; }
-  .arrange-cue .ui-button { grid-column: 3; grid-row: 1 / 3; align-self: center; }
-  .arrange-cue .ui-select { grid-column: 2 / -1; }
-  .arrange-rows button:hover { background: var(--color-surface-hover); }
-  .arrange-rows button[aria-pressed=true] { background: var(--color-accent-soft); }
-  @media (max-width: 760px) {
-    .arrange-studio { grid-template-columns: minmax(0,1fr); }
+  .dmx-scenes .dmx-grid [data-proposed=true] { border-style: dashed; }
+  .arrange-lanes { display: grid; order: 999998; grid-auto-rows: minmax(0, 1fr); min-height: 0; }
+  .arrange-lanes > .desk-cue-lane > .ui-button { inset-block: 1px; }
+  .desk-cue-lane > .ui-button[data-draft] {
+    border: 1px dashed var(--color-accent);
+    border-inline-start: 3px solid var(--color-accent);
+    color: var(--color-text-strong);
+    background: var(--color-selection);
   }
+  .desk-cue-lane > .ui-button[data-manual=true] { border-style: solid; }
+  .desk-cue-lane > .ui-button[data-draft]:hover { border-style: solid; }
+  .desk-cue-lane > .ui-button[data-draft][aria-pressed=true] {
+    border-style: solid;
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  .lighting-workbench .cue-material-browser:has(> .arrange-stage) {
+    flex-direction: row;
+    gap: var(--space-1);
+  }
+  .arrange-stage { display: flex; flex: 2 1 0; min-height: 0; min-width: 0; }
+  .cue-material-browser > .arrange-stage + * { flex: 3 1 0; min-width: 0; }
 }

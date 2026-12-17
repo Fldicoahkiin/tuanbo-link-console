@@ -1,6 +1,7 @@
 import { useMemo, type PointerEvent } from 'react';
 import { deskCueTime, deskPoint } from '@tb/core/link';
 import type { DeskTrack, MtcFrameRate } from '@tb/schema';
+import { Button } from '../ui';
 import { DeskCueLane } from './DeskCueLane';
 import { useDeskTrack } from './DeskTrackEditor';
 import { snapPointsNear, timeToX, timelineInteractionTime } from './timeline-geometry';
@@ -18,6 +19,7 @@ export function useDeskSongTimeline(viewport: TimelineViewport, frameRate: MtcFr
   const { drag } = gesture;
   const { pixelsPerSecond: scale, view } = viewport;
   const track = editor?.track;
+  const draft = editor?.arrangement.draft;
   const points = useMemo(() => !track?.cues.length ? edges : [...edges, ...track.cues.map(cue => deskCueTime(track, cue))], [track, edges]);
   if (!editor?.visible || !track) return null;
   const { length, canEdit, selected, select, reset, mark } = editor;
@@ -59,6 +61,30 @@ export function useDeskSongTimeline(viewport: TimelineViewport, frameRate: MtcFr
     onPointerDown: begin, onPointerMove: (e: PointerEvent<HTMLElement>) => { if (gesture.current()?.id === e.pointerId) gesture.move(e); },
     onPointerUp: end, onPointerCancel: gesture.end, onLostPointerCapture: gesture.end
   };
+  if (draft) {
+    const lane = { view, scale, playing, duration: length, seek };
+    const { focus, current, stops, manual } = editor.arrangement;
+    return {
+      points: [...edges, ...draft.rows.map(r => r.at)], reset: () => undefined, audio: null,
+      lane: draft.kind === 'desk'
+        ? <DeskCueLane {...lane} track={draft.track} preview={{ draft, focus, current }} />
+        : <div className="arrange-lanes">
+            <div className="desk-cue-lane" role="group" aria-label="MA2 编排草稿">
+              {draft.rows.map((row, i) => {
+                const left = timeToX(row.at, scale);
+                const right = timeToX(stops?.[i] ?? length, scale);
+                if (right < view.left || left > view.left + view.width) return null;
+                const label = (row.at / 1000).toFixed(3) + ' s · ' + row.name + ' · ' + row.reason;
+                return <Button key={row.at} variant="ghost" title={label} aria-label={label} data-draft={row.at} aria-pressed={i === current} data-manual={manual.has(row.at)}
+                  disabled={playing} style={{ left, width: Math.max(2, right - left - 1) }} onClick={() => focus(i)}>
+                  <span>{row.name}</span>
+                </Button>;
+              })}
+            </div>
+            {!!track.cues.length && <DeskCueLane {...lane} track={track} />}
+          </div>
+    };
+  }
   const region = drag ? [Math.min(drag.from, drag.to), Math.max(drag.from, drag.to)] as const : editor.range;
   const overlay = region && <div className="desk-track-range" style={{ left: timeToX(region[0], scale), width: timeToX(region[1] - region[0], scale) }} />;
   return {

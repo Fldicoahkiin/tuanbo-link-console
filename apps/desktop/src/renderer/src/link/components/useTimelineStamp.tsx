@@ -25,6 +25,7 @@ export function useTimelineStamp(props: Props) {
   const track = lighting?.document.tracks.find(entry => entry.id === chosen) ?? selected ?? lighting?.document.tracks[0];
   const stamp = (positionMs?: number): void => {
     if (!lighting) return;
+    if (scene?.arrangement.active) { lighting.onError?.('请先采用或取消编排草稿。'); return; }
     try {
       const output = props.clock.read();
       const ms = positionMs ?? (props.playing && output.ready ? output.positionMs : props.playheadMs);

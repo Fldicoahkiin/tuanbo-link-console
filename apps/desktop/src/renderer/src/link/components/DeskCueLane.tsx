@@ -1,4 +1,4 @@
-import { deskCueTime, deskPoint } from '@tb/core/link';
+import { deskCueTime, deskPoint, type DeskArrangement } from '@tb/core/link';
 import type { DeskTrack } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { Button } from '../ui';
@@ -12,6 +12,7 @@ type Props = {
   duration: number;
   playing: boolean;
   seek: (ms: number) => void;
+  preview?: { draft: DeskArrangement; current: number; focus: (index: number) => void };
   edit?: { selected: number | null; pick: (at: number, ms: number) => void; handlers: React.DOMAttributes<HTMLDivElement>; overlay: React.ReactNode };
 };
 
@@ -33,15 +34,20 @@ export function deskCueWindow({ track, view, scale, duration }: Pick<Props, 'tra
 
 export function DeskCueLane(props: Props) {
   const scenes = useDocumentStore(s => s.project?.desk?.scenes);
-  const names = new Map(scenes?.map(s => [s.slot, s.name]));
-  return <div className="desk-cue-lane" aria-label="软件控台场景" role="group" tabIndex={props.edit ? 0 : undefined} {...props.edit?.handlers}>
+  const draft = props.preview?.draft;
+  const names = new Map((draft?.rig.scenes ?? scenes)?.map(s => [s.slot, s.name]));
+  const proposed = new Map(draft?.rows.map((row, i) => [row.at, i]));
+  return <div className="desk-cue-lane" aria-label={draft ? '软件控台场景草稿' : '软件控台场景'} role="group" tabIndex={props.edit ? 0 : undefined} {...props.edit?.handlers}>
     {deskCueWindow(props).map(({ cue, ms, left, width }) => {
       const name = names.get(cue.slot) ?? '场景 ' + (cue.slot + 1);
-      const label = '软件控台 · ' + name + ' · ' + (ms / 1000).toFixed(3) + ' 秒';
-      return <Button key={ms} variant="ghost" aria-label={label} title={label + ' · 延迟 ' + props.track.delay + ' ms · 渐变 ' + cue.fade + ' ms'}
-        data-at={props.edit ? cue.at : undefined} aria-pressed={props.edit ? props.edit.selected === cue.at : undefined}
+      const index = proposed.get(ms);
+      const row = index === undefined ? undefined : draft?.rows[index];
+      const label = (row ? '草稿 · ' : '软件控台 · ') + name + ' · ' + (ms / 1000).toFixed(3) + ' 秒';
+      return <Button key={ms} variant="ghost" aria-label={label} data-draft={row?.at} title={label + (row ? ' · ' + row.reason : '') + ' · 延迟 ' + props.track.delay + ' ms · 渐变 ' + cue.fade + ' ms'}
+        data-at={props.edit ? cue.at : undefined} aria-pressed={props.edit ? props.edit.selected === cue.at : row ? props.preview?.current === index : undefined}
         style={{ left, width }} disabled={props.playing} onClick={event => {
-          if (!props.edit) props.seek(ms);
+          if (index !== undefined && props.preview) props.preview.focus(index);
+          else if (!props.edit) props.seek(ms);
           else if (!event.detail) props.edit.pick(cue.at, ms);
         }}>
         {props.edit && <small>{cue.slot + 1}</small>}

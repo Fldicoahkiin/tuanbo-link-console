@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Box, Grid2X2, ListMusic, MapPin, MonitorPlay, Network, SlidersHorizontal, SquareLibrary, Save } from 'lucide-react';
-import { deskEditCommand, demoDesk, emptyDesk, deskIdle, renderDesk, type DeskFrame } from '@tb/core/link';
+import { deskEditCommand, deskDefault, demoDesk, emptyDesk, deskIdle, renderDesk, type DeskFrame } from '@tb/core/link';
 import { lightingDeskSchema, type DeskStatus, type DeskTrack, type DmxRequest, type DmxLive, type LightingDesk as Rig } from '@tb/schema';
 import { deskSending, observeDesk, useDeskObservation, useDeskStatusStore } from '../stores/desk-status-store';
 import { useSelectedProgram } from '../useSelectedProgram';
@@ -112,6 +112,11 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
   const [selected, choose] = useSelectedProgram(notify);
   const editor = useDeskTrack();
   const item = editor?.item ?? null;
+  const draft = editor?.arrangement.draft;
+  const preview = draft?.kind === 'desk' ? draft : undefined;
+  const slots = preview && editor ? { draft: preview, current: editor.arrangement.current, focus: editor.arrangement.focus } : undefined;
+  const previewSlot = slots?.draft.rows[slots.current]?.slot;
+  const look = preview ? preview.rig.scenes.find(s => s.slot === previewSlot)?.layers.at(-1) ?? deskDefault : undefined;
   const opening = observation?.phase === 'opening';
   const sending = deskSending(observation);
   const locked = sending || editingLocked;
@@ -206,7 +211,7 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
       <div className="dmx-songs">{project?.rundown.map(s => <Button variant="ghost" key={s.id} title={s.title} aria-pressed={selected === s.id} onClick={() => choose(s.id)}>{s.title}</Button>)}</div>
     </nav>)}
     <header className="dmx-row">
-      <span data-active={status.active}>{observation?.phase === 'unknown' ? '输出状态无法确认' : observation?.phase === 'stopping' ? '正在停止输出' : opening ? '正在开启，调整灯光会取消' : status.active ? '实灯输出 · ' + status.sent + ' 帧' : previewing ? '示例试用 · 仅预演' : '离线预演'}</span>
+      <span data-active={status.active}>{observation?.phase === 'unknown' ? '输出状态无法确认' : observation?.phase === 'stopping' ? '正在停止输出' : opening ? '正在开启，调整灯光会取消' : status.active ? '实灯输出 · ' + status.sent + ' 帧' : previewing ? '示例试用 · 仅预演' : preview ? '场景草稿 · 离线预演' : '离线预演'}</span>
       {previewing && <>
         {project && <Button size="sm" variant="primary" disabled={locked} onClick={() => {
           if (save(rig, true)) { setSample(null); clearMix(); show('控台'); }
@@ -222,11 +227,13 @@ export default function LightingDesk({ editingLocked, player, sidebar, create, o
     </header>
     {status.error && <span role="alert">{status.error}</span>}
     <div className="dmx-main" data-page={setup ? 'setup' : page} hidden={page === '节目单' && !!project}>
-      {((viewport && !setup) || monitor) && <Preview {...props} page={page} player={player} track={item?.deskTrack} position={position} output={sending} monitor={monitor} watch={watch} />}
+      {((viewport && !setup) || monitor) && <Preview {...props} page={page} player={player}
+        rig={preview?.rig ?? rig} live={preview ? { ...deskIdle, master: live.master, blackout: live.blackout } : live}
+        track={preview?.track ?? item?.deskTrack} position={position} output={sending} monitor={monitor} watch={watch} />}
       {setup && (project ? <div className="dmx-list dmx-start"><DeskStageImport {...props} accept={accept}>{start}</DeskStageImport></div> : start())}
       {!setup && <>
-        {board && <DeskScenes key={previewing ? 'sample' : 'project'} {...props} />}
-        {(board || page === '平面图') && <DeskProgrammer {...props} />}
+        {board && <DeskScenes preview={slots} key={previewing ? 'sample' : 'project'} {...props} />}
+        {(board || page === '平面图') && <DeskProgrammer {...props} preview={look} />}
         {page === '配接' && <fieldset className="dmx-list" disabled={locked}>{project && !previewing ? <DeskStageImport {...props} accept={accept}>
           {(buttons, busy) => <><div className="dmx-row">{buttons}{!busy && <span>沿用灯光工作台的连接。导入 XML 时可同时选择 Fixture 和 Group 文件。</span>}</div>
             {!busy && <DeskPatch {...props} />}</>}

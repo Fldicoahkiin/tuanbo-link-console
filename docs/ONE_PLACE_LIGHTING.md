@@ -6,6 +6,8 @@
 
 ## 共用时间线的一键编排
 
+2026-12-17，按用户要求取消独立编排弹窗。草稿跟随当前节目的时间线和播放头，点草稿块可定位。软件控台用原舞台、场景格和参数区预演，灯光工作台在素材区旁显示舞台。MA2 草稿在遇到保留点时截断显示，原场景轨仍可见。临时数据只在 `DeskTrackHost` 的当前编辑会话中使用，取消、换歌或换工作区时丢弃。采用仍需核对工程版本和输出状态。验证见 `apps/desktop/test-e2e/lighting-desk.browser.spec.ts`。
+
 2026-12-16，两页共用 `LightingArrangement.tsx`，按「打点轨道」生成本地预览。乐句只用 `song-light-phrases.ts` 的 `songLightPlan`。去重、延迟和选区按 `desk-score.ts`、`lighting-arrangement.ts` 计算。软件控台的预览和已有单场景的亮度判断共用 `desk.ts` 的灯具分层规则，已有场景不会被覆盖。采用时场景和点只提交一次 `deskEditCommand`。
 
 MA2 使用 `currentMa2MaterialLibrary` 核对已读素材，引用原 Sequence、Cue 编号和跟踪选项。只替换本功能生成且时间、名称、引用等仍一致的本地点。位置交给 `placeTimedConsoleCues`。实时或单次同步期间不能采用。采用时再次核对工程版本、输出与同步状态，复用 `commitLightingPlacement`，不发控台命令。由 `packages/core/src/lighting-arrangement.test.ts` 和 `apps/desktop/test-e2e/lighting-desk.browser.spec.ts` 验证。

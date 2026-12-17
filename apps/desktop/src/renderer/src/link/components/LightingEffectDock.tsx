@@ -1,3 +1,5 @@
+import { useDeskTrack } from './DeskTrackEditor';
+import { DraftStage } from './LightingArrangement';
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Layers, MonitorPlay, Sparkles, WandSparkles } from 'lucide-react';
@@ -48,6 +50,7 @@ export function LightingEffectDock({ songLights, itemId, onCreated, document, di
   const [error, setError] = useState('');
   const browserOpen = useMa2ReadStore(state => state.browserOpen);
   const project = useDocumentStore(state => state.project);
+  const arrangement = useDeskTrack()?.arrangement.draft;
   const folders = useMemo(() => project ? projectLightingLibrary(project) : null, [project]);
   const menu = useMemo(() => folders ? lightingCategoryNavigation(folders) : [], [folders]);
   const activeFolder = menu.find(item => item.categoryId === customCategory && item.visible) ?? menu.find(item => item.visible);
@@ -135,7 +138,9 @@ export function LightingEffectDock({ songLights, itemId, onCreated, document, di
   return <section className="lighting-effect-dock lighting-material-layout" style={split.style} aria-label="灯光素材库" data-editor={!panel && !presetsOpen && !browserOpen && (layoutOpen || (editorOpen && !usePropertiesColumn))} data-sidebar={Boolean(sidebarHost)} data-panel={Boolean(panel)}>
     {sidebarHost ? createPortal(sidebar, sidebarHost) : sidebar}
     {panel ?? <>
-      <div className="cue-material-browser">{showingLibrary && section === 'picture' ? <div className="lighting-picture-preview editor-preview-row" aria-label="编辑器画面" role="region" ref={pictureRef}>{picture}{!editorOpen && !layoutOpen && pictureProperties}</div> : presetsOpen ? <LiveRigWorkspace>
+      <div className="cue-material-browser">
+        {arrangement?.kind === 'desk' && <DraftStage draft={arrangement} playhead={playhead} />}
+        {showingLibrary && section === 'picture' ? <div className="lighting-picture-preview editor-preview-row" aria-label="编辑器画面" role="region" ref={pictureRef}>{picture}{!editorOpen && !layoutOpen && pictureProperties}</div> : presetsOpen ? <LiveRigWorkspace>
         <PresetCueShelf entries={folders?.entries ?? []} onAudition={entry => {
           const issue = project && libraryReferenceIssue(project, entry);
           if (issue) notify(issue, 'error'); else onAuditionTemplate(entry.id);
