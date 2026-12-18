@@ -7,6 +7,8 @@ import { type MtcFrameRate } from '@tb/schema';
 import { type KeyHandlers } from '../keys/key-router';
 import { Button, IconButton, WithUnit } from '../ui';
 import { TimelineNewLayerDrop, type NewLayerDrop } from './TimelineNewLayerDrop';
+import { hitPosition } from '@tb/core/link';
+import { DanceControls } from './DanceControls';
 import { PictureParameters, PictureType } from './PictureProperties';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { useFrameValue } from './useFrameValue';
@@ -33,6 +35,7 @@ export function PictureInspector({ panel, block, transitions = [] }: { panel: Pi
     <label>持续时间<WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="持续时间" step={0.001} precision={3}
       value={block.duration / 1000} disabled={block.locked} min={effect ? 0.001 : Math.min(0.05, (block.limit - block.start) / 1000)} max={(block.limit - block.start) / 1000}
       onCommit={value => update({ start: block.start, duration: Math.round(value * 1000) })} /></WithUnit></label>
+    {block.kind === 'effect' && <DanceControls key={block.key + block.effect} panel={panel} block={block} />}
     <PictureParameters key={block.key} panel={panel} block={block} />
     {block.locked && <small>请先解锁所属轨道。</small>}
     {block.kind === 'transition' && <small>{'scene' in block
@@ -159,7 +162,8 @@ function PictureBlock({ panel, block, rate, scale, focus, seek, snapAt, selected
       else frame.push(null);
       return;
     }
-    const anchor = block.start + (hold.edge === 'right' ? block.duration : 0);
+    const anchor = block.start + (hold.edge === 'right' ? block.duration :
+      hold.edge === 'move' && block.kind === 'effect' ? Math.round(block.duration * hitPosition(block.effect,block.tuning?.rhythm)) : 0);
     const delta = snapAt(anchor + distance * 1000 / scale) - anchor;
     const next = draggedSpan(block, hold.edge, delta, rate);
     if (!commit) {
@@ -196,6 +200,7 @@ function PictureBlock({ panel, block, rate, scale, focus, seek, snapAt, selected
     onPointerCancel={session.end} onLostPointerCapture={session.lostCapture}
     onClick={event => { if (event.detail === 0) { panel.select(block); seek(block.start); } }}>
     {!block.locked && block.kind === 'effect' && <i data-edge="left" />}
+    {block.kind === 'effect' && hitPosition(block.effect,block.tuning?.rhythm) > 0 && <b className="dance-hit" style={{ left: hitPosition(block.effect,block.tuning?.rhythm) * 100 + '%' }} />}
     <span>{title}</span>
     {!block.locked && <i data-edge="right" />}
     {draft && <output>{(draft.start / 1000).toFixed(2)} 秒 · {(draft.duration / 1000).toFixed(2)} 秒</output>}

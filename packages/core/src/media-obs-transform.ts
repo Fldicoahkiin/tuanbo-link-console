@@ -183,7 +183,7 @@ function applyFrameCrop(item: ObsMaterialSceneItemTransform, frame: NonNullable<
 }
 
 export function obsMaterialPresentation(transform: ClipFrameTransform, canvas: ObsCanvasSize, sourceSize?: ObsCanvasSize): {
-  sceneItemTransform: ObsMaterialSceneItemTransform; filterSettings?: ObsMaterialFilterSettings; split?: PictureSplit; texture?: PictureTexture; particles?: PictureParticles; detail?: PictureDetail;
+  sceneItemTransform: ObsMaterialSceneItemTransform; filterSettings?: ObsMaterialFilterSettings; split?: PictureSplit; texture?: PictureTexture; choreography?: ClipFrameTransform['choreography']; particles?: PictureParticles; detail?: PictureDetail;
 } {
   if (!(canvas.width > 0) || !(canvas.height > 0)) throw new Error('OBS 画布尺寸无效，没法摆放素材');
   const crop = transform.crop;
@@ -203,6 +203,7 @@ export function obsMaterialPresentation(transform: ClipFrameTransform, canvas: O
   });
   if (transform.frameCrop && sourceSize) applyFrameCrop(sceneItemTransform, transform.frameCrop, canvas, sourceSize);
   const picture = { sceneItemTransform, ...(transform.detail && { detail: pictureDetail(transform.detail, sourceSize, transform.exposures) }),
+    ...(transform.choreography && { choreography: transform.choreography }),
     ...(transform.particles && { particles: pictureParticles(transform.particles, transform.particleStrength, transform.particleSpeed) }),
     ...(transform.texture && { texture: pictureTexture(transform.texture, transform.textureStrength) }), ...(transform.split && { split: splitFrame(transform.split, sourceSize, transform.splitFocus) }) };
   const opacity = transform.opacity;
@@ -262,13 +263,13 @@ export function clipLookOnlyInPreview(clip: Pick<ReferenceMediaClip, 'canvasTran
  * its opacity. `sourceSize` is the material's own pixels. */
 export type StagePlacement = {
   left: number; top: number; width: number; height: number; rotation: number;
-  flipX: boolean; flipY: boolean; crop: ReferenceCanvasCrop; opacity: number; color?: ObsMaterialFilterSettings; split?: PictureSplit; texture?: PictureTexture; particles?: PictureParticles; detail?: PictureDetail;
+  flipX: boolean; flipY: boolean; crop: ReferenceCanvasCrop; opacity: number; color?: ObsMaterialFilterSettings; split?: PictureSplit; texture?: PictureTexture; choreography?: ClipFrameTransform['choreography']; particles?: PictureParticles; detail?: PictureDetail;
 };
 export function stagePlacement(transform: ClipFrameTransform, sourceSize: ObsCanvasSize, canvas: ObsCanvasSize): StagePlacement {
-  const { sceneItemTransform: obs, filterSettings, split, texture, particles, detail } = obsMaterialPresentation(transform, canvas, sourceSize);
+  const { sceneItemTransform: obs, filterSettings, split, texture, choreography, particles, detail } = obsMaterialPresentation(transform, canvas, sourceSize);
   const crop = { top: (obs.cropTop ?? 0) / sourceSize.height, right: (obs.cropRight ?? 0) / sourceSize.width,
     bottom: (obs.cropBottom ?? 0) / sourceSize.height, left: (obs.cropLeft ?? 0) / sourceSize.width };
-  return { ...(particles && { particles }), ...(detail && { detail }), ...(texture && { texture }), ...(split && { split }), left: obs.positionX / canvas.width, top: obs.positionY / canvas.height,
+  return { ...(choreography && { choreography }), ...(particles && { particles }), ...(detail && { detail }), ...(texture && { texture }), ...(split && { split }), left: obs.positionX / canvas.width, top: obs.positionY / canvas.height,
     width: sourceSize.width * (1 - crop.left - crop.right) * Math.abs(obs.scaleX) / canvas.width,
     height: sourceSize.height * (1 - crop.top - crop.bottom) * Math.abs(obs.scaleY) / canvas.height,
     ...(filterSettings?.color_multiply !== undefined ? { color: filterSettings } : {}), rotation: obs.rotation, flipX: obs.scaleX < 0, flipY: obs.scaleY < 0, crop, opacity: filterSettings?.opacity ?? 1 };

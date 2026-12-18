@@ -41,6 +41,7 @@ export const linkObsSnapshotSchema = z.object({
   connectedAddress: obsWebSocketUrlSchema.optional(),
   revision: z.number().int().nonnegative().optional(),
   autoReconnect: obsAutoReconnectSchema.nullable().optional(),
+  choreography: z.enum(['ready', 'missing', 'unknown']).optional(),
   particles: z.enum(['ready', 'missing', 'unknown']).optional(),
   slowShutter: z.enum(['ready', 'missing', 'unknown']).optional(),
   videoPositioning: z.enum(['ready', 'component', 'collection', 'unsupported']).optional()

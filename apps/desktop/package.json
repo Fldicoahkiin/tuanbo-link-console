@@ -102,7 +102,7 @@
       {
         "from": "../../tools/obs/media-source",
         "to": "obs",
-        "filter": ["tblink-media-source.dll", "tblink-media-ffmpeg62.tbdll", "tblink-media-source-sources.zip"]
+        "filter": ["tblink-media-source.dll", "tblink-media-ffmpeg62.tbdll", "tblink-vision.tbdll", "tblink-media-source-sources.zip"]
       },
       {
         "from": "../../tools/ibt/bin",

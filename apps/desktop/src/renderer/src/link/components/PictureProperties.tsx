@@ -34,6 +34,7 @@ export function PictureType({ panel, block, transitions }: Props & { transitions
     const controls = pictureControls(kind);
     const tuning: PictureTuning = { ...block.tuning };
     for (const field of Object.keys(tuning) as (keyof PictureTuning)[]) if (!controls[field]) delete tuning[field];
+    delete tuning.layers;
     delete tuning.dimensions;
     delete tuning.manualCrop;
     panel.configure(block, kind, tuning);

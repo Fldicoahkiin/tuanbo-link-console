@@ -23,3 +23,11 @@ node tools/obs/media-source/build.mjs
 慢门滤镜 `tblink_slow_shutter` 与旧残影共用渲染代码，使用独立的滤镜名称和编号。每个来源只保留上次完成的曝光和两张交替写入的工作纹理。同一 OBS 帧的多次绘制只累积一次，按帧间隔加权并保留不足一帧的计时余量。后帘同步加重末帧，舞台光轨保留曝光期间最亮的高光。每次曝光都从新画面开始，暂停时显示原视频帧。
 
 粒子滤镜 `tblink_particles` 在 OBS 画面线程上绘制。编译脚本将 `particles.effect` 嵌入视频组件，只有显卡成功编译着色器后，组件才注册该滤镜。所有来源共用一份着色器，各来源分别保存时间和参数。源码包包含构建时使用的着色器。
+
+## 舞台特效和本机人物识别
+
+tblink_choreography 是独立滤镜。dance-shader.ts 的绘制函数在构建时也会编译到 OBS，编辑器示例和正式图像共用。舞台滤镜和粒子滤镜分开注册，加载失败不会冒充旧粒子。人物检测和姿态估计模型嵌入媒体模块的 Windows 资源，运行时只从本模块读取。配套 tblink-vision.tbdll 来自 ONNX Runtime DirectML 的 Windows x64 库，安装工具按原有流程核对与部署。工作线程只在第一次使用人物效果时启动。程序不调用摄像头和云服务。GPU 需要支持 DirectML，图形设备不可用时记录错误，保留原画。
+
+构建时按 source-lock.json 固定 SHA-256。源码包的 upstream/vision 目录包含原始模型、模型许可、ONNX Runtime 的 NuGet 包、许可证和第三方声明。源码包可离线复用这些输入。模型来自 OpenCV Zoo 的 [人体检测](https://huggingface.co/opencv/person_detection_mediapipe) 和 [姿态估计](https://huggingface.co/opencv/pose_estimation_mediapipe)。推理接口见 [ONNX Runtime DirectML](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)。
+
+使用原生测试入口时，编译 vision.c 并定义 VISION_TEST，包含同一份资源和 ONNX Runtime 头文件。将测试程序与 tblink-vision.tbdll 放在同一目录，传入 320 × 320 RGBA 原始图像，或无参数测试空图。只打印人数、遮罩与手腕像素数、推理耗时。

@@ -3343,3 +3343,27 @@ it('粒子滤镜缺失或 OBS 拒绝创建时，先还原前一个故障转场�
     expect(await scenes.relook(new SceneOutputTimeline(project, 'song').at(0).media[0]!)).toBeNull();
   }
 });
+
+it('组合效果的层按歌曲时间切换，同一帧不重发，结束停用，缺组件保留原画', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  await scenes.execute(original, path);
+  const placed = editClipPicturesCommand('song',['clip-0'],{effect:'drumDrop',durationMs:2000}).execute(project);
+  const timeline = new SceneOutputTimeline(placed,'song');
+  const at = (frame:number) => timeline.at(frame).media[0]!;
+  expect(await scenes.relook(at(0))).toBeNull();
+  expect(obs.filters.get(original.sourceName)).toMatchObject([{filterKind:'tblink_choreography',filterSettings:{mode:23,phase:0}}]);
+  expect(await scenes.relook(at(19))).toBeNull();
+  const current = () => obs.filters.get(original.sourceName)?.filter(f=>f.filterEnabled);
+  expect(current()).toHaveLength(3);
+  const count=obs.filterWrites.length;
+  expect(await scenes.relook(at(19))).toBeNull();
+  expect(obs.filterWrites).toHaveLength(count);
+  expect(await scenes.relook(original)).toBeNull();
+  expect(current()).toHaveLength(0);
+  scenes.configureParticleFilter(true,false);
+  expect(await scenes.relook(at(21))).toContain('舞台效果');
+  expect(current()).toHaveLength(0);
+});

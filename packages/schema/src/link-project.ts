@@ -387,7 +387,44 @@ const frameDimensions = z.object({
   width: z.number().int().min(1).max(16384), height: z.number().int().min(1).max(16384)
 }).strict();
 const framingFields = { dimensions: frameDimensions.optional(), manualCrop: referenceCanvasCropSchema.optional() };
+// Stable order. OBS receives these indices as shader modes.
+export const choreographyKinds = [
+  'ghostStep', 'posePrint', 'soulSplit', 'outlineGlow', 'wristTrail', 'keepColor', 'silhouette', 'dissolveEdge',
+  'sparkJets', 'goldCurtain', 'smokeJets', 'flameJets', 'laserFan', 'paperBurst', 'groundCloud', 'crowdFlash',
+  'rackFocus', 'lensPulse', 'bloomLights', 'diamondStars', 'anamorphic', 'zoomBlur', 'backGlow', 'speedPush',
+  'shockRing', 'shatter', 'freezeTime', 'colorFringe', 'infinityZoom',
+  'kaleido', 'speedInk', 'ripple', 'digitalDust', 'beatSlices'
+] as const;
+export const choreographyRecipes = ['queenEntrance', 'drumDrop', 'fairyDance', 'machineWake'] as const;
+export const choreographyEffects = [...choreographyKinds, ...choreographyRecipes] as const;
+export type ChoreographyKind = typeof choreographyKinds[number];
+export type ChoreographyEffect = typeof choreographyEffects[number];
+const choreographySet = new Set<string>(choreographyEffects);
+export function isChoreography(kind: string): kind is ChoreographyEffect { return choreographySet.has(kind); }
+export const choreographyPoint = z.object({
+  x: percent, y: percent, power: percent, size: z.number().int().min(5).max(200),
+  speed: particleSpeed, angle: z.number().int().min(-180).max(180),
+  hue: z.number().int().min(0).max(360), protect: percent, count: z.number().int().min(1).max(6)
+}).strict();
+export type ChoreographyPoint = z.infer<typeof choreographyPoint>;
+export const choreographyLayer = choreographyPoint.extend({
+  kind: z.enum(choreographyKinds), start: percent, end: percent,
+  keys: z.array(choreographyPoint.extend({ at: percent })).max(32)
+    .refine(keys => keys.every((k,i) => !i || keys[i-1]!.at < k.at), '关键帧位置必须递增')
+}).strict().refine(layer => layer.start < layer.end, '结束位置要在开始位置之后');
+export type ChoreographyLayer = z.infer<typeof choreographyLayer>;
+export const choreographyFrame = choreographyPoint.extend({
+  mode: z.number().int().min(0).max(choreographyKinds.length - 1),
+  phase: z.number().int().min(0).max(10000), elapsed: z.number().int().nonnegative(),
+  token: z.number().int().nonnegative()
+}).strict();
+export type ChoreographyFrame = z.infer<typeof choreographyFrame>;
+
 export const pictureTuningSchema = z.object({
+  layers: z.array(choreographyLayer).min(1).max(4).optional(),
+  rhythm: z.array(z.object({ at: z.number().min(0).max(1), progress: z.number().min(0).max(1) }).strict()).min(2).max(18)
+    .refine(steps => steps[0]?.at === 0 && steps[0]?.progress === 0 && steps.at(-1)?.at === 1 && steps.at(-1)?.progress === 1 &&
+      steps.every((s,i) => !i || (steps[i-1]!.at < s.at && steps[i-1]!.progress < s.progress))).optional(),
   strength: percent.optional(),
   particleSpeed: particleSpeed.optional(),
   curve: z.enum(['normal', 'easeIn', 'easeOut', 'smooth']).optional(),
@@ -434,6 +471,7 @@ export const clipFrameTransformSchema = referenceCanvasTransformSchema.extend({
   frameCrop: z.object({ ...framingFields, kind: z.enum(frameRatioKinds), amount: z.number().min(0).max(1), focus: percent }).strict().optional(),
   splitFocus: percent.optional(),
   textureStrength: percent.optional(),
+  choreography: z.array(choreographyFrame).optional(),
   particles: z.enum(particleEffectKinds).optional(),
   particleStrength: percent.optional(),
   particleSpeed: particleSpeed.optional(),
@@ -453,7 +491,7 @@ const pictureEffectSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(['close', 'inset', 'mirror', 'flip', 'wide', 'haze', 'turn', 'reset',
     'impact', 'shake', 'heartbeat', 'glitch', 'breathe', 'sway', 'spin', 'bounce',
-    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...frameRatioKinds, ...gradeEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...particleEffectKinds, ...splitEffectKinds, ...clipTransitionKinds]),
+    'flash', 'blackout', 'neon', 'iris', ...addedMotionKinds, ...frameRatioKinds, ...gradeEffectKinds, ...detailEffectKinds, ...textureEffectKinds, ...particleEffectKinds, ...choreographyEffects, ...splitEffectKinds, ...clipTransitionKinds]),
   tuning: pictureTuningSchema.optional(),
   motionSource: z.object({ offsetMs: z.number().int().nonnegative(), durationMs: z.number().int().positive() }).optional(),
   offsetMs: z.number().int().nonnegative(),
@@ -524,7 +562,7 @@ export const rundownItemSchema = z.object({
 export const rundownItemContentSchema = rundownItemSchema.pick({ editorTracks: true, visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24)], { error: issue => newerProjectMessage(issue.input) }),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25)], { error: issue => newerProjectMessage(issue.input) }),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -659,7 +697,7 @@ function isSafeProjectPath(value: string): boolean {
 export type LinkProjectSchemaVersion = z.infer<typeof linkProjectSchema>['schemaVersion'];
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
-export const latestSchemaVersion: LinkProjectSchemaVersion = 24;
+export const latestSchemaVersion: LinkProjectSchemaVersion = 25;
 function newerProjectMessage(version: unknown): string | undefined {
   if (typeof version === 'number' && version > latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
   return undefined;
@@ -724,6 +762,8 @@ function pictureSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2Ma
 }
 
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown' | 'vj' | 'pixelStage' | 'desk' | 'phosphorScene'>): LinkProjectSchemaVersion {
+  if (project.rundown.some(item => [item.cues, item.referenceMediaClips].some(clips =>
+    clips.some(clip => clip.effects?.some(e => isChoreography(e.kind) || e.tuning?.layers || e.tuning?.rhythm))))) return 25;
   if (project.phosphorScene || project.rundown.some(item => item.cues.some(cue => cue.durationMs !== undefined &&
     cue.actions.length > 0 && cue.actions.every(action => action.kind.startsWith('vj.'))))) return 24;
   const effects = pictureSchemaVersion(project);

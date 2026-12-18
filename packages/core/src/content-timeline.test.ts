@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, frameRatioKinds, frameRatios, type PictureTuning, addedMotionKinds, detailEffectKinds, clipTransitionKinds, gradeEffectKinds, linkActionSchema, linkManagedMediaEventSchema, particleEffectKinds, requiredSchemaVersion, textureEffectKinds, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
+import { choreographyEffects, DEFAULT_REFERENCE_CANVAS_TRANSFORM, frameRatioKinds, frameRatios, type PictureTuning, addedMotionKinds, detailEffectKinds, clipTransitionKinds, gradeEffectKinds, linkActionSchema, linkManagedMediaEventSchema, particleEffectKinds, requiredSchemaVersion, textureEffectKinds, splitEffectKinds, createEmptyLinkProject, parseLinkProject, type LinkCue, type LinkProject, type ReferenceMediaClip, type RundownItem, type VisualLayer } from '@tb/schema';
 import {
   editClipPicturesCommand, cutClipsAtCommand, placeClipBundleCommand, contentPlaceTaken, contentTimeRange, contentTrimBounds, impliedSceneEnds, moveContentCommand, normalizeContentTimeline, placeContentCommand,
   removeContentCommand, splitContentCommand, trimContentCommand, withContentTimeline
@@ -33,6 +33,29 @@ function project(item: Partial<RundownItem>, frameRate: LinkProject['timebase'][
   ], rundown: [{ id: 'song', title: '歌', enabled: true, notes: '', visualLayers: [], referenceMediaClips: [], cues: [], ...item }] });
 }
 const song = (value: LinkProject): RundownItem => value.rundown[0]!;
+
+it.each(choreographyEffects)('舞台效果 %s 保存在格式 25，跨切点按歌定位，退出后撤下', effect => {
+  const base = project({ visualLayers: [{id:'v',name:'视频', visible:true,locked:false}], referenceMediaClips:[
+    clip('first','video',0,30,'v'),clip('second','image',30,60,'v')
+  ] });
+  const add = editClipPicturesCommand('song',['first'],{effect, atMs:500,durationMs:2000});
+  const changed = parseLinkProject(JSON.parse(JSON.stringify(add.execute(base))));
+  expect(changed.schemaVersion).toBe(25);
+  expect(() => parseLinkProject({...changed,schemaVersion:24})).toThrow('必须使用 schema 25');
+  const output = new SceneOutputTimeline(changed,'song');
+  const read = (at:number) => output.at(at).media[0]?.transform?.choreography;
+  expect(read(14)).toBeUndefined();
+  expect(read(30)?.length).toBeGreaterThan(0);
+  expect(read(75)).toBeUndefined();
+  const middle = read(45);
+  expect(middle?.length).toBeGreaterThan(0);
+  expect(middle?.length).toBeLessThanOrEqual(4);
+  if (middle?.length===1 && !['queenEntrance','drumDrop','fairyDance','machineWake'].includes(effect))
+    expect(middle[0]).toMatchObject({phase:5000,elapsed:1000});
+  expect(read(17)).toBeDefined();
+  expect(read(45)).toEqual(middle);
+  expect(base.rundown[0]?.referenceMediaClips[0]?.effects).toBeUndefined();
+});
 
 it('特效按播放头选中切分后的片段，移动到另一段末尾也不退回片头', () => {
   const base = project({ visualLayers: [track('main')], referenceMediaClips: [

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rmdir, symlink, truncate, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
-import { createEmptyLinkProject, createLightingDocument, createLightingUserLibrary, parseLinkProject, serializeLinkProject, type LinkProject } from '@tb/schema';
+import { latestSchemaVersion, createEmptyLinkProject, createLightingDocument, createLightingUserLibrary, parseLinkProject, serializeLinkProject, type LinkProject } from '@tb/schema';
 import { loadMa2Sequence, storeMa2Sequence } from './ma2-sequence-snapshot';
 import { setPhosphorSceneCommand, demoDesk, deskEditCommand, editReferenceAudioCommand } from '@tb/core/link';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -86,7 +86,7 @@ describe('LinkProjectService', () => {
     const project = createEmptyLinkProject('排练');
     const fields = Object.fromEntries(Object.entries(project).filter(([key]) => key !== 'schemaVersion'));
     const original = JSON.stringify({ ...fields, rundown: [{ id: 'song', title: '节目', notes: '大段内容'.repeat(60_000),
-      pixelTrack: { width: 16, height: 16, cues: [] } }], schemaVersion: 25 });
+      pixelTrack: { width: 16, height: 16, cues: [] } }], schemaVersion: latestSchemaVersion + 1 });
     await writeFile(path, original);
     const service = new LinkProjectService();
     const reason = '请用创建它的版本打开';
@@ -100,7 +100,7 @@ describe('LinkProjectService', () => {
     expect(await readdir(directory)).toEqual(['现场.tblink']);
   });
 
-  it.each([[4, 20, 'wide'], [20, 21, 'tripleRows'], [4, 21, 'mono'], [21, 22, 'mirror']] as const)(
+  it.each([[4, 20, 'wide'], [20, 21, 'tripleRows'], [4, 21, 'mono'], [21, 22, 'mirror'], [24, 25, 'drumDrop']] as const)(
     '含特效的工程从 %i 升到 %i 前先确认并逐字备份，重新打开仍有 %s', async (previous, version, kind) => {
     const directory = await createTestDirectory(), path = join(directory, '特效.tblink');
     const service = new LinkProjectService(), old = { ...createEmptyLinkProject('舞台'), schemaVersion: previous };
@@ -118,7 +118,7 @@ describe('LinkProjectService', () => {
           actions: [{ kind: 'obs.setProgramScene', id: 's', label: '切换', sceneName: '侧面' }] }] : [],
         referenceMediaClips: [{ id: 'p', assetId: 'image', layerId: 'v', label: '舞台',
           startTimecode: {hours: 0, minutes: 0, seconds: 0, frames: 0}, durationMs: 3000, effects }] }] });
-    await expect(service.olderFormatFile(path, version)).resolves.toMatchObject({ pictureEffects: version === 22 ? 'camera' : version === 21 ? 'expanded' : true });
+    await expect(service.olderFormatFile(path, version)).resolves.toMatchObject({ pictureEffects: version === 25 ? 'choreography' : version === 22 ? 'camera' : version === 21 ? 'expanded' : true });
     await expect(service.save(path, project)).rejects.toThrow('需要确认');
     expect(await readFile(path, 'utf8')).toBe(original);
     await service.save(path, project, { replaceOlderFormat: true });
@@ -134,7 +134,7 @@ describe('LinkProjectService', () => {
     const directory = await createTestDirectory(), path = join(directory, '旧版.tblink');
     cleanupFiles.push(path);
     const old = createEmptyLinkProject('先打开的版本');
-    const future = JSON.stringify({ ...old, schemaVersion: 25 });
+    const future = JSON.stringify({ ...old, schemaVersion: latestSchemaVersion + 1 });
     await writeFile(path, serializeLinkProject(old));
     const service = new LinkProjectService(undefined, async (destination, content, beforeReplace) => {
       await writeFileAtomically(destination, content, async () => {

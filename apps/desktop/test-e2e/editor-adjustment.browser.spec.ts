@@ -100,7 +100,7 @@ for (const mode of ['offline', 'obs', 'proxy', 'fit', 'reopen']) test(mode === '
           <div className="cue-studio" data-inspector="true" style={{width:'calc(100vw - 224px)',height:'calc(100vh - 80px)', '--preview-inspector-width':'388px','--timeline-height':'300px'}}>
           <div className="timeline-workbench" data-editor-picture="true" style={{flex:1}}>
           <div className="editor-preview-row">
-            <EditorPlayer title={item.title}>
+            <EditorPlayer expandable title={item.title} source={null} transportHost={null}>
             <ReferenceStage obsStatus="${mode === 'proxy' ? 'connected' : 'disconnected'}" localMaterial={${mode === 'proxy'}} timelineIndex={index} timelineState={index.at(0)} outputCanvas={canvas}
               selectedClipId="p" playhead={playhead} activeMediaClipIds={new Set(['p'])} projectPath="C:/test.tblink"/>
             </EditorPlayer>

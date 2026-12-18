@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform texture2d matte;
+uniform texture2d history;
+uniform float mode;
+uniform float phase;
+uniform float seconds;
+uniform float power;
+uniform float pivotX;
+uniform float pivotY;
+uniform float aspect;
+uniform float radius;
+uniform float rotation;
+uniform float tint;
+uniform float guard;
+uniform float emitters;
+uniform float valid;
+uniform float saved;
+sampler_state tap { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
+struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+V VS(V v) { v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj); return v; }
+float4 readImage(float2 p) { return image.Sample(tap,p); }
+float4 readMask(float2 p) { return matte.Sample(tap,p); }
+float4 readOld(float2 p) { return history.Sample(tap,p); }
+// DANCE
+float4 PS(V v) : TARGET { return dance(v.uv); }
+technique Draw { pass { vertex_shader = VS(v); pixel_shader = PS(v); } }

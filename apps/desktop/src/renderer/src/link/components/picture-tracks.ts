@@ -1,4 +1,4 @@
-import { cameraPictures, clipEffectOffset, clipJunctions, effectLayout, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef, type TimelineStateIndex } from '@tb/core/link';
+import { danceSpan, peakFraction, songBeats, cameraPictures, clipEffectOffset, clipJunctions, effectLayout, playbackFramesPerSecond, timecodeToMilliseconds, type ClipEffect, type ContentRef, type TimelineStateIndex } from '@tb/core/link';
 import { isClipTransition, type ClipTransition, type PictureTuning, type LinkAction, type MtcFrameRate, type RundownItem } from '@tb/schema';
 import type { ClipGroup } from './clip-selection';
 import { effectName } from './picture-catalog';
@@ -17,13 +17,16 @@ type Effect = Extract<Block, { kind: 'effect' }>;
 type Landing = Span & { parent: ContentRef; locked: boolean };
 export type Span = { start: number; duration: number };
 export type Row = { id: string; renderKey?: string; locked: boolean; kind: Block['kind']; blocks: Block[] };
+export type DancePlacement = { duration?: number | undefined; beats?: number | undefined; peak?: boolean | undefined; tuning?: PictureTuning | undefined };
 export type PictureRows = {
+  hasBeats?: boolean;
+  align?: (block: Effect, beats: number, peak: boolean) => void;
   clearCrop?: (() => void) | undefined;
   inline: MaterialCut[];
   rows: Row[]; selected: Block | undefined; select: (block: Pick<Block, 'key' | 'parent'>, keys?: readonly string[]) => void;
   hasBlockFocus: boolean; selectedKeys: ReadonlySet<string>; selectEffects: (keys: readonly string[]) => void;
   landing: (atMs: number, block?: Effect, layerId?: string) => Landing | undefined;
-  addEffect: (effect: Effect['effect'], atMs: number, layerId?: string) => void;
+  addEffect: (effect: Effect['effect'], atMs: number, layerId?: string, placement?: DancePlacement) => void;
   configure: (block: Exclude<Block, { scene: Scene }>, kind: ClipEffect, tuning: PictureTuning, gesture?: string) => void;
   changeScene: (block: Extract<Block, { scene: Scene }>, name: string) => void;
   change: (block: Block, change: Span | 'remove' | 'toggle') => void;
@@ -143,7 +146,9 @@ export function pictureTrackIndex(rows: Row[]): TrackIndex {
 
 export function pictureRowActions(rows: Row[], selectedKey: string | readonly string[] | undefined, select: PictureRows['select'],
   group: ClipGroup, apply: (cueId: string, scene: Scene) => void, timeline: TimelineStateIndex | null,
-  rate: MtcFrameRate, report: (message: string) => void, selectedCueId?: string | null): PictureRows {
+  rate: MtcFrameRate, report: (message: string) => void, selectedCueId?: string | null, item?: RundownItem | null, read?: () => number): PictureRows {
+  const music = item && songBeats(item);
+  const beats = music?.state === 'ready' ? music.beats : [];
   const landing: PictureRows['landing'] = (atMs, block, layerId) => {
     const preferred = block?.parent.id ?? selectedCueId ?? (group.selected.size === 1 ? group.selected.values().next().value : undefined);
     const entry = timeline?.effectTarget(atMs, preferred, layerId);
@@ -152,11 +157,22 @@ export function pictureRowActions(rows: Row[], selectedKey: string | readonly st
     if (offset !== undefined) return { parent: { kind: 'camera' in entry.clip ? 'cue' : 'clip', id: entry.clip.id }, locked: !!entry.layer?.locked,
       start: Math.round(entry.startMs) + offset, duration: block?.duration ?? 3000 };
   };
-  const place = (effect: Effect['effect'], atMs: number, block?: Effect, layerId?: string, durationMs?: number) => {
+  const place = (effect: Effect['effect'], atMs: number, block?: Effect, layerId?: string, durationMs?: number, placement?: DancePlacement) => {
+    let tuning = placement?.tuning;
+    if (placement?.beats) {
+      const span = danceSpan(beats, atMs, placement.beats, placement.peak ? peakFraction(effect) : 0);
+      if (!span) return report('请先识别节拍或手动标出至少两拍');
+      if (span.start < 0) return report('前面没有足够的画面蓄力，请选择后一个拍点');
+      atMs = span.start;
+      durationMs = span.duration;
+      tuning = { ...tuning, rhythm: span.rhythm };
+    } else if (!block && placement?.duration) {
+      durationMs = placement.duration;
+    }
     const target = landing(atMs, block, layerId);
     if (!target) return report('这里没有画面，请把特效放在机位、图片或视频片段上');
     if (target.locked) return report('画面轨道已锁定，请先解锁');
-    const id = group.editPicture([target.parent.id], { effect, atMs: target.start, ...(durationMs !== undefined && { durationMs }),
+    const id = group.editPicture([target.parent.id], { effect, atMs: target.start, ...(tuning && { tuning }), ...(durationMs !== undefined && { durationMs }),
       ...(block && { moveFrom: { clipId: block.parent.id, effectId: block.id } }) });
     if (id) select({ parent: target.parent, key: JSON.stringify([target.parent.id, id]) });
   };
@@ -174,7 +190,12 @@ export function pictureRowActions(rows: Row[], selectedKey: string | readonly st
   const clearCrop = cropId && timeline?.sourceClip(cropId)?.canvasTransform.crop
     ? () => { if (!selected.locked) group.editPicture([cropId], { clearCrop: true }); } : undefined;
   return { rows: lanes, inline, clearCrop, selected, select, hasBlockFocus: keys.length > 0, selectedKeys, selectEffects, landing,
-    addEffect: (effect, atMs, layerId) => place(effect, atMs, undefined, layerId),
+    hasBeats: beats.length >= 2,
+    align(block, count, peak) {
+      if (!block.locked) place(block.effect, read?.() ?? block.start, block, undefined, undefined,
+        { beats: count, peak, tuning: block.tuning });
+    },
+    addEffect: (effect, atMs, layerId, placement) => place(effect, atMs, undefined, layerId, undefined, placement),
     configure(block, kind, tuning, gesture) {
       if (block.locked) return;
       group.editPicture(block.kind === 'effect' ? block.clipIds : [block.parent.id],

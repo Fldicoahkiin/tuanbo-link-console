@@ -1,4 +1,11 @@
 {
+  "vision": {
+    "ort.zip": ["https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.20.1/microsoft.ml.onnxruntime.directml.1.20.1.nupkg", "6763468507b7cfc777b1334b3e174c11a540ddacb7bd4354bc2e0ec89e56eec2"],
+    "pose_estimation_mediapipe_2023mar.onnx": ["https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/pose_estimation_mediapipe/pose_estimation_mediapipe_2023mar.onnx", "9d89c599319a18fb7d2e28451a883476164543182bafca5f09eb2cf767ed2f3f"],
+    "person_detection_mediapipe_2023mar.onnx": ["https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/person_detection_mediapipe/person_detection_mediapipe_2023mar.onnx", "47fd5599d6fa17608f03e0eb0ae230baa6e597d7e8a2c8199fe00abea55a701f"],
+    "pose_estimation.license": ["https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/pose_estimation_mediapipe/LICENSE", "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"],
+    "person_detection.license": ["https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/person_detection_mediapipe/LICENSE", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"]
+  },
   "obs": {
     "version": "32.2.2",
     "revision": "ba2f32bdf791005443988a4955e963663e16b1ed",

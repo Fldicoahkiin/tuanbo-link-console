@@ -80,10 +80,12 @@ onWindows('授权后文件不匹配不能报告安装成功', async () => {
 onWindows('一次授权安装缺失的媒体组件，已有预览不重复写入，授权后逐一核对', async () => {
   const binary = dll();
   const missing = Object.assign(new Error('missing'), { code: 'ENOENT' });
-  files.readFile.mockResolvedValueOnce(binary).mockResolvedValueOnce(binary)
-    .mockResolvedValueOnce(binary).mockRejectedValueOnce(missing)
-    .mockResolvedValueOnce(binary).mockRejectedValueOnce(missing)
-    .mockResolvedValueOnce(binary).mockResolvedValueOnce(binary);
+  files.readFile.mockResolvedValueOnce(binary).mockResolvedValueOnce(binary);
+  for (const file of obsPluginFiles.slice(1)) {
+    expect(file.module).toBe('tblink-media-source');
+    files.readFile.mockResolvedValueOnce(binary).mockRejectedValueOnce(missing);
+  }
+  for (let i=1; i<obsPluginFiles.length; i++) files.readFile.mockResolvedValueOnce(binary);
   files.mkdir.mockRejectedValue(Object.assign(new Error('denied'), { code: 'EACCES' }));
   const elevate = vi.fn().mockResolvedValue(undefined);
   const sources = obsPluginFiles.map(({ name }) => ({ name, source: name }));

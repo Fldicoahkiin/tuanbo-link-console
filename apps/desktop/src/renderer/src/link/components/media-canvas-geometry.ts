@@ -1,10 +1,18 @@
 import type { ReferenceCanvasTransform } from '@tb/schema';
 import { resizeCanvasScale } from './canvas-scale';
 
+export const CANVAS_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
+export type CanvasHandle = typeof CANVAS_HANDLES[number];
+export type ResizeDirection = { x: -1 | 0 | 1; y: -1 | 0 | 1 };
+
+export function resizeDirection(handle: CanvasHandle): ResizeDirection {
+  return { x: handle.includes('w') ? -1 : handle.includes('e') ? 1 : 0, y: handle.includes('n') ? -1 : handle.includes('s') ? 1 : 0 };
+}
+
 /** Resize in source-local coordinates, keeping the opposite handle stationary. */
 export function resizeMediaCanvas(input: {
   origin: ReferenceCanvasTransform;
-  direction: { x: -1 | 0 | 1; y: -1 | 0 | 1 };
+  direction: ResizeDirection;
   dx: number; dy: number;
   width: number; height: number;
   frameWidth: number; frameHeight: number;

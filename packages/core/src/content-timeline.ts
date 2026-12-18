@@ -1,5 +1,6 @@
 import { cropEffects, editEffect, type ClipEffect, type EffectEdit, type TransitionSide } from './clip-effects';
-import { isClipTransition, isShutterEffect, type ClipTransition } from '@tb/schema';
+import { recommendedBeats } from './picture-choreography';
+import { isChoreography, pictureTuningSchema, type PictureTuning, isClipTransition, isShutterEffect, type ClipTransition } from '@tb/schema';
 export type { ClipEffect, EffectEdit } from './clip-effects';
 import { outputLayers } from './editor-track-layout';
 import { IntervalIndex } from './interval-index';
@@ -498,7 +499,7 @@ export function effectLayout(clips: readonly PictureClipOwner[], junctions: Retu
   return { next, runs, room, owners: new Map(clips.map(clip => [clip.id, clip])) };
 }
 
-type AddEffect = { effect: Exclude<ClipEffect, ClipTransition>; atMs?: number; durationMs?: number;
+type AddEffect = { tuning?: PictureTuning; effect: Exclude<ClipEffect, ClipTransition>; atMs?: number; durationMs?: number;
   moveFrom?: { clipId: string; effectId: string } };
 
 function placeEffect(item: RundownItem, target: PictureClipOwner, edit: AddEffect, id: string, rate: MtcFrameRate,
@@ -516,7 +517,7 @@ function placeEffect(item: RundownItem, target: PictureClipOwner, edit: AddEffec
     if (!run || previous !== run.first || previous.kind !== edit.effect) throw new Error('特效已更改，请重新拖动');
   }
   const available = (layout?.room.get(target.id) ?? target.durationMs) - offset;
-  const duration = edit.durationMs ?? run?.duration ?? Math.min(3000, available);
+  const duration = edit.durationMs ?? run?.duration ?? Math.min(isChoreography(edit.effect) ? recommendedBeats(edit.effect)*500 : 3000, available);
   if (!Number.isInteger(duration) || duration <= 0 || duration > available) {
     throw new Error('这里的连续画面不够长，请往前移动特效或先缩短时长');
   }
@@ -534,6 +535,11 @@ function placeEffect(item: RundownItem, target: PictureClipOwner, edit: AddEffec
     const offsetMs = elapsed ? 0 : offset;
     const durationMs = Math.min(duration - elapsed, clip.durationMs - offsetMs);
     const part = { ...previous, id, kind: edit.effect, offsetMs, durationMs };
+    if (edit.tuning) part.tuning = pictureTuningSchema.parse(edit.tuning);
+    else if (run && run.duration !== duration && part.tuning?.rhythm) {
+      part.tuning = { ...part.tuning };
+      delete part.tuning.rhythm;
+    }
     if (clock || durationMs !== duration) part.motionSource = {
       offsetMs: (clock?.offsetMs ?? 0) + elapsed, durationMs: clock?.durationMs ?? duration
     };

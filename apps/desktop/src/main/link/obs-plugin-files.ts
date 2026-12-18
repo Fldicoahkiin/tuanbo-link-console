@@ -1,6 +1,7 @@
 // Fixed installation targets shared by normal and elevated setup. Publish the decoder before its loader.
 export const obsPluginFiles = [
   { module: 'tblink-realtime-preview', name: 'tblink-realtime-preview.dll', directory: 'native-preview' },
+  { module: 'tblink-media-source', name: 'tblink-vision.tbdll', directory: 'media-source' },
   { module: 'tblink-media-source', name: 'tblink-media-ffmpeg62.tbdll', directory: 'media-source' },
   { module: 'tblink-media-source', name: 'tblink-media-source.dll', directory: 'media-source' }
 ] as const;

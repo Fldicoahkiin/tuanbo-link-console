@@ -94,15 +94,46 @@ run(compiler, [...flags, join(root, 'loader.c'), '-o', join(root, 'tblink-media-
 // Embed the same shader in the portable module and its reproducible source archive.
 const shader = await readFile(join(root, 'particles.effect'), 'utf8');
 await writeFile(join(work, 'particles.h'), shader.split(/\r?\n/).map(line => JSON.stringify(line + '\n')).join('\n'));
-const include = [root, work, join(source, 'libobs'), join(source, 'deps/w32-pthreads'), join(source, 'shared/media-playback'), join(source, decoder), join(deps, 'include')];
+const vision = join(upstream, 'vision');
+await mkdir(vision, { recursive: true });
+await Promise.all(Object.entries(lock.vision).map(async ([file, [url, expected]]) => {
+  const target = join(work, file);
+  const bundled = resolve(root, '../../../upstream/vision', file);
+  if (existsSync(bundled)) await cp(bundled, target);
+  const ok = async () => existsSync(target) && createHash('sha256').update(await readFile(target)).digest('hex') === expected;
+  if (!await ok()) {
+    run('curl.exe', ['--fail', '-LsS', '--connect-timeout', '20', '--max-time', '1200', '--retry', '3', url, '-o', target]);
+    if (!await ok()) throw new Error(file + ' SHA-256 不匹配');
+  }
+  await cp(target, join(vision, file));
+}));
+run('tar.exe', ['-xf', join(work, 'ort.zip'), '-C', work, 'build/native/include/onnxruntime_c_api.h',
+  'LICENSE', 'ThirdPartyNotices.txt', 'runtimes/win-x64/native/onnxruntime.dll']);
+for (const name of ['LICENSE', 'ThirdPartyNotices.txt']) await cp(join(work, name), join(vision, name));
+await cp(join(work, 'runtimes/win-x64/native/onnxruntime.dll'), join(root, 'tblink-vision.tbdll'));
+const rc = join(work, 'vision.rc');
+await writeFile(rc, ['person_detection', 'pose_estimation'].map((model, i) =>
+  (101+i) + ' RCDATA "' + model + '_mediapipe_2023mar.onnx' + '"').join('\n') + '\n');
+const resources = join(work, 'vision.res');
+run(compiler, ['rc', '/I', work, '/fo', resources, rc]);
+const portable = (await readFile(join(root, 'dance-shader.ts'), 'utf8')).trim();
+const prefix = 'export const danceSource = `';
+if (!portable.startsWith(prefix) || !portable.endsWith('`;')) throw new Error('舞台效果缺少共享着色器');
+const program = portable.slice(prefix.length, -2)
+  .replace(/\bvec([234])\b/g, 'float$1').replaceAll('mix(', 'lerp(').replaceAll('fract(', 'frac(')
+  .replaceAll('atan(', 'atan2(');
+const sourceShader = (await readFile(join(root, 'dance.effect'), 'utf8')).replace('// DANCE', program);
+await writeFile(join(work, 'dance.h'), sourceShader.split(/\r?\n/).map(line => JSON.stringify(line + '\n')).join('\n'));
+await writeFile(join(work, 'dance.effect'), sourceShader);
+const include = [root, work, join(work, 'build/native/include'), join(source, 'libobs'), join(source, 'deps/w32-pthreads'), join(source, 'shared/media-playback'), join(source, decoder), join(deps, 'include')];
 run(compiler, [...flags, '-DPTW32_STATIC_LIB', '-include', join(root, 'compiler-atomics.h'), ...include.flatMap(dir => ['-I', dir]),
-  join(root, 'module.c'), join(root, 'motion-trail.c'), join(root, 'particles.c'), ...['media.c', 'decode.c', 'cache.c', 'media-playback.c'].map(file => join(source, decoder, file)),
+  join(root, 'module.c'), join(root, 'motion-trail.c'), join(root, 'particles.c'), join(root, 'dance.c'), join(root, 'vision.c'), resources, ...['media.c', 'decode.c', 'cache.c', 'media-playback.c'].map(file => join(source, decoder, file)),
   join(source, 'plugins/obs-ffmpeg/obs-ffmpeg-source.c'), ...imports, ...libraries.map(name => join(deps, 'lib', name + '.lib')),
   '-o', join(root, 'tblink-media-ffmpeg62.tbdll')]);
 
 const recipes = join(bundle, 'tools/obs/media-source');
 await mkdir(recipes, { recursive: true });
-const recipeFiles = ['build.mjs', 'source-lock.json', 'loader.c', 'module.c', 'motion-trail.c', 'particles.c', 'particles.effect', 'obsconfig.h', 'compiler-atomics.h',
+const recipeFiles = ['build.mjs', 'source-lock.json', 'loader.c', 'module.c', 'motion-trail.c', 'particles.c', 'particles.effect', 'dance.c', 'dance-shader.ts', 'dance.effect', 'vision.c', 'vision.h', 'obsconfig.h', 'compiler-atomics.h',
   'obs.def', 'w32-pthreads.def', 'exact-seek.patch', 'README.md', 'COPYING'];
 for (const file of recipeFiles) {
   await cp(join(root, file), join(recipes, file));

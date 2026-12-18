@@ -7,12 +7,13 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import { obsItemPicture } from './obs-live-geometry';
 import { applyMaterialGesture, canvasTransformFromObs, stagePlacement, type LinkObsInventory, type ResolvedTimelineClip, type ResolvedTimelineState, type TimelineStateIndex } from '@tb/core/link';
 import type { LinkMediaAsset, OutputCanvas, ReferenceCanvasTransform, ReferenceMediaClip } from '@tb/schema';
+import { DanceMaterial } from './DancePreview';
 import { StagePlaceholder } from './StagePlaceholder';
 import { Boxes, RadioTower, Volume2 } from 'lucide-react';
 import { linkDesktopViewModel } from '../view-models/link-desktop-view-model';
 import { OBS_DRAG_TYPE, parseObsResource, type ObsResource } from './resource-library-model';
 import { snapCanvasAxis } from './canvas-snap';
-import { resizeMediaCanvas } from './media-canvas-geometry';
+import { CANVAS_HANDLES, resizeDirection, resizeMediaCanvas, type CanvasHandle, type ResizeDirection } from './media-canvas-geometry';
 import { ObsPreviewLayer } from './ObsPreviewLayer';
 import { StageMediaContextMenu } from './StageMediaContextMenu';
 import { usePreviewMediaLifecycle } from './usePreviewMediaLifecycle';
@@ -284,6 +285,7 @@ function MediaCanvasLayer(props: {
   const [preview, setPreview] = useState<ReferenceCanvasTransform | null>(null);
   const gesture = useRef<CanvasGesture | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
   usePreviewMediaLifecycle(videoRef, url);
   const startMs = props.startMs;
   const onPlaybackError = props.onPlaybackError;
@@ -382,7 +384,7 @@ function MediaCanvasLayer(props: {
     left: `${-crop.left / shownWidth * 100}%`, top: `${-crop.top / shownHeight * 100}%`,
     width: `${100 / shownWidth}%`, height: `${100 / shownHeight}%`
   };
-  return <button className={`stage-media-layer ${props.selected ? 'is-selected' : ''} ${props.locked ? 'is-locked' : ''}`} style={style} onContextMenu={props.onContextMenu} onPointerDown={(event) => beginGesture(event, 'move')} onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={cancelGesture}>
+  return <button data-picture-clip={props.clip.id} className={`stage-media-layer ${props.selected ? 'is-selected' : ''} ${props.locked ? 'is-locked' : ''}`} style={style} onContextMenu={props.onContextMenu} onPointerDown={(event) => beginGesture(event, 'move')} onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={cancelGesture}>
     {url && props.asset.kind !== 'audio' ? <span className="stage-media-picture" style={pictureStyle}><span className="stage-media-source" style={sourceStyle}><StageColor color={placement.color} split={placement.split} texture={placement.texture} detail={placement.detail}>
     {props.asset.kind === 'video' ? <video
       ref={videoRef}
@@ -402,7 +404,9 @@ function MediaCanvasLayer(props: {
         else props.onPlaybackError(`视频读取失败：${props.asset.name}`);
       }}
       onLoadedData={event => { if (proxy && event.currentTarget.videoWidth) props.onPlaybackError(null); }}
-    /> : <img src={url} alt={props.asset.name} />}
+    /> : <img ref={imageRef} src={url} alt={props.asset.name} />}
+    {!hidden && placement.choreography?.some(f=>f.mode>=8 && f.mode!==26) && <DanceMaterial frames={placement.choreography}
+      image={imageRef} video={videoRef} report={onPlaybackError} />}
     </StageColor>{!hidden && placement.particles && <StageParticles {...placement.particles} />}</span></span> : null}
     {url && props.asset.kind === 'audio' ? <div className="stage-audio-layer"><Volume2 /><strong>{props.asset.name}</strong></div> : null}
     {!url ? <span className="preview-loading">正在准备可编辑预览：{props.asset.name}…</span> : null}
@@ -411,15 +415,7 @@ function MediaCanvasLayer(props: {
   </button>;
 }
 
-type CanvasHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
-type ResizeDirection = { x: -1 | 0 | 1; y: -1 | 0 | 1 };
 type CanvasGesture = { mode: 'move' | 'resize'; pointerId: number; startX: number; startY: number; origin: ReferenceCanvasTransform; latest: ReferenceCanvasTransform; direction: ResizeDirection };
-
-const CANVAS_HANDLES: CanvasHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
-
-function resizeDirection(handle: CanvasHandle): ResizeDirection {
-  return { x: handle.includes('w') ? -1 : handle.includes('e') ? 1 : 0, y: handle.includes('n') ? -1 : handle.includes('s') ? 1 : 0 };
-}
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));

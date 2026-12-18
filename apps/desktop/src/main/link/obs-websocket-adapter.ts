@@ -6,7 +6,7 @@ import { ObsSourceManager } from './obs-source-manager';
 import { ObsMediaScenes } from './obs-media-scenes';
 import { ObsVjEngine } from './obs-vj-engine';
 import type { VjFrameTarget } from '@tb/schema';
-import { PARTICLE_FILTER_KIND, SHUTTER_FILTER_KIND } from './obs-picture-layout';
+import { DANCE_FILTER_KIND, PARTICLE_FILTER_KIND, SHUTTER_FILTER_KIND } from './obs-picture-layout';
 import { EXACT_OBS_VIDEO, type MediaCollectionCopy } from './obs-media-collection';
 import { MemoryMaterialOwnLooks, type MaterialOwnLooks } from './obs-material-own-looks';
 import type { ObsEditorPreview } from './obs-editor-preview';
@@ -37,6 +37,7 @@ export type ObsConnectionSnapshot = {
   connection: number;
   connectedAddress?: string;
   revision: number;
+  choreography?: 'ready' | 'missing' | 'unknown';
   particles?: 'ready' | 'missing' | 'unknown';
   slowShutter?: 'ready' | 'missing' | 'unknown';
   videoPositioning?: 'ready' | 'component' | 'collection' | 'unsupported';
@@ -263,20 +264,22 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.assertConnected();
     const connection = this.connection;
     if (!this.availableRequests.has('GetSourceFilterKindList')) {
-      this.updateSnapshot({ slowShutter: 'unknown', particles: 'unknown' });
+      this.updateSnapshot({ slowShutter: 'unknown', particles: 'unknown', choreography: 'unknown' });
       return;
     }
     try {
       const list = await this.request(() => this.client.call('GetSourceFilterKindList'), '检查 OBS 慢门和粒子滤镜');
       this.requireCurrentConnection(connection);
       const particles = list.sourceFilterKinds.includes(PARTICLE_FILTER_KIND);
-      this.mediaScenes.configureParticleFilter(particles);
+      const dance = list.sourceFilterKinds.includes(DANCE_FILTER_KIND);
+      this.mediaScenes.configureParticleFilter(particles, dance);
       this.updateSnapshot({
         slowShutter: list.sourceFilterKinds.includes(SHUTTER_FILTER_KIND) ? 'ready' : 'missing',
+        choreography: dance ? 'ready' : 'missing',
         particles: particles ? 'ready' : 'missing'
       });
     } catch (error) {
-      if (connection === this.connection && this.snapshot.status === 'connected') this.updateSnapshot({ slowShutter: 'unknown', particles: 'unknown' });
+      if (connection === this.connection && this.snapshot.status === 'connected') this.updateSnapshot({ slowShutter: 'unknown', particles: 'unknown', choreography: 'unknown' });
       throw error;
     }
   }
@@ -1125,6 +1128,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       delete this.snapshot.videoPositioning;
       delete this.snapshot.slowShutter;
       delete this.snapshot.particles;
+      delete this.snapshot.choreography;
     }
     const snapshot = this.getSnapshot();
     for (const listener of this.listeners) listener(snapshot);

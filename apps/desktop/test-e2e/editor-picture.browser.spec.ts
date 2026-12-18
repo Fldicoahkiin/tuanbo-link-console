@@ -458,3 +458,34 @@ test('视频切点多选后加特效不复制到其他已选片段的开头', as
   await expect(page.getByLabel('开始位置')).toHaveValue('2.5');
   await expect(page.getByLabel('持续时间')).toHaveValue('0.5');
 });
+
+test('视频切点舞台预设可预览、收藏、调关键帧并保存到本机', async ({page})=>{
+  const library=page.getByLabel('画面特效');
+  await library.getByRole('button',{name:'动态示例'}).click();
+  await page.getByLabel('搜索特效').fill('重鼓炸场');
+  const hit=library.getByRole('button',{name:'重鼓炸场',exact:true});
+  await hit.hover();
+  await expect(library.getByText('重鼓炸场 · 推荐 2 拍')).toBeVisible();
+  await expect.poll(()=>library.locator('canvas').evaluate((el: HTMLCanvasElement)=>
+    el.getContext('2d')!.getImageData(12,10,1,1).data[3])).toBe(255);
+  await library.getByRole('checkbox',{name:'收藏重鼓炸场'}).click();
+  await page.getByLabel('特效分类').selectOption('收藏');
+  await page.evaluate('window.rulerPosition(500)');
+  await hit.click();
+  await expect(page.getByLabel('持续时间',{exact:true})).toHaveValue('1');
+  await page.getByLabel('效果层',{exact:true}).selectOption('1');
+  const end = page.getByLabel('单层结束');
+  await end.selectText();
+  await end.pressSequentially('85');
+  await end.press('Enter');
+  await expect(end).toHaveValue('85');
+  await page.getByRole('button',{name:'添加关键帧'}).click();
+  await expect(page.getByLabel('编辑关键帧')).toHaveValue('50');
+  await page.getByLabel('本机预设名').fill('副歌测试');
+  await page.getByRole('button',{name:'保存预设'}).click();
+  await page.getByLabel('搜索特效').fill('');
+  await page.getByLabel('特效分类').selectOption('我的预设');
+  await library.getByRole('button',{name:'副歌测试',exact:true}).hover();
+  await expect(library.locator('.dance-sample')).toHaveText('副歌测试');
+  await expect(page.getByLabel('片段属性').getByText(/编译失败|无法使用显卡|ERROR:/)).toHaveCount(0);
+});

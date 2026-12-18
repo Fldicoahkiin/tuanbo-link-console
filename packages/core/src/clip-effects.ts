@@ -1,4 +1,5 @@
-import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, detailEffectKinds, gradeEffectKinds, isClipTransition, isFrameRatio, pictureTuningSchema, type PictureTuning, isShutterEffect, isParticleEffect, textureEffectKinds, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
+import { danceLayers, danceFrames, rhythmProgress } from './picture-choreography';
+import { isChoreography, DEFAULT_REFERENCE_CANVAS_TRANSFORM, detailEffectKinds, gradeEffectKinds, isClipTransition, isFrameRatio, pictureTuningSchema, type PictureTuning, isShutterEffect, isParticleEffect, textureEffectKinds, splitEffectKinds, type ClipFrameTransform, type ClipTransition, type LinkMediaAsset, type MtcFrameRate, type ReferenceCanvasTransform, type ReferenceMediaClip } from '@tb/schema';
 import { firstAfter } from './interval-index';
 import { NEUTRAL_ADJUSTMENT, quarterTurn, withLookParts, type PictureAdjustment } from './media-obs-transform';
 import { millisecondsToFrameNumber, playbackFramesPerSecond } from './mtc-timecode';
@@ -16,7 +17,7 @@ export function cropEffects(clip: Pick<ReferenceMediaClip, 'effects'>, deltaMs: 
     const end = Math.min(durationMs, effect.offsetMs + effect.durationMs - deltaMs);
     if (end <= start) return [];
     const cropped = { ...effect, offsetMs: start, durationMs: end - start };
-    if ((isMotion(effect.kind) || isHeld(effect.kind)) && cropped.durationMs !== effect.durationMs) {
+    if ((isChoreography(effect.kind) || isMotion(effect.kind) || isHeld(effect.kind)) && cropped.durationMs !== effect.durationMs) {
       cropped.motionSource = {
         offsetMs: (effect.motionSource?.offsetMs ?? 0) + start + deltaMs - effect.offsetMs,
         durationMs: effect.motionSource?.durationMs ?? effect.durationMs
@@ -304,7 +305,8 @@ function transitionLook(kind: ClipTransition, base: ReferenceCanvasTransform, t:
 export function pictureControls(kind: ClipEffect) {
   const animated = isClipTransition(kind) || isMotion(kind);
   return {
-    strength: animated || isGrade(kind) || isTexture(kind) || isParticleEffect(kind), curve: animated,
+    rhythm: animated || isChoreography(kind), layers: isChoreography(kind),
+    strength: isChoreography(kind) || animated || isGrade(kind) || isTexture(kind) || isParticleEffect(kind), curve: animated,
     particleSpeed: isParticleEffect(kind),
     framing: isFrameRatio(kind), dimensions: isFrameRatio(kind), manualCrop: isFrameRatio(kind),
     exposures: isShutterEffect(kind), zoom: isSplit(kind),
@@ -313,7 +315,7 @@ export function pictureControls(kind: ClipEffect) {
 }
 
 function animatedEffect(effect: Effect | TransitionSide) {
-  return isMotion(effect.kind) || isClipTransition(effect.kind) ||
+  return isChoreography(effect.kind) || isMotion(effect.kind) || isClipTransition(effect.kind) ||
     (isFrameRatio(effect.kind) && (effect.tuning?.framing ?? 'hold') !== 'hold');
 }
 
@@ -370,7 +372,12 @@ function effectLook(effect: Effect | TransitionSide, base: ClipFrameTransform, a
   if (isGrade(effect.kind)) return amount ? gradedLook(base, grades[effect.kind], amount) : base;
   const time = elapsedMs + (effect.motionSource?.offsetMs ?? 0);
   const duration = effect.motionSource?.durationMs ?? effect.durationMs;
-  const t = clamp(time / duration, 0, 1);
+  const t = rhythmProgress(clamp(time / duration, 0, 1), tuning?.rhythm);
+  if (isChoreography(effect.kind)) {
+    const layers = tuning?.layers ?? danceLayers(effect.kind);
+    const frames = danceFrames(effect.id, layers, t, duration, amount);
+    return frames.length ? { ...base, choreography: [...(base.choreography ?? []), ...frames] } : base;
+  }
   if (isFrameRatio(effect.kind)) {
     const end = lastFrame && (effect.motionSource?.offsetMs ?? 0) + effect.durationMs >= duration;
     const progress = end && time > 0 ? 1 : t;

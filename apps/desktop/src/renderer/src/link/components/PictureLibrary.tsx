@@ -1,4 +1,8 @@
-import { ArrowRightLeft, Blend, Check, GalleryHorizontalEnd, Plus, RefreshCw, ScanLine, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { peakFraction, recommendedBeats } from '@tb/core/link';
+import { choreographyEffects, isChoreography, type ChoreographyEffect, type PictureTuning } from '@tb/schema';
+import { danceUses, danceLengths, useDanceLibrary } from './dance-library';
+import { DancePreview } from './DancePreview';
+import { Star, Trash2, ArrowRightLeft, Blend, Check, GalleryHorizontalEnd, Plus, RefreshCw, ScanLine, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { AssetSearch } from './AssetSearch';
 import { catalog, cuts, effects, isChoice } from './picture-catalog';
 import { useState, type DragEvent } from 'react';
@@ -6,7 +10,7 @@ import type { ClipEffect } from '@tb/core/link';
 import { isClipTransition, stageEffectKinds, type ClipTransition, type LinkAction } from '@tb/schema';
 import { Button, IconButton, Select, WithUnit } from '../ui';
 import { PropertyNumberInput } from './PropertyNumberInput';
-import { CUT_DRAG, EFFECT_DRAG, type PictureRows } from './picture-tracks';
+import { CUT_DRAG, EFFECT_DRAG, type PictureRows, type DancePlacement } from './picture-tracks';
 import { sceneTransition } from './scene-transition';
 import type { ClipGroup } from './clip-selection';
 import type { EditorPlayhead } from './editor-playhead';
@@ -16,7 +20,8 @@ export type PictureTools = {
   locked: boolean;
   clipName: string | undefined;
   clipCount: number;
-  applyEffect: (effect: Exclude<ClipEffect, ClipTransition>) => void;
+  hasBeats?: boolean | undefined;
+  applyEffect: (effect: Exclude<ClipEffect, ClipTransition>, placement?: DancePlacement) => void;
   material: { effect: ClipTransition; duration: number; trackHidden: boolean; before: number } | undefined;
   transitionLocked: boolean;
   applyMaterial: (kind: ClipTransition | null, durationMs: number) => void;
@@ -31,7 +36,8 @@ export function selectedPictureTools(target: Pick<PictureTools, 'scene' | 'locke
       const id = applyScene(action);
       if (id && action.transition) panel.select({ parent: { kind: 'cue', id }, key: JSON.stringify([id, action.id]) });
     },
-    applyEffect: effect => panel.addEffect(effect, playhead.read()),
+    hasBeats: panel.hasBeats,
+    applyEffect: (effect, placement) => panel.addEffect(effect, playhead.read(), undefined, placement),
     applyMaterial: (transition, durationMs) => {
       const ids = [...group.selected];
       const result = group.editPicture(ids, { transition, durationMs });
@@ -45,18 +51,21 @@ export function selectedPictureTools(target: Pick<PictureTools, 'scene' | 'locke
 }
 
 type Choice = keyof typeof catalog;
-const newEffects = new Set<Choice>(stageEffectKinds);
+const newEffects = new Set<Choice>([...stageEffectKinds,...choreographyEffects]);
 
 function usePictureFilter<T extends Choice>(label: string, kinds: readonly T[]) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
+  const library = useDanceLibrary(s => s.data);
+  const special = category === '收藏' ? library.favorites : category === '最近' ? library.recent : danceUses[category];
   const groups = [...new Set(kinds.map(kind => catalog[kind][0]))];
   const raw = query.trim().normalize('NFKC').replace(/(\d)\s*[xX×比:/]\s*(?=\d)/g, '$1:');
   const text = raw.replaceAll('3', '三').replaceAll('2', '双').replaceAll('4', '四').replaceAll('9', '九')
     .replaceAll('出场', '退场').replaceAll('进场', '入场');
   const matches = groups.flatMap(group => {
-    if (category && category !== '新增' && category !== group) return [];
+    if (!special && category && category !== '新增' && category !== group) return [];
     const items = kinds.filter(kind => {
+      if (special && !special.includes(kind)) return false;
       if (category === '新增' && !newEffects.has(kind)) return false;
       const [section, name, , help] = catalog[kind];
       return section === group && (!text || [section, name, help].some(value => value.includes(raw) || (section !== '裁幅' && value.includes(text))));
@@ -68,10 +77,16 @@ function usePictureFilter<T extends Choice>(label: string, kinds: readonly T[]) 
     <Select width="auto" aria-label={label + '分类'} value={category} onChange={event => setCategory(event.currentTarget.value)}>
       <option value="">全部</option>
       {kinds.some(kind => newEffects.has(kind)) && <option value="新增">新增</option>}
+      {label==='特效' && <><option>收藏</option><option>最近</option><option>我的预设</option>
+        <optgroup label="按用途">{Object.keys(danceUses).map(k=><option key={k}>{k}</option>)}</optgroup></>}
       {groups.map(group => <option key={group}>{group}</option>)}
     </Select>
   </div></div>;
-  return { controls, matches, key: category + '/' + raw };
+  if (category==='最近' && matches.length) {
+    const items=matches.flatMap(m=>m.items).sort((a,b)=>library.recent.indexOf(a)-library.recent.indexOf(b));
+    matches.splice(0,matches.length,{group:'最近',items});
+  }
+  return { controls, matches, category, raw, key: category + '/' + raw };
 }
 
 function PictureGroups<T extends Choice>({ matches, render }: {
@@ -97,8 +112,13 @@ export function dragLibraryEffect(event: DragEvent<HTMLElement>, panel: PictureR
   if (!target || target.locked || locked) { data.dropEffect = 'none'; return true; }
   data.dropEffect = 'copy';
   if (event.type === 'drop') {
-    const kind = data.getData(EFFECT_DRAG);
-    if (isChoice(kind) && !isClipTransition(kind)) { panel?.addEffect(kind, target.start, layerId); focus(); }
+    const [kind='', length='',anchor='',preset=''] = data.getData(EFFECT_DRAG).split('|');
+    const saved=useDanceLibrary.getState().data.saved.find(s=>s.kind===kind && encodeURIComponent(s.name)===preset);
+    const beats=Number(length);
+    if (isChoice(kind) && !isClipTransition(kind)) {
+      panel?.addEffect(kind,target.start,layerId,{ beats,peak:anchor==='peak',tuning:saved?.tuning,duration:saved?.duration });
+      remember(kind); focus();
+    }
   } else lane.style.setProperty('--effect-x', target.start * scale / 1000 + 'px');
   return true;
 }
@@ -120,18 +140,55 @@ function PictureChoice({ icon: Icon, name, help, active, disabled, choose, drag,
   </Button>;
 }
 
+function remember(kind:string) {
+  useDanceLibrary.getState().edit(s=>({...s,recent:[kind,...s.recent.filter(k=>k!==kind)].slice(0,12)}));
+}
+
 export function EffectLibrary({ tools }: { tools: PictureTools }) {
   const filter = usePictureFilter('特效', effects);
+  const [length,setLength]=useState(0);
+  const [peak,setPeak]=useState(false);
+  const [demo,setDemo]=useState(false);
+  const [sample,setSample]=useState<{kind:ChoreographyEffect; name?:string; tuning?:PictureTuning; duration?:number} | null>({kind:'sparkJets'});
+  const {data,edit,error}=useDanceLibrary();
   const message = tools.locked ? '请先解锁选中的轨道' : '点击从当前时间开始，或直接拖入';
+  const beats=tools.hasBeats?length:0;
+  const drag=(kind:string,preset='')=>beats || preset?[kind,beats,peak?'peak':'start',encodeURIComponent(preset)].join('|'):kind;
   return <section className="picture-library" aria-label="画面特效">
     <div className="picture-target"><span role="status" title={message}>{message}</span></div>
     {filter.controls}
+    <div className="dance-line dance-tools">
+      <Button size="sm" variant="ghost" aria-pressed={demo} onClick={()=>setDemo(!demo)}>{demo?'收起示例':'动态示例'}</Button>
+      {tools.hasBeats ? <>
+        <Select aria-label="新特效时长" value={beats} onChange={e=>setLength(Number(e.currentTarget.value))}>
+          <option value={0}>自由</option>{danceLengths.map(n=><option key={n} value={n}>{n} 拍</option>)}
+        </Select>
+        {beats>0 && <Button size="sm" aria-pressed={peak} title="对齐最近的节拍" onClick={()=>setPeak(!peak)}>{peak?'爆发':'起点'}</Button>}
+      </> : <span>识别后可对拍</span>}
+    </div>
+    {demo && <div className="dance-sample">{sample ? <>
+      <DancePreview kind={sample.kind} tuning={sample.tuning} duration={sample.duration ?? recommendedBeats(sample.kind)*500} />
+      <span>{sample.name ?? catalog[sample.kind][1]+' · 推荐 '+recommendedBeats(sample.kind)+' 拍'}</span>
+    </> : <><div className="dance-placeholder" /><span>指向舞台特效查看示例</span></>}</div>}
+    {error && <p role="alert">{error}</p>}
     <div className="picture-choices" key={filter.key}>
+      {filter.category==='我的预设' ? <>
+        {!data.saved.length && <p>选中舞台效果后，可以在右侧保存本机预设。</p>}
+        {data.saved.filter(s=>s.name.includes(filter.raw)).map(s=><div key={s.name} className="dance-entry" onMouseEnter={()=>{if(demo)setSample(s);}} onFocus={()=>{if(demo)setSample(s);}}>
+          <PictureChoice icon={catalog[s.kind][2]} name={s.name} help={catalog[s.kind][3]} dragType={EFFECT_DRAG}
+            drag={drag(s.kind,s.name)} disabled={tools.locked} choose={()=>{tools.applyEffect(s.kind,{beats,peak,tuning:s.tuning,duration:s.duration});remember(s.kind);}} />
+          <IconButton size="sm" label={'删除预设'+s.name} icon={Trash2} onClick={()=>edit(l=>({...l,saved:l.saved.filter(v=>v.name!==s.name)}))} />
+        </div>)}</> :
       <PictureGroups matches={filter.matches} render={kind => {
         const [, name, icon, help] = catalog[kind];
-        return <PictureChoice key={kind} name={name} icon={icon} help={help} dragType={EFFECT_DRAG}
-          drag={kind} disabled={tools.locked} choose={() => tools.applyEffect(kind)} />;
-      }} />
+        const favorite=data.favorites.includes(kind);
+        const show=()=>{if(demo)setSample(isChoreography(kind)?{kind}:null);};
+        return <div className="dance-entry" key={kind} onMouseEnter={show} onFocus={show}>
+          <PictureChoice name={name} icon={icon} help={help+' · 推荐 '+recommendedBeats(kind)+' 拍'+(peakFraction(kind)?' · 可对齐爆发点':'')} dragType={EFFECT_DRAG}
+            drag={drag(kind)} disabled={tools.locked} choose={()=>{tools.applyEffect(kind,{beats,peak});remember(kind);}} />
+          <IconButton size="sm" role="checkbox" aria-checked={favorite} label={(favorite?'取消收藏':'收藏')+name} icon={Star} onClick={()=>edit(s=>({...s,favorites:favorite?s.favorites.filter(k=>k!==kind):[kind,...s.favorites]}))} />
+        </div>;
+      }} />}
       <p>可拖到机位、图片或视频的任意位置。拖动色块可跨过同轨切点，拖动两端可调时长。</p>
     </div>
   </section>;

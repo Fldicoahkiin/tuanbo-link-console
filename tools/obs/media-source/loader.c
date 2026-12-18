@@ -54,6 +54,8 @@ __declspec(dllexport) void obs_module_unload(void)
     if (backend) {
         void (*release)(void) = (void *)GetProcAddress(backend, "tblink_particles_release");
         if (release) release();
+        void (*stop)(void) = (void *)GetProcAddress(backend, "dance_stop");
+        if (stop) stop();
         FreeLibrary(backend);
         backend = NULL;
     }

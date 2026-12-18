@@ -294,7 +294,7 @@ export function CueWorkspace({ softwareDesk, resourceMenu, pixelView = 'mix', wo
 
   const clipGroup = { ...workspaceActions.clipGroup, selected, select: selectClips };
   const blocks = pictureRowActions(rows, selectedBlocks ?? selectedBlock, selectBlock, clipGroup, (id, scene) => { if (item) runCommand(replaceActionCommand(item.id, id, scene)); },
-    timelineIndex, project.timebase.frameRate, message => notify(message, 'error'), selectedCueId);
+    timelineIndex, project.timebase.frameRate, message => notify(message, 'error'), selectedCueId, item, playhead.read);
   const selectedPixelId = pixelOpen && !selectedClipId && !selectedCueId && !audioEditor.selected && !lightingSelection ? pixelId : null;
   const splitTimeline = dedicatedStage ? stageTab !== 'screen' : lampDesk || pictureLayout;
   const canvas = obsCanvas ?? project.outputCanvas;

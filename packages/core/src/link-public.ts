@@ -29,6 +29,7 @@ export * from './pixel-cue-frame-update';
 export * from './project-version-change';
 export * from './managed-media-timeline';
 export * from './media-obs-transform';
+export * from './picture-choreography';
 export { compileClipLooks, pictureControls } from './clip-effects';
 export * from './content-timeline';
 export * from './vj-engine';
