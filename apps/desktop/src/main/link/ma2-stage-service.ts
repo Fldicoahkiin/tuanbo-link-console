@@ -1,4 +1,3 @@
-import { installedFactoryEffects } from './ma2-effect-library-file';
 import { createHash, randomUUID } from 'node:crypto';
 import { createGunzip } from 'node:zlib';
 import { Writable } from 'node:stream';
@@ -248,10 +247,6 @@ export class Ma2StageService {
       this.rig = { snapshot, directory: dir, generation };
       return snapshot;
     });
-  }
-  async selectedLibrary() {
-    const { directory } = this.connect('selection');
-    return installedFactoryEffects(await directory());
   }
   createPresetMaterial(request: import('@tb/schema').PresetMaterialRequest) {
     const { version, run, edit } = this.connect('selection');

@@ -48,23 +48,25 @@ export class Ma2DataDirectory {
   }
 }
 
-/** The data directory under `root` (ProgramData\MA Lighting Technologies\grandma) of the running
- * onPC version, or the only one there when the version is unknown; it must hold the plugin folders. */
-export async function detectMa2DataDirectory(root: string, version: string | null): Promise<string> {
-  let names: string[];
-  try {
-    names = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory() && /^gma2_V_\d+\.\d+(\.\d+)?$/i.test(entry.name)).map(entry => entry.name);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') throw new Error(`没有找到 MA2 onPC 数据目录（${root}），请点“选择”手动指定`, { cause: error });
-    throw error;
-  }
+/** Local read-only libraries and the plugin exchange share the same onPC version matching. */
+export async function ma2VersionDirectories(root: string, version: string | null) {
+  const names = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory() && /^gma2_V_\d+\.\d+(\.\d+)?$/i.test(entry.name)).map(entry => entry.name);
   const running = version ? /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(version) : null;
   const matching = running ? names.filter(name => {
     const [major, minor, patch] = name.slice('gma2_V_'.length).split('.').map(Number);
     return major === Number(running[1]) && minor === Number(running[2]) && (patch ?? 0) === Number(running[3] ?? 0);
   }) : names;
+  return { running, directories: matching.map(name => join(root, name)) };
+}
+
+/** The plugin exchange needs exactly one matching directory with plugin folders. */
+export async function detectMa2DataDirectory(root: string, version: string | null): Promise<string> {
+  const { running, directories } = await ma2VersionDirectories(root, version).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') throw new Error(`没有找到 MA2 onPC 数据目录（${root}），请点“选择”手动指定`, { cause: error });
+    throw error;
+  });
   const usable: string[] = [];
-  for (const name of matching) if (await holdsPluginFolders(join(root, name))) usable.push(join(root, name));
+  for (const directory of directories) if (await holdsPluginFolders(directory)) usable.push(directory);
   if (usable.length !== 1) {
     throw new Error(running
       ? `没有找到与正在运行的 onPC ${running.slice(1).filter(Boolean).join('.')} 对应的数据目录，请点“选择”手动指定`

@@ -4,7 +4,7 @@ import { startPresetDrag, endPresetDrag } from './preset-material-drag';
 import { effectPalette, setEffectColor, resolveSelectedEffect, selectedEffectCategories, selectedEffectCatalog } from '@tb/core/link';
 import { musicBpmSchema, type EffectCoverage, type EffectFormation, type EffectRecipe, type SelectedLightPreview, type SelectedLightRequest } from '@tb/schema';
 import { Lightbulb, Play, Save } from 'lucide-react';
-import { Button, Select, TextInput, IconButton, Popover, Switch } from '../ui';
+import { Button, Select, TextInput, IconButton, Notice, Popover, Switch } from '../ui';
 import { useShowGate } from '../stores/show-state-store';
 import { useMa2NetworkStatusStore } from '../stores/ma2-network-status-store';
 import { connectSavedMa2 } from '../stores/ma2-connection-store';
@@ -160,23 +160,49 @@ function useReadPreview(preview:Preview|null, owned:{current:string}, setPreview
   },[preview,owned,setPreview,setConfirmed,setError,setFinished]);
 }
 function usePresetLibrary(section:string, filter:Filter, ready:boolean, connected:boolean,
-  session:number|string|undefined, host:string|undefined) {
-  const [library,setLibrary]=useState<EffectRecipe[]>([]),[libraryError,setLibraryError]=useState('');
+  session:number|undefined, host:string|undefined, version:string|null|undefined) {
+  const [revision,reload]=useState(0);
+  // Never expose cards from the previous console, even during the first render after a change.
+  const request=useMemo(()=>section==='MA2 原厂' ? {connected,session,host,version,revision} : null,
+    [section,connected,session,host,version,revision]);
+  const [library,setLibrary]=useState<{request:NonNullable<typeof request>; rows:EffectRecipe[]; error:string}>();
+  const loaded=library?.request===request ? library : undefined;
+  useEffect(()=>{
+    if(!request)return;
+    let current=true;
+    void window.tbLink.readSelectedLightLibrary().then(rows=>{
+      if(current)setLibrary({request,rows,error:''});
+    }).catch((cause:unknown)=>{
+      if(current)setLibrary({request,rows:[],error:messageOf(cause)});
+    });
+    return ()=>{current=false;};
+  },[request]);
   const groups=selectedEffectCatalog[section];
-  const bank=useMemo(()=>groups ? Object.values(groups).flat() : library,[groups,library]);
+  const bank=useMemo(()=>groups ? Object.values(groups).flat() : loaded?.rows ?? [],[groups,loaded]);
   const coverage=useEffectCoverage(bank,ready,session,host);
   const {selection,showAll}=coverage;
   const results=useMemo(()=>browseEffects(bank,groups?.[filter.action],filter.beats,selection,showAll),
     [bank,groups,filter,selection,showAll]);
-  useEffect(()=>{
-    if(section!=='MA2 原厂'||!connected)return;
-    let current=true;
-    setLibraryError('');
-    void window.tbLink.readSelectedLightLibrary().then(rows=>{if(current)setLibrary(rows);})
-      .catch((cause:unknown)=>{if(current){setLibrary([]);setLibraryError(messageOf(cause));}});
-    return ()=>{current=false;};
-  },[section,connected,session,host]);
-  return {libraryError,groups,bank,...coverage,...results};
+  const factory=request ? {connected,loading:!loaded,error:loaded?.error,count:bank.length,reload:()=>reload(v=>v+1)} : null;
+  return {factory,groups,bank,...coverage,...results};
+}
+
+function FactoryStatus({factory, busy, waiting, connect}: {
+  factory: NonNullable<ReturnType<typeof usePresetLibrary>['factory']>;
+  busy: boolean; waiting: boolean; connect: () => void;
+}) {
+  if (factory.loading) return <div className="fx-feedback" role="status">正在读取 MA2 原厂预设…</div>;
+  const connection = !factory.connected &&
+    <Button size="sm" variant="secondary" disabled={busy || waiting} onClick={connect}>连接控台</Button>;
+  if (factory.error) return <Notice tone="error" actions={<div className="fx-line-tabs">
+    {connection}
+    <Button size="sm" variant="secondary" disabled={busy} onClick={factory.reload}>重新读取</Button>
+  </div>}>{factory.error}</Notice>;
+  if (factory.connected) return null;
+  return <div className="fx-line-tabs fx-feedback" role="status">
+    离线预览 · {factory.count} 个原厂预设，连接 MA2 并选灯后可应用或试听。
+    {connection}
+  </div>;
 }
 
 export function LiveRigWorkspace({children}:{children?:ReactNode}) {
@@ -192,8 +218,8 @@ export function LiveRigWorkspace({children}:{children?:ReactNode}) {
   const [lamps,setLamps]=useState(0),[keep,setKeep]=useState(false);
   const [once,setOnce]=useState(true),[finished,setFinished]=useState(false);
   const canPrepare=connected && !wait;
-  const {libraryError,groups,bank,selection,selectionError,refresh,showAll,setShowAll,periods,matching,total,available,visible}
-    =usePresetLibrary(section,filter,canPrepare,connected,connection?.connection,connection?.settings?.host);
+  const {factory,groups,bank,selection,selectionError,refresh,showAll,setShowAll,periods,matching,total,available,visible}
+    =usePresetLibrary(section,filter,canPrepare,connected,connection?.connection,connection?.settings?.host,connection?.version);
   const [recipe,setRecipe]=useState(bank[0]!);
   const [original,setOriginal]=useState(recipe);
   const [preview,setPreview]=useState<Preview|null>(null),[busy,setBusy]=useState(false);
@@ -250,12 +276,13 @@ export function LiveRigWorkspace({children}:{children?:ReactNode}) {
     : saved !== null ? '本次效果已保存。' : !matches ? '选好位置后，回到效果页点选要保存的效果。' : '');
   const issue = wait || (!connected ? '控台未连接。连接 MA2 后再点效果。' : '')
     || error || (!valid ? '速度 BPM 可填 1 到 999。' : '')
-    || selectionError || (section === 'MA2 原厂' ? libraryError : '')
+    || selectionError || factory?.error
     || (selection?.total === 0 ? '请在 MA2 上按顺序选灯，再刷新选灯。' : '')
     || (total>0 && !showAll && available===0 ? '当前灯具用不了这组效果。请切换分类，或换灯后刷新选灯。' : '')
     || (preview?.skipped ? '有 ' + preview.skipped + ' 台灯缺少效果所需的属性，已跳过。' : '');
   const status = busy ? '正在与控台核对…' : saved !== null ? '已保存到 Sequence ' + saved + ' · Cue 1'
     : preview && finished ? '本次炸点已结束，可再次点选或保存为 Cue。' : preview ? (preview.destination === 'preview' ? '正在试听' : '已发送至 MA2') + '「' + preview.name + '」 · ' + preview.count + ' 台灯' : '';
+  const connect=()=>void perform(async()=>{const next=await connectSavedMa2();useMa2NetworkStatusStore.setState({status:next});});
   return <section className="stage-page rig-workspace fx-workspace" aria-label="预设效果工作区">
     <LightingMaterialToolbar className="fx-toolbar" label="预设效果工具栏">
       <EffectCategories section={section} select={next=>{
@@ -269,7 +296,7 @@ export function LiveRigWorkspace({children}:{children?:ReactNode}) {
       <div className="fx-toolbar-actions">
         <Button icon={Save} variant="primary" onClick={()=>{setError('');setChoosing(true);}}>保存为 Cue</Button>
         <EffectHelp issue={issue} status={status} connected={connected} waiting={!!wait} busy={busy}
-          connect={()=>void perform(async()=>{const next=await connectSavedMa2();useMa2NetworkStatusStore.setState({status:next});})}
+          connect={connect}
           selection={selection} available={available} total={total} canRefresh={canPrepare && bank.length>0}
           refresh={()=>{setError('');refresh();}} showAll={showAll} toggleAll={()=>setShowAll(!showAll)}
           lastSave={last ? '上次保存「'+last.name+'」 · '+cueLocation(last)+' · Sequence '+last.sequence+' · Cue 1' : ''}/>
@@ -284,6 +311,7 @@ export function LiveRigWorkspace({children}:{children?:ReactNode}) {
       {groups && <EffectFilters actions={Object.keys(groups)} periods={periods} filter={filter} change={setFilter}
         canKeep={visible.some(row=>!hasDimmer(row.recipe))} keep={keep} onKeep={setKeep}/>}
       {children}
+      {factory && <FactoryStatus factory={factory} busy={busy} waiting={!!wait} connect={connect}/>}
       {total>0 && !visible.length && <div className="fx-line-tabs" role="status">
         当前选灯用不了这组效果。
         <Button size="sm" variant="secondary" onClick={()=>setShowAll(true)}>查看全部</Button>

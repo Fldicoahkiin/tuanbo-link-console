@@ -81,6 +81,7 @@ import { Ma2StageService, requireStageShowPath } from './link/ma2-stage-service'
 import { songStageSourceSchema, lightingSongSourceSchema, rigEffectRequestSchema, musicTempoSchema, presetMaterialRequestSchema, selectedLightRequestSchema, selectedCueSaveSchema } from '@tb/schema';
 import { lightingBriefSchema, stageSaveSchema, stageCalibrationSchema, stageIdentifySchema, stageStopRequestSchema } from '@tb/schema';
 import { Ma2DataDirectory, detectMa2DataDirectory } from './link/ma2-data-directory';
+import { installedFactoryEffects } from './link/ma2-effect-library-file';
 import { Ma2DiscoveryService } from './link/ma2-discovery';
 import { Ma2NetworkSetup } from './link/ma2-network-setup';
 import { ma2NetworkSetupRequestSchema } from '@tb/schema';
@@ -1212,6 +1213,7 @@ function registerIpc(
   });
   // The local onPC data directory comes only from the folder dialog or the detection below.
   const ma2DataDirectory = new Ma2DataDirectory(join(app.getPath('userData'), 'link-integrations', 'ma2-data-directory.json'));
+  const ma2DataRoot = process.env.ProgramData && join(process.env.ProgramData, 'MA Lighting Technologies', 'grandma');
   const ma2Connections = new Ma2Connections(showGateNow, directory => ma2DataDirectory.require(directory));
   const recordMa2DataDirectory = async (directory: string, how: string): Promise<string> => {
     await ma2DataDirectory.choose(directory);
@@ -1226,10 +1228,9 @@ function registerIpc(
     return recordMa2DataDirectory(directory, '选择');
   });
   const detectOnpcDirectory = async (): Promise<string> => {
-    const programData = process.env.ProgramData;
-    if (!programData) throw new Error('无法读取 ProgramData 位置，请点“选择”手动指定 onPC 数据目录');
+    if (!ma2DataRoot) throw new Error('无法读取 ProgramData 位置，请点“选择”手动指定 onPC 数据目录');
     const onpc = (await integrationDetector.detect()).applications.ma2;
-    return detectMa2DataDirectory(join(programData, 'MA Lighting Technologies', 'grandma'), onpc?.version ?? null);
+    return detectMa2DataDirectory(ma2DataRoot, onpc?.version ?? null);
   };
   handle('link:detect-ma2-data-directory', async () => recordMa2DataDirectory(await detectOnpcDirectory(), '识别'));
   const loopMidiService = new LoopMidiService();
@@ -1361,9 +1362,8 @@ function registerIpc(
   handle('link:ma2-network-status', async () => { await ma2NetworkReady; return ma2Network.status(); });
   const stageService=new Ma2StageService(purpose=>{
     const local=ma2Network.stageConnection(purpose);
-    if (!process.env.ProgramData) throw new Error('没有找到 onPC 安装目录');
-    const programData=process.env.ProgramData;
-    return {...local,directory:()=>detectMa2DataDirectory(join(programData,'MA Lighting Technologies','grandma'),local.version)};
+    if (!ma2DataRoot) throw new Error('没有找到 onPC 安装目录');
+    return {...local,directory:()=>detectMa2DataDirectory(ma2DataRoot,local.version)};
   },join(app.getPath('userData'),'stage-layouts'),message=>{void logger.record({level:'warning',category:'device',device:'MA2',message}).catch(console.error);});
   handle('link:desk-stage', (_event, raw: unknown) => lightingDesk!.withNodes(async check => {
     const request = deskStageRequestSchema.parse(raw);
@@ -1410,7 +1410,11 @@ function registerIpc(
       }
     });
   }
-  handle('link:ma2-selected-light-library', async () => { await ma2NetworkReady; return stageService.selectedLibrary(); });
+  handle('link:ma2-selected-light-library', async () => {
+    await ma2NetworkReady;
+    if (!ma2DataRoot) throw new Error('没有找到 onPC 安装目录，请检查本机安装的 grandMA2 onPC。');
+    return installedFactoryEffects(ma2DataRoot, ma2Network.status());
+  });
   handle('link:ma2-preset-material', async (_event, input: unknown) => {
     await ma2NetworkReady;
     const request = presetMaterialRequestSchema.parse(input);

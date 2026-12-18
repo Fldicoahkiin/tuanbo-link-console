@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { effectLibrarySchema, effectLineSchema } from '@tb/schema';
+import { effectLibrarySchema, effectLineSchema, type EffectRecipe, type Ma2NetworkStatus } from '@tb/schema';
+import { ma2VersionDirectories } from './ma2-data-directory';
 import { ma2XmlChild as child, ma2XmlChildren as children, parseMa2Xml } from './ma2-timecode-xml';
 
 const labels: Record<string, readonly [string,string]> = {
@@ -59,6 +60,35 @@ export function readFactoryEffects(xml:string) {
     return {key:'MA_'+effect.getAttribute('index'),name:label?.[0]??name,cardHint:label?.[1],description:name,section:'MA2 原厂',beats:1,lines};
   }));
 }
-export async function installedFactoryEffects(directory: string) {
-  return readFactoryEffects(await readFile(join(directory,'effects','predefined.xml'),'utf8'));
+export async function installedFactoryEffects(root: string, status: Pick<Ma2NetworkStatus, 'state' | 'version'>) {
+  const connected = status.state === 'connected';
+  const version = connected ? status.version : null;
+  const missing = version ? `本机没有找到 MA2 ${version} 的原厂预设，请安装对应版本的 onPC。`
+    : '本机没有找到 MA2 原厂预设，请先安装 grandMA2 onPC。';
+  const { running, directories } = await ma2VersionDirectories(root, version).catch((cause: unknown) => {
+    if (cause instanceof Error && 'code' in cause && cause.code === 'ENOENT') throw new Error(missing, { cause });
+    throw new Error('无法读取本机 MA2 目录，请检查 onPC 安装目录的读取权限。', { cause });
+  });
+  if (connected && !running) throw new Error('无法确认控台版本，请重新连接 MA2。');
+
+  // Only compare the factory XML. Never select a Show or plugin directory for the operator.
+  let xml: string | undefined;
+  for (const directory of directories) {
+    let content: string;
+    try { content = await readFile(join(directory, 'effects', 'predefined.xml'), 'utf8'); }
+    catch (cause) {
+      if (cause instanceof Error && 'code' in cause && cause.code === 'ENOENT') continue;
+      throw new Error('无法读取 MA2 原厂预设，请检查 onPC 效果文件的读取权限。', { cause });
+    }
+    if (xml !== undefined && xml !== content) throw new Error(connected
+      ? '本机有多份不同的同版本原厂预设，请检查 onPC 安装目录。'
+      : '本机有不同版本的原厂预设，请连接 MA2 后按控台版本读取。');
+    xml = content;
+  }
+  if (xml === undefined) throw new Error(missing);
+  let presets: EffectRecipe[];
+  try { presets = readFactoryEffects(xml); }
+  catch (cause) { throw new Error('无法解析 MA2 原厂预设，请检查 onPC 的 predefined.xml 文件。', { cause }); }
+  if (!presets.length) throw new Error('MA2 原厂效果文件里没有预设，请检查 onPC 的 predefined.xml 文件。');
+  return presets;
 }
