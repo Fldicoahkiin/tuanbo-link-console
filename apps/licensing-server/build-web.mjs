@@ -18,7 +18,7 @@ if (notes[0]?.version !== release.version) throw new Error(`缺少 release-notes
 await mkdir(target, { recursive: true });
 for (const [entry, name] of [['main.ts', 'purchase.js'], ['site.ts', 'site.js']]) await build({ entryPoints: [fileURLToPath(new URL(`web/${entry}`, root))], outfile: fileURLToPath(new URL(name, target)), bundle: true, platform: 'browser', target: 'es2022', format: 'esm', minify: true });
 const checkout = await readFile(new URL('web/checkout.html', root), 'utf8');
-const pages = { 'index.html': homepage(), 'download/index.html': downloadPage(release, notes), 'guide/index.html': guidePage(), 'purchase/index.html': layout('购买授权', '/purchase/', `<div class="wrap page-intro"><p class="eyebrow">授权与订单</p><h1>购买团播联动台授权</h1><p class="lead">选择周期，保存凭据，付款后领取激活码。</p><p class="media-note">当前正式版本 ${release.version}。官网含开发预览，购买前请核对<a href="/download/">正式版本说明</a>。</p></div><div class="wrap checkout-page">${checkout}</div>`, true) };
+const pages = { 'index.html': homepage(release.version), 'download/index.html': downloadPage(release, notes), 'guide/index.html': guidePage(release.version), 'purchase/index.html': layout('购买授权', '/purchase/', `<div class="wrap page-intro"><p class="eyebrow">授权与订单</p><h1>购买团播联动台授权</h1><p class="lead">选择周期，保存凭据，付款后领取激活码。适合先用一台主控电脑跑通下一场现场。</p><p class="media-note">当前正式版本 ${release.version}。购买前请先看<a href="/guide/">使用指南</a>，确认 OBS、P1、MIDI 或 grandMA2 的接入方式。</p></div><div class="wrap checkout-page">${checkout}</div>`, true) };
 for (const slug of LEGAL_PAGES) pages[`${slug}/index.html`] = legalPage(slug);
 for (const [name, html] of Object.entries(pages)) {
   await mkdir(new URL('./', new URL(name, target)), { recursive: true });
@@ -26,7 +26,7 @@ for (const [name, html] of Object.entries(pages)) {
 }
 const media = JSON.parse(await readFile(new URL('web/media.json', root), 'utf8'));
 const assets = ['site.css', 'purchase.css', 'assets/studio.webp', 'assets/display.woff2', 'assets/FONT-LICENSE.txt', 'media.json', 'release.json', ...media.files.map(file => file.path)];
-if (new Set(assets).size !== assets.length || assets.some(path => !/^(?:[a-z0-9-]+\.(?:css|json)|(?:assets|media)\/[a-zA-Z0-9.-]+\.(?:webp|woff2|txt|mp4|vtt))$/.test(path))) throw new Error('网站素材路径无效或重复');
+if (new Set(assets).size !== assets.length || assets.some(path => !/^(?:[a-z0-9-]+\.(?:css|json)|(?:assets|media)\/[a-zA-Z0-9.-]+\.(?:png|webp|woff2|txt|mp4|vtt))$/.test(path))) throw new Error('网站素材路径无效或重复');
 for (const name of assets) {
   await mkdir(new URL('./', new URL(name, target)), { recursive: true });
   await copyFile(new URL(`web/${name}`, root), new URL(name, target));

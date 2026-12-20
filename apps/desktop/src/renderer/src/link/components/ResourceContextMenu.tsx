@@ -22,10 +22,20 @@ import {
   Trash2
 } from 'lucide-react';
 import type { MediaContextTarget, MediaSort } from './MediaResourceTable';
-import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../ui';
+import { Menu, MenuItem, MenuLabel, MenuNote, MenuSeparator } from '../ui';
 
 const sourceIcons = { camera: Camera, media: Film, image: FileImage, browser: Globe, window: AppWindow, text: Type, display: Monitor, audioInput: Mic, audioOutput: Volume2 };
 const sourceMenuKinds = (Object.keys(obsSourceKinds) as ObsSourceKind[]).filter((kind) => kind !== 'camera');
+
+/** The menu only offers source types that this OBS connection can actually create. */
+export function supportedObsSourceKinds(availableInputKinds?: readonly string[]): ObsSourceKind[] {
+  if (!availableInputKinds) return [];
+  return sourceMenuKinds.filter((kind) => {
+    const preferred = obsSourceKinds[kind].inputKind;
+    return availableInputKinds.includes(preferred)
+      || (kind === 'text' && availableInputKinds.some((inputKind) => /^text_gdiplus(?:_v\d+)?$/.test(inputKind)));
+  });
+}
 
 type Props = {
   x: number;
@@ -51,6 +61,8 @@ type Props = {
   onCollapseAll: () => void;
   onSyncObs: () => void;
   onCreateObsSource: (kind: ObsSourceKind) => void;
+  canCreateObsSource: boolean;
+  availableObsInputKinds?: readonly string[] | undefined;
   onClose: () => void;
 };
 
@@ -62,10 +74,21 @@ export function ResourceContextMenu(props: Props): JSX.Element {
       : props.activeFolderId;
   const asset = props.target.kind === 'asset' ? props.target.asset : null;
   const folder = props.target.kind === 'folder' ? props.target.folder : null;
+  const availableSourceKinds = supportedObsSourceKinds(props.availableObsInputKinds);
+  const visibleSourceKinds = props.canCreateObsSource ? availableSourceKinds : sourceMenuKinds;
+  const sourceCreationBlockedReason = props.canCreateObsSource
+    ? availableSourceKinds.length > 0 ? '' : '当前 OBS 不支持可添加的来源类型'
+    : '请先连接 OBS 并确保至少有一个 OBS 场景';
   return <Menu x={props.x} y={props.y} label="素材菜单" {...(asset ? { title: asset.name } : folder ? { title: folder.name } : {})} onClose={props.onClose}>
     {props.target.kind === 'blank' ? <>
       <MenuLabel>添加到 OBS 场景</MenuLabel>
-      <div className="obs-source-menu-grid">{sourceMenuKinds.map((kind) => <MenuItem key={kind} icon={sourceIcons[kind]} onSelect={() => props.onCreateObsSource(kind)}>{obsSourceKinds[kind].label}</MenuItem>)}</div>
+      <div className="obs-source-menu-grid">{visibleSourceKinds.map((kind) => {
+        const disabled = !props.canCreateObsSource;
+        return <MenuItem key={kind} icon={sourceIcons[kind]} disabled={disabled}
+          {...(disabled ? { title: sourceCreationBlockedReason } : {})}
+          onSelect={() => props.onCreateObsSource(kind)}>{obsSourceKinds[kind].label}</MenuItem>;
+      })}</div>
+      {sourceCreationBlockedReason ? <MenuNote>{sourceCreationBlockedReason}</MenuNote> : null}
       <MenuSeparator />
       <MenuItem icon={Film} onSelect={() => props.onImport('video', folderId)}>导入视频素材</MenuItem>
       <MenuItem icon={FileAudio} onSelect={() => props.onImport('audio', folderId)}>添加音频</MenuItem>

@@ -17,7 +17,11 @@ function sheet(rows:string[][]){
 }
 export function deskDocument(p:DeskProject,id:string,format:'xlsx'|'script'|'txt'){
   const names=(ids:string[])=>ids.map(k=>p.cards.find(c=>c.id===k)?.name??'素材缺失').join('、');
-  if(format==='script')return p.scripts.map(s=>['# '+s.name,s.body,'舞台提示 '+s.prompt,'音频 '+names(s.cards)].join('\r\n')).join('\r\n\r\n');
+  if(format==='script'){
+    const date=new Date();
+    const token=(text:string)=>text.replaceAll('{项目}',p.name).replaceAll('{日期}',date.toLocaleDateString('zh-CN')).replaceAll('{时间}',date.toLocaleTimeString('zh-CN'));
+    return p.scripts.map(s=>['# '+s.name+' · '+s.template,token(s.body),...[...s.segments].sort((a,b)=>a.at-b.at).map(segment=>`[${deskTime(segment.at)}] ${token(segment.name)}\r\n${token(segment.body)}`),'舞台提示 '+token(s.prompt),'音频 '+names(s.cards)].join('\r\n')).join('\r\n\r\n');
+  }
   const show=p.shows.find(s=>s.id===id);
   if(!show)throw new Error('请先选择节目单');
   const rows=[['序号','节目','负责人','时长','音频','话筒','备注'],...show.items.map((item,i)=>[

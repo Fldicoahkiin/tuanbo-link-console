@@ -10,7 +10,7 @@ export type DeskUI={
   book:DeskBook;p:DeskProject;c:DeskCard|undefined;live:DeskLive;data:DeskResult;group:string;selected:string[];
   edit:(fn:(p:DeskProject,book:DeskBook)=>void)=>void;
   patch:(change:Partial<DeskCard>)=>void;set:(change:Partial<DeskBook>)=>void;
-  send:(q:DeskRequest)=>void;control:(q:DeskControl)=>void;choose:(tab:Tab)=>void;
+  send:(q:DeskRequest)=>void;control:(q:DeskControl)=>void;setAlwaysOnTop:(enabled:boolean)=>void;choose:(tab:Tab)=>void;
 };
 export const modes={stop:'停止',loop:'循环',next:'下一首',target:'指定素材'};
 export function move<T>(rows:T[],from:number,to:number){
@@ -55,14 +55,24 @@ export function Devices({ui,ids,change,label}:{ui:DeskUI;ids:string[];change:(x:
 }
 export function Wave({data,progress=0,style='双向'}:{data:number[];progress?:number;style?:DeskBook['waveStyle']}){
   const path:string[]=[];
+  const top:string[]=[];
+  const bottom:string[]=[];
+  const blocks:{x:number;height:number}[]=[];
   const step=Math.max(1,Math.ceil(data.length/420));
   for(let i=0;i<data.length;i+=step){
     const h=Math.max(0.8,Math.max(...data.slice(i,i+step))*48);
-    path.push('M'+(i/data.length*1000)+' '+(style==='单向'?100:50+h)+'v-'+(style==='线条'?h:h*2));
+    const x=i/Math.max(1,data.length)*1000;
+    if(style==='单向')path.push('M'+x+' 100v-'+h);
+    else if(style==='线条'){top.push((top.length?'L':'M')+x+' '+(50-h));bottom.push('L'+x+' '+(50+h));}
+    else if(style==='填充'){top.push((top.length?'L':'M')+x+' '+(50-h));bottom.push('L'+x+' 50');}
+    else if(style==='方块')blocks.push({x,height:h});
+    else path.push('M'+x+' '+(style==='镜像'||style==='柱状'?50+h:50+h)+'v-'+(style==='镜像'?h*2:h*2));
   }
+  const line=style==='线条'?[...top,...bottom.reverse(),'Z'].join(''):style==='填充'?[...top,...bottom.reverse(),'Z'].join(''):path.join('');
+  const overlay=style==='方块'?blocks.map((block,index)=><rect key={index} x={block.x} y={50-block.height} width={Math.max(1,1000/Math.max(1,data.length/step)-1)} height={block.height*2}/>):null;
   return <svg className="desk-wave" aria-hidden="true" viewBox="0 0 1000 100" preserveAspectRatio="none">
-    <path d={path.join('')} stroke="currentColor" strokeWidth={style==='线条'?1:2}/>
-    <svg width={progress*100+'%'} height="100%" overflow="hidden"><path d={path.join('')} stroke="var(--desk-accent)" strokeWidth="2"/></svg>
+    {overlay??<path d={line} fill={style==='填充'?'currentColor':'none'} stroke="currentColor" strokeWidth={style==='线条'?1:2}/>}
+    <svg width={progress*100+'%'} height="100%" overflow="hidden">{overlay??<path d={line} fill={style==='填充'?'var(--desk-accent)':'none'} stroke="var(--desk-accent)" strokeWidth="2"/>}</svg>
     <path d={'M'+progress*1000+' 0v100'} stroke="var(--color-playhead)" strokeWidth="3"/>
   </svg>;
 }

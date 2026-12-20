@@ -26,6 +26,16 @@ export function deskParts(c:DeskCard) {
 export function deskDuration(card:DeskCard):number {
   return deskParts(card).reduce((n,r)=>n+r.end-r.start,0)/card.speed;
 }
+export function deskTrimSilence(card:DeskCard,start:number,end:number):DeskCard {
+  const from=Math.max(0,Math.min(card.duration,start));
+  const to=Math.max(from,Math.min(card.duration,end));
+  if(to-from<0.02)return card;
+  const source=card.parts.length?card.parts: [{start:0,end:card.duration,keep:true}];
+  const parts=source.map(part=>({start:Math.max(part.start,from),end:Math.min(part.end,to),keep:part.keep}))
+    .filter(part=>part.end-part.start>=0.02);
+  if(!parts.some(part=>part.keep))return card;
+  return {...card,parts};
+}
 export function deskWave(c:DeskCard,wave:number[]):number[] {
   const samples=deskParts(c).flatMap(r=>wave.slice(Math.floor(r.start/c.duration*wave.length),Math.ceil(r.end/c.duration*wave.length)));
   return c.reverse?samples.reverse():samples;

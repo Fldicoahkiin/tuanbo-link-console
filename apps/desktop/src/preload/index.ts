@@ -15,7 +15,7 @@ import { phosphorScreensSchema, phosphorScreenRequestSchema, phosphorMediaSchema
 import { z } from 'zod';
 import { deskRequestSchema, deskResultSchema } from '@tb/schema';
 import { ma2RenameRequestSchema, ma2RenameResultSchema } from '@tb/schema';
-import { linkDocumentStateSchema, linkSaveRequestSchema, linkUnsavedChangesDecisionSchema } from '@tb/schema';
+import { linkDocumentStateSchema, linkSaveRequestSchema, linkUnsavedChangesDecisionSchema, linkWindowAlwaysOnTopSchema } from '@tb/schema';
 import { linkShowActivitySchema, linkShowStateSchema, p1FollowRequestSchema, p1FollowStateSchema } from '@tb/schema';
 import { lightingOffCheckSchema, lightingOffRequestSchema, lightingOffResultSchema } from '@tb/schema';
 import { ma2LayoutReadRequestSchema, ma2LayoutSnapshotSchema, ma2NewCueRequestSchema, ma2NewCueResultSchema } from '@tb/schema';
@@ -342,6 +342,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   },
   reportShowActivity: activity => invoke('link:show-activity', linkShowActivitySchema.parse(activity)),
   controlWindow: (action) => invoke('link:window-control', action),
+  setWindowAlwaysOnTop: (enabled) => invoke('link:window-always-on-top', linkWindowAlwaysOnTopSchema.parse(enabled)),
   detectLocalIntegrations: () => invoke('link:detect-local-integrations'),
   loopMidi: (action) => invoke('link:loop-midi', action),
   pickExecutable: () => invoke('link:pick-executable'),

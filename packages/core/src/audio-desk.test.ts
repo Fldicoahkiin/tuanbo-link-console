@@ -1,6 +1,6 @@
 import { describe,expect,it } from 'vitest';
 import { deskCardSchema,deskRequestSchema,type DeskTask } from '@tb/schema';
-import { deskDue,deskDuration,deskNext,deskOverlap,deskSearch,deskTempo,deskWave,newDeskBook } from './audio-desk';
+import { deskDue,deskDuration,deskNext,deskOverlap,deskSearch,deskTempo,deskTrimSilence,deskWave,newDeskBook } from './audio-desk';
 
 const song=deskCardSchema.parse({id:'a',name:'开场舞曲',group:'g',duration:10,file:null});
 describe('独立播放',()=>{
@@ -28,6 +28,12 @@ describe('独立播放',()=>{
     expect(deskDuration(c)).toBe(2);
     expect(deskWave(c,[0,1,2,3,4,5,6,7,8,9])).toEqual([9,8,1,0]);
     expect(()=>deskDuration({...c,parts:[...c.parts,{start:9,end:10,keep:true}]})).toThrow('重叠');
+  });
+  it('首尾静音裁切只改变播放片段，不改素材原始时长',()=>{
+    const trimmed=deskTrimSilence({...song,file:'file'},1.25,8.5);
+    expect(trimmed.duration).toBe(10);
+    expect(trimmed.parts).toEqual([{start:1.25,end:8.5,keep:true}]);
+    expect(deskDuration(trimmed)).toBe(7.25);
   });
   it('短音频过渡有上限，智能过渡选择尾部能量低谷',()=>{
     const b=newDeskBook();

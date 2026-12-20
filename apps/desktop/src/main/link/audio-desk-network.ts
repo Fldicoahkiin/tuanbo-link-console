@@ -103,7 +103,7 @@ export class DeskNetwork {
       const v=player.voices.find(s=>s.slot==='main');
       const status=(v?(p.cards.find(c=>c.id===v.id)?.name??'')+' '+v.state+' '+deskTime(v.position):'已停止')+
         ' · '+book.volume+'%'+(player.muted?' 静音':'')+(player.ducking?' 闪避':'')+(player.locked?' 锁定':'');
-      return response(res,{cards:p.cards.map(({id,group,name,disabled,after})=>({id,group,name,disabled,after})),groups:p.groups,scripts:p.scripts,current:v?.id,volume:book.volume,status});
+      return response(res,{cards:p.cards.map(({id,group,name,disabled,after})=>({id,group,name,disabled,after})),groups:p.groups,scripts:p.scripts,current:v?.id,position:v?.position??0,duration:v?.duration??0,volume:book.volume,status});
     }
     if(req.method!=='POST'||player.locked){res.writeHead(403);res.end('请先在电脑解锁');return;}
     const length=Number(req.headers['content-length']);

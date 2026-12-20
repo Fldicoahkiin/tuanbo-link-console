@@ -1068,15 +1068,17 @@ describe('ObsWebSocketAdapter', () => {
     expect(client.calls.some(([method]) => method === 'GetSourceFilterList')).toBe(false);
     expect(client.calls.some(([method]) => method === 'GetInputMute')).toBe(false);
     expect(client.calls.some(([method]) => method === 'GetInputSettings')).toBe(false);
+    expect(client.calls.some(([method]) => method === 'GetInputPropertiesListPropertyItems')).toBe(false);
     expect(inventory).toEqual({
       scenes: ['Program'],
       inputs: ['Camera'],
       inputKinds: { Camera: 'dshow_input' },
+      availableInputKinds: ['wasapi_process_output_capture', 'dshow_input', 'ffmpeg_source', 'image_source', 'browser_source', 'window_capture', 'text_gdiplus_v3', 'monitor_capture', 'wasapi_input_capture', 'wasapi_output_capture'],
       inputAudioStates: {},
       sceneItems: { Program: ['Camera'] },
       filters: {},
       transitions: ['Cut'],
-      videoSettings: { baseWidth: 1080, baseHeight: 1920 },
+      videoSettings: { baseWidth: 1080, baseHeight: 1920, outputWidth: undefined, outputHeight: undefined },
       sourceSizes: {},
       sourceSizeErrors: {},
       sceneItemTransforms: { Program: { Camera: { positionX: 540, positionY: 960, scaleX: 1, scaleY: 1, rotation: 0, cropTop: 0, cropRight: 0, cropBottom: 0, cropLeft: 0, sourceWidth: 1080, sourceHeight: 1920, outputWidth: 1080, outputHeight: 1920, alignment: 0 } } }

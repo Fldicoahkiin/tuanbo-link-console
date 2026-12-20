@@ -47,6 +47,8 @@ export type ObsInventory = {
   scenes: string[];
   inputs: string[];
   inputKinds: Record<string, string>;
+  /** Input kinds reported by this OBS connection. Used to avoid offering sources the installation cannot create. */
+  availableInputKinds: string[];
   inputAudioStates: Record<string, { supported: boolean; muted: boolean | null; error: string | null }>;
   sceneItems: Record<string, string[]>;
   filters: Record<string, string[]>;
@@ -123,6 +125,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   private connection = 0;
   private checkingReadiness = false;
   private availableRequests = new Set<string>();
+  private availableInputKinds = new Set<string>();
   private snapshot: ObsConnectionSnapshot = {
     status: 'disconnected',
     obsVersion: null,
@@ -240,6 +243,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.client.on('ConnectionClosed', (error) => {
       if (this.checkingReadiness) { this.connection++; this.checkingReadiness = false; }
       this.requests.invalidate(new Error(`OBS 连接已关闭：${error.message}`));
+      this.availableInputKinds.clear();
       this.mediaScenes.clear();
       this.editorPreview?.clear();
       this.updateSnapshot({ status: 'disconnected', error: error.message });
@@ -247,6 +251,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.client.on('ConnectionError', (error) => {
       if (this.checkingReadiness) { this.connection++; this.checkingReadiness = false; }
       this.requests.invalidate(new Error(`OBS 连接出错：${error.message}`));
+      this.availableInputKinds.clear();
       this.editorPreview?.clear();
       this.updateSnapshot({ status: 'error', error: error.message });
     });
@@ -394,7 +399,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
   async connect(url: string, password: string, timeoutMs = 10_000, diagnoseLocal?: (error: unknown) => Promise<string | null>,
     startup?: { plan: MediaCollectionCopy; canSwitch: () => boolean; failed: (error: unknown) => Promise<unknown> }): Promise<ObsConnectionSnapshot> {
     this.requests.invalidate(new Error('OBS 正在更换连接，旧请求已取消'));
-    this.mediaScenes.clear(); this.changingCollection = false;
+    this.mediaScenes.clear(); this.changingCollection = false; this.availableInputKinds.clear();
     const connection = ++this.connection;
     const deadline = performance.now() + timeoutMs;
     this.checkingReadiness = false;
@@ -419,6 +424,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
         this.requireCurrentConnection(connection);
       }
       this.availableRequests = new Set(version.availableRequests);
+      this.availableInputKinds = new Set(kinds.inputKinds);
       this.mediaScenes.clear(); this.changingCollection = false;
       this.mediaScenes.configureInputKinds(kinds.inputKinds);
       this.mediaScenes.configureLocalProgramRead(this.availableRequests.has('GetCurrentProgramScene')
@@ -486,6 +492,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
     this.connection++;
     this.checkingReadiness = false;
     this.requests.invalidate(new Error('OBS 已断开，旧请求已取消'));
+    this.availableInputKinds.clear();
     this.editorPreview?.clear();
     await this.client.disconnect();
     this.updateSnapshot({
@@ -890,6 +897,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       scenes,
       inputs,
       inputKinds,
+      availableInputKinds: [...this.availableInputKinds],
       inputAudioStates,
       sceneItems,
       filters,

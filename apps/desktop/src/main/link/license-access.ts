@@ -8,7 +8,7 @@ const publicCalls = new Set([
   'link:native-player-status', 'link:pixel-relay-stop', 'link:pixel-relay-status',
   'link:log-record', 'link:log-query', 'link:log-export', 'link:log-open-folder', 'link:diagnostic-export', 'link:feedback-submit', 'link:feedback-save',
   'link:license-status', 'link:license-activate-code', 'link:license-refresh-online',
-  'link:license-export-request', 'link:license-import', 'link:window-control', 'link:window-visible',
+  'link:license-export-request', 'link:license-import', 'link:window-control', 'link:window-always-on-top', 'link:window-visible',
   'link:purchase-catalog', 'link:purchase-list', 'link:purchase-create', 'link:purchase-refresh', 'link:purchase-open-payment',
   'link:purchase-copy-code',
   'link:app-info', 'link:update-status', 'link:update-check', 'link:process-stop', 'link:obs-disconnect', 'link:ma2-network-disconnect',

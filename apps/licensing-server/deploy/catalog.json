@@ -4,9 +4,9 @@
   "offers": [
     {
       "id": "single-device-monthly",
-      "revision": "2026-09-29-1",
-      "name": "月付 · 30 天 · 1 台电脑",
-      "unitAmountFen": 80000,
+      "revision": "2026-12-20-1",
+      "name": "现场月卡 · 30 天 · 1 台电脑",
+      "unitAmountFen": 39900,
       "kind": "subscription",
       "useDays": 30,
       "updatesDays": 30,
@@ -15,9 +15,9 @@
     },
     {
       "id": "single-device-annual",
-      "revision": "2026-09-29-1",
-      "name": "年付 · 365 天 · 1 台电脑",
-      "unitAmountFen": 800000,
+      "revision": "2026-12-20-1",
+      "name": "工作室年卡 · 365 天 · 1 台电脑",
+      "unitAmountFen": 399000,
       "kind": "subscription",
       "useDays": 365,
       "updatesDays": 365,

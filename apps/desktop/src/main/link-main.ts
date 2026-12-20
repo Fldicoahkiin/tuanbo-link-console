@@ -163,6 +163,7 @@ import {
   linkWaveformGeneratePayloadSchema,
   linkWaveformCacheSavePayloadSchema,
   linkWindowControlActionSchema,
+  linkWindowAlwaysOnTopSchema,
   linkActionSchema,
   parseLinkProject,
   type IntegrationProfile
@@ -2230,6 +2231,12 @@ function registerIpc(
       if (targetWindow.isMaximized()) targetWindow.unmaximize();
       else targetWindow.maximize();
     } else targetWindow.close();
+  });
+  handle('link:window-always-on-top', (event, enabledValue: unknown) => {
+    const enabled = linkWindowAlwaysOnTopSchema.parse(enabledValue);
+    const targetWindow = BrowserWindow.fromWebContents(event.sender);
+    if (!targetWindow) throw new Error('找不到联动台窗口');
+    targetWindow.setAlwaysOnTop(enabled);
   });
   handle('link:detect-local-integrations', async () => {
     const detection = await integrationDetector.detect((await profileStore.loadProfile())?.obs.executablePath);

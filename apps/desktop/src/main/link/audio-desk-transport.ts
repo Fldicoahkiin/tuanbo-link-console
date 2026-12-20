@@ -31,6 +31,11 @@ export class DeskTransport {
   private all(r:Run,c:Command){
     return Promise.all(r.strips.map(s=>this.send(s,c)));
   }
+  private transitionMs(action:keyof DeskBook['fadePolicy']):number {
+    const book=this.deps.book();
+    const policy=book.fadePolicy[action];
+    return book.smooth&&policy.enabled?policy.duration*1000:0;
+  }
   private async gain(r:Run){
     const book=this.deps.book(),project=deskCurrent(book);
     const track=project.tracks.find(t=>t.id===r.voice.slot);
@@ -45,12 +50,12 @@ export class DeskTransport {
     if(!main?.claim||main.closed||!main.strips[0])throw new Error('请先播放开启了时间码的素材');
     await this.send(main.strips[0],{kind:'locate-mtc'});
   }
-  async levels(){
+  async levels(durationMs=this.deps.book().smooth?140:0){
     if(this.standby)await this.cutTails();
     await Promise.all([...this.slots.values()].map(async r=>{
       if(r.closed)return;
       await this.gain(r);
-      await this.envelope(r,this.deps.book().smooth?140:0);
+      await this.envelope(r,durationMs);
     }));
   }
   private envelope(r:Run,durationMs:number){
@@ -87,7 +92,7 @@ export class DeskTransport {
     })();
     return r.closed;
   }
-  async stop(slot?:string,fade=0){
+  async stop(slot?:string,fade=this.transitionMs('stop')){
     const closing:Promise<void>[]=[];
     const fading=this.cutTails(slot);
     for(const map of [this.pending,this.slots])for(const [k,r] of map){
@@ -150,9 +155,11 @@ export class DeskTransport {
     if(!r.strips.some(s=>!s.click))throw new Error('所选输出均不可用，请检查声卡');
     await this.gain(r);
   }
-  async play(c:DeskCard,slot='main',position=0,automatic=false){
+  async play(source:DeskCard,slot='main',position=0,automatic=false){
+    const book=this.deps.book();
+    const c=book.trimSilence&&source.file?await this.deps.media.trimSilence(source):source;
     if(c.disabled)throw new Error('这张卡片已禁用，请先启用');
-    const book=this.deps.book(),previous=this.slots.get(slot),duration=deskDuration(c);
+    const previous=this.slots.get(slot),duration=deskDuration(c);
     const offset=Math.max(0,Math.min(duration-0.001,position));
     const prior=this.pending.get(slot);
     const voice:Voice={slot,id:c.id,state:'准备中',position:offset,duration,peaks:[0,0],line:[],spectrum:[],mtc:0};
@@ -190,19 +197,62 @@ export class DeskTransport {
       if(!r.closed){await this.close(r);throw e;}
     }finally{if(this.pending.get(slot)===r)this.pending.delete(slot);}
   }
+  private async playAll(bankId:string):Promise<void> {
+    const book=this.deps.book(),project=deskCurrent(book);
+    const entries=project.tracks.filter(track=>track.bank===bankId)
+      .flatMap(track=>{
+        const card=project.cards.find(item=>item.id===track.card);
+        return card?.file&&!card.disabled?[{track,card}]:[];
+      });
+    if(!entries.length)throw new Error('多轨分组没有可播放的音频');
+    const runs:Run[]=[];
+    for(const {track,card:source} of entries){
+      const card=book.trimSilence&&source.file?await this.deps.media.trimSilence(source):source;
+      const prior=this.slots.get(track.id),pending=this.pending.get(track.id);
+      if(pending)await this.close(pending);
+      if(prior)await this.close(prior,this.transitionMs('stop'));
+      const duration=deskDuration(card),voice:Voice={slot:track.id,id:source.id,state:'准备中',position:0,duration,peaks:[0,0],line:[],spectrum:[],mtc:0};
+      const run:Run={voice,card,strips:[],since:0,offset:0,overlap:0,ending:false};
+      this.pending.set(track.id,run);runs.push(run);
+    }
+    try{
+      await this.deps.authorize();
+      await Promise.all(runs.map(run=>this.prepare(run,0,undefined)));
+      if(runs.some(run=>Boolean(run.closed)))return;
+      await Promise.all(runs.map(run=>this.envelope(run,0)));
+      await Promise.all(runs.map(run=>this.all(run,{kind:'play'})));
+      await Promise.all(runs.map(async run=>{
+        if(!run.strips.length)return;
+        const clock=await run.strips[0]!.client.readClock(1,['playing','ended','error']);
+        if(clock.state==='error')throw new Error('多轨播放中断，请检查声卡');
+      }));
+      const now=performance.now();
+      for(const run of runs){
+        if(run.closed)continue;
+        run.since=now;run.voice.state='播放中';this.slots.set(run.voice.slot,run);
+      }
+    }catch(error){
+      await Promise.all(runs.filter(run=>!run.closed).map(run=>this.close(run)));
+      throw error;
+    }finally{
+      for(const run of runs)if(this.pending.get(run.voice.slot)===run)this.pending.delete(run.voice.slot);
+    }
+  }
   async control(input:DeskControl):Promise<void>{
     const {op,slot,value,id,mode}=deskControlSchema.parse(input);
     const r=this.slots.get(slot),book=this.deps.book(),project=deskCurrent(book);
     const card=project.cards.find(c=>c.id===(id??r?.card.id))??(id?undefined:r?.card);
     if(op==='lock'){this.locked=!this.locked;return;}
     if(op==='stopAll')return this.stop();
-    if(op==='stop')return this.stop(slot,book.smooth?120:0);
+    if(op==='stop')return this.stop(slot);
     if(this.locked)throw new Error('操作已锁定，请先解锁');
+    if(op==='playAll')return this.playAll(id??'');
     if(op==='mute'||op==='duck'||op==='volume'){
       if(op==='mute')this.muted=!this.muted;
       if(op==='duck')this.ducking=!this.ducking;
       if(op==='volume'){book.volume=Math.max(0,Math.min(book.limit,value??0));this.deps.changed();}
-      await Promise.all([this.cutTails('main'),this.levels()]);return;
+      const fade=op==='mute'?this.transitionMs(this.muted?'mute':'unmute'):undefined;
+      await Promise.all([this.cutTails('main'),this.levels(fade??(book.smooth?140:0))]);return;
     }
     if(!card)throw new Error('请先选择素材');
     if(op==='mode'&&mode){card.after=mode;this.deps.changed();return;}
@@ -221,7 +271,8 @@ export class DeskTransport {
     if(op==='pause'||op==='seek')await this.cutTails(slot);
     if(!r||r.closed)return;
     if(op==='pause'&&r.voice.state==='播放中'){
-      if(book.smooth){await this.all(r,{kind:'volume',volume:0,durationMs:100});await wait(100);}
+      const fade=this.transitionMs('pause');
+      if(fade){await this.all(r,{kind:'volume',volume:0,durationMs:fade});await wait(fade);}
       if(r.closed)return;
       await this.all(r,{kind:'pause'});
       r.voice.state='已暂停';
@@ -232,7 +283,7 @@ export class DeskTransport {
       r.voice.position=pos;r.ending=false;
     }
     if((op==='resume'&&r.voice.state==='已暂停')||(op==='seek'&&r.voice.state==='播放中')){
-      await this.envelope(r,book.smooth?100:0);
+      await this.envelope(r,this.transitionMs('resume'));
       if(r.closed)return;
       await this.all(r,{kind:'play'});
       r.voice.state='播放中';r.offset=r.voice.position;r.since=performance.now();

@@ -1,4 +1,4 @@
-import { expect,it } from 'vitest';
+import { expect,it,vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,8 @@ import { DeskMedia,rawPcm } from './audio-desk-media';
 import { packDesk,unpackDesk } from './audio-desk-workspace';
 import { deskDocument } from './audio-desk-document';
 import { needsProductLicense } from './license-access';
+
+vi.mock('./waveform-service',()=>({decodeWaveform:()=>Promise.resolve({peaks:Array.from({length:240},()=>0.2)})}));
 
 it('独立播放只有停止、暂停、录音收尾和退出无需重新激活',()=>{
   for(const op of ['stop','stopAll','pause','play','resume','restart','volume']){
@@ -27,6 +29,17 @@ it('节目表格可以解压，保留中文，文字不作为公式执行',()=>{
   expect(sheet).toContain('=A1 &amp; &lt;开场&gt;');
   expect(sheet).not.toContain('<f>');
   expect(sheet).toContain('01:00');
+});
+it('主持稿模板和分段提示导出时替换本地变量并按时间排序',()=>{
+  const p=deskProject('p','演出');
+  p.scripts.push({id:'script',name:'开场',template:'开场',body:'欢迎来到{项目}，日期 {日期}',prompt:'{时间}',cards:[],segments:[
+    {id:'late',name:'后段',body:'B',at:8,done:false},{id:'early',name:'前段',body:'A',at:2,done:false}
+  ]});
+  const document=deskDocument(p,'p','script');
+  const text=typeof document==='string'?document:strFromU8(document);
+  expect(text).toContain('# 开场 · 开场');
+  expect(text).toContain('欢迎来到演出');
+  expect(text.indexOf('[00:02] 前段')).toBeLessThan(text.indexOf('[00:08] 后段'));
 });
 it('迁移保留原件，重开读取新路径。副本音频校验失败不入库，导入时关闭定时和设备控制',async()=>{
   const root=await mkdtemp(join(tmpdir(),'desk-copy-'));
@@ -99,4 +112,33 @@ it('真实 FFmpeg 渲染多段、变速、延迟、节拍器，并导出四种�
     expect((await stat(dest)).size).toBeGreaterThan(500);
   }
   expect((await stat(path)).size).toBe(576000);
+},15000);
+
+it('分析首尾静音和响度，结果可复用于自动平衡',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'desk-analysis-')),media=new DeskMedia(root,'','');
+  const id=randomUUID(),bytes=Buffer.alloc(2*192000);
+  for(let frame=24000;frame<72000;frame++){
+    const sample=Math.round(Math.sin(frame/12)*12000),offset=frame*4;
+    bytes.writeInt16LE(sample,offset);bytes.writeInt16LE(sample,offset+2);
+  }
+  await writeFile(media.path(id),bytes);
+  media.files.push({id,name:'分析',size:bytes.length,wave:[],bpm:0,missing:false});
+  const bounds=await media.silenceBounds(id);
+  expect(bounds.start).toBeCloseTo(0.5,1);
+  expect(bounds.end).toBeCloseTo(1.5,1);
+  expect(await media.loudnessDb(id)).toBeGreaterThan(-20);
+  const card=deskCardSchema.parse({id:'card',file:id,group:'first',name:'分析',duration:2});
+  expect(await media.trimSilence(card)).toMatchObject({parts:[{start:0.5,end:1.5,keep:true}]});
+});
+
+it('导入视频时保留可同步的低分辨率预览',async()=>{
+  if(!ffmpeg)throw new Error('请安装 FFmpeg');
+  const root=await mkdtemp(join(tmpdir(),'desk-video-')),media=new DeskMedia(root,ffmpeg,'');
+  const source=join(root,'演示.mp4');
+  await media.convert(['-f','lavfi','-i','color=c=blue:s=160x120:d=1','-f','lavfi','-i','sine=f=440:d=1','-shortest','-c:v','libx264','-c:a','aac',source]);
+  await media.add(source,'first');
+  const file=media.files[0]!;
+  expect(file.preview).toContain('.preview.mp4');
+  expect((await stat(join(root,file.preview!))).size).toBeGreaterThan(0);
+  expect(media.resultFiles()[0]?.preview).toMatch(/^file:/);
 },15000);

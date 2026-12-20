@@ -35,52 +35,102 @@ async function loadCatalog(): Promise<void> {
     plans.replaceChildren(...catalog.offers.map(offer => {
       const article = document.createElement('article');
       const label = document.createElement('h3'); label.textContent = offer.useDays === 30 ? '月付授权' : offer.useDays === 365 ? '年付授权' : `${offer.useDays} 天授权`;
+      const name = document.createElement('p'); name.className = 'plan-name'; name.textContent = offer.name;
       const price = document.createElement('p'); price.className = 'price'; price.textContent = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: catalog.currency, maximumFractionDigits: 2 }).format(offer.unitAmountFen / 100);
       const duration = document.createElement('p'); duration.textContent = `${offer.useDays} 天 / 台 · 含 ${offer.updatesDays} 天更新权益`;
       const link = document.createElement('a'); link.className = 'button secondary'; link.href = '/purchase/'; link.textContent = '查看套餐并购买';
-      article.append(label, price, duration, link); return article;
+      article.append(label, name, price, duration, link); return article;
     }));
   } catch (error) {
-    plans.textContent = error instanceof Error && error.message.startsWith('暂时') ? error.message : '套餐读取失败。请重新读取，或前往购买页查看。';
+    const panel = document.createElement('div');
+    panel.className = 'catalog-unavailable';
+    const title = document.createElement('strong');
+    title.textContent = error instanceof Error && error.message.startsWith('暂时') ? error.message : '套餐暂时无法读取';
+    const detail = document.createElement('span');
+    detail.textContent = '请重新读取，或前往购买页查看当前授权方案。';
+    const link = document.createElement('a');
+    link.className = 'button secondary';
+    link.href = '/purchase/';
+    link.textContent = '前往购买页';
+    panel.append(title, detail, link);
+    plans.replaceChildren(panel);
     if (reload) reload.hidden = false;
   }
 }
 reload?.addEventListener('click', () => { void loadCatalog(); });
 if (plans) void loadCatalog();
 
-const viewer = document.getElementById('image-viewer');
-if (viewer instanceof HTMLDialogElement) {
-  const close = viewer.querySelector('button');
-  close?.addEventListener('click', () => viewer.close());
-  viewer.addEventListener('click', event => { if (event.target === viewer) viewer.close(); });
-  document.querySelectorAll<HTMLAnchorElement>('[data-image]').forEach(link => link.addEventListener('click', event => {
-    const image = viewer.querySelector('img'); const caption = viewer.querySelector('p');
-    if (!image || !caption) return;
-    event.preventDefault(); image.src = link.href; image.alt = link.querySelector('img')?.alt ?? '软件界面'; caption.textContent = image.alt; viewer.showModal();
-  }));
-}
-const player = document.getElementById('demo-player');
-const status = document.getElementById('video-status');
-if (player instanceof HTMLVideoElement) {
-  const overview = '/media/20261010-overview.mp4';
-  let pendingTime = 0;
-  const play = async (): Promise<void> => {
-    try { await player.play(); if (status) status.textContent = ''; }
-    catch { if (status) status.textContent = '未能开始播放。请点击播放器播放按钮，或下载视频观看。'; }
-  };
-  player.addEventListener('loadedmetadata', () => { player.currentTime = pendingTime; });
-  player.addEventListener('error', () => { if (status) status.textContent = '视频加载失败。请检查网络，或使用下方链接下载观看。'; });
-  document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach(button => button.addEventListener('click', () => {
-    pendingTime = Number(button.dataset.time);
-    player.querySelectorAll('track').forEach(track => { track.track.mode = 'showing'; });
-    if (!player.currentSrc.endsWith(overview)) { player.src = overview; player.load(); }
-    else if (player.readyState >= 1) player.currentTime = pendingTime;
-    void play();
-  }));
-  document.querySelectorAll<HTMLButtonElement>('[data-clip]').forEach(button => button.addEventListener('click', () => {
-    pendingTime = 0; player.src = `/media/20261010-${button.dataset.clip}.mp4`; player.load();
-    player.querySelectorAll('track').forEach(track => { track.track.mode = 'disabled'; });
-    player.scrollIntoView({ behavior: 'instant', block: 'center' }); void play();
-    if (status) status.textContent = `正在播放：${button.dataset.title}`;
-  }));
-}
+const showcaseImage = document.getElementById('showcase-image') as HTMLImageElement | null;
+const showcaseTitle = document.getElementById('showcase-title');
+const showcaseText = document.getElementById('showcase-text');
+document.querySelectorAll<HTMLButtonElement>('[data-showcase-key]').forEach(button => button.addEventListener('click', () => {
+  if (!showcaseImage || !showcaseTitle || !showcaseText) return;
+  const src = button.dataset.showcaseSrc;
+  const title = button.dataset.showcaseTitle;
+  const text = button.dataset.showcaseText;
+  if (!src || !title || !text) return;
+  showcaseImage.src = src;
+  showcaseImage.alt = `团播联动台当前版本${title}真实工作区`;
+  showcaseTitle.textContent = title;
+  showcaseText.textContent = text;
+  document.querySelectorAll<HTMLButtonElement>('[data-showcase-key]').forEach(tab => {
+    const active = tab === button;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+}));
+
+const demoContent: Record<string, { eyebrow: string; title: string; text: string; state: string; detail: string }> = {
+  prepare: {
+    eyebrow: '01 / 准备节目',
+    title: '先把一首节目排顺',
+    text: '从节目单进入编辑器，导入音乐，按波形放置素材和机位。保存后，下一次排练可以从同一个版本继续。',
+    state: '工程可保存',
+    detail: '节目单 · 音乐 · 画面编排'
+  },
+  sync: {
+    eyebrow: '02 / 对齐画面',
+    title: '让画面跟着播放头走',
+    text: '机位和素材片段共享一条时间线。OBS 继续负责正式合成，联动台只更新自己创建的场景项。',
+    state: 'OBS 场景已配置',
+    detail: '沿用已有场景 · 只更新联动台自有项'
+  },
+  light: {
+    eyebrow: '03 / 预演灯光',
+    title: '先离线确认，再决定是否出灯',
+    text: '把 Cue 放到歌曲位置上，使用软件控台离线预演，或与 grandMA2 进行编排和同步。正式出灯由操作员手动开启。',
+    state: '灯光预演',
+    detail: 'MA2 / 软件控台 · 正式出灯由操作员开启'
+  },
+  play: {
+    eyebrow: '04 / 现场播放',
+    title: '内部主控与 P1 跟随，明确选择',
+    text: '内部播放时由实际音频位置驱动时间线，P1 跟随时接收 MTC。异常跳变会冻结自动 Cue，不会偷偷换主控。',
+    state: '播放模式已选择',
+    detail: '内部主控或 P1 跟随 · MTC 状态可检查'
+  }
+};
+
+const demoEyebrow = document.getElementById('demo-eyebrow');
+const demoTitle = document.getElementById('demo-title');
+const demoText = document.getElementById('demo-text');
+const demoState = document.getElementById('demo-state');
+document.querySelectorAll<HTMLButtonElement>('[data-demo-key]').forEach(button => button.addEventListener('click', () => {
+  const key = button.dataset.demoKey;
+  if (!key) return;
+  const content = demoContent[key];
+  if (!content || !demoEyebrow || !demoTitle || !demoText || !demoState) return;
+  demoEyebrow.textContent = content.eyebrow;
+  demoTitle.textContent = content.title;
+  demoText.textContent = content.text;
+  demoState.replaceChildren(
+    Object.assign(document.createElement('span'), { className: 'state-dot' }),
+    Object.assign(document.createElement('strong'), { textContent: content.state }),
+    Object.assign(document.createElement('small'), { textContent: content.detail })
+  );
+  document.querySelectorAll<HTMLButtonElement>('[data-demo-key]').forEach(tab => {
+    const active = tab === button;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+}));

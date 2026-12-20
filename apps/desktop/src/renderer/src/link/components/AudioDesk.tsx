@@ -16,6 +16,10 @@ import './audio-desk.css';
 
 const uid=()=>crypto.randomUUID();
 const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
+const setWindowAlwaysOnTop=(enabled:boolean):Promise<void>=>{
+  const action=window.tbLink.setWindowAlwaysOnTop;
+  return typeof action==='function'?action(enabled):Promise.resolve();
+};
 const modeKey='tblink.dev.independentAudio';
 type ModeHandle={leave:(next:()=>void)=>void};
 export function useAudioDeskMode(notify:(s:string,t:'error')=>void){
@@ -71,6 +75,10 @@ function useDesk({initial,leave,mode}:AudioDeskProps){
     void window.tbLink.audioDesk({kind:'scan'}).then(accept).catch((e:unknown)=>warn(errorText(e)));
     return off;
   },[]);
+  useEffect(()=>{
+    void setWindowAlwaysOnTop(book.alwaysOnTop).catch((e:unknown)=>warn(errorText(e)));
+    return ()=>{void setWindowAlwaysOnTop(false).catch(()=>undefined);};
+  },[book.alwaysOnTop]);
   const control:DeskUI['control']=q=>send({kind:'control',control:q});
   const stopAll=()=>control({op:'stopAll'});
   useKeyCommands('home',{'transport.stop':stopAll});
@@ -102,8 +110,11 @@ function useDesk({initial,leave,mode}:AudioDeskProps){
     (back?redo:undo).current.push(book);save(b);
   };
   const set:DeskUI['set']=fields=>edit((_,b)=>Object.assign(b,fields));
+  const setAlwaysOnTop:DeskUI['setAlwaysOnTop']=enabled=>{
+    void setWindowAlwaysOnTop(enabled).then(()=>set({alwaysOnTop:enabled})).catch((e:unknown)=>warn(errorText(e)));
+  };
   const patch:DeskUI['patch']=fields=>edit(a=>{const card=a.cards.find(s=>s.id===c?.id);if(card)Object.assign(card,fields);});
-  const ui:DeskUI={book,p,c,selected,edit,set,patch,send,control,live,data,group:group.id,choose};
+  const ui:DeskUI={book,p,c,selected,edit,set,patch,send,control,setAlwaysOnTop,live,data,group:group.id,choose};
   const switchGroup=(id:string)=>{groupBy(id);find('');select([]);};
   const showCard=(id:string)=>{select([id]);choose('属性');};
   const add=(paths:string[]=[],folder=false,g=group.id)=>{
@@ -111,7 +122,7 @@ function useDesk({initial,leave,mode}:AudioDeskProps){
   };
   const text=()=>{
     const id=uid();
-    edit(a=>a.cards.push(deskCardSchema.parse({id,group:group.id,file:null,name:'文字提示',duration:10,note:'等待主持人上台'})));
+    edit(a=>a.cards.push(deskCardSchema.parse({id,group:group.id,file:null,name:'文字提示',icon:'提示',duration:10,note:'等待主持人上台'})));
     find('');showCard(id);
   };
   const remove=()=>{edit(a=>{a.cards=a.cards.filter(card=>!selected.includes(card.id));});select([]);};
@@ -194,6 +205,22 @@ function AudioDesk(props:AudioDeskProps){
     switchGroup,group,add,text,find,select,search,filter,drop,list,history,copy,remove,undo,redo,error,message,warn,tab,showCard}=useDesk(props);
   const {book,p,c,live,selected,set,edit,control,send,choose,data}=ui;
   const files=data.files??[];
+  const videoRef=useRef<HTMLVideoElement>(null);
+  const preview=playing?.file?files.find(file=>file.id===playing.file)?.preview:undefined;
+  useEffect(()=>{
+    const video=videoRef.current;
+    if(!video)return;
+    if(video.src!==preview){video.src=preview??'';video.load();}
+  },[preview]);
+  useEffect(()=>{
+    const video=videoRef.current;
+    if(!video)return;
+    if(running)void video.play().catch(()=>undefined);else video.pause();
+  },[running,playing?.id]);
+  useEffect(()=>{
+    const video=videoRef.current;
+    if(video&&running&&Math.abs(video.currentTime-position)>0.35)video.currentTime=position;
+  },[position,running]);
   return <div ref={panel} tabIndex={-1} role="region" aria-label="独立播放" className="audio-desk" data-theme={book.theme==='浅色'?'light':'dark'} data-mini={mini} style={{'--desk-accent':book.accent,zoom:book.scale} as CSSProperties}
       {...ownKeys('Space','Enter','ArrowLeft','ArrowRight')} onKeyDown={act}>
       {props.toolbar&&createPortal(<div className="desk-titlebar">
@@ -219,7 +246,7 @@ function AudioDesk(props:AudioDeskProps){
           <div className="desk-row" style={{fontFamily:book.clock}}><time>{deskTime(position)}</time>
             <span className="desk-spectrum">{voice?.spectrum.map((n,i)=><i key={i} style={{height:Math.max(1,n/2.55)+'%'}}/>)}</span>
             <time>−{deskTime(duration-position)}</time></div>
-          <div className="desk-charts">{playing&&!playing.file?<div className="desk-prompt" style={{fontSize:playing.fontSize,textAlign:playing.align,fontWeight:playing.bold?500:400,color:playing.color}}>{playing.note}</div>:
+          <div className="desk-charts">{preview&&<video ref={videoRef} className="desk-video-preview" muted playsInline preload="metadata" aria-label="视频预览"/>}{playing&&!playing.file?<div className="desk-prompt" style={{fontSize:playing.fontSize,textAlign:playing.align,fontWeight:playing.bold?500:400,color:playing.color}}>{playing.note}</div>:
             <div style={{height:book.waveHeight}}><Seek data={playing?wave(playing):[]} at={position} duration={duration} style={book.waveStyle} change={seek}/></div>}
             {book.meters.map((kind,i)=><DeskMeter key={i} kind={kind} color={book.accent} voice={voice}/>)}</div>
         </div>
@@ -264,12 +291,14 @@ function AudioDesk(props:AudioDeskProps){
             <Btn act={text}>文字提示</Btn>
             <select aria-label="视图" value={book.view} onChange={e=>set({view:e.target.value as DeskBook['view']})}>{views.map(a=><option key={a}>{a}</option>)}</select>
           </div>
-          <div className="desk-grid" data-view={book.view}>
+          <div className="desk-grid" data-view={book.view} style={book.columns?{gridTemplateColumns:`repeat(${book.columns},minmax(0,1fr))`}:undefined}>
             {!list.length&&<div className="desk-empty"><Music2/><strong>{filter?'没有匹配的素材':'拖入音频、视频或文件夹'}</strong>
               <span>{filter?'试试拼音首字母或清空搜索':'视频只导入声音。双击卡片或按 Enter 播放。'}</span>
               <Btn act={()=>filter?find(''):add()}>{filter?'清空搜索':'选择本机文件'}</Btn></div>}
-            {list.map((a,i)=><Button key={a.id} className="desk-tile" title={a.name+' '+a.note} draggable aria-pressed={selected.includes(a.id)}
-              data-current={voice?.id===a.id} style={{borderLeftColor:a.color}} onDragStart={e=>e.dataTransfer.setData('application/x-desk',a.id)} onDrop={e=>drop(e,a.group,a.id)}
+            {list.map((a,i)=>{
+              const statusColor=voice?.id===a.id?(voice.state==='播放中'?book.statusColors.playing:voice.state==='已暂停'?book.statusColors.paused:undefined):a.disabled?book.statusColors.disabled:undefined;
+              return <Button key={a.id} className="desk-tile" title={a.name+' '+a.note} draggable aria-pressed={selected.includes(a.id)}
+              data-current={voice?.id===a.id} style={{borderLeftColor:a.color,minHeight:book.cardHeight||undefined,...(statusColor?{borderColor:statusColor}:{})}} onDragStart={e=>e.dataTransfer.setData('application/x-desk',a.id)} onDrop={e=>drop(e,a.group,a.id)}
               onContextMenu={e=>{e.preventDefault();showCard(a.id);}}
               onClick={e=>{
                 const from=list.findIndex(x=>x.id===selected[0]);
@@ -277,12 +306,13 @@ function AudioDesk(props:AudioDeskProps){
                 else if(e.ctrlKey)select(selected.includes(a.id)?selected.filter(k=>k!==a.id):[...selected,a.id]);
                 else select([a.id]);
               }} onDoubleClick={()=>play(a)}>
-              <small>{book.number}{String(i+book.start).padStart(book.digits,'0')} {a.tag} {a.hotkey} {a.mtc?'MTC':''}</small>
+              <small>{book.showIcon?a.icon+' ':''}{book.number}{String(i+book.start).padStart(book.digits,'0')} {book.showTag?a.tag:''} {a.hotkey} {a.mtc?'MTC':''}</small>
               <strong>{a.name}</strong>
               {book.showWave&&a.file&&book.view==='卡片'&&<Wave data={wave(a)}/>}
               {book.showNote&&a.note&&<span>{a.note}</span>}
               <small>{a.disabled?'已禁用':a.file&&files.find(f=>f.id===a.file)?.missing?'文件缺失':voice?.id===a.id?voice.state:modes[a.after]} {book.showTime?deskTime(deskDuration(a)):''}</small>
-            </Button>)}
+            </Button>;
+            })}
           </div>
           <div className="desk-row"><span>{list.length} 张 · 选中 {selected.length}</span><span className="desk-spacer"/>
             <Btn act={()=>select(list.map(a=>a.id))}>全选</Btn><Btn act={copy} disabled={!c}>复制</Btn><Btn act={remove} disabled={!c}>移除</Btn>

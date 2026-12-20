@@ -6,7 +6,7 @@
 
 ## 独立播放
 
-2026-12-16，独立播放在节目单工作区原位切换，沿用主窗口的顶栏和固定导航。左上菜单展示全部入口，项目与分组在其下方独立滚动。播放、遥控或热备运行中切换工作区，先确认是否停止，录音中要先保存。`apps/desktop/test-e2e/audio-desk.spec.ts` 检查菜单、模式切换和停止。卡片不是联动节目。分组顺序、停播、循环、接播、指定素材、时间范围、智能过渡和定时只由 `packages/core/src/audio-desk.ts` 计算。主进程 `apps/desktop/src/main/link/audio-desk-service.ts` 管本机资料、设备、录音、定时和遥控。桌面、系统键和手机共用 `apps/desktop/src/main/link/audio-desk-transport.ts`，只向原生播放引擎发命令。主播放可带一条 MTC，仍由 MidiPortBroker 管接口。多轨不发时间码，文字提示只能等待，不能触发灯光。各路声卡使用独立时钟。原有联动播放的 100% 音量限制不变。
+2026-12-16，独立播放在节目单工作区原位切换，沿用主窗口的顶栏和固定导航。左上菜单展示全部入口，项目与分组在其下方独立滚动。播放、遥控或热备运行中切换工作区，先确认是否停止，录音中要先保存。`apps/desktop/test-e2e/audio-desk.spec.ts` 检查菜单、模式切换和停止。卡片不是联动节目。分组顺序、停播、循环、接播、指定素材、时间范围、智能过渡和定时只由 `packages/core/src/audio-desk.ts` 计算。主进程 `apps/desktop/src/main/link/audio-desk-service.ts` 管本机资料、设备、录音、定时和遥控，首尾静音分析与响度平衡也在这里调用。桌面、系统键和手机共用 `apps/desktop/src/main/link/audio-desk-transport.ts`，只向原生播放引擎发命令。暂停、继续、停止、静音和取消静音的淡化策略由同一传输服务执行，多轨先并行准备再批量起播。主播放可带一条 MTC，仍由 MidiPortBroker 管接口。多轨不发时间码，文字提示只能等待，不能触发灯光。各路声卡使用独立时钟。原有联动播放的 100% 音量限制不变。
 
 测试见 `packages/core/src/audio-desk.test.ts`、`apps/desktop/src/main/link/audio-desk-media.test.ts`、`apps/desktop/src/main/link/audio-desk-network.test.ts` 和 `apps/desktop/test-e2e/audio-desk.spec.ts`。[使用说明和待验证项](./AUDIO_DESK.md)。
 

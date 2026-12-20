@@ -59,6 +59,7 @@ export const linkShowStateSchema = z.discriminatedUnion('phase', [
 ]);
 export type LinkShowState = z.infer<typeof linkShowStateSchema>;
 export const linkWindowControlActionSchema = z.enum(['minimize', 'toggleMaximize', 'close']);
+export const linkWindowAlwaysOnTopSchema = z.boolean();
 
 export const linkManagedMediaEventSchema = z.object({
   id: z.string().min(1),

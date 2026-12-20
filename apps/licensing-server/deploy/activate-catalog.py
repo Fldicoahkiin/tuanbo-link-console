@@ -109,7 +109,7 @@ def activate(source, source_sha, environment_sha, root=Path('/')):
     offers = catalog.get('offers', [])
     if catalog.get('maxOrderAmountFen') != 800000 or len(offers) != 2:
         raise RuntimeError('Catalog differs from approved launch quantities')
-    if sorted((offer['unitAmountFen'], offer['useDays'], offer['updatesDays'], offer['maxQuantity']) for offer in offers) != [(80000, 30, 30, 1), (800000, 365, 365, 1)]:
+    if sorted((offer['unitAmountFen'], offer['useDays'], offer['updatesDays'], offer['maxQuantity']) for offer in offers) != [(39900, 30, 30, 1), (399000, 365, 365, 1)]:
         raise RuntimeError('Catalog differs from approved launch pricing')
     environment = root / 'etc/tblink-licensing/service.env'
     target = root / 'etc/tblink-licensing/catalog.json'

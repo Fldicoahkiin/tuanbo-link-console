@@ -125,6 +125,8 @@ export type LinkObsInventory = {
   scenes: string[];
   inputs: string[];
   inputKinds: Record<string, string>;
+  /** Input kinds reported by the connected OBS instance. */
+  availableInputKinds?: string[];
   inputAudioStates: Record<string, { supported: boolean; muted: boolean | null; error: string | null }>;
   sceneItems: Record<string, string[]>;
   filters: Record<string, string[]>;
@@ -385,6 +387,7 @@ export type LinkDesktopApi = {
   /** What only the window knows about the show: P1 following and its own previews. */
   reportShowActivity(activity: import('@tb/schema').LinkShowActivity): Promise<void>;
   controlWindow(action: 'minimize' | 'toggleMaximize' | 'close'): Promise<void>;
+  setWindowAlwaysOnTop(enabled: boolean): Promise<void>;
   detectLocalIntegrations(): Promise<LinkLocalIntegrationDetection>;
   loopMidi(action: 'detect' | 'start' | 'download'): Promise<import('@tb/schema').LoopMidiStatus>;
   pickExecutable(): Promise<string | null>;

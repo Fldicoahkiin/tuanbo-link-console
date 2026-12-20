@@ -62,7 +62,7 @@ export function ProgramGrid({ itemIds, renderItem, empty, locked, onAddItem, onI
   const [fileDrop, setFileDrop] = useState(false);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   // The right-click menu: Escape closes it (the key router, while it is the top panel), only it and not the show.
-  // In the menu the keys are the menu's (ownKeys('*')), and it closes itself.
+  // In the menu the navigation keys are the menu's, and it closes itself.
   useKeyOverlay(position !== null && !locked, { close: () => setPosition(null) });
   useEffect(() => {
     if (!position) return;

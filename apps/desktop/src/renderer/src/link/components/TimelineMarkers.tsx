@@ -39,7 +39,7 @@ export function TimelineMarkers(props: LightingTimelineProps & { hideAnalysis?: 
             if (resize.startMs !== marker.startMs || resize.endMs !== marker.endMs) props.onChange({ ...props.document, markers: props.document.markers.map((entry) => entry.id === marker.id ? { ...entry, startMs: resize.startMs, endMs: resize.endMs } : entry) }, '调整时间线区域');
           }} onPointerCancel={() => trimming.end()} />)}
         </> : null}
-        {editing === marker.id ? <input className="timeline-marker-name" autoFocus aria-label="时间线标记名称" defaultValue={marker.name} {...ownKeys('*')} onKeyDown={(event) => {
+        {editing === marker.id ? <input className="timeline-marker-name" autoFocus aria-label="时间线标记名称" defaultValue={marker.name} {...ownKeys('Enter', 'Escape')} onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur();
           if (event.key === 'Escape') { event.preventDefault(); setEditing(null); }
         }} onBlur={(event) => {

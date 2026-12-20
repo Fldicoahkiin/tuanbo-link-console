@@ -51,7 +51,7 @@ export function Menu({ x, y, label, title, anchor, onClose, children }: {
   };
   return <FloatingMenu x={x} y={y} className="ui-menu" label={label}>
     {title ? <div className="ui-menu-title" title={title}>{title}</div> : null}
-    <div ref={holder} className="ui-menu-items" {...ownKeys('*')} onKeyDown={move}>{children}</div>
+    <div ref={holder} className="ui-menu-items" {...ownKeys('ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape', 'Tab', 'Shift+Tab')} onKeyDown={move}>{children}</div>
   </FloatingMenu>;
 }
 

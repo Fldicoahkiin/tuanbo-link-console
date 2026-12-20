@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>现场遥控</title>
-<style>body{background:#0e0e11;color:#e8e9ec;font:16px system-ui;margin:16px auto;max-width:600px;padding:0 12px}button,input,select{background:#25252d;color:inherit;border:0;padding:12px;border-radius:8px;font:inherit;margin:4px;max-width:100%}button:active,.active{background:#0066cc}section{position:sticky;top:0;background:#0e0e11;padding:8px 0}strong{display:block;margin:8px 4px}p{white-space:pre-wrap;line-height:1.7}aside,output{color:#ffbf69}article button{display:block;width:98%;text-align:left}</style>
+<style>body{background:#0e0e11;color:#e8e9ec;font:16px system-ui;margin:16px auto;max-width:600px;padding:0 12px}button,input,select{background:#25252d;color:inherit;border:0;padding:12px;border-radius:8px;font:inherit;margin:4px;max-width:100%}button:active,.active{background:#0066cc}section{position:sticky;top:0;background:#0e0e11;padding:8px 0}strong{display:block;margin:8px 4px}p{white-space:pre-wrap;line-height:1.7}aside,output{color:#ffbf69}article button{display:block;width:98%;text-align:left}.script-segment{border-left:3px solid #555;padding-left:8px}.script-segment.active{border-color:#2fd3a6}</style>
 <section><strong id="status">连接中</strong><div id="controls"></div><output id="msg" role="alert"></output></section>
 <label>分组<select id="group"></select></label><label>播完后<select id="mode"><option value="stop">停止</option><option value="loop">循环</option><option value="next">下一首</option></select></label>
 <details><summary>手机传文件</summary><input type="file" accept="audio/*,video/*" id="file"><progress id="progress" value="0"></progress><button id="cancel">取消上传</button></details>
@@ -27,8 +27,9 @@ async function update(){
  el('cards').replaceChildren();el('scripts').replaceChildren();
  const add=(node,c)=>{if(!c)return;const b=btn(node,c.name,()=>send('play',c.id));b.disabled=c.disabled;b.classList.toggle('active',c.id===s.current);if(c.id===s.current)el('mode').value=c.after};
  for(const c of s.cards)if(!group.value||group.value===c.group)add(el('cards'),c);
- for(const t of s.scripts){for(const [tag,str] of [['strong',t.name],['p',t.body],['aside',t.prompt]]){let e=document.createElement(tag);e.textContent=str;el('scripts').append(e)}for(const id of t.cards)add(el('scripts'),s.cards.find(c=>c.id===id))}
+ for(const t of s.scripts){for(const [tag,str] of [['strong',t.name+' · '+(t.template||'自定义')],['p',t.body],['aside',t.prompt]]){let e=document.createElement(tag);e.textContent=str;el('scripts').append(e)}for(const segment of t.segments||[]){let e=document.createElement('p');e.className='script-segment'+(Number(s.position||0)>=segment.at?' active':'');e.dataset.at=segment.at;e.textContent='['+Math.floor(segment.at/60).toString().padStart(2,'0')+':'+Math.floor(segment.at%60).toString().padStart(2,'0')+'] '+segment.name+'\n'+segment.body;el('scripts').append(e)}for(const id of t.cards)add(el('scripts'),s.cards.find(c=>c.id===id))}
  }}catch(e){fail(e);el('status').textContent='遥控已断开，请重新扫码';return}
+ document.querySelectorAll('.script-segment').forEach(node=>node.classList.toggle('active',Number(s.position||0)>=Number(node.dataset.at||0)));
  setTimeout(update,800)
 }
 el('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const x=new XMLHttpRequest();x.open('POST','/upload');

@@ -56,6 +56,7 @@ export function DeskClip({ui,c,cut}:{ui:DeskUI;c:DeskCard;cut:boolean}){
   const apply=(fields:Partial<DeskCard>)=>ui.edit(project=>{for(const a of project.cards)if(ui.selected.includes(a.id))Object.assign(a,fields);});
   return <>
     <Text label="名称" value={c.name} change={name=>patch({name})}/>
+    <Pick label="卡片图标" value={c.icon} items={['音乐','视频','提示','广告','话筒','灯光','其他'] as const} change={icon=>apply({icon})}/>
     <Text label="标识" value={c.tag} change={tag=>patch({tag})}/>
     <label>{c.file?'备注':'提示内容'}<textarea value={c.note} maxLength={8000} onChange={e=>patch({note:e.target.value})}/></label>
     {ui.selected.length>1&&<strong>批量修改 {ui.selected.length} 张卡片</strong>}
@@ -96,7 +97,9 @@ export function DeskTracks({ui}:{ui:DeskUI}){
     <Num label="分组音量 %" value={bank.volume} max={ui.book.limit} change={v=>edit(a=>{a.banks.find(b=>b.id===bank.id)!.volume=v;})}/>
     <div><Btn act={()=>{const key=crypto.randomUUID();edit(a=>a.banks.push({id:key,name:'多轨 '+(p.banks.length+1),volume:100,hotkey:''}));set(key);}}>新建分组</Btn>
     <Btn disabled={!c?.file} act={()=>{if(c)edit(a=>a.tracks.push({id:crypto.randomUUID(),name:c.name,bank:bank.id,card:c.id,volume:100,loop:false,mute:false,outputs:[],hotkey:''}));}}>添加所选音轨</Btn></div>
-    <div>{(['play','pause','stop'] as const).map((op,i)=><Btn key={op} act={()=>rows.forEach(t=>control({op:op==='play'&&live.voices.some(v=>v.slot===t.id&&v.state==='已暂停')?'resume':op,id:t.card,slot:t.id}))}>{['全部播放','全部暂停','全部停止'][i]}</Btn>)}</div>
+    <div><Btn act={()=>control({op:'playAll',id:bank.id})}>全部播放</Btn>
+    <Btn act={()=>rows.forEach(t=>control({op:live.voices.some(v=>v.slot===t.id&&v.state==='已暂停')?'resume':'pause',id:t.card,slot:t.id}))}>全部暂停</Btn>
+    <Btn act={()=>rows.forEach(t=>control({op:'stop',id:t.card,slot:t.id}))}>全部停止</Btn></div>
     {rows.map(t=>{
       const voice=live.voices.find(v=>v.slot===t.id),card=p.cards.find(a=>a.id===t.card);
       const patch=(change:Partial<typeof t>)=>edit(a=>Object.assign(a.tracks.find(r=>r.id===t.id)!,change));

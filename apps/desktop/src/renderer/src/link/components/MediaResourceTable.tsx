@@ -203,7 +203,7 @@ function InlineNameEditor(props: { initialValue: string; onCommit: (name: string
   return <input
     autoFocus
     className="media-inline-name"
-    {...ownKeys('*')}
+    {...ownKeys('Enter', 'Escape')}
     value={value}
     onChange={(event) => setValue(event.currentTarget.value)}
     onClick={(event) => event.stopPropagation()}

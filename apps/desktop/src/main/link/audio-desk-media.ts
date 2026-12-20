@@ -1,17 +1,19 @@
 import { randomUUID,createHash } from 'node:crypto';
 import { spawn,execFile } from 'node:child_process';
-import { createWriteStream,existsSync,constants } from 'node:fs';
+import { createReadStream,createWriteStream,existsSync,constants } from 'node:fs';
 import { z } from 'zod';
 import { readdir,stat,rename,readFile,writeFile,mkdir,unlink,mkdtemp,copyFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { join,extname,basename } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { deskCardSchema,nativePlaybackDevicesSchema,deskResultSchema,type DeskCard,type DeskResult } from '@tb/schema';
-import { deskDuration,deskParts,deskTempo } from '@tb/core/link';
+import { deskDuration,deskParts,deskTempo,deskTrimSilence } from '@tb/core/link';
 import { decodeWaveform } from './waveform-service';
 import { audioSourceInputArgs,audioSourceTimeFilter } from './audio-source-time';
 
 export const deskFormats='mp3 wav flac ogg oga opus aac m4a wma aif aiff ape alac ac3 amr caf mka mp4 mov mkv avi webm wmv flv m4v mpg mpeg ts'.split(' ');
+const deskVideoFormats=new Set('mp4 mov mkv avi webm wmv flv m4v mpg mpeg ts'.split(' '));
 export const deskError=(e:unknown):string=>e instanceof Error?e.message:String(e);
 export const rawPcm=['-f','s16le','-ar','48000','-ac','2'];
 export async function deskFiles(paths:string[]):Promise<string[]> {
@@ -55,9 +57,14 @@ type Media=NonNullable<DeskResult['files']>[number];
 export class DeskMedia {
   files:Media[]=[];
   private pending=new Map<string,Promise<string>>();
+  private silence=new Map<string,Promise<{start:number;end:number}>>();
+  private loudness=new Map<string,Promise<number>>();
   private directory:string;
   constructor(private home:string,private exe:string,private engine:string){this.directory=home;}
   get root(){return this.directory;}
+  resultFiles():Media[]{
+    return this.files.map(file=>file.preview?{...file,preview:file.preview.startsWith('file:')?file.preview:pathToFileURL(join(this.root,file.preview)).href}:file);
+  }
   async init(){
     await mkdir(this.home,{recursive:true});
     const setting=join(this.home,'workspace.json');
@@ -67,6 +74,69 @@ export class DeskMedia {
     for(const f of this.files)f.missing=!existsSync(this.path(f.id));
   }
   path(id:string){return join(this.root,id+'.pcm');}
+  silenceBounds(id:string):Promise<{start:number;end:number}> {
+    const cached=this.silence.get(id);
+    if(cached)return cached;
+    const file=this.files.find(item=>item.id===id);
+    if(!file||file.missing)throw new Error('找不到音频，请重新关联文件');
+    const job=this.readSilenceBounds(id,file.size/192000).finally(()=>this.silence.delete(id));
+    this.silence.set(id,job);
+    return job;
+  }
+  async trimSilence(card:DeskCard):Promise<DeskCard> {
+    if(!card.file||card.parts.length)return card;
+    const bounds=await this.silenceBounds(card.file);
+    return deskTrimSilence(card,bounds.start,bounds.end);
+  }
+  loudnessDb(id:string):Promise<number> {
+    const cached=this.loudness.get(id);
+    if(cached)return cached;
+    const file=this.files.find(item=>item.id===id);
+    if(!file||file.missing)throw new Error('找不到音频，请重新关联文件');
+    const job=this.readLoudness(id).finally(()=>this.loudness.delete(id));
+    this.loudness.set(id,job);
+    return job;
+  }
+  private async readLoudness(id:string):Promise<number> {
+    let pending=Buffer.alloc(0),sum=0,count=0;
+    for await(const chunk of createReadStream(this.path(id))){
+      pending=Buffer.concat([pending,Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)]);
+      const usable=pending.length-pending.length%4;
+      for(let i=0;i<usable;i+=2){
+        const sample=pending.readInt16LE(i)/32768;
+        sum+=sample*sample;count++;
+      }
+      pending=pending.subarray(usable);
+    }
+    if(!count)return -60;
+    return Math.max(-60,Math.min(6,20*Math.log10(Math.sqrt(sum/count))));
+  }
+  private async readSilenceBounds(id:string,duration:number):Promise<{start:number;end:number}> {
+    const windowBytes=3840;
+    const threshold=0.003;
+    let pending=Buffer.alloc(0),offset=0,first=-1,last=-1;
+    for await(const chunk of createReadStream(this.path(id))){
+      pending=Buffer.concat([pending,Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)]);
+      while(pending.length>=windowBytes){
+        const window=pending.subarray(0,windowBytes);
+        pending=pending.subarray(windowBytes);
+        let sum=0,count=0;
+        for(let i=0;i+3<window.length;i+=4){
+          const left=window.readInt16LE(i)/32768,right=window.readInt16LE(i+2)/32768;
+          sum+=left*left+right*right;count+=2;
+        }
+        const rms=Math.sqrt(sum/Math.max(1,count));
+        if(rms>threshold){
+          if(first<0)first=offset;
+          last=offset+0.02;
+        }
+        offset+=0.02;
+      }
+    }
+    if(first<0)return {start:0,end:duration};
+    const round=(value:number)=>Math.round(value*1000)/1000;
+    return {start:round(Math.max(0,first)),end:round(Math.min(duration,Math.max(first+0.02,last)))};
+  }
   async migrate(parent:string,progress:(message:string)=>void){
     const dest=await mkdtemp(join(parent,'独立播放-'));
     let count=0;
@@ -75,6 +145,10 @@ export class DeskMedia {
       const path=join(dest,f.id+'.pcm');
       await copyFile(this.path(f.id),path,constants.COPYFILE_EXCL);
       if((await stat(path)).size!==f.size)throw new Error('音频不完整，已保留原工作空间 · '+f.name);
+      if(f.preview){
+        const preview=join(dest,f.preview);
+        await copyFile(join(this.root,f.preview),preview,constants.COPYFILE_EXCL);
+      }
     }
     const temp=join(this.home,randomUUID()+'.json');
     await writeFile(temp,JSON.stringify(dest),{flag:'wx'});
@@ -97,8 +171,17 @@ export class DeskMedia {
     const bpmSamples=peaks.slice(0,Math.min(15000,peaks.length));
     const beats=bpmSamples.filter((_,i)=>i%5===0);
     const bpm=deskTempo(beats,duration*bpmSamples.length/peaks.length);
-    const card=deskCardSchema.parse({id,group,name,file:id,duration,bpm:bpm||120});
-    this.files.push({id,name,size,wave,bpm,missing:false});
+    const sourceExtension=extname(path).slice(1).toLowerCase();
+    let preview:string|undefined;
+    if(deskVideoFormats.has(sourceExtension)){
+      const previewName=id+'.preview.mp4',previewPath=join(this.root,previewName);
+      try{
+        await this.convert(['-i',path,'-map','0:v:0','-an','-vf','scale=640:-2','-c:v','libx264','-preset','ultrafast','-crf','30','-movflags','+faststart',previewPath]);
+        preview=previewName;
+      }catch{preview=undefined;}
+    }
+    const card=deskCardSchema.parse({id,group,name,file:id,duration,bpm:bpm||120,icon:deskVideoFormats.has(sourceExtension)?'视频':'音乐'});
+    this.files.push({id,name,size,wave,bpm,missing:false,...(preview?{preview}: {})});
     await this.index();
     return card;
   }

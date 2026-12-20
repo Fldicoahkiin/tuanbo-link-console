@@ -237,7 +237,7 @@ export function ResourceLibrary(props: Props): JSX.Element {
       sort={sort}
       activeFolderId={selectedFolderId}
       folders={props.folders}
-      onCreateObsSource={(kind) => runAndClose(() => { if (kind === 'media' || kind === 'image') requestImport(kind === 'image' ? 'image' : 'all', selectedFolderId); else setSourceKind(kind); })}
+      canCreateObsSource={props.obsStatus === 'connected' && (props.inventory?.scenes.length ?? 0) > 0} availableObsInputKinds={props.inventory?.availableInputKinds} onCreateObsSource={(kind) => runAndClose(() => setSourceKind(kind))}
       onImport={requestImport}
       onCreateFolder={(parentId) => runAndClose(() => setNewFolderParentId(parentId))}
       missing={context.target.kind === 'asset' && props.assetAvailability?.[context.target.asset.id]?.fileAvailable === false}

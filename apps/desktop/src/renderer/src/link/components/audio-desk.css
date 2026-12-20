@@ -51,6 +51,7 @@
   .desk-charts>canvas {flex:1;min-width:0;width:0;max-height:9rem;}
   .desk-charts>time {font:500 var(--type-heading) var(--font-numeric);}
   .desk-prompt {max-height:8rem;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;}
+  .desk-video-preview {display:block;flex:1;min-width:0;width:100%;max-height:9rem;object-fit:contain;border-radius:var(--radius-sm);background:#000;}
   .desk-content {display:grid; gap:var(--space-1); grid-template-columns:minmax(0,1fr) clamp(17rem,28%,23rem); flex:1; min-height:0;}
   .desk-content>aside,.desk-library { display:flex; flex-direction:column; gap:var(--space-1); padding:var(--space-2); overflow:auto; background:var(--color-surface); border-radius:var(--radius-md); }
   .desk-content>aside>* {flex:none;}

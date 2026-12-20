@@ -159,7 +159,7 @@ export class AudioDeskService {
         this.timer=setInterval(()=>this.tick(),100);
         this.keys();
       }
-      return {book:this.book,files:this.media.files,workspace:this.media.root,live:this.status()};
+      return {book:this.book,files:this.media.resultFiles(),workspace:this.media.root,live:this.status()};
     }
     if(q.kind==='exit'){
       if(this.busy||this.media.started||this.capturing)throw new Error('请先停止录音，并等待文件处理完成');
@@ -199,6 +199,19 @@ export class AudioDeskService {
       try{result.ports=(await this.deps.ports.listPorts(true)).outputs.map(o=>o.name);}catch(e){this.error(e);}
       return result;
     }
+    if(q.kind==='balance'){
+      if(this.player.locked||this.player.active||this.media.started)throw new Error('自动平衡前请先停止播放和录音');
+      const cards=p.cards.filter(card=>q.ids.includes(card.id)&&card.file);
+      if(!cards.length)throw new Error('请选择至少一张有音频的卡片');
+      const values=await Promise.all(cards.map(async card=>({card,db:await this.media.loudnessDb(card.file!)})));
+      for(const {card,db} of values){
+        const target=-18;
+        const adjusted=card.volume*Math.pow(10,(target-db)/20);
+        card.volume=Math.max(0,Math.min(this.book.limit,Math.round(adjusted)));
+      }
+      this.changed();
+      return {book:this.book,message:'已按参考响度平衡 '+values.length+' 张素材'};
+    }
     if(q.kind==='remote'){await this.net.mobile(q.enable,q.pin);return {live:this.status()};}
     if(q.kind==='backup'){
       if(q.rank&&this.player.active)throw new Error('配对前请先停止播放');
@@ -219,12 +232,12 @@ export class AudioDeskService {
         }
         if(q.action==='migrate'){
           await this.media.migrate(directory,progress);
-          return {message:'已更换工作空间，原文件仍保留',workspace:this.media.root,files:this.media.files};
+          return {message:'已更换工作空间，原文件仍保留',workspace:this.media.root,files:this.media.resultFiles()};
         }
         const imported=await unpackDesk(this.media,directory,progress);
         this.book.projects.push(imported);
         await this.save();
-        return {message:'已导入 '+imported.name+'，请在项目列表选择',book:this.book,files:this.media.files};
+        return {message:'已导入 '+imported.name+'，请在项目列表选择',book:this.book,files:this.media.resultFiles()};
       }finally{this.busy='';}
     }
     if(q.kind==='record'){
@@ -298,7 +311,7 @@ export class AudioDeskService {
       }
       await this.save();this.keys();
       if(errors.length)this.error(errors.join('\n'));
-      return {book:this.book,files:this.media.files,message:errors.length?'导入失败 '+errors.length+' 个，请检查文件':''};
+      return {book:this.book,files:this.media.resultFiles(),message:errors.length?'导入失败 '+errors.length+' 个，请检查文件':''};
     }finally{this.busy='';}
   }
 }

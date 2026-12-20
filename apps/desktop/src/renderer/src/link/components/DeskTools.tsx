@@ -8,6 +8,13 @@ import { DeskClip,DeskTracks } from './DeskClip';
 import { DeskSchedule,DeskScript,DeskShow } from './DeskShow';
 
 export const deskThemes:Record<string,string>={'深色':'#409cff','浅色':'#0066cc','海蓝':'#49a3ff','靛蓝':'#929afa','青绿':'#41c8bd','松石':'#5ed4db','紫罗兰':'#b798ea','珊瑚':'#ff9388','玫瑰':'#f28ec0','琥珀':'#eab759','薄荷':'#6be3a1','银灰':'#bac3d0'};
+const fadeActions=[['resume','继续'],['pause','暂停'],['stop','停止'],['mute','静音'],['unmute','取消静音']] as const;
+function DeskStatusColors({book,set}:{book:DeskBook;set:(change:Partial<DeskBook>)=>void}){
+  return <><strong>卡片状态颜色</strong>{([['playing','播放中'],['paused','已暂停'],['disabled','已禁用']] as const).map(([key,label])=><label key={key}>{label}<input type="color" value={book.statusColors[key]} onChange={e=>set({statusColors:{...book.statusColors,[key]:e.target.value}})}/></label>)}</>;
+}
+function DeskFadePolicy({book,set}:{book:DeskBook;set:(change:Partial<DeskBook>)=>void}){
+  return <details><summary>独立淡化策略</summary><small>每台电脑保存。关闭总开关会同时关闭这些淡化动作。</small>{fadeActions.map(([key,label])=>{const action=book.fadePolicy[key];const patch=(change:Partial<typeof action>)=>set({fadePolicy:{...book.fadePolicy,[key]:{...action,...change}}});return <div className="desk-box" key={key}><Check label={label+'时淡化'} value={action.enabled} change={enabled=>patch({enabled})}/><Num label="时长（秒）" value={action.duration} max={30} step={0.01} change={duration=>patch({duration})}/></div>;})}</details>;
+}
 export function DeskTools({ui,tab}:{ui:DeskUI;tab:Tab}){
   const {book,p,c,live,data,edit,send,selected,set,group}=ui;
   const [monitor,listen]=useState('');
@@ -23,10 +30,11 @@ export function DeskTools({ui,tab}:{ui:DeskUI;tab:Tab}){
       return <>
         <Text label="本机素材" value={query} change={find}/>
         <small>已归档 {results.length} 首。移除卡片不会删除声音，可以从这里再次使用。</small>
+        <Btn disabled={!chosen.length||voices.length>0} act={()=>send({kind:'balance',ids:selected})}>自动平衡已选素材</Btn>
         {results.map(f=><div key={f.id} className="desk-box">
           <strong>{f.name}</strong><span>{deskTime(f.size/192000)} · {(f.size/1048576).toFixed(1)} MB</span>
           <Btn disabled={f.missing} act={()=>edit(a=>a.cards.push(deskCardSchema.parse({
-            id:crypto.randomUUID(),file:f.id,group,name:f.name,duration:f.size/192000,bpm:f.bpm||120,after:book.defaultAfter
+            id:crypto.randomUUID(),file:f.id,group,name:f.name,icon:f.preview?'视频':'音乐',duration:f.size/192000,bpm:f.bpm||120,after:book.defaultAfter
           })))}>{f.missing?'文件缺失':'添加到当前分组'}</Btn>
         </div>)}
       </>;
@@ -115,6 +123,9 @@ export function DeskTools({ui,tab}:{ui:DeskUI;tab:Tab}){
       <Pick label="切换过渡" value={book.transition} items={['关闭','淡入淡出','智能过渡'] as const} change={transition=>set({transition})}/>
       <Num label="过渡秒数" value={book.fade} max={30} step={0.1} change={fade=>set({fade})}/>
       <Check label="暂停、继续、停止时平滑过渡" value={book.smooth} change={smooth=>set({smooth})}/>
+      <Check label="播放时自动跳过首尾静音" value={book.trimSilence} change={trimSilence=>set({trimSilence})}/>
+      <Check label="独立播放窗口始终置顶" value={book.alwaysOnTop} change={ui.setAlwaysOnTop}/>
+      <DeskFadePolicy book={book} set={set}/>
       <Num label="闪避音量 %" value={book.duck} min={5} max={100} change={duck=>set({duck})}/>
       <Check label="允许音量超过 100%（最高 300%）" value={book.limit===300} change={on=>set({limit:on?300:100})}/>
       <Pick label="重复点播" value={book.again} items={['忽略','暂停','重播'] as const} change={again=>set({again})}/>
@@ -126,11 +137,19 @@ export function DeskTools({ui,tab}:{ui:DeskUI;tab:Tab}){
       <Pick label="主题" items={Object.keys(deskThemes)} value={book.theme} change={theme=>set({theme,accent:deskThemes[theme]!})}/>
       <label>标记色<input type="color" value={book.accent} onChange={e=>set({accent:e.target.value})}/></label>
       <Num label="缩放" value={book.scale} min={0.75} max={2} step={0.05} change={scale=>set({scale})}/>
+      <Num label="卡片列数（0 自动）" value={book.columns} min={0} max={8} change={columns=>set({columns})}/>
+      <Num label="卡片高度（0 默认）" value={book.cardHeight} min={0} max={300} change={cardHeight=>set({cardHeight})}/>
       <Num label="波形高度" value={book.waveHeight} min={40} max={200} change={waveHeight=>set({waveHeight})}/>
-      <Pick label="波形样式" value={book.waveStyle} items={['双向','单向','线条'] as const} change={waveStyle=>set({waveStyle})}/>
+      <Pick label="波形样式" value={book.waveStyle} items={['缎带','柱状','镜像','线条','填充','方块','双向','单向'] as const} change={waveStyle=>set({waveStyle})}/>
       <Pick label="时间字体" value={book.clock} items={['Consolas','Cascadia Mono','Arial','Segoe UI','Impact','Georgia','Courier New','Verdana','Tahoma','Microsoft YaHei','Times New Roman']} change={clock=>set({clock})}/>
       <details><summary>动态图 · {book.meters.length} / 4</summary>
-        {book.meters.map((name,i)=><div key={i}>
+        {book.meters.map((name,i)=><div className="desk-box" key={i} draggable onDragOver={event=>event.preventDefault()} onDragStart={event=>event.dataTransfer.setData('text/plain',String(i))} onDrop={event=>{
+          const from=Number(event.dataTransfer.getData('text/plain'));
+          if(!Number.isInteger(from)||from===i)return;
+          const next=[...book.meters],item=next.splice(from,1)[0];
+          if(item)next.splice(i,0,item);
+          set({meters:next});
+        }}>
           <Pick label={'位置 '+(i+1)} items={meters} value={name} change={k=>set({meters:book.meters.map((old,j)=>j===i?k:old)})}/>
           <Btn act={()=>set({meters:book.meters.filter((_,j)=>i!==j)})}>移除</Btn>
         </div>)}
@@ -139,6 +158,9 @@ export function DeskTools({ui,tab}:{ui:DeskUI;tab:Tab}){
       <Check label="显示备注" value={book.showNote} change={showNote=>set({showNote})}/>
       <Check label="显示卡片波形" value={book.showWave} change={showWave=>set({showWave})}/>
       <Check label="显示时长" value={book.showTime} change={showTime=>set({showTime})}/>
+      <Check label="显示卡片图标" value={book.showIcon} change={showIcon=>set({showIcon})}/>
+      <Check label="显示卡片标识" value={book.showTag} change={showTag=>set({showTag})}/>
+      <DeskStatusColors book={book} set={set}/>
     </>;
     case '帮助':return <>
       <strong>第一次使用</strong><p>把音视频拖到中间，或点“导入”。视频只取声音，文件保存在本机。单击选中，双击或按 Enter 播放。Ctrl 加单击可多选，Shift 加单击可连续选择。</p>
