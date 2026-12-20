@@ -25,6 +25,7 @@ import type { MediaContextTarget, MediaSort } from './MediaResourceTable';
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../ui';
 
 const sourceIcons = { camera: Camera, media: Film, image: FileImage, browser: Globe, window: AppWindow, text: Type, display: Monitor, audioInput: Mic, audioOutput: Volume2 };
+const sourceMenuKinds = (Object.keys(obsSourceKinds) as ObsSourceKind[]).filter((kind) => kind !== 'camera');
 
 type Props = {
   x: number;
@@ -64,7 +65,7 @@ export function ResourceContextMenu(props: Props): JSX.Element {
   return <Menu x={props.x} y={props.y} label="素材菜单" {...(asset ? { title: asset.name } : folder ? { title: folder.name } : {})} onClose={props.onClose}>
     {props.target.kind === 'blank' ? <>
       <MenuLabel>添加到 OBS 场景</MenuLabel>
-      <div className="obs-source-menu-grid">{(Object.keys(obsSourceKinds) as ObsSourceKind[]).map((kind) => <MenuItem key={kind} icon={sourceIcons[kind]} onSelect={() => props.onCreateObsSource(kind)}>{obsSourceKinds[kind].label}</MenuItem>)}</div>
+      <div className="obs-source-menu-grid">{sourceMenuKinds.map((kind) => <MenuItem key={kind} icon={sourceIcons[kind]} onSelect={() => props.onCreateObsSource(kind)}>{obsSourceKinds[kind].label}</MenuItem>)}</div>
       <MenuSeparator />
       <MenuItem icon={Film} onSelect={() => props.onImport('video', folderId)}>导入视频素材</MenuItem>
       <MenuItem icon={FileAudio} onSelect={() => props.onImport('audio', folderId)}>添加音频</MenuItem>

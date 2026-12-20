@@ -14,6 +14,7 @@ describe('managed media timeline', () => {
     expect(compileManagedMediaTimeline(project, 'item').events).toHaveLength(2);
     expect(reads).toBe(0);
     expect(materialSceneTargets(project)).toHaveLength(2);
+    expect(materialSceneTargets(project, 'item')).toHaveLength(1);
   });
 
   it('节目编译不为素材库中未使用的文件计算 OBS 来源名', () => {

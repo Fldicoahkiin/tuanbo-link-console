@@ -15,6 +15,9 @@ export class ObsSourceManager {
   constructor(private readonly client: OBSWebSocket, private readonly request: <T>(operation: () => Promise<T>, label: string) => Promise<T>, private readonly run: ObsOperationRunner) {}
 
   async create(payload: CreatePayload): Promise<ObsSourceDraft> {
+    if (payload.kind === 'camera') {
+      throw new Error('联动台不读取或创建摄像头、采集卡来源，请在 OBS 中配置后使用');
+    }
     return this.run(async () => {
       const pending = this.createInput(payload);
       this.creations.add(pending);

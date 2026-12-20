@@ -1065,13 +1065,16 @@ describe('ObsWebSocketAdapter', () => {
     ]));
     expect(preview).toBe('data:image/png;base64,preview');
     expect(nativePreview).toBe('data:image/png;base64,preview');
+    expect(client.calls.some(([method]) => method === 'GetSourceFilterList')).toBe(false);
+    expect(client.calls.some(([method]) => method === 'GetInputMute')).toBe(false);
+    expect(client.calls.some(([method]) => method === 'GetInputSettings')).toBe(false);
     expect(inventory).toEqual({
       scenes: ['Program'],
       inputs: ['Camera'],
       inputKinds: { Camera: 'dshow_input' },
-      inputAudioStates: { Camera: { supported: true, muted: false, error: null } },
+      inputAudioStates: {},
       sceneItems: { Program: ['Camera'] },
-      filters: { Camera: ['Color'] },
+      filters: {},
       transitions: ['Cut'],
       videoSettings: { baseWidth: 1080, baseHeight: 1920 },
       sourceSizes: {},

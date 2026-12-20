@@ -106,7 +106,12 @@ export async function importWorkspaceMedia(input: ImportRequest): Promise<void> 
     const summary = input.place ? `已按顺序添加 ${entries.length} 个片段` :
       `已导入 ${added.length} 个素材` + (entries.length > added.length ? `，复用 ${entries.length - added.length} 个已有素材` : '');
     let status = '';
-    if (added.length && state.project && !currentShowWait('media.import') && useIntegrationStore.getState().obs.status === 'connected' && useRuntimeStore.getState().state === 'idle') {
+    // 普通素材只写入工程。播放和编辑器预览会按当前时间线准备 OBS 来源，
+    // 这样把大量文件放进素材库不会提前为每个文件创建解码器和显存纹理。
+    // VJ 在播放头即时触发时仍需先准备这一份素材，保证原有即时预览行为。
+    const needsImmediateObsPreparation = input.mode === 'vj-at-playhead';
+    if (added.length && needsImmediateObsPreparation && state.project && !currentShowWait('media.import')
+      && useIntegrationStore.getState().obs.status === 'connected' && useRuntimeStore.getState().state === 'idle') {
       try {
         await linkDesktopViewModel.prepareObsMediaScenes(input.projectPath, { ...state.project, rundown: [], mediaAssets: added }, useDisplayPreferences.getState().preciseSeeking);
         assertDocumentSession(input.documentId);
@@ -115,7 +120,7 @@ export async function importWorkspaceMedia(input: ImportRequest): Promise<void> 
         useIntegrationStore.getState().setInventory(inventory);
       } catch (error) { if (input.mode === 'vj-at-playhead') { input.notify(input.files[0]!.name + '：' + toMessage(error), 'error'); return; }
         errors.push('素材已保存，OBS 准备失败，请停止播放后同步素材。' + toMessage(error)); }
-    } else if (added.length) status = '。请停止播放并连接 OBS 后同步素材';
+    } else if (added.length) status = '。播放或编辑预览时按需准备，或停止播放后点“同步素材到 OBS”';
     if (errors.length) input.notify(summary + '。' + errors.join('。'), 'error');
     else input.notify(summary + status);
   } catch (error) { input.notify(toMessage(error), 'error'); }

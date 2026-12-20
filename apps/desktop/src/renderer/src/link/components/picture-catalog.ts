@@ -8,7 +8,7 @@ import {
   CircleDot, CloudRain, CloudSnow, Flame, Leaf, PartyPopper, Wind, Tv, Vibrate, Waves, Zap, ZoomIn, ZoomOut, type LucideIcon
 } from 'lucide-react';
 import type { ClipEffect } from '@tb/core/link';
-import { frameRatios, type FrameRatio, isClipTransition } from '@tb/schema';
+import { choreographyEffects, frameRatios, type FrameRatio, isClipTransition } from '@tb/schema';
 
 const legacy = {
   close: '特写', inset: '画中画', mirror: '左右镜像', flip: '上下翻转', wide: '宽银幕', haze: '半透明',
@@ -17,6 +17,8 @@ const legacy = {
   pixelate: '像素化', mosaic: '大块马赛克', echo: '动作残影', trail: '长曝光拖尾'
 };
 type Choice = Exclude<ClipEffect, keyof typeof legacy>;
+type VisibleChoice = Exclude<Choice, typeof choreographyEffects[number]>;
+const removedChoiceKinds = new Set<string>(choreographyEffects);
 function ratio(kind: FrameRatio, title: string, icon: LucideIcon): [string, string, LucideIcon, string] {
   const size = frameRatios[kind];
   return ['裁幅', size + ' ' + title, icon, '按 ' + size + ' 画幅裁剪，保持原比例。选中色块可调整取景和开合'];
@@ -201,8 +203,11 @@ export const catalog = {
   cutDown: ['推屏', '向下推屏', ArrowDown, '前段向下退出，后段从上方进入']
 } satisfies Record<Choice, [group: string, name: string, icon: LucideIcon, help: string]>;
 
-export function isChoice(kind: string): kind is Choice { return Object.hasOwn(catalog, kind); }
-export function effectName(kind: ClipEffect) { return isChoice(kind) ? catalog[kind][1] : legacy[kind]; }
+function isCatalogChoice(kind: string): kind is Choice { return Object.hasOwn(catalog, kind); }
+export function isChoice(kind: string): kind is VisibleChoice {
+  return isCatalogChoice(kind) && !removedChoiceKinds.has(kind);
+}
+export function effectName(kind: ClipEffect) { return isCatalogChoice(kind) ? catalog[kind][1] : legacy[kind]; }
 
 const kinds = Object.keys(catalog).filter(isChoice);
 export const effects = kinds.filter(kind => !isClipTransition(kind));

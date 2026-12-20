@@ -125,10 +125,20 @@ export function materialSceneNames(projectId: string, asset: Pick<LinkMediaAsset
 /** Separate decoders for the same asset on different tracks; sequential clips
  * on one track retain the existing two-slot preloader and source presentation. */
 export function materialSceneTargets(project: ObsMediaScenePlan, itemId?: string): Array<{ asset: LinkMediaAsset; sceneName: string; sourceName: string; layerId?: string }> {
-  const result: ReturnType<typeof materialSceneTargets> = project.mediaAssets.map(asset => ({ asset, ...materialSceneNames(project.projectId, asset) }));
   const assets = new Map(project.mediaAssets.map(asset => [asset.id, asset]));
+  if (itemId) {
+    const timeline = collectManagedMediaTimeline(project as LinkProject, itemId, assets);
+    const result = new Map<string, ReturnType<typeof materialSceneTargets>[number]>();
+    for (const event of timeline.events) {
+      if (event.phase !== 'start') continue;
+      const asset = assets.get(event.assetId);
+      if (!asset) continue;
+      result.set(event.sourceName, { asset, sceneName: event.sceneName, sourceName: event.sourceName, layerId: event.layerId });
+    }
+    return [...result.values()];
+  }
+  const result: ReturnType<typeof materialSceneTargets> = project.mediaAssets.map(asset => ({ asset, ...materialSceneNames(project.projectId, asset) }));
   for (const item of project.rundown) {
-    if (itemId && item.id !== itemId) continue;
     for (const target of additionalTargets(project.projectId, item, assets).values()) result.push(target);
   }
   return result;

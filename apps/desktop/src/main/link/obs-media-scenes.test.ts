@@ -807,6 +807,52 @@ describe('素材独立场景播放', () => {
     ]);
     calls.length = 0; await scenes.releaseImages(['用户图片']); expect(calls).toEqual([]);
   });
+  it('下一次准备前清理旧的联动台素材来源，不碰用户来源', async () => {
+    const { scenes, calls } = fixture();
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    calls.length = 0;
+    await scenes.cleanupUnusedMaterials();
+    expect(calls).toContainEqual({ requestType: 'RemoveInput', requestData: { inputName: names.sourceName } });
+    expect(calls.some(call => call.requestType === 'RemoveInput' && call.requestData && typeof call.requestData === 'object'
+      && 'inputName' in call.requestData && call.requestData.inputName === '用户来源')).toBe(false);
+
+    const current = fixture();
+    await current.scenes.prepare('project', asset, 'C:/dance.mp4');
+    current.calls.length = 0;
+    await current.scenes.cleanupUnusedMaterials([names.sourceName]);
+    expect(current.calls.some(call => call.requestType === 'RemoveInput')).toBe(false);
+  });
+  it('清理大量旧素材时使用有上限的批量请求', async () => {
+    const { scenes, client, calls } = fixture();
+    const files = Array.from({ length: 130 }, (_, index) => ({ ...asset, id: `old-${index}`, name: `old-${index}.mp4` }));
+    for (const file of files) await scenes.prepare('project', file, 'C:/dance.mp4');
+    calls.length = 0;
+    const batches = vi.spyOn(client, 'callBatch');
+    await scenes.cleanupUnusedMaterials();
+    expect(batches.mock.calls.map(([entries]) => entries.length)).toEqual([64, 64, 2]);
+    expect(batches.mock.calls.flatMap(([entries]) => entries).every(entry => entry.requestType === 'RemoveInput')).toBe(true);
+  });
+  it('结束当前节目时只移除当前会话的素材，不影响已预载的下一首', async () => {
+    const { scenes, calls } = fixture();
+    const current = { ...asset, id: 'current', name: 'current.mp4' };
+    const next = { ...asset, id: 'next', name: 'next.mp4' };
+    await scenes.prepare('project', current, 'C:/current.mp4');
+    await scenes.prepare('project', next, 'C:/next.mp4');
+    const currentName = materialSceneNames('project', current).sourceName;
+    const nextName = materialSceneNames('project', next).sourceName;
+    calls.length = 0;
+    await scenes.removeMaterials([currentName, `${currentName}·预备`]);
+    expect(calls).toContainEqual({ requestType: 'RemoveInput', requestData: { inputName: currentName } });
+    expect(calls).not.toContainEqual({ requestType: 'RemoveInput', requestData: { inputName: nextName } });
+  });
+  it('后台预载清理保留当前正在播放的素材', async () => {
+    const { scenes, calls } = fixture();
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    await scenes.execute(event, 'C:/dance.mp4');
+    calls.length = 0;
+    await scenes.cleanupUnusedMaterials();
+    expect(calls.some(call => call.requestType === 'RemoveInput')).toBe(false);
+  });
   it.each([false, true])('停歌时分批释放图片，下一首已重新接手的同名来源不再卸载（原先在画面上 %s）', async shown => {
     const { scenes, client, calls, responses } = fixture();
     const images = Array.from({ length: 72 }, (_, i) => ({ ...asset, kind: 'image' as const, id: String(i), name: i + '.png' }));

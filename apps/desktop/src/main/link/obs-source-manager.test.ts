@@ -36,7 +36,7 @@ describe('OBS 来源添加闭环', () => {
     expect(calls.filter((call) => call.method === 'SetSceneItemEnabled')).toEqual([{ method: 'SetSceneItemEnabled', data: { sceneName: '近景拉腿', sceneItemId: draft.sceneItemId, sceneItemEnabled: true } }]);
     expect(calls.some((call) => /Transform|Filter|CurrentProgram/.test(call.method))).toBe(false);
   });
-  it.each(Object.keys(obsSourceKinds) as ObsSourceKind[])('%s 创建真实类型，草稿不可见，取消只移除自有草稿', async (kind) => {
+  it.each((Object.keys(obsSourceKinds) as ObsSourceKind[]).filter((kind) => kind !== 'camera'))('%s 创建真实类型，草稿不可见，取消只移除自有草稿', async (kind) => {
     const { manager, calls } = setup();
     const draft = await manager.create({ kind, name: '测试', sceneName: '拉腿场景' });
     expect(calls.find((call) => call.method === 'CreateInput')?.data).toMatchObject({ sceneName: '拉腿场景', inputKind: obsSourceKinds[kind].inputKind, sceneItemEnabled: false });
@@ -45,7 +45,7 @@ describe('OBS 来源添加闭环', () => {
     expect(calls.filter((call) => call.method === 'RemoveInput')).toEqual([{ method: 'RemoveInput', data: { inputName: draft.inputName } }]);
     expect(calls.some((call) => /Transform|Filter|CurrentProgram/.test(call.method))).toBe(false);
   });
-  it.each(['camera', 'window', 'display', 'audioInput', 'audioOutput'] as const)('%s 验证设备仍在线，回读设置后才能启用', async (kind) => {
+  it.each(['window', 'display', 'audioInput', 'audioOutput'] as const)('%s 验证设备仍在线，回读设置后才能启用', async (kind) => {
     const { manager, calls } = setup(); const draft = await manager.create({ kind, name: '测试', sceneName: '场景' });
     await expect(manager.apply(draft.inputName, obsSourceSettingsSchema.parse({ device: 'offline' }))).rejects.toThrow('可用');
     expect(calls.some((call) => call.method === 'SetInputSettings')).toBe(false);
@@ -53,6 +53,11 @@ describe('OBS 来源添加闭环', () => {
     expect(calls.find((call) => call.method === 'SetInputSettings')?.data.inputSettings).toEqual({ [obsSourceKinds[kind].property]: 'device-1' });
     expect(calls.findIndex((call) => call.method === 'GetInputSettings')).toBeLessThan(calls.findIndex((call) => call.method === 'SetSceneItemEnabled'));
     await expect(manager.cancel(draft.inputName)).rejects.toThrow('不能覆盖或删除');
+  });
+  it('拒绝创建摄像头或采集卡来源', async () => {
+    const { manager, calls } = setup();
+    await expect(manager.create({ kind: 'camera', name: '摄像头', sceneName: '场景' })).rejects.toThrow('不读取或创建摄像头、采集卡');
+    expect(calls).toEqual([]);
   });
   it('文本与浏览器保存内容及尺寸，不能提交脚本地址', async () => {
     const { manager, calls } = setup(); const draft = await manager.create({ kind: 'browser', name: '网页', sceneName: '场景' });

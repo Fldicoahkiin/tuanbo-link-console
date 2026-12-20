@@ -149,7 +149,7 @@ export function EffectLibrary({ tools }: { tools: PictureTools }) {
   const [length,setLength]=useState(0);
   const [peak,setPeak]=useState(false);
   const [demo,setDemo]=useState(false);
-  const [sample,setSample]=useState<{kind:ChoreographyEffect; name?:string; tuning?:PictureTuning; duration?:number} | null>({kind:'sparkJets'});
+  const [sample,setSample]=useState<{kind:ChoreographyEffect; name?:string; tuning?:PictureTuning; duration?:number} | null>(null);
   const {data,edit,error}=useDanceLibrary();
   const message = tools.locked ? '请先解锁选中的轨道' : '点击从当前时间开始，或直接拖入';
   const beats=tools.hasBeats?length:0;
@@ -160,7 +160,7 @@ export function EffectLibrary({ tools }: { tools: PictureTools }) {
     <div className="dance-line dance-tools">
       <Button size="sm" variant="ghost" aria-pressed={demo} onClick={()=>setDemo(!demo)}>{demo?'收起示例':'动态示例'}</Button>
       {tools.hasBeats ? <>
-        <Select aria-label="新特效时长" value={beats} onChange={e=>setLength(Number(e.currentTarget.value))}>
+        <Select aria-label="特效时长" value={beats} onChange={e=>setLength(Number(e.currentTarget.value))}>
           <option value={0}>自由</option>{danceLengths.map(n=><option key={n} value={n}>{n} 拍</option>)}
         </Select>
         {beats>0 && <Button size="sm" aria-pressed={peak} title="对齐最近的节拍" onClick={()=>setPeak(!peak)}>{peak?'爆发':'起点'}</Button>}
@@ -173,8 +173,8 @@ export function EffectLibrary({ tools }: { tools: PictureTools }) {
     {error && <p role="alert">{error}</p>}
     <div className="picture-choices" key={filter.key}>
       {filter.category==='我的预设' ? <>
-        {!data.saved.length && <p>选中舞台效果后，可以在右侧保存本机预设。</p>}
-        {data.saved.filter(s=>s.name.includes(filter.raw)).map(s=><div key={s.name} className="dance-entry" onMouseEnter={()=>{if(demo)setSample(s);}} onFocus={()=>{if(demo)setSample(s);}}>
+        {data.saved.filter(s=>isChoice(s.kind) && s.name.includes(filter.raw)).length === 0 && <p>选中可用特效后，可以在右侧保存本机预设。</p>}
+        {data.saved.filter(s=>isChoice(s.kind) && s.name.includes(filter.raw)).map(s=><div key={s.name} className="dance-entry" onMouseEnter={()=>{if(demo)setSample(s);}} onFocus={()=>{if(demo)setSample(s);}}>
           <PictureChoice icon={catalog[s.kind][2]} name={s.name} help={catalog[s.kind][3]} dragType={EFFECT_DRAG}
             drag={drag(s.kind,s.name)} disabled={tools.locked} choose={()=>{tools.applyEffect(s.kind,{beats,peak,tuning:s.tuning,duration:s.duration});remember(s.kind);}} />
           <IconButton size="sm" label={'删除预设'+s.name} icon={Trash2} onClick={()=>edit(l=>({...l,saved:l.saved.filter(v=>v.name!==s.name)}))} />

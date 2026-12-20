@@ -30,7 +30,7 @@ describe('workspace action helpers', () => {
     expect(useDocumentStore.getState().project!.mediaAssets).toHaveLength(1);
     useDocumentStore.getState().undo(); expect(useDocumentStore.getState().project!.mediaAssets).toHaveLength(0);
   });
-  it('批量导入只准备各自的新素材，原声提前提取，不重复准备已有素材库', async () => {
+  it('批量导入只写入新素材，原声提前提取，不提前创建 OBS 解码器', async () => {
     const asset = { id: 'old', name: 'old.mp4', kind: 'video' as const, folderId: null, relativePath: 'old.mp4', sha256: 'a'.repeat(64), byteLength: 10, durationMs: 1000, width: 640, height: 360 };
     useDocumentStore.getState().setProject(parseLinkProject({ ...createEmptyLinkProject('导入'), mediaAssets: [asset] }), 'C:/test/show.tblink');
     useIntegrationStore.getState().setObs({ status: 'connected', obsVersion: null, webSocketVersion: null, error: null });
@@ -42,11 +42,10 @@ describe('workspace action helpers', () => {
     const state = useDocumentStore.getState(); const notify = vi.fn();
     await importWorkspaceMedia({ projectPath: state.path!, files: [new File([], 'one.mp4'), new File([], 'two.mp4')], folderId: null,
       documentId: state.documentId, execute: state.execute, onImported: vi.fn(), notify });
-    const calls = prepared.mock.calls;
     expect(notify.mock.calls.filter(([, tone]) => tone === 'error')).toEqual([]);
-    expect(calls.map(([, project]) => project.mediaAssets.map(value => value.id))).toEqual([['new1', 'new2']]);
-    expect(inventory).toHaveBeenCalledTimes(1);
-    for (const [, project] of calls) expect(() => parseLinkProject(project)).not.toThrow();
+    expect(prepared).not.toHaveBeenCalled();
+    expect(inventory).not.toHaveBeenCalled();
+    expect(() => parseLinkProject(useDocumentStore.getState().project!)).not.toThrow();
     expect(imported).toHaveBeenCalledTimes(2);
     useIntegrationStore.getState().setObs({ status: 'disconnected', obsVersion: null, webSocketVersion: null, error: null });
   });

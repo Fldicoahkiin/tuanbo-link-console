@@ -316,8 +316,12 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
   let project = projectFromObsSnapshot(request.snapshot);
   // Leave decode-engine headroom for the standby slot. Remaining live layers
   // use fast CPU lossless caches instead of adding more hardware sessions.
-  // A newer plan adds its new materials here (`retargetOutputs`); none is taken out.
-  const materialTargets = obsMediaDecodeTargets(project);
+  // A newer plan adds its new materials here (`retargetOutputs`); stale OBS sources
+  // are removed at the next preparation boundary after ownership has settled.
+  // Only the selected program's timeline is prepared. The project media library
+  // can contain thousands of files which must stay on disk until they are used,
+  // rather than becoming OBS decoders and GPU textures on every playback.
+  const materialTargets = obsMediaDecodeTargets(project, request.snapshot.item.id);
   const preciseAssets = preciseSeekAssetIds(request.snapshot, positionMs);
   let address: string | null = null, capture: NativePlayerService['audioCaptureIdentity'] | null = null;
   let prepared = false, released = false;
@@ -337,6 +341,15 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
   };
   const holdMaterials = materialTargets.map(target => ({ sourceName: target.sourceName, image: target.asset.kind === 'image' }));
   const hold = pictureHold(preload, obs.mediaScenes, holdMaterials, services.held, [() => logger.flush(), releaseCapture]);
+  /** Stop/close already releases decoders logically. Remove the corresponding
+   * owned OBS inputs in the same pass so their textures do not sit in VRAM
+   * until another song happens to start. Frames deliberately held by a stopped
+   * song remain in the keep set. */
+  const removeReleasedMaterials = async (): Promise<void> => {
+    const names = materialTargets.flatMap(target => [target.sourceName, `${target.sourceName}·预备`]);
+    const held = services.held ? [...services.held.decoders().keys()] : [];
+    await obs.mediaScenes.removeMaterials(names, held);
+  };
   /** The scenes the song's plan switches to and its materials' scenes: where our music item goes. */
   const effectCameras = () => preload.preparedPicture.timeline.cameraLookScenes;
   const songScenes = (): string[] => {
@@ -404,7 +417,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     const known = new Set(materialTargets.map(target => target.sourceName));
     let hardware = materialTargets.filter(target => target.hardwareDecode).length;
     // Within the decode budget of the preparation (`obsMediaDecodeTargets`).
-    const added = obsMediaDecodeTargets(next).filter(target => !known.has(target.sourceName))
+    const added = obsMediaDecodeTargets(next, itemId).filter(target => !known.has(target.sourceName))
       .map(target => ({ ...target, hardwareDecode: target.asset.kind === 'video' && hardware++ < 2 }));
     for (const target of added) { materialTargets.push(target); holdMaterials.push({ sourceName: target.sourceName, image: target.asset.kind === 'image' }); }
     if (added.length) void prepareAdded(added, settled);
@@ -435,6 +448,10 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       };
       assertCurrent();
       if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 没有连接，这一首不联动画面');
+      await obs.mediaScenes.cleanupUnusedMaterials([
+        ...materialTargets.map(target => target.sourceName),
+        ...(services.held ? services.held.decoders().keys() : [])
+      ]); assertCurrent();
       if (preparationPhase === 'idle' && services.standbyAudio) {
         const target = await services.standbyAudio(); assertCurrent();
         if (target) await connectMusic(target, assertCurrent);
@@ -575,8 +592,8 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     },
     repositionPreload: frame => preload.reposition(frame),
     prepareUpcoming: (frame, assertCurrent, spaced) => obs.preparePlaybackMedia(() => upcoming(frame, assertCurrent, spaced)),
-    releaseOutputs: () => { released = true; return hold.release(); },
-    holdOutputs: clips => { released = true; return hold.hold(clips); },
+    releaseOutputs: async () => { released = true; await hold.release(); await removeReleasedMaterials(); },
+    holdOutputs: async clips => { released = true; await hold.hold(clips); await removeReleasedMaterials(); },
     retargetOutputs: retarget,
     preparedPicture: () => preload.preparedPicture,
     clipReady: event => preload.clipState(event),

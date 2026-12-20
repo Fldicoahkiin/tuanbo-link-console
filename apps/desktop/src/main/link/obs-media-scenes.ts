@@ -89,6 +89,10 @@ function moveInOrder(order: OutputItem[], item: OutputItem, target: number): voi
   item.sceneItemIndex = target;
 }
 const IMAGE_RELEASE_BATCH_SIZE = 32;
+/** OBS accepts a bounded request batch. Removing old inputs in one request per
+ * source made the next playback wait behind hundreds of round trips. Keep the
+ * cleanup batch below the same safe limit used for image release. */
+const MATERIAL_CLEANUP_BATCH_SIZE = 64;
 type Requests = Parameters<OBSWebSocket['callBatch']>[0];
 /** The session book's word for a decoder holding the material's own look (as kept on this machine). */
 const OWN_LOOK = 'own';
@@ -751,10 +755,10 @@ export class ObsMediaScenes {
         this.filterStates.set(sourceName, { kind: 'absent' });
         this.prepared.set(sourceName, { path, playbackPath, sha256: asset.sha256, playbackPaths, sceneName, sceneItemId, kind: asset.kind, inputKind });
         if (asset.kind !== 'audio') {
-          const canvas = await this.request(() => this.client.call('GetVideoSettings'), 'GetVideoSettings');
+          const canvas = await this.canvasSize();
           await this.request(() => this.client.call('SetSceneItemTransform', { sceneName: MANAGED_OBS_SCENE_NAME, sceneItemId, sceneItemTransform: {
-            positionX: canvas.baseWidth / 2, positionY: canvas.baseHeight / 2, alignment: 0,
-            boundsType: 'OBS_BOUNDS_SCALE_INNER', boundsWidth: canvas.baseWidth, boundsHeight: canvas.baseHeight
+            positionX: canvas.width / 2, positionY: canvas.height / 2, alignment: 0,
+            boundsType: 'OBS_BOUNDS_SCALE_INNER', boundsWidth: canvas.width, boundsHeight: canvas.height
           } }), 'SetSceneItemTransform');
         }
       }
@@ -859,6 +863,62 @@ export class ObsMediaScenes {
         for (const { inputName, target } of group) if (this.prepared.get(inputName) === target && !this.isEditorPreview(inputName)) this.active.delete(inputName);
       }
     });
+  }
+
+  /** Remove old application-owned decoders left by an earlier run or an older
+   * build. The managed output is the only place where these inputs belong. A
+   * held last frame and an editor preview are explicit keepers. The normal
+   * preparation pass also keeps currently active sources for a background
+   * next-song preload. A completed session can opt out of that guard after it
+   * has stopped its own decoders. */
+  async cleanupUnusedMaterials(keepNames: readonly string[] = [], preserveActive = true): Promise<void> {
+    return this.run(async () => {
+      await this.ensureOutput();
+      const keep = new Set(keepNames);
+      const layout = await this.readOutputItems();
+      const stale = [...new Map(layout.order.filter(item => item.sourceName.startsWith(MATERIAL_SCENE_PREFIX)
+        && !keep.has(item.sourceName) && !this.isEditorPreview(item.sourceName)
+        && (preserveActive === false || !this.active.has(item.sourceName)))
+        .map(item => [item.sourceName, item] as const)).values()];
+      await this.removeMaterialItems(stale);
+    });
+  }
+
+  /** Remove only the named inputs owned by one finished session. This is used
+   * after a stop so a separately prepared next song can keep its own sources.
+   * It deliberately does not scan-and-delete every unheld material. */
+  async removeMaterials(names: readonly string[], keepNames: readonly string[] = []): Promise<void> {
+    return this.run(async () => {
+      await this.ensureOutput();
+      const wanted = new Set(names), keep = new Set(keepNames);
+      const layout = await this.readOutputItems();
+      const stale = [...new Map(layout.order.filter(item => wanted.has(item.sourceName)
+        && !keep.has(item.sourceName) && !this.isEditorPreview(item.sourceName))
+        .map(item => [item.sourceName, item] as const)).values()];
+      await this.removeMaterialItems(stale);
+    });
+  }
+
+  private async removeMaterialItems(stale: readonly MaterialItem[]): Promise<void> {
+    for (let offset = 0; offset < stale.length; offset += MATERIAL_CLEANUP_BATCH_SIZE) {
+      const group = stale.slice(offset, offset + MATERIAL_CLEANUP_BATCH_SIZE);
+      await this.batch(group.map(item => ({ requestType: 'RemoveInput', requestData: { inputName: item.sourceName } })));
+      for (const item of group) {
+        this.prepared.delete(item.sourceName);
+        this.primed.delete(item.sourceName);
+        this.active.delete(item.sourceName);
+        this.startedClips.delete(item.sourceName);
+        this.openingDecoders.delete(item.sourceName);
+        this.stoppingDecoders.delete(item.sourceName);
+        this.looks.delete(item.sourceName);
+        this.filterStates.delete(item.sourceName);
+        this.filterProblems.delete(item.sourceName);
+        this.liveEdits.delete(item.sourceName);
+        this.liveItems.delete(`${MANAGED_OBS_SCENE_NAME}\n${item.sceneItemId}`);
+        this.savedMaterials.delete(item.sourceName);
+      }
+    }
+    if (stale.length) this.invalidateLayout();
   }
 
   async execute(event: ManagedMediaEvent, path: string, previousSource?: string, retirement: 'stop' | 'pause' = 'stop', held?: ReadonlyMap<string, string>): Promise<void> {

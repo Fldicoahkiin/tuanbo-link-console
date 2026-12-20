@@ -860,6 +860,9 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
       ? await this.request(() => this.client.call('GetMonitorList'), 'GetMonitorList')
       : null;
     await forEachBounded(detailInputs, async (inputName) => {
+      // dshow_input 可能是摄像头或采集卡。库存同步只需要保留来源名称，
+      // 不读取设备属性、滤镜或静音状态，避免联动台触碰物理采集设备。
+      if (inputKinds[inputName] === 'dshow_input') return;
       const response = await this.request(() => this.client.call('GetSourceFilterList', { sourceName: inputName }), 'GetSourceFilterList');
       filters[inputName] = collectNames(response.filters, 'filterName');
       if (inputKinds[inputName] === 'monitor_capture' && monitorResponse) {
