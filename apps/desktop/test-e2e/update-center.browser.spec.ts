@@ -30,7 +30,7 @@ test('公司更新无需客户凭证，下载后由用户确认安装', async ({
     const status: LinkUpdateStatus = { phase: 'idle', currentVersion: '0.4.27', availableVersion: null, releaseDate: null, progressPercent: null, transferredBytes: null, totalBytes: null, feedConfigured: true, installBlockedReason: null, message: '可以检查软件更新' };
     Object.defineProperty(window, 'tbLink', { configurable: true, value: {
       getUpdateStatus: () => Promise.resolve(status), onUpdateStatus: () => () => undefined,
-      getAppInfo: () => Promise.resolve({ name: '团播联动台', version: '0.4.27', channel: 'release', gitSha: '0123456789abcdef0123456789abcdef01234567', appId: 'com.tuanbo.control' }),
+      getAppInfo: () => Promise.resolve({ name: 'Luma', version: '0.4.27', channel: 'release', gitSha: '0123456789abcdef0123456789abcdef01234567', appId: 'com.tuanbo.control' }),
       checkForUpdates: () => Promise.resolve({ ...status, phase: 'available', availableVersion: '0.4.28', message: '发现新版本 0.4.28' }),
       downloadUpdate: () => Promise.resolve({ ...status, phase: 'downloaded', availableVersion: '0.4.28', message: '版本 0.4.28 已下载，确认后会重启并安装' }),
       installUpdate: () => Promise.reject(new Error('联动还没停止。请先到集成中心停止联动、等 OBS 清理完成，再安装更新'))
@@ -39,7 +39,7 @@ test('公司更新无需客户凭证，下载后由用户确认安装', async ({
   await page.addScriptTag({ content: script });
   await expect(page.getByText('可以检查软件更新', { exact: true })).toBeVisible();
   await expect(page.locator('input')).toHaveCount(0);
-  await expect(page.getByText('团播联动台 · 正式版 · 提交 0123456789ab · com.tuanbo.control', { exact: true })).toBeVisible();
+  await expect(page.getByText('Luma · 正式版 · 提交 0123456789ab · com.tuanbo.control', { exact: true })).toBeVisible();
   const notes = page.getByRole('region', { name: '更新日志' });
   await expect(notes.locator('details').first()).toHaveAttribute('open', '');
   await expect(notes.getByText('v0.4.27当前版本', { exact: true })).toBeVisible();
@@ -64,7 +64,7 @@ test('超出升级服务期限：显示新版本和原因，不提供下载', as
     const status: LinkUpdateStatus = { phase: 'available', currentVersion: '0.5.0', availableVersion: '0.5.1', releaseDate: '2026-11-02T00:00:00.000Z', progressPercent: null, transferredBytes: null, totalBytes: null, feedConfigured: true,
       installBlockedReason: '新版本 0.5.1 发布于 2026-11-02，晚于本机授权的升级服务期限 2026-10-31。当前版本可以继续用，续费延长升级服务后再安装', message: '发现新版本 0.5.1' };
     Object.defineProperty(window, 'tbLink', { configurable: true, value: { getUpdateStatus: () => Promise.resolve(status), onUpdateStatus: () => () => undefined,
-      getAppInfo: () => Promise.resolve({ name: '团播联动台', version: '0.5.0', channel: 'development', gitSha: '0123456789abcdef0123456789abcdef01234567-dirty', appId: 'com.tuanbo.control' }) } });
+      getAppInfo: () => Promise.resolve({ name: 'Luma', version: '0.5.0', channel: 'development', gitSha: '0123456789abcdef0123456789abcdef01234567-dirty', appId: 'com.tuanbo.control' }) } });
   });
   await page.addScriptTag({ content: script });
   const center = page.locator('.update-center');
@@ -73,7 +73,7 @@ test('超出升级服务期限：显示新版本和原因，不提供下载', as
   await expect(center.getByRole('button', { name: '下载更新' })).toHaveCount(0);
   // After renewing, the operator checks again to recompute the term.
   await expect(center.getByRole('button', { name: '检查更新' })).toBeEnabled();
-  await expect(center.getByText('团播联动台 · 开发版 · 提交 0123456789ab-dirty · com.tuanbo.control', { exact: true })).toBeVisible();
+  await expect(center.getByText('Luma · 开发版 · 提交 0123456789ab-dirty · com.tuanbo.control', { exact: true })).toBeVisible();
 });
 
 test('当前版本比更新源新时不显示「可用版本」', async ({ page }) => {
@@ -83,7 +83,7 @@ test('当前版本比更新源新时不显示「可用版本」', async ({ page 
     const status: LinkUpdateStatus = { phase: 'upToDate', currentVersion: '0.5.0', availableVersion: '0.4.29', releaseDate: null, progressPercent: null, transferredBytes: null, totalBytes: null, feedConfigured: true,
       installBlockedReason: null, message: '当前已经是最新版本' };
     Object.defineProperty(window, 'tbLink', { configurable: true, value: { getUpdateStatus: () => Promise.resolve(status), onUpdateStatus: () => () => undefined,
-      getAppInfo: () => Promise.resolve({ name: '团播联动台', version: '0.5.0', channel: 'release', gitSha: '0123456789abcdef0123456789abcdef01234567', appId: 'com.tuanbo.control' }) } });
+      getAppInfo: () => Promise.resolve({ name: 'Luma', version: '0.5.0', channel: 'release', gitSha: '0123456789abcdef0123456789abcdef01234567', appId: 'com.tuanbo.control' }) } });
   });
   await page.addScriptTag({ content: script });
   await expect(page.getByText('当前版本 0.5.0', { exact: true })).toBeVisible();

@@ -1,5 +1,5 @@
 ---
-name: 团播联动台官网
+name: Luma官网
 description: 面向团播现场的克制工作台式产品官网视觉系统
 colors:
   primary: "#2463eb"
@@ -17,7 +17,7 @@ rounded:
   visual: "13px"
 ---
 
-# Design System: 团播联动台官网
+# Design System: Luma官网
 
 ## Overview
 

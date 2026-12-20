@@ -70,7 +70,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-showcase-key]').forEach(butt
   const text = button.dataset.showcaseText;
   if (!src || !title || !text) return;
   showcaseImage.src = src;
-  showcaseImage.alt = `团播联动台当前版本${title}真实工作区`;
+  showcaseImage.alt = `Luma当前版本${title}真实工作区`;
   showcaseTitle.textContent = title;
   showcaseText.textContent = text;
   document.querySelectorAll<HTMLButtonElement>('[data-showcase-key]').forEach(tab => {

@@ -597,7 +597,7 @@ function createMainWindow(obs: ObsWebSocketAdapter, logger: LinkRunLogger): void
     height: 960,
     minWidth: 1180,
     minHeight: 720,
-    title: `团播联动台 / Tuanbo Link Console · ${process.pid}`,
+    title: `Luma · Tuanbo Link Console · ${process.pid}`,
     backgroundColor: '#14171e',
     ...(process.platform === 'win32' ? { backgroundMaterial: 'none' as const } : {}),
     frame: false,
@@ -2174,7 +2174,7 @@ function registerIpc(
     await updateManager.prepareInstall();
     const decision = await dialog.showMessageBox(mainWindow!, {
       type: 'question',
-      title: '安装团播联动台更新',
+      title: '安装 Luma 更新',
       message: '联动台会退出并安装已下载的新版本。',
       detail: '退出前会像平时关闭软件一样，逐项确认未保存的工程、灯光试听和联动台启动的外部程序。更新完成后联动台会自动重新启动。',
       buttons: ['取消', '退出并安装'],
@@ -3725,6 +3725,6 @@ function parseLogFilter(value: unknown): LinkLogFilter {
 }
 
 void bootstrap().catch((error: unknown) => {
-  dialog.showErrorBox('团播联动台启动失败', error instanceof Error ? error.stack ?? error.message : String(error));
+  dialog.showErrorBox('Luma 启动失败', error instanceof Error ? error.stack ?? error.message : String(error));
   app.exit(1);
 });

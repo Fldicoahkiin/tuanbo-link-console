@@ -1717,7 +1717,7 @@ async function closeSettingsDialog(): Promise<void> {
 }
 
 test('主窗口、最小 preload 和新工程工作流可用', async ({}, testInfo) => {
-  await expect(page).toHaveTitle(/团播联动台/);
+  await expect(page).toHaveTitle(/Luma/);
   await expect(page.getByText('节目单', { exact: true }).first()).toBeVisible();
   const nativeChrome = await application.evaluate(({ BrowserWindow, Menu }) => {
     const window = BrowserWindow.getAllWindows()[0];

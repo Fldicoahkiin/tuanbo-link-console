@@ -32,7 +32,7 @@ export function LicenseGate({ children }: { children: ReactNode }): JSX.Element 
   if (state === 'authorized') return <>{children}</>;
   return <div className="license-gate">
     <header className="license-titlebar" aria-label="窗口标题栏">
-      <div className="license-window-brand"><PanelsTopLeft aria-hidden="true" /><strong>团播联动台</strong><span>产品授权</span></div>
+      <div className="license-window-brand"><PanelsTopLeft aria-hidden="true" /><strong>Luma</strong><span>产品授权</span></div>
       <div className="license-drag-space" title="拖动窗口，双击最大化或还原" aria-hidden="true" />
       <div className="license-window-controls" aria-label="窗口控制">
         <Button aria-label="最小化窗口" title="最小化" onClick={() => void controlWindow('minimize')}><Minus /></Button>
@@ -50,7 +50,7 @@ export function LicenseGate({ children }: { children: ReactNode }): JSX.Element 
           </div>
           <p className="license-purchase-note">官网查看价格与方案 · 已购买可在右侧直接激活</p>
           <figure className="license-product-preview">
-            <img src={timelinePreview} width={1440} height={900} alt="团播联动台真实界面：音乐波形、画面片段与灯光 Cue 在时间线上编排" />
+            <img src={timelinePreview} width={1440} height={900} alt="Luma 真实界面：音乐波形、画面片段与灯光 Cue 在时间线上编排" />
             <figcaption><span><Clapperboard aria-hidden="true" />节目编排</span><span><AudioLines aria-hidden="true" />音乐与画面</span><span>OBS · MIDI · P1</span></figcaption>
           </figure>
         </aside>
@@ -73,7 +73,7 @@ export function LicenseGate({ children }: { children: ReactNode }): JSX.Element 
     {feedbackOpen ? <Dialog title="问题反馈" closeLabel="关闭问题反馈" onClose={() => setFeedbackOpen(false)}>
       <FeedbackForm compact initialCategory="license" context={gateContext} ma2Available={false} />
     </Dialog> : null}
-    <footer className="license-footer"><span>团播联动台 / TUANBO LINK CONSOLE</span><div className="license-footer-links">
+    <footer className="license-footer"><span>Luma / TUANBO LINK CONSOLE</span><div className="license-footer-links">
       <button type="button" onClick={() => setFeedbackOpen(true)}><MessageSquareWarning aria-hidden="true" />提交问题反馈</button>
       <a href="https://tuanbo-link.jinhefilm.com/#contact" target="_blank" rel="noreferrer">购买咨询与售后<ArrowUpRight aria-hidden="true" /></a>
     </div></footer>

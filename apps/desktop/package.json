@@ -2,7 +2,7 @@
   "name": "@tb/desktop",
   "private": true,
   "version": "0.5.33",
-  "productName": "团播联动台",
+  "productName": "Luma",
   "type": "module",
   "main": "out/main/index.cjs",
   "scripts": {
@@ -18,7 +18,8 @@
     "dist": "node ../../tools/obs/native-preview/build.mjs && node ../../tools/obs/media-source/build.mjs && node ../../tools/ibt/build.mjs && node ../../tools/midi-probe/build.mjs && node ../../tools/process-identity/build.mjs && node ../../tools/phosphor-host/build.mjs && node ../../tools/playback-engine/build.mjs && electron-vite build --mode release && electron-builder --publish never"
   },
   "build": {
-    "productName": "团播联动台",
+    "productName": "Luma",
+    "executableName": "团播联动台",
     "beforePack": "./scripts/require-release-build.mjs",
     "afterPack": "./scripts/edit-windows-executable.mjs",
     "appId": "com.tuanbo.control",
@@ -74,8 +75,8 @@
       "packElevateHelper": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "团播联动台",
-      "uninstallDisplayName": "团播联动台"
+      "shortcutName": "Luma",
+      "uninstallDisplayName": "Luma"
     },
     "linux": {
       "icon": "build/icon.png"
@@ -185,5 +186,5 @@
     "vite": "7.3.5"
   },
   "description": "内部音乐主控与 P1 跟随双模式的 OBS、MIDI 时间线联动桌面端",
-  "author": "团播联动台"
+  "author": "Luma"
 }

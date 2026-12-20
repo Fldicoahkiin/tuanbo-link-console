@@ -44,7 +44,7 @@ test.beforeEach(async ({ page }) => {
         progressPercent: null, transferredBytes: null, totalBytes: null, feedConfigured: true, message: '发现新版本 0.5.1',
         installBlockedReason: '本机授权当前不可用（本机尚未激活），可以查看新版本，恢复授权后再安装' }),
       onUpdateStatus: () => () => undefined,
-      getAppInfo: () => Promise.resolve({ name: '团播联动台', version: '0.5.0', channel: 'release', gitSha: '0123456789abcdef0123456789abcdef01234567', appId: 'com.tuanbo.control' }),
+      getAppInfo: () => Promise.resolve({ name: 'Luma', version: '0.5.0', channel: 'release', gitSha: '0123456789abcdef0123456789abcdef01234567', appId: 'com.tuanbo.control' }),
       submitFeedback: (draft: { category: string; description: string }) => {
         Object.assign(window, { sentFeedback: draft });
         return Promise.resolve({ outcome: 'submitted', number: 'FB-20261025-7K3Q', attachment: 'uploaded', attachmentIssue: null });
@@ -159,7 +159,7 @@ test('激活页保持标题栏可拖动、窗口按钮可用，小窗口可滚�
     Object.defineProperty(window.tbLink, 'controlWindow', { value: (action: string) => { actions.push(action); return Promise.resolve(); } });
   });
   await page.evaluate('window.renderGate()');
-  const preview = page.getByRole('img', { name: /团播联动台真实界面/ });
+  const preview = page.getByRole('img', { name: /Luma 真实界面/ });
   await expect(preview).toBeVisible();
   await expect.poll(() => preview.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1440);
   const titlebar = page.getByRole('banner', { name: '窗口标题栏' });
@@ -205,7 +205,7 @@ test('激活页带完整更新日志时两栏首屏可见，激活码不被标�
     await page.screenshot({ path: info.outputPath(`activation-${viewport.width}.png`) });
     await expect(page.locator('.license-introduction h1')).toHaveCount(0);
     await expect(page.getByRole('link', { name: '购买授权', exact: true })).toBeInViewport({ ratio: 1 });
-    await expect(page.getByRole('img', { name: /团播联动台真实界面/ })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('img', { name: /Luma 真实界面/ })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('button', { name: '激活本机', exact: true })).toBeInViewport({ ratio: 1 });
     const input = await page.getByLabel('激活码', { exact: true }).boundingBox();
     expect(input?.width).toBeGreaterThanOrEqual(280);
