@@ -89,7 +89,10 @@ export function IntegrationWorkspace({ quickConnectHost, midiMonitor, category, 
   };
   useSettingsAutosave('maintenance', programsChanged, () => save(true));
   const pickExecutable = async (id: 'obs' | 'p1'): Promise<void> => {
-    const path = await linkDesktopViewModel.pickExecutable();
+    const path = await linkDesktopViewModel.pickExecutable().catch((error: unknown) => {
+      notify(error instanceof Error ? error.message : String(error), 'error');
+      return null;
+    });
     if (!path) return;
     const workingDirectory = path.slice(0, Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')));
     if (id === 'obs') setDraft((value) => ({ ...value, obs: { ...value.obs, executablePath: path, workingDirectory } }));

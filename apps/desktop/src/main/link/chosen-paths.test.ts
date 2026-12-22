@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultIntegrationProfile } from '../../renderer/src/link/view-models/local-integration-profile';
-import { ChosenPaths, requireChosenPrograms } from './chosen-paths';
+import { chosenExecutable, ChosenPaths, requireChosenPrograms } from './chosen-paths';
+
+describe('选择 Windows 程序', () => {
+  it('快捷方式只登记真实程序，不使用附带参数或工作目录', () => {
+    const target = 'D:/OBS 33/bin/64bit/obs64.exe';
+    const read = () => ({ target, args: '--startstreaming', cwd: 'C:/' });
+    expect(chosenExecutable('C:/Users/Public/Desktop/OBS Studio.LNK', read)).toBe(target);
+    expect(chosenExecutable('D:/OBS.EXE', read)).toBe('D:/OBS.EXE');
+    expect(() => chosenExecutable('D:/OBS.lnk', () => ({ target: 'D:/start.cmd' }))).toThrow('.exe');
+    expect(() => chosenExecutable('D:/OBS.lnk', () => { throw new Error('bad link'); })).toThrow('无法读取');
+  });
+});
 
 describe('ChosenPaths', () => {
   it('只接受本次运行中操作员选择过的路径', () => {

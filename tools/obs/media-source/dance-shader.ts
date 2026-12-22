@@ -216,7 +216,9 @@ vec4 cardScene(vec2 uv,vec2 res) {
             float top=i<2?-1.0:1.0;
             float hit=peakAt(phase,i==0?.105:.25*n,.046);
             // Give the upper corners a smaller arc so the beat leaves headroom.
-            centre=vec2(.5+side*(i<2?.341:.312),i<2?.147:.811);
+            centre=vec2(.5+side*(i<2?.34:.31),i<2?.15:.81);
+            centre+=i==0?vec2(cornerX0,cornerY0):i==1?vec2(cornerX1,cornerY1):
+                i==2?vec2(cornerX2,cornerY2):vec2(cornerX3,cornerY3);
             centre-=vec2(side,top)*(i<2?.026:.043)*hit;
             wide=(i<2?.212+.052*hit:.245+.085*hit)*(.4+.6*show);
             roll=side*(.08+.16*hit);

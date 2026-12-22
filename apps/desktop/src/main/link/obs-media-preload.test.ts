@@ -191,6 +191,38 @@ it.each([false, true])('同一视频在第173帧分割，连续的下一段不�
   expect(t.scenes.continueClip).toHaveBeenCalledOnce();
 });
 
+it.each(['idle', 'playback', 'seek'] as const)('53 秒竖屏切成四段，%s 起播后沿用一个解码器，不反复预热和定位', async phase => {
+  let project = song([[0,5767,0], [6,7333,5767], [14,6767,13100], [21,33143,19867]]);
+  const clips = project.rundown[0]!.referenceMediaClips;
+  Object.assign(project.mediaAssets[0]!, { width: 720, height: 1280 });
+  for (const [i, frame] of [0,173,393,596].entries()) {
+    clips[i]!.startTimecode = { hours: 0, minutes: 0, seconds: Math.floor(frame/30), frames: frame%30 };
+  }
+  for (const [i, transition] of (['cutGlitch','cutPull','cutWhite'] as const).entries()) {
+    project = editClipPicturesCommand('song', ['clip-' + (i+1)], { transition, durationMs: 300 }).execute(project);
+  }
+  const t = mocked(project), [first, ...rest] = t.events;
+  expect(rest).toHaveLength(3);
+  if (phase === 'seek') await t.preload.seek({ ...first!, sourceOffsetMs: 300 }, path);
+  else {
+    await t.preload.prime(first!, current);
+    await t.preload.primeFollowing(first!, current, phase);
+    await t.preload.execute(first!, path);
+  }
+  t.scenes.isActive.mockImplementation(name => name === first!.sourceName);
+  t.scenes.continueClip.mockReturnValue(true);
+  let frame = 10;
+  for (const next of rest) {
+    for (; frame < next.frameNumber; frame+=7) expect(await t.preload.upcoming(frame, current)).toBeNull();
+    expect(t.preload.clipState(next)).toBe('ready');
+    await t.preload.execute(next, path);
+  }
+  expect(t.scenes.continueClip).toHaveBeenCalledTimes(3);
+  expect(t.scenes.prepareStandby).not.toHaveBeenCalled();
+  expect(t.native.prime).toHaveBeenCalledTimes(phase === 'seek' ? 0 : 1);
+  expect(t.native.seek).not.toHaveBeenCalled();
+});
+
 it.each(['idle', 'playback', 'seek'] as const)('720p 竖屏按 300% 适应画布再分割和转场，%s 起播不为后半段重新定位', async phase => {
   const project = song([[0, 5767], [6, 47243, 5767]]);
   Object.assign(project.mediaAssets[0]!, { width: 720, height: 1280 });
@@ -1893,7 +1925,9 @@ it('同一视频切成首尾相接的三段：交接到第二段时 OBS 一开�
   vi.useFakeTimers();
   try {
     // clip-0 [0,1) s from 5000 ms, clip-1 [1,2) s from 6000 ms, clip-2 [2,4) s from 7000 ms: one video cut in three. clip-3 at 20 s.
-    const project = song([[0, 1000, 5000], [1, 1000, 6000], [2, 2000, 7000], [20, 2000, 30000]]), obs = fakeObs();
+    // Different framing requires an actual decoder handover even on a continuous split.
+    const project = withLooks(song([[0, 1000, 5000], [1, 1000, 6000], [2, 2000, 7000], [20, 2000, 30000]]),
+      { 'clip-1': leftLook }), obs = fakeObs();
     const t = await live(project, obs, () => Promise.resolve(), true, 'production');
     const primary = new SceneOutputTimeline(project, 'song').preloadEntries()[0]!.sourceName;
     await t.run(0, 900);

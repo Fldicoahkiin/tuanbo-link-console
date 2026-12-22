@@ -807,7 +807,90 @@ describe('素材独立场景播放', () => {
     ]);
     calls.length = 0; await scenes.releaseImages(['用户图片']); expect(calls).toEqual([]);
   });
-  it('下一次准备前清理旧的联动台素材来源，不碰用户来源', async () => {
+  it('保留当前节目时也保留同一素材的预备来源，切片不需要重新建来源', async () => {
+    const { scenes, calls, responses } = fixture();
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    responses.set('GetInputSettings', { inputKind: 'ffmpeg_source', inputSettings: { local_file: 'C:/dance.mp4', hw_decode: true } });
+    responses.set('GetSourceFilterList', { filters: [] });
+    await scenes.prepareStandby(names.sourceName);
+    calls.length = 0;
+    await scenes.cleanupUnusedMaterials([names.sourceName]);
+    expect(calls.filter(entry => entry.requestType === 'RemoveInput')).toEqual([]);
+  });
+  it('旧会话退出时不能删除已经被下一首接手播放的同名来源', async () => {
+    const { scenes, calls } = fixture();
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    await scenes.execute(event, 'C:/dance.mp4');
+    calls.length = 0;
+    await scenes.removeMaterials([names.sourceName]);
+    expect(calls.filter(entry => entry.requestType === 'RemoveInput')).toEqual([]);
+    expect(scenes.isActive(names.sourceName)).toBe(true);
+  });
+  it('同一素材换歌和重播时旧清理让路，空闲后只回收不再需要的来源', async () => {
+    vi.useFakeTimers();
+    const { scenes, calls, responses } = fixture();
+    const first = Symbol(), second = Symbol(), selection = Symbol(), failure = vi.fn();
+    scenes.beginMaterialUse(first);
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    responses.set('GetInputSettings', { inputKind: 'ffmpeg_source', inputSettings: { local_file: 'C:/dance.mp4', hw_decode: true } });
+    responses.set('GetSourceFilterList', { filters: [] });
+    const standby = await scenes.prepareStandby(names.sourceName);
+    const other = { ...asset, id: 'other', name: 'other.mp4' };
+    await scenes.prepare('project', other, 'C:/other.mp4');
+    calls.length = 0;
+    scenes.finishMaterialUse(first, [standby], failure);
+    scenes.beginMaterialUse(second);
+    scenes.finishMaterialUse(first, [], failure);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(calls).toEqual([]);
+    scenes.beginMaterialUse(selection);
+    scenes.finishMaterialUse(selection, [names.sourceName], failure);
+    scenes.finishMaterialUse(second, [], failure);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(calls.filter(entry => entry.requestType === 'RemoveInput').map(entry => entry.requestData)).toEqual([
+      { inputName: materialSceneNames('project', other).sourceName }
+    ]);
+    expect(failure).not.toHaveBeenCalled();
+  });
+  it('清理还在读取 OBS 时重播，过期清单没有删除权限', async () => {
+    vi.useFakeTimers();
+    const { scenes, calls, client } = fixture();
+    const owner = Symbol(), failure = vi.fn();
+    scenes.beginMaterialUse(owner);
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    scenes.invalidateLayout();
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => { resume = resolve; });
+    const original = client.call;
+    vi.spyOn(client, 'call').mockImplementation(async (type, data) => {
+      if (type === 'GetSceneItemList') await waiting;
+      return original(type, data);
+    });
+    scenes.finishMaterialUse(owner, [], failure);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(client.call).toHaveBeenCalledWith('GetSceneItemList', expect.anything());
+    scenes.beginMaterialUse(Symbol());
+    resume();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls.some(entry => entry.requestType === 'RemoveInput')).toBe(false);
+    expect(failure).not.toHaveBeenCalled();
+  });
+  it('闲置来源移除失败只报告一次，其他素材仍能直接起播', async () => {
+    vi.useFakeTimers();
+    const { scenes, client } = fixture();
+    const owner = Symbol(), failure = vi.fn();
+    scenes.beginMaterialUse(owner);
+    await scenes.prepare('project', asset, 'C:/dance.mp4');
+    await scenes.prepare('project', { ...asset, id: 'other', name: 'other.mp4' }, 'C:/other.mp4');
+    vi.spyOn(client, 'callBatch').mockRejectedValueOnce(new Error('OBS 拒绝清理'));
+    scenes.finishMaterialUse(owner, [names.sourceName], failure);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(failure).toHaveBeenCalledTimes(1);
+    scenes.beginMaterialUse(owner);
+    await held(scenes.execute(event, 'C:/dance.mp4'));
+    expect(scenes.isActive(names.sourceName)).toBe(true);
+  });
+  it('空闲时清理旧的联动台素材来源，不碰用户来源', async () => {
     const { scenes, calls } = fixture();
     await scenes.prepare('project', asset, 'C:/dance.mp4');
     calls.length = 0;

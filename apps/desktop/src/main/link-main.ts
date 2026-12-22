@@ -182,7 +182,7 @@ import { LinkProjectService } from './link/link-project-service';
 import { AssetRelinkRequests } from './link/asset-relink-requests';
 import { ProjectAccess } from './link/project-access';
 import { WindowLogRate } from './link/window-log-rate';
-import { ChosenPaths, requireChosenPrograms } from './link/chosen-paths';
+import { chosenExecutable, ChosenPaths, requireChosenPrograms } from './link/chosen-paths';
 import { EditorMediaImport } from './link/editor-media-import';
 import { MediaPreviewService } from './link/media-preview-service';
 import { obsMediaCachePaths } from './link/obs-media-paths';
@@ -248,9 +248,19 @@ import { createNativeObsOutputs, pictureLogWriter } from './link/native-obs-outp
 import { PreparationSteps, aheadAudioLog, audioErrorLog } from './link/preparation-log';
 import { obsStatusLogEntry } from './link/obs-status-log';
 import { prepareNextObsFiles } from './link/native-obs-files';
+import { desktopDataPath } from './link/desktop-data-path';
 
 /** False in `electron-vite build --mode release`; app.isPackaged only checks the executable name. */
 declare const __TBLINK_LOCAL_TEST_ACCESS__: boolean;
+
+if (app.isPackaged && process.platform === 'win32' && !app.commandLine.hasSwitch('user-data-dir')) {
+  const current = app.getPath('userData');
+  const profile = desktopDataPath(app.getPath('appData'), current);
+  if (profile !== current) {
+    if (app.getPath('sessionData') === current) app.setPath('sessionData', profile);
+    app.setPath('userData', profile);
+  }
+}
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'tblink-asset',
@@ -2271,10 +2281,11 @@ function registerIpc(
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: '选择 Windows 程序',
       properties: ['openFile'],
-      filters: [{ name: 'Windows 程序', extensions: ['exe'] }]
+      filters: [{ name: '程序与快捷方式', extensions: ['exe', 'lnk'] }]
     });
-    const path = result.canceled ? null : result.filePaths[0] ?? null;
-    if (path) chosenPrograms.choose(path);
+    if (result.canceled || !result.filePaths[0]) return null;
+    const path = chosenExecutable(result.filePaths[0], link => shell.readShortcutLink(link));
+    chosenPrograms.choose(path);
     return path;
   });
   handle('link:pick-working-directory', async () => {

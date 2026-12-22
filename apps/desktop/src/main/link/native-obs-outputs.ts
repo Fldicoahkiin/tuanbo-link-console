@@ -316,8 +316,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
   let project = projectFromObsSnapshot(request.snapshot);
   // Leave decode-engine headroom for the standby slot. Remaining live layers
   // use fast CPU lossless caches instead of adding more hardware sessions.
-  // A newer plan adds its new materials here (`retargetOutputs`); stale OBS sources
-  // are removed at the next preparation boundary after ownership has settled.
+  // Later edits may add materials here. The session keeps both decoder slots until it stops.
   // Only the selected program's timeline is prepared. The project media library
   // can contain thousands of files which must stay on disk until they are used,
   // rather than becoming OBS decoders and GPU textures on every playback.
@@ -341,14 +340,21 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
   };
   const holdMaterials = materialTargets.map(target => ({ sourceName: target.sourceName, image: target.asset.kind === 'image' }));
   const hold = pictureHold(preload, obs.mediaScenes, holdMaterials, services.held, [() => logger.flush(), releaseCapture]);
-  /** Stop/close already releases decoders logically. Remove the corresponding
-   * owned OBS inputs in the same pass so their textures do not sit in VRAM
-   * until another song happens to start. Frames deliberately held by a stopped
-   * song remain in the keep set. */
-  const removeReleasedMaterials = async (): Promise<void> => {
-    const names = materialTargets.flatMap(target => [target.sourceName, `${target.sourceName}·预备`]);
-    const held = services.held ? [...services.held.decoders().keys()] : [];
-    await obs.mediaScenes.removeMaterials(names, held);
+  const materialOwner = Symbol(itemId);
+  const cleanupFailure = (error: unknown): void => {
+    const reason = error instanceof Error ? error.message : String(error);
+    void logger.record({ level: 'warning', category: 'device', device: 'OBS', projectId: project.projectId, itemId,
+      message: `闲置素材未能释放，可能占用额外显存：${reason}`, result: 'failed' })
+      .catch((failure: unknown) => console.error('闲置素材清理日志未能保存', failure));
+  };
+  const finish = async (clips?: Parameters<PictureHold['hold']>[0]): Promise<void> => {
+    released = true;
+    try {
+      if (clips) await hold.hold(clips);
+      else await hold.release();
+    } finally {
+      obs.mediaScenes.finishMaterialUse(materialOwner, clips ? [...hold.decoders().keys()] : [], cleanupFailure);
+    }
   };
   /** The scenes the song's plan switches to and its materials' scenes: where our music item goes. */
   const effectCameras = () => preload.preparedPicture.timeline.cameraLookScenes;
@@ -448,10 +454,7 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
       };
       assertCurrent();
       if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 没有连接，这一首不联动画面');
-      await obs.mediaScenes.cleanupUnusedMaterials([
-        ...materialTargets.map(target => target.sourceName),
-        ...(services.held ? services.held.decoders().keys() : [])
-      ]); assertCurrent();
+      obs.mediaScenes.beginMaterialUse(materialOwner);
       if (preparationPhase === 'idle' && services.standbyAudio) {
         const target = await services.standbyAudio(); assertCurrent();
         if (target) await connectMusic(target, assertCurrent);
@@ -580,9 +583,14 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
         message: '画面准备完成', result: 'succeeded',
         details: { phase: preparationPhase, totalMs: Math.round(performance.now() - started), steps: steps.take(), assets: preparedAssets } });
       prepared = true;
+      if (preparationPhase === 'idle' || preparationPhase === 'background') {
+        obs.mediaScenes.finishMaterialUse(materialOwner, materialTargets.map(target => target.sourceName), cleanupFailure);
+      }
     },
     restoreScenes: async assertCurrent => { await outputs.preloadResources(assertCurrent, 'reconnect'); await preload.restoreStandby(assertCurrent); },
     prepareOutputs: async assertCurrent => {
+      assertCurrent();
+      obs.mediaScenes.beginMaterialUse(materialOwner);
       if (!prepared) await outputs.preloadResources(assertCurrent, 'playback');
       assertCurrent();
       if (obs.getSnapshot().status !== 'connected') throw new Error('OBS 已断开，准备好的画面不能用了');
@@ -592,8 +600,8 @@ export function createNativeObsOutputs(request: NativeObsPrepare, services: Serv
     },
     repositionPreload: frame => preload.reposition(frame),
     prepareUpcoming: (frame, assertCurrent, spaced) => obs.preparePlaybackMedia(() => upcoming(frame, assertCurrent, spaced)),
-    releaseOutputs: async () => { released = true; await hold.release(); await removeReleasedMaterials(); },
-    holdOutputs: async clips => { released = true; await hold.hold(clips); await removeReleasedMaterials(); },
+    releaseOutputs: () => finish(),
+    holdOutputs: clips => finish(clips),
     retargetOutputs: retarget,
     preparedPicture: () => preload.preparedPicture,
     clipReady: event => preload.clipState(event),

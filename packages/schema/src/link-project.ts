@@ -412,13 +412,18 @@ export const choreographyPoint = z.object({
   hue: z.number().int().min(0).max(360), protect: percent, count: z.number().int().min(1).max(6)
 }).strict();
 export type ChoreographyPoint = z.infer<typeof choreographyPoint>;
+const cardPosition = z.object({ x: percent, y: percent }).strict();
+const cardOffset = z.number().int().min(-1000).max(1000).optional();
 export const choreographyLayer = choreographyPoint.extend({
+  corners: z.array(cardPosition).length(4).optional(),
   kind: z.enum(choreographyKinds), start: percent, end: percent,
   keys: z.array(choreographyPoint.extend({ at: percent })).max(32)
     .refine(keys => keys.every((k,i) => !i || keys[i-1]!.at < k.at), '关键帧位置必须递增')
 }).strict().refine(layer => layer.start < layer.end, '结束位置要在开始位置之后');
 export type ChoreographyLayer = z.infer<typeof choreographyLayer>;
 export const choreographyFrame = choreographyPoint.extend({
+  cornerX0: cardOffset, cornerY0: cardOffset, cornerX1: cardOffset, cornerY1: cardOffset,
+  cornerX2: cardOffset, cornerY2: cardOffset, cornerX3: cardOffset, cornerY3: cardOffset,
   mode: z.number().int().min(0).max(choreographyKinds.length - 1),
   phase: z.number().int().min(0).max(10000), elapsed: z.number().int().nonnegative(),
   token: z.number().int().nonnegative()

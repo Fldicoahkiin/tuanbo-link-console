@@ -174,7 +174,7 @@ export class ObsWebSocketAdapter implements LinkActionExecutor {
         return result;
       });
     }, operation => this.requests.run('program', () => this.requests.guarded(this.mediaScenes.collectionGuard(), operation)), ownLooks,
-      () => this.markVideoCollectionUpgrade(), textureDirectory);
+      () => this.markVideoCollectionUpgrade(), textureDirectory, operation => this.requests.maintenance(operation));
     for (const event of ['SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'SceneListChanged'] as const) {
       this.client.on(event, () => this.mediaScenes.invalidateScenes());
     }

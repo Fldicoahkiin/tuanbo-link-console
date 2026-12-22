@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { danceFrames, danceLayers, rhythmProgress } from '@tb/core/link';
 import type { ChoreographyEffect, ChoreographyFrame, PictureTuning } from '@tb/schema';
 import { danceSource } from '../../../../../../../tools/obs/media-source/dance-shader';
 
-const parameters = ["mode","phase","seconds","power","pivotX","pivotY","aspect","radius","rotation","tint","guard","emitters","valid","saved"] as const;
+const parameters = ["mode","phase","seconds","power","pivotX","pivotY","aspect","radius","rotation","tint","guard","emitters","valid","saved",
+  "cornerX0","cornerY0","cornerX1","cornerY1","cornerX2","cornerY2","cornerX3","cornerY3"] as const;
 const width = 320, height = 384;
 function surface() {
   const canvas = document.createElement('canvas');
@@ -55,10 +56,13 @@ function shader() {
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    // The unused mask and history samplers still need complete textures.
+    if (i) gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
   });
   return (input: HTMLCanvasElement, mask: HTMLCanvasElement, old: HTMLCanvasElement, frame: ChoreographyFrame) => {
     if (gl.isContextLost()) throw new Error('显卡预览已中断');
     [input,mask,old].forEach((src,i)=>{
+      if(i && frame.mode>=8 && frame.mode!==26)return;
       gl.activeTexture(gl.TEXTURE0+i);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
     });
@@ -69,7 +73,15 @@ function shader() {
     const values: Record<typeof parameters[number],number> = {mode:frame.mode,phase:frame.phase/10000,
       seconds:frame.elapsed*frame.speed/100000,power:frame.power/100,pivotX:frame.x/100,pivotY:frame.y/100,
       aspect:input.width/input.height,radius:frame.size/100,rotation:frame.angle*Math.PI/180,tint:frame.hue/360,
-      guard:frame.protect/100,emitters:frame.count,valid:1,saved:1};
+      guard:frame.protect/100,emitters:frame.count,valid:1,saved:1,
+      cornerX0:(frame.cornerX0??0)/1000,
+      cornerY0:(frame.cornerY0??0)/1000,
+      cornerX1:(frame.cornerX1??0)/1000,
+      cornerY1:(frame.cornerY1??0)/1000,
+      cornerX2:(frame.cornerX2??0)/1000,
+      cornerY2:(frame.cornerY2??0)/1000,
+      cornerX3:(frame.cornerX3??0)/1000,
+      cornerY3:(frame.cornerY3??0)/1000};
     locations.forEach((loc,i)=>gl.uniform1f(loc,values[parameters[i]!]));
     gl.drawArrays(gl.TRIANGLES,0,3);
     return canvas;
@@ -95,10 +107,11 @@ export function DanceMaterial({frames, image, video, report}: {
       if(!w || !h || (src instanceof HTMLVideoElement && src.readyState<2))return;
       try {
         const scale=Math.min(1,640/Math.max(w,h));
-        dst.width=Math.max(1,Math.round(w*scale));
-        dst.height=Math.max(1,Math.round(h*scale));
+        const cw=Math.max(1,Math.round(w*scale)),ch=Math.max(1,Math.round(h*scale));
+        if (dst.width!==cw || dst.height!==ch) { dst.width=cw; dst.height=ch; }
         const ctx=dst.getContext('2d');
         if(!ctx) throw new Error('无法创建预览');
+        ctx.clearRect(0,0,dst.width,dst.height);
         ctx.drawImage(src,0,0,dst.width,dst.height);
         if(frames.length>4)throw new Error('同一画面最多同时使用四层舞台效果');
         for(const frame of frames) {
@@ -212,7 +225,7 @@ function stage(ctx:CanvasRenderingContext2D,t:number) {
   performer(ctx,t);
 }
 
-type Props = {clipIds?: readonly string[]; kind: ChoreographyEffect; tuning?: PictureTuning | undefined; duration:number;
+type Props = {children?:ReactNode; clipIds?: readonly string[]; kind: ChoreographyEffect; tuning?: PictureTuning | undefined; duration:number;
   original?:boolean; material?:boolean; cursor?:number|undefined; onPoint?:((x:number,y:number)=>void)|undefined};
 export function DancePreview(props:Props) {
   const ref=useRef<HTMLCanvasElement>(null);
@@ -243,10 +256,21 @@ export function DancePreview(props:Props) {
           const owner=Array.from(document.querySelectorAll<HTMLElement>('.stage-media-layer[data-picture-clip]'))
             .find(layer=>ids?.includes(layer.dataset.pictureClip ?? '') && layer.getClientRects().length);
           const src=owner?.querySelector<HTMLImageElement|HTMLVideoElement>('.stage-media-source :is(img,video)');
+          // OBS already rendered this layer. Never apply the effect a second time.
+          if (!src) {
+            const liveCanvas=document.querySelector<HTMLCanvasElement>('.stage-canvas .obs-live-canvas canvas');
+            if (liveCanvas?.getClientRects().length && liveCanvas.width && liveCanvas.height) {
+              const zoom=Math.min(width/liveCanvas.width,height/liveCanvas.height);
+              const cw=Math.max(1,Math.round(liveCanvas.width*zoom)),ch=Math.max(1,Math.round(liveCanvas.height*zoom));
+              if(ctx.canvas.width!==cw || ctx.canvas.height!==ch) { ctx.canvas.width=cw; ctx.canvas.height=ch; }
+              ctx.drawImage(liveCanvas,0,0,cw,ch);
+              return;
+            }
+          }
           if(!src) throw new Error('请先打开图片或视频的素材预览');
           const w=src instanceof HTMLVideoElement?src.videoWidth:src.naturalWidth;
           const h=src instanceof HTMLVideoElement?src.videoHeight:src.naturalHeight;
-          if(!w || !h)return;
+          if(!w || !h || (src instanceof HTMLVideoElement && src.readyState<2))return;
           // Keep the same full frame and projection as the OBS filter.
           const zoom=Math.min(width/w,height/h);
           const cw=Math.max(1,Math.round(w*zoom)),ch=Math.max(1,Math.round(h*zoom));
@@ -286,8 +310,11 @@ export function DancePreview(props:Props) {
     return ()=>cancelAnimationFrame(frame);
   },[kind,material,original]);
   return <div className="dance-preview">
-    <canvas hidden={!!error} aria-label="特效动态示例" ref={ref} width={width} height={height} title={props.onPoint?'点击设置中心位置':'循环示例'}
+    <div className="dance-frame" hidden={!!error}>
+    <canvas aria-label="特效动态示例" ref={ref} width={width} height={height} title={props.onPoint?'点击设置中心位置':'循环示例'}
       onClick={e=>{const b=e.currentTarget.getBoundingClientRect();props.onPoint?.(Math.round(100*(e.clientX-b.left)/b.width),Math.round(100*(e.clientY-b.top)/b.height));}} />
+    {props.children}
+    </div>
     {error && <small role="status">{error}</small>}
   </div>;
 }

@@ -388,6 +388,7 @@ function MediaCanvasLayer(props: {
     {url && props.asset.kind !== 'audio' ? <span className="stage-media-picture" style={pictureStyle}><span className="stage-media-source" style={sourceStyle}><StageColor color={placement.color} split={placement.split} texture={placement.texture} detail={placement.detail}>
     {props.asset.kind === 'video' ? <video
       ref={videoRef}
+      crossOrigin="anonymous"
       muted={props.muted}
       playsInline
       preload={props.hidden ? 'none' : 'auto'}
@@ -404,7 +405,7 @@ function MediaCanvasLayer(props: {
         else props.onPlaybackError(`视频读取失败：${props.asset.name}`);
       }}
       onLoadedData={event => { if (proxy && event.currentTarget.videoWidth) props.onPlaybackError(null); }}
-    /> : <img ref={imageRef} src={url} alt={props.asset.name} />}
+    /> : <img ref={imageRef} crossOrigin="anonymous" src={url} alt={props.asset.name} />}
     {!hidden && placement.choreography?.some(f=>f.mode>=8 && f.mode!==26) && <DanceMaterial frames={placement.choreography}
       image={imageRef} video={videoRef} report={onPlaybackError} />}
     </StageColor>{!hidden && placement.particles && <StageParticles {...placement.particles} />}</span></span> : null}

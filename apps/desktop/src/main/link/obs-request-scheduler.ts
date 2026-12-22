@@ -62,6 +62,12 @@ export class ObsRequestScheduler {
       priority: priority === 'urgent' ? 'urgent' : current?.priority ?? priority }, operation);
   }
 
+  /** Idle work outlives the song whose completion scheduled it. Do not inherit
+   * its dispatch callback, cancellation guard or program priority. */
+  maintenance<T>(operation: () => Promise<T>): Promise<T> {
+    return this.context.exit(() => this.run('background', operation));
+  }
+
   /** The guard follows every awaited sub-request, including time spent in this
    * scheduler's queue. Checking only before calling the adapter is too early.
    * `dispatched` runs each time one of the operation's requests is sent. */

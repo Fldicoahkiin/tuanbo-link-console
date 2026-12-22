@@ -12,12 +12,6 @@
       "bytes": 113796
     },
     {
-      "path": "assets/current-editor.png",
-      "kind": "current-release-workspace-screenshot",
-      "sha256": "c0b36c214899e4139cfd1ab1a3b3307f7669fa6a90e1e366566ecc962832bb16",
-      "bytes": 189892
-    },
-    {
       "path": "assets/current-vj.png",
       "kind": "current-release-workspace-screenshot",
       "sha256": "3ad285ec59f223d146958b4497ef0e6182e3bd9282221e1db13f62fd9e76b357",
@@ -28,6 +22,30 @@
       "kind": "current-release-workspace-screenshot",
       "sha256": "a9e1f1a10eaef0e24fbaa6624d494f1c4cf947fbed20643cd6901b54584b5f38",
       "bytes": 110153
+    },
+    {
+      "path": "assets/lighting-focus.png",
+      "kind": "current-release-workspace-detail",
+      "sha256": "f40a4544a4bc44b46dd26c0579fcb28e74ec8c3ae75cd76de97670118d5957a1",
+      "bytes": 40536
+    },
+    {
+      "path": "assets/vj-focus.png",
+      "kind": "current-release-workspace-detail",
+      "sha256": "c1e68cf899c5d0a9b573b821551bd195982bbdeb72cf49b5264ad5aec3eacad8",
+      "bytes": 228874
+    },
+    {
+      "path": "assets/editor-focus.png",
+      "kind": "current-release-workspace-detail",
+      "sha256": "eb3f902250308f9beee79e3d2f6692aec754a86a15e9f4b00784834c79e07e4a",
+      "bytes": 178217
+    },
+    {
+      "path": "assets/programs-focus.png",
+      "kind": "current-release-workspace-detail",
+      "sha256": "326a35c96c162a9a97c6955e6e29d1b09f9514faf3f21ca95135ab975655d918",
+      "bytes": 44998
     },
     {
       "path": "assets/20261010-programs.webp",

@@ -101,6 +101,22 @@ export function dancePoint(layer: ChoreographyLayer, at: number): ChoreographyPo
   return values;
 }
 
+/** Clockwise from the upper left. Send zero offsets too because OBS overlays filter settings. */
+export const beatCardPositions = [{ x: 16, y: 15 }, { x: 84, y: 15 }, { x: 81, y: 81 }, { x: 19, y: 81 }] as const;
+function cardOffsets(layer: ChoreographyLayer) {
+  const points = layer.corners ?? beatCardPositions;
+  return {
+    cornerX0: (points[0].x - beatCardPositions[0].x) * 10,
+    cornerY0: (points[0].y - beatCardPositions[0].y) * 10,
+    cornerX1: (points[1].x - beatCardPositions[1].x) * 10,
+    cornerY1: (points[1].y - beatCardPositions[1].y) * 10,
+    cornerX2: (points[2].x - beatCardPositions[2].x) * 10,
+    cornerY2: (points[2].y - beatCardPositions[2].y) * 10,
+    cornerX3: (points[3].x - beatCardPositions[3].x) * 10,
+    cornerY3: (points[3].y - beatCardPositions[3].y) * 10
+  };
+}
+
 export function danceFrames(id: string, layers: readonly ChoreographyLayer[], t: number, duration: number, amount: number): ChoreographyFrame[] {
   let token = 0;
   for (let i = 0; i < id.length; i++) token = (Math.imul(token, 31) + id.charCodeAt(i)) >>> 0;
@@ -108,7 +124,7 @@ export function danceFrames(id: string, layers: readonly ChoreographyLayer[], t:
     const phase = (t * 100 - layer.start) / (layer.end - layer.start);
     if (phase < 0 || phase >= 1) return [];
     const p = dancePoint(layer, phase * 100);
-    return [{ ...p, power: Math.round(amount * p.power), mode: choreographyKinds.indexOf(layer.kind),
+    return [{ ...p, ...(layer.kind === 'beatCards' ? cardOffsets(layer) : {}), power: Math.round(amount * p.power), mode: choreographyKinds.indexOf(layer.kind),
       phase: Math.round(phase * 10000), elapsed: Math.round(duration * (t - layer.start/100)), token: token + i }];
   });
 }

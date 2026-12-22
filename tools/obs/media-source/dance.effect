@@ -17,6 +17,14 @@ uniform float guard;
 uniform float emitters;
 uniform float valid;
 uniform float saved;
+uniform float cornerX0;
+uniform float cornerY0;
+uniform float cornerX1;
+uniform float cornerY1;
+uniform float cornerX2;
+uniform float cornerY2;
+uniform float cornerX3;
+uniform float cornerY3;
 sampler_state tap { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
 struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 V VS(V v) { v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj); return v; }

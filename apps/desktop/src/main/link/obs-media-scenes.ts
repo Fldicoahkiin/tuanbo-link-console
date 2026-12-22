@@ -469,9 +469,10 @@ export class ObsMediaScenes {
   private canvas: { width: number; height: number } | null = null;
   constructor(private readonly client: OBSWebSocket, private readonly request: Request, private readonly run: ObsOperationRunner,
     private readonly ownLooks: MaterialOwnLooks = new MemoryMaterialOwnLooks(), private readonly legacyVideo?: () => void,
-    private readonly textureDirectory?: string) {}
+    private readonly textureDirectory?: string, private readonly maintenance: ObsOperationRunner = operation => operation()) {}
   /** OBS disconnected or reconnected: this session's book goes; the material's own looks kept on the machine stay. */
   clear(): void {
+    this.cancelMaterialCleanup(); this.materialUsers.clear();
     this.collectionRevision++; this.programChanged();
     this.invalidateScenes();
     this.creatingOutput = null; this.preparingCameras = Promise.resolve(); this.preparingLooks = Promise.resolve();
@@ -868,48 +869,97 @@ export class ObsMediaScenes {
     });
   }
 
-  /** Remove old application-owned decoders left by an earlier run or an older
-   * build. The managed output is the only place where these inputs belong. A
-   * held last frame and an editor preview are explicit keepers. The normal
-   * preparation pass also keeps currently active sources for a background
-   * next-song preload. A completed session can opt out of that guard after it
-   * has stopped its own decoders. */
-  async cleanupUnusedMaterials(keepNames: readonly string[] = [], preserveActive = true): Promise<void> {
+  // A source name is shared across song revisions, replays and the two decoder
+  // slots. Only a settled selection or a stopped song can allow idle disposal.
+  // null means preparation/playback (including paused playback) is in progress.
+  private readonly materialUsers = new Map<symbol, readonly string[] | null>();
+  private cleanupTimer: ReturnType<typeof setTimeout> | undefined;
+  private cleanupRevision = 0;
+
+  private cancelMaterialCleanup(): void {
+    this.cleanupRevision++;
+    clearTimeout(this.cleanupTimer);
+    this.cleanupTimer = undefined;
+  }
+
+  beginMaterialUse(owner: symbol): void {
+    this.cancelMaterialCleanup();
+    this.materialUsers.set(owner, null);
+  }
+
+  finishMaterialUse(owner: symbol, retained: readonly string[], onFailure: (error: unknown) => void): void {
+    if (!this.materialUsers.has(owner)) return;
+    this.cancelMaterialCleanup();
+    if (retained.length) this.materialUsers.set(owner, retained);
+    else this.materialUsers.delete(owner);
+    if (!this.outputUuid || [...this.materialUsers.values()].includes(null)) return;
+    const revision = this.cleanupRevision;
+    // Let a stop/seek/replay burst settle before freeing unused GPU resources.
+    this.cleanupTimer = setTimeout(() => {
+      if (revision !== this.cleanupRevision) return;
+      this.cleanupTimer = undefined;
+      void this.maintenance(() => this.cleanupUnusedMaterials()).catch(onFailure);
+    }, 1000);
+    this.cleanupTimer.unref?.();
+  }
+
+  cleanupUnusedMaterials(keepNames: readonly string[] = []): Promise<void> {
+    return this.disposeMaterials(null, keepNames);
+  }
+
+  removeMaterials(names: readonly string[], keepNames: readonly string[] = []): Promise<void> {
+    return this.disposeMaterials(new Set(names), keepNames);
+  }
+
+  private disposeMaterials(wanted: ReadonlySet<string> | null, keepNames: readonly string[]): Promise<void> {
+    const revision = this.cleanupRevision;
+    const keep = new Set(keepNames.map(primaryDecoder));
+    for (const names of this.materialUsers.values()) {
+      if (!names) return Promise.resolve();
+      for (const name of names) keep.add(primaryDecoder(name));
+    }
+    const current = (): boolean => revision === this.cleanupRevision;
+    const unused = (name: string): boolean => !keep.has(primaryDecoder(name)) && !this.active.has(name)
+      && !this.primed.has(name) && !this.isEditorPreview(name) && !this.positioning.has(name)
+      && !this.preparingMaterials.has(primaryDecoder(name));
     return this.run(async () => {
       await this.ensureOutput();
-      const keep = new Set(keepNames);
+      if (!current()) return;
       const layout = await this.readOutputItems();
-      const stale = [...new Map(layout.order.filter(item => item.sourceName.startsWith(MATERIAL_SCENE_PREFIX)
-        && !keep.has(item.sourceName) && !this.isEditorPreview(item.sourceName)
-        && (preserveActive === false || !this.active.has(item.sourceName)))
-        .map(item => [item.sourceName, item] as const)).values()];
-      await this.removeMaterialItems(stale);
+      const stale = layout.order.filter(item => item.sourceName.startsWith(MATERIAL_SCENE_PREFIX)
+        && (!wanted || wanted.has(item.sourceName)) && !layout.enabled.has(item) && unused(item.sourceName)
+        && this.materials?.byName.get(item.sourceName) === item);
+      for (let offset = 0; current() && offset < stale.length; offset += MATERIAL_CLEANUP_BATCH_SIZE) {
+        const candidates = stale.slice(offset, offset + MATERIAL_CLEANUP_BATCH_SIZE);
+        // Recheck at dispatch, not just when the request enters the background queue.
+        await this.request(async () => {
+          if (!current()) return;
+          const group = candidates.filter(item => unused(item.sourceName) && !layout.enabled.has(item)
+            && this.prepared.get(item.sourceName)?.sceneItemId === item.sceneItemId);
+          if (!group.length) return;
+          const removal = this.removeMaterialItems(group);
+          // A request OBS has already accepted cannot be cancelled. Only a new
+          // preparation of the very same decoder needs to wait for its reply.
+          for (const item of group) this.positioning.set(item.sourceName, removal);
+          try { await removal; }
+          finally {
+            for (const { sourceName } of group) if (this.positioning.get(sourceName) === removal) this.positioning.delete(sourceName);
+          }
+        }, '释放闲置素材来源');
+      }
     });
   }
 
-  /** Remove only the named inputs owned by one finished session. This is used
-   * after a stop so a separately prepared next song can keep its own sources.
-   * It deliberately does not scan-and-delete every unheld material. */
-  async removeMaterials(names: readonly string[], keepNames: readonly string[] = []): Promise<void> {
-    return this.run(async () => {
-      await this.ensureOutput();
-      const wanted = new Set(names), keep = new Set(keepNames);
-      const layout = await this.readOutputItems();
-      const stale = [...new Map(layout.order.filter(item => wanted.has(item.sourceName)
-        && !keep.has(item.sourceName) && !this.isEditorPreview(item.sourceName))
-        .map(item => [item.sourceName, item] as const)).values()];
-      await this.removeMaterialItems(stale);
-    });
-  }
-
-  private async removeMaterialItems(stale: readonly MaterialItem[]): Promise<void> {
-    for (let offset = 0; offset < stale.length; offset += MATERIAL_CLEANUP_BATCH_SIZE) {
-      const group = stale.slice(offset, offset + MATERIAL_CLEANUP_BATCH_SIZE);
-      await this.batch(group.map(item => ({ requestType: 'RemoveInput', requestData: { inputName: item.sourceName } })));
-      for (const item of group) {
+  private async removeMaterialItems(group: readonly MaterialItem[]): Promise<void> {
+    const current = this.collectionGuard();
+    try {
+      const results = await this.client.callBatch(group.map(item => ({ requestType: 'RemoveInput',
+        requestData: { inputName: item.sourceName } })), { executionType: 0, haltOnFailure: true });
+      if (!current()) return;
+      for (const [index, item] of group.entries()) {
+        const status = results[index]?.requestStatus;
+        if (!status?.result) throw new MediaBatchError(`移除闲置素材失败：${status?.comment ?? 'OBS 响应不完整'}`, index);
         this.prepared.delete(item.sourceName);
-        this.primed.delete(item.sourceName);
-        this.active.delete(item.sourceName);
         this.startedClips.delete(item.sourceName);
         this.openingDecoders.delete(item.sourceName);
         this.stoppingDecoders.delete(item.sourceName);
@@ -920,8 +970,9 @@ export class ObsMediaScenes {
         this.liveItems.delete(`${MANAGED_OBS_SCENE_NAME}\n${item.sceneItemId}`);
         this.savedMaterials.delete(item.sourceName);
       }
+    } finally {
+      if (current()) this.invalidateLayout();
     }
-    if (stale.length) this.invalidateLayout();
   }
 
   async execute(event: ManagedMediaEvent, path: string, previousSource?: string, retirement: 'stop' | 'pause' = 'stop', held?: ReadonlyMap<string, string>): Promise<void> {

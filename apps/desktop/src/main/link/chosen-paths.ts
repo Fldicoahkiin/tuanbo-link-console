@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { resolve, win32 } from 'node:path';
 import { DEFAULT_PROGRAM_PATHS, type IntegrationProfile } from '@tb/schema';
 
 /**
@@ -22,6 +22,19 @@ export class ChosenPaths {
   require(path: string): void {
     if (!this.has(path)) throw new Error(`${this.refusal}，已拒绝：${path}`);
   }
+}
+
+/** Keep only the executable. A desktop shortcut cannot supply arguments or a working directory. */
+export function chosenExecutable(path: string, read: (path: string) => { target: string }): string {
+  let target = path;
+  if (win32.extname(path).toLowerCase() === '.lnk') {
+    try { target = read(path).target; }
+    catch (error) { throw new Error('无法读取快捷方式，请选择程序的 .exe 文件', { cause: error }); }
+  }
+  if (!win32.isAbsolute(target) || win32.extname(target).toLowerCase() !== '.exe') {
+    throw new Error('请选择 .exe 文件或指向它的 Windows 快捷方式');
+  }
+  return target;
 }
 
 const programNames = { obs: 'OBS', p1: 'P1', ma2: 'MA2 onPC', ma3d: 'MA 3D' } as const;

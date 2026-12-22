@@ -58,7 +58,11 @@ export function planLayout(sourceName: string, current: LayoutState, { split, te
   if (choreography && choreography.length > 4) throw new Error('同一画面最多同时使用四层舞台效果，请错开或移除一层');
   const desired = [split && !split.grid ? split.tile : undefined, split?.grid ? split.tile : undefined, split?.repeat, surface,
     detail?.down, detail?.up, detail?.trails, detail?.shutter, particles,
-    ...(choreography ?? []).flatMap(frame => isCardFrame(frame) ? [undefined, frame] : [frame, undefined])];
+    ...(choreography ?? []).flatMap(frame => {
+      const settings: Record<string, number> = {};
+      for (const [key,value] of Object.entries(frame)) if (value !== undefined) settings[key] = value;
+      return isCardFrame(frame) ? [undefined, settings] : [settings, undefined];
+    })];
   for (const [index, { name: filterName, kind: filterKind }] of parts.entries()) {
     const filterSettings = desired[index];
     const found = after.find(f => f.filterName === filterName);

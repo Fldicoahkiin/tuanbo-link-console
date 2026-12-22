@@ -12,6 +12,17 @@ it('卡片模式与 OBS 对应，主画面推近和卡片强度分别记录', ()
   expect(peakFraction('beatCards')).toBe(.25);
 });
 
+it('四角位置随特效保存，移动一张不改变另外三张和主画面焦点，复位会清除偏移', () => {
+  const layer = danceLayer('beatCards');
+  const corners = [{ x: 34, y: 25 }, { x: 84, y: 15 }, { x: 81, y: 81 }, { x: 19, y: 81 }];
+  const tuned = pictureTuningSchema.parse({ layers: [{ ...layer, corners }] });
+  const at = danceFrames('four', tuned.layers!, .4, 2000, 1)[0]!;
+  expect(at).toMatchObject({ x: layer.x, y: layer.y, cornerX0: 180, cornerY0: 100,
+    cornerX1: 0, cornerY1: 0, cornerX2: 0, cornerY2: 0, cornerX3: 0, cornerY3: 0 });
+  expect(danceFrames('four', [layer], .4, 2000, 1)[0]).toMatchObject({cornerX0:0,cornerY0:0});
+  expect(pictureTuningSchema.safeParse({layers:[{ ...layer,corners:corners.slice(1) }]}).success).toBe(false);
+});
+
 it('节拍映射保留变速和半拍，爆发可以落在播放头处', () => {
   const marks=[0,400,900,1500,2000].map(atMs=>({atMs}));
   expect(danceSpan([],0,4)).toBeUndefined();

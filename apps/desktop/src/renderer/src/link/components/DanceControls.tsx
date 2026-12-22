@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { danceLayer, danceLayers, dancePoint, peakFraction, recommendedBeats } from '@tb/core/link';
+import { useRef, useState, type PointerEvent } from 'react';
+import { beatCardPositions, danceLayer, danceLayers, dancePoint, peakFraction, recommendedBeats } from '@tb/core/link';
 import { cardEffectKinds, isCardEffect, choreographyKinds, isChoreography, type ChoreographyLayer, type ChoreographyPoint } from '@tb/schema';
 import { useIntegrationStore } from '../stores/integration-store';
 import { Button, TextInput, Select, Notice } from '../ui';
@@ -35,7 +35,12 @@ export function DanceControls({ block, panel }: Props) {
   </>;
 }
 
+const cornerNames = ['左上','右上','右下','左下'];
+type Corners = NonNullable<ChoreographyLayer['corners']>;
 function Layers({block,panel}: Props) {
+  const [corner, setCorner] = useState(0);
+  const [draft, setDraft] = useState<Corners | null>(null);
+  const drag = useRef<{ id: number; pointer: number; x: number; y: number; area: DOMRect } | null>(null);
   const [index,setIndex] = useState(0);
   const [at,setAt] = useState(50);
   const [editing,setEditing] = useState<number | null>(null);
@@ -66,6 +71,24 @@ function Layers({block,panel}: Props) {
     if (selected) patch({keys:layer.keys.map(k => k.at===selected.at ? {...k,...change} : k)},gesture);
     else patch(change,gesture);
   };
+  const corners = layer.corners ?? beatCardPositions;
+  const positions = draft ?? corners;
+  const place = (id: number, change: Partial<Corners[number]>): Corners =>
+    corners.map((point,j) => j===id ? {...point,...change} : point);
+  const move = (e: PointerEvent<HTMLButtonElement>, commit: boolean) => {
+    const start = drag.current;
+    if (!start || e.pointerId!==start.pointer) return;
+    const point = corners[start.id]!;
+    const limit = (n:number) => Math.max(0,Math.min(100,Math.round(n)));
+    const next = place(start.id, {
+      x:limit(point.x+(e.clientX-start.x)*100/start.area.width),
+      y:limit(point.y+(e.clientY-start.y)*100/start.area.height)
+    });
+    if (!commit) { setDraft(next); return; }
+    drag.current=null;
+    setDraft(null);
+    if (!block.locked && (next[start.id]!.x!==point.x || next[start.id]!.y!==point.y)) patch({corners:next});
+  };
   const ai = layers.some(l => choreographyKinds.indexOf(l.kind)<8);
   const mode = choreographyKinds.indexOf(layer.kind);
   const positioned = mode>=8 && ![18,19,20,26,27].includes(mode);
@@ -74,12 +97,33 @@ function Layers({block,panel}: Props) {
     {cardsStatus==='missing' && layers.some(l => isCardEffect(l.kind)) &&
       <Notice tone="warning">OBS 缺少悬浮卡片滤镜。请在设备设置中更新组件后重开 OBS。</Notice>}
     {status==='missing' && layers.some(l => !isCardEffect(l.kind)) && <Notice tone="warning">OBS 缺少舞台效果，请在设备设置中安装或更新组件后重开 OBS。</Notice>}
-    {cards && <small>卡片显示同一画面的全景。点预览设置推近焦点，推近调到 0% 保留原景。</small>}
+    {layer.kind==='beatCards' ? <small>拖动预览中的数字调整各张卡片。点击画面空白处设置推近焦点。</small> :
+      cards && <small>卡片显示同一画面的全景。点预览设置推近焦点，推近调到 0% 保留原景。</small>}
     {ai && <small>人物效果会在本机启用 GPU 识别。示例使用模拟人形，实际请看 OBS。识别不到时保留原画。</small>}
     {!panel.hasBeats && <small>识别节拍或手动标出两拍后，可对齐音乐。</small>}
-    <DancePreview kind={kind} tuning={block.tuning} duration={block.duration} original={compare} material={material}
-      cursor={selected ? Math.max(layer.start/100,Math.min((layer.end-.1)/100,(layer.start + (layer.end-layer.start)*selected.at/100)/100)) : undefined}
-      clipIds={block.clipIds} onPoint={block.locked || !positioned ? undefined : (x,y) => set({x,y})} />
+    <DancePreview kind={kind} tuning={draft ? {...block.tuning,layers:layers.map((l,j)=>j===i?{...l,corners:draft}:l)} : block.tuning} duration={block.duration} original={compare} material={material}
+      cursor={draft ? (layer.start+.4*(layer.end-layer.start))/100 : selected ? Math.max(layer.start/100,Math.min((layer.end-.1)/100,(layer.start + (layer.end-layer.start)*selected.at/100)/100)) : undefined}
+      clipIds={block.clipIds} onPoint={block.locked || !positioned ? undefined : (x,y) => set({x,y})}>
+      {layer.kind==='beatCards' && !compare && positions.map(({x,y},j) =>
+        <button type="button" key={j} className="dance-corner" aria-label={`移动${cornerNames[j]}卡片`} aria-pressed={j===corner}
+          disabled={block.locked} style={{left:`${x}%`,top:`${y}%`}} onClick={()=>setCorner(j)}
+          onPointerDown={e=>{
+            if (!e.isPrimary || e.button!==0) return;
+            setCorner(j);
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drag.current={id:j,pointer:e.pointerId,x:e.clientX,y:e.clientY,area:e.currentTarget.parentElement!.getBoundingClientRect()};
+          }} onPointerMove={e=>move(e,false)} onPointerUp={e=>move(e,true)}
+          onLostPointerCapture={()=>{drag.current=null; setDraft(null);}}>{j+1}</button>)}
+    </DancePreview>
+    {layer.kind==='beatCards' && <div className="dance-line">
+      <Select aria-label="卡片位置" value={corner} onChange={e=>setCorner(Number(e.currentTarget.value))}>
+        {cornerNames.map((label,j)=><option key={label} value={j}>{j+1} {label}</option>)}
+      </Select>
+      {(['x','y'] as const).map(axis=><label key={axis}>{axis.toUpperCase()}
+        <PropertyNumberInput className="ui-input" label={axis==='x'?'卡片水平位置':'卡片垂直位置'} disabled={block.locked}
+          min={0} max={100} value={positions[corner]![axis]} onCommit={n=>patch({corners:place(corner,{[axis]:n})})} />%</label>)}
+      <Button size="sm" disabled={block.locked} onClick={()=>patch({corners:place(corner,beatCardPositions[corner]!)})}>复位</Button>
+    </div>}
     <div className="dance-line">
       <Button size="sm" aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare?'看效果':'看原画'}</Button>
       <Button size="sm" aria-pressed={material} onClick={() => setMaterial(!material)}>{material?'舞蹈示例':'当前素材'}</Button>

@@ -12,6 +12,7 @@ describe('bounded asset streaming', () => {
     const file = await open(path, 'w');
     await file.truncate(1024 * 1024 * 1024); await file.close();
     const response = await assetResponse(path, request('bytes=0-'), 'audio/wav');
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
     expect(response.status).toBe(206);
     expect(response.headers.get('content-length')).toBe('1073741824');
     const reader = response.body!.getReader();

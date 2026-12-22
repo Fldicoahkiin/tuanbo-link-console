@@ -134,3 +134,44 @@ document.querySelectorAll<HTMLButtonElement>('[data-demo-key]').forEach(button =
     tab.setAttribute('aria-selected', String(active));
   });
 }));
+
+const imageViewer = document.querySelector<HTMLDialogElement>('#image-viewer');
+const enlarged = imageViewer?.querySelector('img');
+document.querySelectorAll<HTMLButtonElement>('[data-image]').forEach(button => button.addEventListener('click', () => {
+  const image = button.querySelector('img');
+  if (!imageViewer || !enlarged || !image) return;
+  enlarged.src = image.currentSrc || image.src;
+  enlarged.alt = image.alt;
+  imageViewer.showModal();
+}));
+imageViewer?.addEventListener('click', event => { if (event.target === imageViewer) imageViewer.close(); });
+
+const recording = document.querySelector<HTMLVideoElement>('.product-recording video');
+const videoMessage = document.getElementById('video-message');
+if (recording && videoMessage) {
+  const play = async (lighting: boolean, seconds: number) => {
+    videoMessage.textContent = '';
+    const file = lighting ? 'lighting' : 'overview';
+    const url = '/media/20261010-' + file + '.mp4';
+    if (recording.getAttribute('src') !== url) {
+      const captions = recording.querySelector('track');
+      if (captions && lighting) captions.removeAttribute('src');
+      else if (captions) {
+        captions.src = '/media/20261010-overview.vtt';
+        captions.track.mode = 'showing';
+      }
+      recording.src = url;
+    }
+    recording.currentTime = seconds;
+    try { await recording.play(); }
+    catch (error) {
+      if (recording.getAttribute('src') === url) videoMessage.textContent = '录像暂时无法播放，请刷新页面再试。';
+      console.error(error);
+    }
+  };
+  document.querySelectorAll<HTMLButtonElement>('.product-recording button').forEach(button =>
+    button.addEventListener('click', () => void play(button.dataset.clip === 'lighting', Number(button.dataset.time ?? 0))));
+  recording.addEventListener('play', () => {
+    if (!recording.getAttribute('src')) void play(false,0);
+  });
+}

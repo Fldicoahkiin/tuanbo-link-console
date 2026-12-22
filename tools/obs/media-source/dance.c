@@ -28,7 +28,9 @@ __declspec(dllexport) void dance_stop(void)
     if (empty) gs_texture_destroy(empty);
     obs_leave_graphics();
 }
+static const char *const corner_names[] = { "cornerX0", "cornerY0", "cornerX1", "cornerY1", "cornerX2", "cornerY2", "cornerX3", "cornerY3" };
 struct dance_filter {
+    float corners[8];
     obs_source_t *source;
     int mode,elapsed,old_time,old_mode,status;
     int64_t token,old_token;
@@ -91,6 +93,8 @@ static void update(void *data,obs_data_t *s)
 {
     struct dance_filter *p=data;
     p->mode=(int)obs_data_get_int(s,"mode");
+    if (p->mode==36) for (int i=0;i<8;i++)
+        p->corners[i]=(float)obs_data_get_int(s,corner_names[i])*.001f;
     p->token=obs_data_get_int(s,"token");
     p->phase=obs_data_get_int(s,"phase")*.0001f;
     p->elapsed=(int)obs_data_get_int(s,"elapsed");
@@ -219,6 +223,9 @@ static void render(void *data,gs_effect_t *unused)
     param("power",p->power); param("pivotX",p->x); param("pivotY",p->y);
     param("aspect",(float)w/h); param("radius",p->size); param("rotation",p->angle);
     param("tint",p->hue); param("guard",p->protect); param("emitters",p->count);
+    // D3D11 requires every uniform to be bound even when the active branch
+    // does not sample a corner. The same shader also serves non-card modes.
+    for (int i=0;i<8;i++) param(corner_names[i],p->mode==36?p->corners[i]:0.f);
     param("valid",p->has_people); param("saved",p->has_history);
     texture(program,"matte",p->has_people?p->mask:empty);
     texture(program,"history",p->has_history?gs_texrender_get_texture(p->old):empty);

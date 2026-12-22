@@ -349,6 +349,10 @@ export class ObsMediaPreload {
       if (event.frameNumber > frame + this.lookaheadFrames) break;
       const media = this.media.get(event.sourceName);
       if (!media || media.busy || media.pending || media.current?.event.clipId === event.clipId || this.failed.has(event.clipId)) continue;
+      // A reserved continuous cut is the next event for this decoder. Do not
+      // skip over it and prime a later slice of the very same file.
+      const reserved = media.current?.playThrough;
+      if (reserved && reserved !== event.clipId && (this.clips.get(reserved)?.start ?? -1) > frame) continue;
       if (this.canPlayThrough(media, event)) continue;
       target = event; break;
     }
@@ -409,11 +413,15 @@ export class ObsMediaPreload {
   }
 
   // Compare the clips' saved transforms, not the transition's animated first frame.
-  // A change in framing or another handover nearby still needs both decoders.
+  // Preserve the second slot when another, non-continuous handover is nearby.
+  private sameFramingSplit(before: ManagedMediaEvent, after: ManagedMediaEvent): boolean {
+    return this.directSplit(before, after)
+      && isDeepStrictEqual(this.clips.get(before.clipId)?.look, this.clips.get(after.clipId)?.look);
+  }
   private reserveSplit(slot: Slot, next: ManagedMediaEvent): boolean {
-    const opening = slot.event;
-    if (!this.directSplit(opening, next) || this.nextStart(next, false)
-      || !isDeepStrictEqual(this.clips.get(opening.clipId)?.look, this.clips.get(next.clipId)?.look)) return false;
+    if (!this.sameFramingSplit(slot.event, next)) return false;
+    const following = this.nextStart(next, false);
+    if (following && !this.sameFramingSplit(next, following)) return false;
     slot.playThrough = next.clipId;
     return true;
   }
@@ -477,6 +485,10 @@ export class ObsMediaPreload {
       if (!expired && previous && !this.retirementSent.has(previous) && this.continues(previous.event, event)
         && this.scenes.continueClip(previous.sourceName, previous.event.clipId, event)) {
         media.current = { event, sourceName: previous.sourceName, ready: true };
+        if (previous.playThrough === event.clipId) {
+          const following = this.nextStart(event, true);
+          if (following && this.reserveSplit(media.current, following)) this.reservations.add(media);
+        }
         try { await this.answered(media, () => this.scenes.execute({ ...event, sourceName: previous.sourceName }, path, undefined, retirement, this.held?.decoders())); }
         catch (error) { throw new Error(continuationFailure(event, error), { cause: error }); }
         return;

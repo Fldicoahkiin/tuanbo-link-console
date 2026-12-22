@@ -85,12 +85,12 @@ try {
     await page.goto(`http://127.0.0.1:${address.port}/purchase/`, {waitUntil:'networkidle'});
     const plans=page.locator('button.plan'); await plans.first().waitFor();
     assert.equal(await plans.count(),2);
-    assert.equal(await page.locator('#total').textContent(),'¥800.00');
+    assert.equal(await page.locator('#total').textContent(),`¥${(fixture.offers[0].unitAmountFen/100).toFixed(2)}`);
     await plans.nth(1).click();
-    assert.equal(await page.locator('#total').textContent(),'¥8000.00');
+    assert.equal(await page.locator('#total').textContent(),`¥${(fixture.offers[1].unitAmountFen/100).toFixed(2)}`);
     assert.equal(await plans.nth(1).getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('body').innerText().then(t=>t.includes('成都相变风景科技有限公司')),false);
-    assert.equal(await page.getByRole('heading', { name: '购买团播联动台授权' }).count(),1);
+    assert.equal(await page.getByRole('heading', { name: '购买 Luma 授权' }).count(),1);
     assert.equal(await page.evaluate(()=>globalThis.document.documentElement.scrollWidth<=globalThis.innerWidth),true);
     await page.evaluate(()=>globalThis.scrollTo(0,0));
     await page.screenshot({path:fileURLToPath(new URL(`${name}.png`,shots)),fullPage:true});
@@ -102,7 +102,7 @@ try {
       assert.equal(await plans.first().isDisabled(),true);
       const saved=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('tblink.purchase.receipt')));
       assert.equal(saved.request.offerId,'single-device-annual');
-      assert.equal(saved.request.quotedUnitAmountFen,800000);
+      assert.equal(saved.request.quotedUnitAmountFen,fixture.offers[1].unitAmountFen);
       await page.reload(); await page.locator('#order').waitFor({state:'visible'});
       assert.equal(await page.locator('#submit-order').isDisabled(),true);
       assert.equal(await plans.nth(1).getAttribute('aria-pressed'),'true');

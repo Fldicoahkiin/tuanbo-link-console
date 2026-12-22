@@ -475,6 +475,36 @@ test('视频切点选择悬浮卡片可直接加到机位并调回原景', async
   await expect(page.getByLabel('更换单层').locator('option')).toHaveCount(4);
 });
 
+test('视频切点悬浮卡片可逐张拖动、输入位置和复位，不影响其余三张', async ({ page }) => {
+  await page.getByLabel('特效分类').selectOption('悬浮卡片');
+  await page.evaluate('window.rulerPosition(5500)');
+  await page.getByLabel('画面特效').getByRole('button',{name:'四角卡点', exact:true}).click();
+  const handle=page.getByRole('button',{name:'移动左上卡片'});
+  await expect(handle).toBeVisible();
+  const x=page.getByLabel('卡片水平位置'), y=page.getByLabel('卡片垂直位置');
+  await expect(x).toHaveValue('16');
+  await handle.scrollIntoViewIfNeeded();
+  const box=(await handle.boundingBox())!;
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.down();
+  await page.mouse.move(box.x+box.width/2+24,box.y+box.height/2+32,{steps:4});
+  await page.mouse.up();
+  await expect(x).not.toHaveValue('16');
+  await expect(y).not.toHaveValue('15');
+  await x.fill('45');
+  await x.press('Enter');
+  const select=page.getByLabel('卡片位置',{exact:true});
+  for (const [i, expected] of ['84','81','19'].entries()) {
+    await select.selectOption(String(i+1));
+    await expect(x).toHaveValue(expected);
+  }
+  await select.selectOption('0');
+  await expect(x).toHaveValue('45');
+  await page.getByRole('button',{name:'复位',exact:true}).click();
+  await expect(x).toHaveValue('16');
+  await expect(y).toHaveValue('15');
+});
+
 test('视频切点舞台预设可预览、收藏、调关键帧并保存到本机', async ({page})=>{
   const library=page.getByLabel('画面特效');
   await library.getByRole('button',{name:'动态示例'}).click();

@@ -90,6 +90,8 @@ WebSocket 预热复用已暂停而且有有效画面的来源。重新启动后�
 
 ## 舞台特效的节拍与关键帧
 
+2026-12-22，四角卡点的每张卡片用画面宽高百分比定位。编辑器与 OBS 共用同一组位置，OBS 每次绘制都写齐四组坐标，避免切换预设时着色器缺参。编辑器在设置素材地址前启用匿名跨域读取，本机素材的分段响应也要允许读取。见 `picture-choreography.test.ts`、`editor-picture.browser.spec.ts` 和 `asset-response.test.ts`。
+
 packages/core/src/picture-choreography.ts 计算拍点、爆发位置、预设和关键帧。沿用 songBeats、画面时间线和 OBS 既有调度。跨片段时延续进度。用户已有的灯光、VJ、P1 和正式播放时间码规则不变。新增的关键帧和拍点映射用工程格式 25。测试见 packages/core/src/picture-choreography.test.ts 和 apps/desktop/src/main/link/link-project-service.test.ts。
 
 2026-12-22，悬浮卡片沿用同一套节拍和关键帧，使用工程格式 26。卡片采样当前滤镜输入，透视、圆角、进出场和主画面推近都在 tools/obs/media-source/dance-shader.ts 计算。编辑器和 OBS 共用这份算法。OBS 使用独立注册的 tblink_floating_cards，只处理自有来源和机位引用。四层上限与已有舞台效果共用。测试见 apps/desktop/src/main/link/obs-media-scenes.test.ts、apps/desktop/src/main/link/obs-media-preload.test.ts 和 apps/desktop/test-e2e/editor-picture.browser.spec.ts。
@@ -189,6 +191,8 @@ packages/core/src/picture-choreography.ts 计算拍点、爆发位置、预设�
 重连只在 `apps/desktop/src/main/link/obs-reconnector.ts`（2026-11-12）：操作员手动连上过、又不是自己断开的才重连（从联动台关 OBS、修复组件、退出都算自己断开），等多久和几次照 `output-recovery.ts` 的 `obs.reconnect`，到上限标红等人点连接；手动连接和自动重连共用 `link-main.ts` 的同一个连接函数（`connectWith`，密码只读 `safeStorage`），操作员的连接和断开优先，不启动 OBS、不提权。恢复画面只在 `native-obs-host.ts` 的 `reconnected()`：先补回自有场景，再按当前位置重建（暂停时素材对好位置、保持暂停），断线时没准备好的歌不取消、照常开播，OBS 回来后重新准备再接上，一首歌最多 `obs.restore` 5 次；OBS 断着时画面算等待（`obs.connection`），不补、不花次数。别处不再自己重连 OBS，也不因为重连去定位节目（`output-rules.test.ts` 规则 5 守着）
 
 ## 停歌以后画面留在哪
+
+2026-12-22，`ObsMediaScenes` 在准备和播放前通过 `beginMaterialUse` 取消旧的闲置清理，交接后用 `finishMaterialUse` 保留仍需显示的主备来源。闲置清理只处理确认属于本会话且已不用的素材，在发给 OBS 前再次核对。连续切分同一文件且画面设置与文件进度都衔接时，`ObsMediaPreload` 沿用正在播放的解码器。见 `obs-media-scenes.test.ts` 和 `obs-media-preload.test.ts`。
 
 2026-12-15，回到零秒暂停时，第一次修改素材大小或特效可能先于播放时钟显示新画面。画面会话在这一轮定位成功后用 `picturePlaced` 通知当前宿主，仍由 `NativeObsHost` 撤下此前保留的末帧。定位失败、只有声音、断线或会话已失效时不走这条交接。回归见 `native-obs-host-hold.test.ts`「回到零秒暂停后点击原始大小」。
 

@@ -100,7 +100,7 @@ function ProgramProfileCard({ kind, title, process, busy, settings, acceptedVers
     if (folder) onSettingsChange({ ...settings, workingDirectory: folder });
   };
   return <Card className={`device-program-card ${kind}`} title={title} description={description} actions={<StatusBadge name={title} status={processStatus(process, title)} />}>
-    <Field label="程序位置" help="选择已安装的 .exe 文件后，保存启动设置">{props => <div className="settings-path-control">
+    <Field label="程序位置" help="选择 .exe 文件或桌面快捷方式，再保存启动设置">{props => <div className="settings-path-control">
       <TextInput {...props} aria-label={`${title} 可执行文件`} value={settings.executablePath} readOnly />
       <Button variant="secondary" icon={FolderOpen} disabled={busy} onClick={onPick} aria-label={`选择 ${title} 可执行文件`}>浏览</Button>
     </div>}</Field>
