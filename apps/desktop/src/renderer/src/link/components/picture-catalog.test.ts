@@ -13,8 +13,10 @@ describe('picture catalog', () => {
     expect(isChoice('snow')).toBe(true);
   });
 
-  it('shows all four card effects in their own category', () => {
-    for (const kind of ['floatingCards', 'flipCards', 'beatCards', 'risingCards'] as const) {
+  it('lists the four floating cards first in All, ahead of the particle effects', () => {
+    const cards = ['floatingCards', 'flipCards', 'beatCards', 'risingCards'] as const;
+    expect(effects.slice(0, cards.length)).toEqual(cards);
+    for (const kind of cards) {
       expect(isChoice(kind)).toBe(true);
       expect(effects).toContain(kind);
       expect(catalog[kind][0]).toBe('悬浮卡片');

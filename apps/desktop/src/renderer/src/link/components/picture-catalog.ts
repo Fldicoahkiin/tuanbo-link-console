@@ -25,6 +25,10 @@ function ratio(kind: FrameRatio, title: string, icon: LucideIcon): [string, stri
 }
 
 export const catalog = {
+  floatingCards: ['悬浮卡片', '悬浮分身', GalleryVerticalEnd, '主画面推近，右上、左侧和右下三张圆角小窗同步播放全景'],
+  flipCards: ['悬浮卡片', '双侧翻牌', Columns2, '两张分身卡片从左右翻入，交替转向镜头'],
+  beatCards: ['悬浮卡片', '四角卡点', Grid2X2, '四张分身卡片沿四角顺时针依次弹起，推荐四拍'],
+  risingCards: ['悬浮卡片', '胶片上浮', GalleryVerticalEnd, '左右两列分身卡片交错向上飘过，中心留给主画面'],
   ghostStep: ['人物', '瞬影分身', Focus, '步伐移动时留下衰减的分身，需要本机人物识别'],
   posePrint: ['人物', '定格分身', Focus, '定格动作留在原位，真人继续跳舞，需要本机人物识别'],
   soulSplit: ['人物', '灵魂出窍', Focus, '半透明人像向两侧分开再合拢，需要本机人物识别'],
@@ -118,10 +122,6 @@ export const catalog = {
   cameraFlash: ['卡点', '拍照快门', Camera, '快速闪白、倾斜，黑白照片逐渐回彩'],
   elasticBeat: ['卡点', '弹性拉伸', MoveVertical, '四拍交替挤压和拉伸，像弹簧一样回弹'],
   sideBeat: ['卡点', '左右切拍', ArrowRightLeft, '放大后四拍左右切换构图，略带倾斜'],
-  floatingCards: ['悬浮卡片', '悬浮分身', GalleryVerticalEnd, '主画面推近，右上、左侧和右下三张圆角小窗同步播放全景'],
-  flipCards: ['悬浮卡片', '双侧翻牌', Columns2, '两张分身卡片从左右翻入，交替转向镜头'],
-  beatCards: ['悬浮卡片', '四角卡点', Grid2X2, '四张分身卡片沿四角顺时针依次弹起，推荐四拍'],
-  risingCards: ['悬浮卡片', '胶片上浮', GalleryVerticalEnd, '左右两列分身卡片交错向上飘过，中心留给主画面'],
   splitBurst: ['分屏', '四宫格炸开', Grid2X2, '四屏从中心加速放大并倾斜'],
   triplePulse: ['分屏', '三分屏脉冲', Rows3, '上下三屏同时推近回弹，带上下律动'],
   gridCascade: ['分屏', '递进分屏', Grid3X3, '四拍依次从单屏到左右双屏、四宫格、九宫格'],
