@@ -232,7 +232,8 @@ static void render(void *data,gs_effect_t *unused)
         texture(program,"matte",p->has_people?p->mask:empty);
         texture(program,"history",p->mode==0 && p->has_history?gs_texrender_get_texture(p->old):empty);
         param("saved",p->mode==0 && p->has_history?.56f:0.f);
-        param("mode",p->mode==26?35.f:34.f);
+        // Private passes use negative modes, outside the public effect table.
+        param("mode",p->mode==26?-2.f:-1.f);
         draw(program,img,w,h);
         finish(*slot);
         if(p->mode==0) {

@@ -15,6 +15,7 @@ export function ObsPreviewSetup({ disabled, notify, beforeRepair }: {
   const [job, setJob] = useState<'preview' | 'components' | 'check' | 'install' | null>(null);
   const [release, setRelease] = useState<ObsReleaseStatus | null>(null);
   const [error, setError] = useState('');
+  const cards = useIntegrationStore(state => state.obs.cards);
   const particles = useIntegrationStore(state => state.obs.particles);
   const shutter = useIntegrationStore(state => state.obs.slowShutter);
   const busy = job !== null;
@@ -40,7 +41,7 @@ export function ObsPreviewSetup({ disabled, notify, beforeRepair }: {
       await beforeRepair();
       await linkDesktopViewModel.repairObsBridge(action === 'components' ? 'components' : undefined);
       useConnectionCheckStore.getState().finish('preview', 'ready', '组件已就绪，画面检查通过');
-      notify(action === 'components' ? '已确认 OBS 预览、慢门和粒子滤镜可用。' : 'OBS 内置组件检查完成。');
+      notify(action === 'components' ? '已确认 OBS 预览、慢门、粒子和悬浮卡片滤镜可用。' : 'OBS 内置组件检查完成。');
     }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -51,9 +52,10 @@ export function ObsPreviewSetup({ disabled, notify, beforeRepair }: {
   };
   return <>
     <p>联动台启动本机 OBS 前会自动更新配套组件。正在使用的 OBS 不会自动重启。</p>
+    {cards === 'missing' && <Notice tone="warning">当前 OBS 没有加载悬浮卡片滤镜。请在节目停止后安装或更新组件，重开 OBS。</Notice>}
     {particles === 'missing' && <Notice tone="warning">当前 OBS 没有加载粒子滤镜，无法显示下雪等特效。请在节目停止后安装或更新组件，重开 OBS。</Notice>}
     {shutter === 'missing' && <Notice tone="warning">当前 OBS 没有加载慢门滤镜，请在节目停止后安装或更新组件。</Notice>}
-    {shutter === 'unknown' && <Notice tone="warning">无法确认慢门和粒子滤镜是否可用，请检查 OBS 连接和版本。</Notice>}
+    {shutter === 'unknown' && <Notice tone="warning">无法确认慢门、粒子和悬浮卡片滤镜是否可用，请检查 OBS 连接和版本。</Notice>}
     <div className="settings-actions-row">
       <Button variant="secondary" icon={Wrench} loading={job === 'preview'} disabled={disabled || busy} onClick={() => void prepare('preview')}>检查并修复组件</Button>
       <Button variant="secondary" icon={RefreshCw} loading={job === 'components'} disabled={disabled || busy} onClick={() => void prepare('components')}>安装或更新组件</Button>

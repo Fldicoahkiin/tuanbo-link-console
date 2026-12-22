@@ -459,20 +459,42 @@ test('视频切点多选后加特效不复制到其他已选片段的开头', as
   await expect(page.getByLabel('持续时间')).toHaveValue('0.5');
 });
 
+test('视频切点选择悬浮卡片可直接加到机位并调回原景', async ({ page }) => {
+  const library = page.getByLabel('画面特效');
+  await page.getByLabel('特效分类').selectOption('悬浮卡片');
+  for (const name of ['悬浮分身', '双侧翻牌', '四角卡点', '胶片上浮']) {
+    await expect(library.getByRole('button', { name, exact: true })).toBeVisible();
+  }
+  await page.evaluate('window.rulerPosition(5500)');
+  await library.getByRole('button', { name: '悬浮分身', exact: true }).click();
+  await expect(page.getByLabel('机位上的特效')).toHaveText('camera-1-floatingCards');
+  const zoom = page.getByLabel('主画面推近数值');
+  await zoom.fill('0');
+  await zoom.press('Enter');
+  await expect(zoom).toHaveValue('0');
+  await expect(page.getByLabel('更换单层').locator('option')).toHaveCount(4);
+});
+
 test('视频切点舞台预设可预览、收藏、调关键帧并保存到本机', async ({page})=>{
   const library=page.getByLabel('画面特效');
   await library.getByRole('button',{name:'动态示例'}).click();
-  await page.getByLabel('搜索特效').fill('重鼓炸场');
-  const hit=library.getByRole('button',{name:'重鼓炸场',exact:true});
+  await page.getByLabel('搜索特效').fill('悬浮分身');
+  const hit=library.getByRole('button',{name:'悬浮分身',exact:true});
   await hit.hover();
-  await expect(library.getByText('重鼓炸场 · 推荐 2 拍')).toBeVisible();
+  await expect(library.getByText('悬浮分身 · 推荐 8 拍')).toBeVisible();
   await expect.poll(()=>library.locator('canvas').evaluate((el: HTMLCanvasElement)=>
     el.getContext('2d')!.getImageData(12,10,1,1).data[3])).toBe(255);
-  await library.getByRole('checkbox',{name:'收藏重鼓炸场'}).click();
+  await library.getByRole('checkbox',{name:'收藏悬浮分身'}).click();
   await page.getByLabel('特效分类').selectOption('收藏');
   await page.evaluate('window.rulerPosition(500)');
   await hit.click();
-  await expect(page.getByLabel('持续时间',{exact:true})).toHaveValue('1');
+  await expect(page.getByLabel('持续时间',{exact:true})).toHaveValue('2.5');
+  await expect(page.getByLabel('主画面推近数值')).toHaveValue('65');
+  const size = page.getByLabel('卡片大小数值');
+  await size.fill('115');
+  await size.press('Enter');
+  await expect(size).toHaveValue('115');
+  await page.getByRole('button',{name:'加层',exact:true}).click();
   await page.getByLabel('效果层',{exact:true}).selectOption('1');
   const end = page.getByLabel('单层结束');
   await end.selectText();

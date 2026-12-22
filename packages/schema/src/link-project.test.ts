@@ -25,7 +25,7 @@ describe('link project schema', () => {
     expect(parseLinkProject(JSON.parse(serializeLinkProject(project)))).toEqual(project);
   });
 
-  it('读取第 1 至 25 版，拒绝未知版本和低于内容要求的版本', () => {
+  it('读取第 1 至 26 版，拒绝未知版本和低于内容要求的版本', () => {
     const empty = createEmptyLinkProject('版本');
     const lit = { ...empty, rundown: [{ id: 'item', title: '节目', enabled: true, notes: '', cues: [], visualLayers: [], referenceMediaClips: [], lighting: createLightingDocument() }] };
     const structure = { version: 1, algorithm: 'music-structure-1', sourceSha256: 'a'.repeat(64), durationMs: 4000, taskId: 'task', state: 'ready', bpm: 120, beatsPerBar: 4,
@@ -36,7 +36,7 @@ describe('link project schema', () => {
     expect(requiredSchemaVersion(empty)).toBe(1);
     expect(requiredSchemaVersion(lit)).toBe(2);
     expect(requiredSchemaVersion(beat)).toBe(3);
-    expect(latestSchemaVersion).toBe(25);
+    expect(latestSchemaVersion).toBe(26);
     const deskTrack = { bpm: 120, delay: 0, cues: [] };
     const withTrack = { ...beat, rundown: [{ ...beat.rundown[0]!, deskTrack }] };
     expect(requiredSchemaVersion(withTrack)).toBe(23);
@@ -55,7 +55,7 @@ describe('link project schema', () => {
     expect(() => parseLinkProject({ ...beat, schemaVersion: 2 })).toThrow('必须使用 schema 3');
     expect(linkProjectSchema.safeParse({ ...empty, schemaVersion: latestSchemaVersion + 1 }).success).toBe(false);
     expect(linkProjectSchema.safeParse({ ...lit, schemaVersion: 1 }).success).toBe(false);
-    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25] as const) {
+    for (const schemaVersion of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26] as const) {
       expect(parseLinkProject(JSON.parse(serializeLinkProject({ ...empty, schemaVersion }))).schemaVersion).toBe(schemaVersion);
     }
   });

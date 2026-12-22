@@ -88,8 +88,9 @@ describe('规则 6：工程格式版本只按用到的内容决定，只升不�
   it('比这一版新的工程打不开也存不了：不认识的内容会在保存时丢掉，所以整份拒绝', () => {
     const newer = latestSchemaVersion + 1;
     expect(() => parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: newer })).toThrow();
-    // Choreography is v25. Earlier VJ projects remain readable and the next unknown version is rejected.
-    expect(latestSchemaVersion).toBe(25);
+    // Floating cards are v26. Earlier choreography projects remain readable.
+    expect(latestSchemaVersion).toBe(26);
+    expect(parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: 25 }).schemaVersion).toBe(25);
     expect(parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: 24 }).schemaVersion).toBe(24);
     expect(parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: 20 }).schemaVersion).toBe(20);
     expect(parseLinkProject({ ...createEmptyLinkProject('版本'), schemaVersion: 19 }).schemaVersion).toBe(19);

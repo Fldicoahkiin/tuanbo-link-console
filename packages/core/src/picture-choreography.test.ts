@@ -1,6 +1,16 @@
 import { expect,it } from 'vitest';
 import { pictureTuningSchema } from '@tb/schema';
-import { danceLayer, danceLayers, dancePoint, danceSpan, danceFrames, rhythmProgress } from './picture-choreography';
+import { danceLayer, danceLayers, dancePoint, danceSpan, danceFrames, rhythmProgress, recommendedBeats, peakFraction } from './picture-choreography';
+
+it('卡片模式与 OBS 对应，主画面推近和卡片强度分别记录', () => {
+  const layers = (['floatingCards','flipCards','beatCards','risingCards'] as const).map(kind => danceLayer(kind));
+  const frames = danceFrames('cards',layers,.25,4000,.8);
+  expect(frames.map(f => f.mode)).toEqual([34,35,36,37]);
+  expect(frames[0]).toMatchObject({protect:65, x:50, y:32, power:80, phase:2500, elapsed:1000});
+  expect(frames.slice(1).map(f => f.protect)).toEqual([30,30,30]);
+  expect(layers.map(l => recommendedBeats(l.kind))).toEqual([8,8,4,8]);
+  expect(peakFraction('beatCards')).toBe(.25);
+});
 
 it('节拍映射保留变速和半拍，爆发可以落在播放头处', () => {
   const marks=[0,400,900,1500,2000].map(atMs=>({atMs}));

@@ -12,7 +12,9 @@
   .dance-line > button { flex:none; }
   .dance-hit { position:absolute; top:0; bottom:0; border-left:1px solid var(--color-accent); pointer-events:none; }
   .dance-preview { display:grid; place-items:center; overflow:hidden; font-size:var(--type-caption); }
-  .dance-preview canvas { max-width:100%; width:auto; height:calc(var(--space-4) * 5); cursor:crosshair; }
+  .dance-preview canvas { max-width:100%; width:auto; height:auto; max-height:calc(var(--space-4) * 5); cursor:crosshair; }
   .dance-sample { text-align:center; padding-block:var(--space-half); border-bottom:1px solid var(--color-separator); }
-  .dance-sample canvas, .dance-placeholder { height:clamp(calc(var(--space-4) * 2), 15vh, calc(var(--space-4) * 4)); cursor:default; }
+  .dance-sample { --sample-height:clamp(calc(var(--space-4) * 2), 15vh, calc(var(--space-4) * 4)); }
+  .dance-sample canvas { max-height:var(--sample-height); cursor:default; }
+  .dance-placeholder { height:var(--sample-height); }
 }

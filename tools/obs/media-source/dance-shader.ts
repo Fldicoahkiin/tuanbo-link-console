@@ -143,14 +143,108 @@ vec3 spray(vec2 p,vec2 uv,vec3 hue) {
     }
     return sum*envelope;
 }
+// Inverse projection of a rigid card tilted around its vertical axis. All
+// lengths here are in units of the shorter source dimension, not square UVs.
+float roundedCard(vec2 local,vec2 halfSize,float corner) {
+    vec2 d=abs(local)-halfSize+corner;
+    return length(max(d,0.0))+min(max(d.x,d.y),0.0)-corner;
+}
+vec4 cardFace(vec4 under,vec2 delta,vec2 extent,float roll,float yaw,float opacity) {
+    vec2 screenPos=twist(delta,-roll);
+    if(opacity<=0.0 || abs(screenPos.x)>.86*extent.x || abs(screenPos.y)>.92*extent.y) return under;
+    float scale=min(extent.x,extent.y);
+    float depth=max(extent.x,extent.y)*2.8;
+    float co=cos(yaw), si=sin(yaw);
+    // The far edge projects shorter. Keep the inverse finite when edge-on.
+    float facing=max(.035,abs(co));
+    float denom=max(.018,facing-screenPos.x*si/depth);
+    vec2 local=screenPos*vec2(1.0,facing)/denom;
+    float corner=.078*scale;
+    vec2 halfSize=extent*.5;
+    float edge=roundedCard(local,halfSize,corner);
+    float aa=min(.015*scale,.0012)/facing;
+    float face=1.0-smoothstep(-aa,aa,edge);
+    vec2 lip=vec2(si*.035/facing,.012)*scale;
+    float back=roundedCard(local-lip,halfSize,corner);
+    float rim=1.0-smoothstep(-aa,aa,back);
+    float shade=roundedCard(local-vec2(.018,.065)*scale,halfSize,corner);
+    float shadow=.35*(1.0-smoothstep(-.05,.15,shade/scale))*facing;
+    vec3 body=mix(under.rgb*(1.0-shadow),vec3(.018,.026,.060)*under.a,rim);
+    // Both sides display the unmirrored live source.
+    vec2 sampleAt=clamp(local/extent+.5,0.0,1.0);
+    vec4 texel=readImage(sampleAt);
+    float bevel=1.0-smoothstep(.0,.010*scale+aa,abs(edge));
+    float gleam=peakAt(sampleAt.x+.23*sampleAt.y,.58+si*1.8,.14);
+    vec3 front=texel.rgb*(.91+.09*facing);
+    front+=(texel.a-front)*(.095*gleam+.38*bevel*(1.0-sampleAt.y*.7));
+    vec4 result=vec4(front+body*(1.0-texel.a),texel.a+under.a*(1.0-texel.a));
+    return mix(under,mix(vec4(body,under.a),result,face),opacity);
+}
+vec4 cardScene(vec2 uv,vec2 res) {
+    float gate=smoothstep(0.0,.14,phase)*(1.0-smoothstep(.85,1.0,phase));
+    vec2 focus=vec2(pivotX,pivotY);
+    vec4 picture=readImage(focus+(uv-focus)/(1.0+guard*power*gate));
+    // Stagger the landings. Reverse the order as the main view pulls out.
+    float ratio=min(aspect,1.0/aspect);
+    for(int i=0;i<4;i++) {
+        float n=float(i);
+        if((mode==34.0 && i==3) || (mode==35.0 && i>=2)) break;
+        float delay=.032*n;
+        float arrive=smoothstep(delay,.145+delay,phase);
+        float depart=smoothstep(.868-delay,1.0-delay,phase);
+        float show=arrive*(1.0-depart);
+        float drift=seconds*1.52+n*2.09;
+        float side=i==1?-1.0:1.0;
+        vec2 centre=vec2(.5+side*(.338-.012*n),.17+.317*n);
+        float wide=.237+.029*n;
+        float roll=side*(.14+.042*sin(drift));
+        float yaw=side*(.35+.19*cos(drift));
+        if(mode==34.0) {
+            centre+=vec2(.007*sin(drift),.016*cos(drift));
+            centre.x+=side*.20*(1.0-show);
+            wide*=.8+.2*show;
+            yaw+=side*.78*(1.0-show);
+        } else if(mode==35.0) {
+            side=i==0?-1.0:1.0;
+            float turn=smoothstep(-.78,.78,sin(seconds*2.0+n*1.57));
+            centre=vec2(.5+side*(.32+.21*(1.0-show)),.607+side*.095+.038*sin(drift));
+            wide=.292;
+            roll=side*(.10+.08*cos(drift));
+            yaw=side*(.25+3.141593*turn+1.12*(1.0-show));
+        } else if(mode==36.0) {
+            side=(i==0 || i==3)?-1.0:1.0;
+            float top=i<2?-1.0:1.0;
+            float hit=peakAt(phase,i==0?.105:.25*n,.046);
+            // Give the upper corners a smaller arc so the beat leaves headroom.
+            centre=vec2(.5+side*(i<2?.341:.312),i<2?.147:.811);
+            centre-=vec2(side,top)*(i<2?.026:.043)*hit;
+            wide=(i<2?.212+.052*hit:.245+.085*hit)*(.4+.6*show);
+            roll=side*(.08+.16*hit);
+            yaw=side*(.25+.94*(1.0-show)-.42*hit);
+        } else {
+            side=i<2?-1.0:1.0;
+            float travel=fract(seconds*.21+n*.5+(i<2?.0:.25));
+            float heightPos=1.32-1.64*travel;
+            float headroom=1.0-smoothstep(.28,.55,heightPos);
+            centre=vec2(.5+side*(.332+.016*cos(6.283185*travel)+.026*headroom),heightPos);
+            wide=.275-.038*cos(6.283185*travel)-.057*headroom;
+            roll=side*(.13+.06*cos(drift));
+            yaw=side*(.43+.25*sin(6.283185*travel));
+            show=gate*smoothstep(.0,.11,travel)*(1.0-smoothstep(.89,1.0,travel));
+        }
+        picture=cardFace(picture,(uv-centre)*res,res*wide*radius,roll*min(1.0,ratio*1.45)+rotation,yaw,show*power);
+    }
+    return picture;
+}
 vec4 dance(vec2 uv) {
+    if(mode>=34.0) return cardScene(uv,vec2(aspect,1.0)/min(1.0,aspect));
     vec4 src=readImage(uv);
-    if(mode==34.0) {
+    if(mode==-1.0) {
         float a=readMask(uv).r;
         vec4 older=readOld(uv);
         return vec4(mix(older.rgb,src.rgb,a), max(a,older.a*saved));
     }
-    if(mode==35.0) return src;
+    if(mode==-2.0) return src;
     vec3 base=src.rgb;
     vec2 res=vec2(aspect,1.0)/min(1.0,aspect);
     vec2 v=(uv-vec2(pivotX,pivotY))*res;

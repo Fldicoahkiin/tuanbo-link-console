@@ -8,7 +8,7 @@ import {
   CircleDot, CloudRain, CloudSnow, Flame, Leaf, PartyPopper, Wind, Tv, Vibrate, Waves, Zap, ZoomIn, ZoomOut, type LucideIcon
 } from 'lucide-react';
 import type { ClipEffect } from '@tb/core/link';
-import { choreographyEffects, frameRatios, type FrameRatio, isClipTransition } from '@tb/schema';
+import { isCardEffect, type CardEffect, choreographyEffects, frameRatios, type FrameRatio, isClipTransition } from '@tb/schema';
 
 const legacy = {
   close: '特写', inset: '画中画', mirror: '左右镜像', flip: '上下翻转', wide: '宽银幕', haze: '半透明',
@@ -17,8 +17,8 @@ const legacy = {
   pixelate: '像素化', mosaic: '大块马赛克', echo: '动作残影', trail: '长曝光拖尾'
 };
 type Choice = Exclude<ClipEffect, keyof typeof legacy>;
-type VisibleChoice = Exclude<Choice, typeof choreographyEffects[number]>;
-const removedChoiceKinds = new Set<string>(choreographyEffects);
+type VisibleChoice = Exclude<Choice, typeof choreographyEffects[number]> | CardEffect;
+const removedChoiceKinds = new Set<string>(choreographyEffects.filter(kind => !isCardEffect(kind)));
 function ratio(kind: FrameRatio, title: string, icon: LucideIcon): [string, string, LucideIcon, string] {
   const size = frameRatios[kind];
   return ['裁幅', size + ' ' + title, icon, '按 ' + size + ' 画幅裁剪，保持原比例。选中色块可调整取景和开合'];
@@ -118,6 +118,10 @@ export const catalog = {
   cameraFlash: ['卡点', '拍照快门', Camera, '快速闪白、倾斜，黑白照片逐渐回彩'],
   elasticBeat: ['卡点', '弹性拉伸', MoveVertical, '四拍交替挤压和拉伸，像弹簧一样回弹'],
   sideBeat: ['卡点', '左右切拍', ArrowRightLeft, '放大后四拍左右切换构图，略带倾斜'],
+  floatingCards: ['悬浮卡片', '悬浮分身', GalleryVerticalEnd, '主画面推近，右上、左侧和右下三张圆角小窗同步播放全景'],
+  flipCards: ['悬浮卡片', '双侧翻牌', Columns2, '两张分身卡片从左右翻入，交替转向镜头'],
+  beatCards: ['悬浮卡片', '四角卡点', Grid2X2, '四张分身卡片沿四角顺时针依次弹起，推荐四拍'],
+  risingCards: ['悬浮卡片', '胶片上浮', GalleryVerticalEnd, '左右两列分身卡片交错向上飘过，中心留给主画面'],
   splitBurst: ['分屏', '四宫格炸开', Grid2X2, '四屏从中心加速放大并倾斜'],
   triplePulse: ['分屏', '三分屏脉冲', Rows3, '上下三屏同时推近回弹，带上下律动'],
   gridCascade: ['分屏', '递进分屏', Grid3X3, '四拍依次从单屏到左右双屏、四宫格、九宫格'],

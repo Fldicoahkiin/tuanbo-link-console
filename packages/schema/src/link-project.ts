@@ -387,13 +387,18 @@ const frameDimensions = z.object({
   width: z.number().int().min(1).max(16384), height: z.number().int().min(1).max(16384)
 }).strict();
 const framingFields = { dimensions: frameDimensions.optional(), manualCrop: referenceCanvasCropSchema.optional() };
+export const cardEffectKinds = ['floatingCards', 'flipCards', 'beatCards', 'risingCards'] as const;
+export type CardEffect = typeof cardEffectKinds[number];
+const cardEffectSet = new Set<string>(cardEffectKinds);
+export function isCardEffect(kind: string): kind is CardEffect { return cardEffectSet.has(kind); }
+
 // Stable order. OBS receives these indices as shader modes.
 export const choreographyKinds = [
   'ghostStep', 'posePrint', 'soulSplit', 'outlineGlow', 'wristTrail', 'keepColor', 'silhouette', 'dissolveEdge',
   'sparkJets', 'goldCurtain', 'smokeJets', 'flameJets', 'laserFan', 'paperBurst', 'groundCloud', 'crowdFlash',
   'rackFocus', 'lensPulse', 'bloomLights', 'diamondStars', 'anamorphic', 'zoomBlur', 'backGlow', 'speedPush',
   'shockRing', 'shatter', 'freezeTime', 'colorFringe', 'infinityZoom',
-  'kaleido', 'speedInk', 'ripple', 'digitalDust', 'beatSlices'
+  'kaleido', 'speedInk', 'ripple', 'digitalDust', 'beatSlices', ...cardEffectKinds
 ] as const;
 export const choreographyRecipes = ['queenEntrance', 'drumDrop', 'fairyDance', 'machineWake'] as const;
 export const choreographyEffects = [...choreographyKinds, ...choreographyRecipes] as const;
@@ -562,7 +567,7 @@ export const rundownItemSchema = z.object({
 export const rundownItemContentSchema = rundownItemSchema.pick({ editorTracks: true, visualLayers: true, referenceMediaClips: true, cues: true });
 
 export const linkProjectSchema = z.object({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25)], { error: issue => newerProjectMessage(issue.input) }),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26)], { error: issue => newerProjectMessage(issue.input) }),
   projectId: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.string().datetime({ offset: true }),
@@ -697,7 +702,7 @@ function isSafeProjectPath(value: string): boolean {
 export type LinkProjectSchemaVersion = z.infer<typeof linkProjectSchema>['schemaVersion'];
 /** The newest file version this release opens and saves. A newer file is refused: unknown fields are stripped on parse,
  * so opening it would drop them on the next save without a word. 3 since the shared song beats (0.5.9 E9). */
-export const latestSchemaVersion: LinkProjectSchemaVersion = 25;
+export const latestSchemaVersion: LinkProjectSchemaVersion = 26;
 function newerProjectMessage(version: unknown): string | undefined {
   if (typeof version === 'number' && version > latestSchemaVersion) return '这个工程是用更新版本的联动台保存的。请用创建它的版本打开，原工程仍在。要另存当前工程，请选择其他文件名。';
   return undefined;
@@ -762,8 +767,18 @@ function pictureSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2Ma
 }
 
 export function requiredSchemaVersion(project: Pick<LinkProject, 'ma2ReadState' | 'ma2MaterialLibrary' | 'rundown' | 'vj' | 'pixelStage' | 'desk' | 'phosphorScene'>): LinkProjectSchemaVersion {
-  if (project.rundown.some(item => [item.cues, item.referenceMediaClips].some(clips =>
-    clips.some(clip => clip.effects?.some(e => isChoreography(e.kind) || e.tuning?.layers || e.tuning?.rhythm))))) return 25;
+  let choreography = false;
+  for (const item of project.rundown) {
+    for (const clips of [item.cues, item.referenceMediaClips]) {
+      for (const clip of clips) {
+        for (const effect of clip.effects ?? []) {
+          if (isCardEffect(effect.kind) || effect.tuning?.layers?.some(layer => isCardEffect(layer.kind))) return 26;
+          if (isChoreography(effect.kind) || effect.tuning?.layers || effect.tuning?.rhythm) choreography = true;
+        }
+      }
+    }
+  }
+  if (choreography) return 25;
   if (project.phosphorScene || project.rundown.some(item => item.cues.some(cue => cue.durationMs !== undefined &&
     cue.actions.length > 0 && cue.actions.every(action => action.kind.startsWith('vj.'))))) return 24;
   const effects = pictureSchemaVersion(project);

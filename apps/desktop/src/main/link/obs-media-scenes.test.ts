@@ -1,6 +1,6 @@
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CAMERA_LOOK_PREFIX, MANAGED_OBS_SCENE_NAME, materialSceneNames, type ManagedMediaEvent } from '@tb/core/link';
+import { danceLayers, danceFrames, CAMERA_LOOK_PREFIX, MANAGED_OBS_SCENE_NAME, materialSceneNames, type ManagedMediaEvent } from '@tb/core/link';
 import { DEFAULT_REFERENCE_CANVAS_TRANSFORM, type LinkMediaAsset } from '@tb/schema';
 import { MediaOnAirError, MediaOutOfStepError, ObsMediaScenes, failureReason } from './obs-media-scenes';
 
@@ -1970,6 +1970,27 @@ it('机位滤镜只写自有引用，动画帧不反复切场景，结束后可�
   expect(calls.map(call => call.requestType)).toEqual(['SetSceneItemTransform']);
   await scenes.switchScene(camera);
   expect(calls.at(-1)).toMatchObject({ requestType: 'SetCurrentProgramScene', requestData: { sceneName: camera } });
+});
+
+it('机位悬浮分身只处理自有引用，更新动画不创建来源或重复切机位', async () => {
+  const { scenes, calls, responses } = fixture();
+  const camera = '全身', output = '团播联动台·叠加·机位测试';
+  responses.set('GetSceneList', { scenes: [{ sceneName: camera }] });
+  responses.set('GetSourceFilterList', { filters: [] });
+  await scenes.prepareCameraLooks([camera]);
+  scenes.configureParticleFilter(true, true, true);
+  calls.length = 0;
+  const transform = (phase: number) => ({ ...DEFAULT_REFERENCE_CANVAS_TRANSFORM,
+    choreography: danceFrames('camera', danceLayers('floatingCards'), phase, 4000, 1) });
+  await scenes.compose(output, [camera], { sceneName: camera, transform: transform(.25) });
+  expect(calls.find(c => c.requestType === 'CreateSourceFilter')?.requestData).toMatchObject({
+    sourceName: CAMERA_LOOK_PREFIX + camera, filterKind: 'tblink_floating_cards', filterSettings: { mode: 34, phase: 2500 }
+  });
+  expect(calls.some(c => c.requestType === 'CreateInput')).toBe(false);
+  calls.length = 0;
+  await scenes.compose(output, [camera], { sceneName: camera, transform: transform(.5), updateOnly: true });
+  expect(calls).toMatchObject([{ requestType: 'SetSourceFilterSettings',
+    requestData: { sourceName: CAMERA_LOOK_PREFIX + camera, filterSettings: { phase: 5000 } } }]);
 });
 
 it('同名的机位特效场景没有归属记录时拒绝改写', async () => {

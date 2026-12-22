@@ -3152,8 +3152,8 @@ function registerIpc(
       if (verifyVideo) {
         await obs.checkShutter();
         const verified = obs.getSnapshot();
-        if (verified.connectedAddress !== profile.obs.webSocketUrl || verified.slowShutter !== 'ready' || verified.particles !== 'ready') {
-          throw new Error('没有读到慢门或粒子滤镜，请确认已正常退出旧版 OBS，并用联动台打开本机 OBS');
+        if (verified.connectedAddress !== profile.obs.webSocketUrl || verified.slowShutter !== 'ready' || verified.particles !== 'ready' || verified.cards !== 'ready') {
+          throw new Error('没有读到慢门、粒子或悬浮卡片滤镜，请确认已正常退出旧版 OBS，并用联动台打开本机 OBS');
         }
       }
       if (upgradeCollection && (state.videoPositioning === 'ready' || state.videoPositioning === 'collection')) {

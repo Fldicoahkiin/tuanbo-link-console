@@ -3344,6 +3344,34 @@ it('粒子滤镜缺失或 OBS 拒绝创建时，先还原前一个故障转场�
   }
 });
 
+it('悬浮卡片只用新版滤镜，同帧不重发，切换效果或结束时撤下', async () => {
+  const obs = fakeObs(), project = song([[0, 12000]]);
+  const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());
+  await scenes.prepare(project.projectId, project.mediaAssets[0]!, path);
+  const original = new SceneOutputTimeline(project, 'song').at(0).media[0]!;
+  await scenes.execute(original, path);
+  const place = (effect: 'floatingCards' | 'speedPush') => new SceneOutputTimeline(
+    editClipPicturesCommand('song',['clip-0'],{effect,durationMs:2000}).execute(project),'song');
+  const cards = place('floatingCards');
+  const at = cards.at(30).media[0]!;
+  const active = () => obs.filters.get(original.sourceName)?.filter(f => f.filterEnabled) ?? [];
+  scenes.configureParticleFilter(true,true,false);
+  expect(await scenes.relook(at)).toContain('更新 OBS');
+  expect(active()).toHaveLength(0);
+  scenes.configureParticleFilter(true,true,true);
+  expect(await scenes.relook(at)).toBeNull();
+  expect(active()).toMatchObject([{filterKind:'tblink_floating_cards',filterSettings:{mode:34,phase:5000,protect:65}}]);
+  const writes = obs.filterWrites.length;
+  expect(await scenes.relook(at)).toBeNull();
+  expect(obs.filterWrites).toHaveLength(writes);
+  expect(await scenes.relook(place('speedPush').at(30).media[0]!)).toBeNull();
+  expect(active()).toMatchObject([{filterKind:'tblink_choreography',filterSettings:{mode:23}}]);
+  expect(await scenes.relook(at)).toBeNull();
+  expect(active()).toMatchObject([{filterKind:'tblink_floating_cards'}]);
+  expect(await scenes.relook(cards.at(60).media[0]!)).toBeNull();
+  expect(active()).toHaveLength(0);
+});
+
 it('组合效果的层按歌曲时间切换，同一帧不重发，结束停用，缺组件保留原画', async () => {
   const obs = fakeObs(), project = song([[0, 12000]]);
   const scenes = new ObsMediaScenes(obs.client, obs.request, operation => operation());

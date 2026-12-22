@@ -39,9 +39,9 @@ export function saveDance(name: string, kind: ChoreographyEffect, tuning: Pictur
 export const danceLengths = [0.25,0.5,1,2,4,8,16];
 export const danceUses: Record<string, string[]> = {
   开场登场: ['queenEntrance','cinema','backGlow','iris','laserFan','boxOpen','silhouette'],
-  重拍卡点: ['drumDrop','shockRing','speedPush','stomp','triplePunch','cameraFlash','monoBeat','rackFocus','colorFringe'],
-  副歌高潮: ['sparkJets','goldCurtain','flameJets','smokeJets','paperBurst','speedInk','shatter','zoomBlur','splitBurst'],
-  独舞特写: ['ghostStep','posePrint','soulSplit','outlineGlow','wristTrail','keepColor','punchHold','freezeTime','dissolveEdge'],
+  重拍卡点: ['beatCards','drumDrop','shockRing','speedPush','stomp','triplePunch','cameraFlash','monoBeat','rackFocus','colorFringe'],
+  副歌高潮: ['risingCards','sparkJets','goldCurtain','flameJets','smokeJets','paperBurst','speedInk','shatter','zoomBlur','splitBurst'],
+  独舞特写: ['floatingCards','flipCards','ghostStep','posePrint','soulSplit','outlineGlow','wristTrail','keepColor','punchHold','freezeTime','dissolveEdge'],
   齐舞群舞: ['laserFan','crowdFlash','pullReveal','sparkJets','anamorphic','groundCloud','goldCurtain'],
   慢歌情绪: ['lensPulse','bloomLights','rackFocus','diamondStars','slowShutter','mist','starDust','snow'],
   古风仙气: ['fairyDance','groundCloud','ripple','petals','fireflies','sunShaft','windSnow','backGlow'],

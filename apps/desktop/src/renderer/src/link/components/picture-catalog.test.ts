@@ -13,6 +13,15 @@ describe('picture catalog', () => {
     expect(isChoice('snow')).toBe(true);
   });
 
+  it('shows all four card effects in their own category', () => {
+    for (const kind of ['floatingCards', 'flipCards', 'beatCards', 'risingCards'] as const) {
+      expect(isChoice(kind)).toBe(true);
+      expect(effects).toContain(kind);
+      expect(catalog[kind][0]).toBe('悬浮卡片');
+    }
+    expect(isChoice('drumDrop')).toBe(false);
+  });
+
   it('keeps names for hidden effects already saved in a project', () => {
     expect(catalog.ghostStep[1]).toBe('瞬影分身');
     expect(effectName('ghostStep')).toBe('瞬影分身');

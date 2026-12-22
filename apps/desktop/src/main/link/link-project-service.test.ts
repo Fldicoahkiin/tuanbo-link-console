@@ -100,7 +100,7 @@ describe('LinkProjectService', () => {
     expect(await readdir(directory)).toEqual(['现场.tblink']);
   });
 
-  it.each([[4, 20, 'wide'], [20, 21, 'tripleRows'], [4, 21, 'mono'], [21, 22, 'mirror'], [24, 25, 'drumDrop']] as const)(
+  it.each([[4, 20, 'wide'], [20, 21, 'tripleRows'], [4, 21, 'mono'], [21, 22, 'mirror'], [24, 25, 'drumDrop'], [25, 26, 'floatingCards']] as const)(
     '含特效的工程从 %i 升到 %i 前先确认并逐字备份，重新打开仍有 %s', async (previous, version, kind) => {
     const directory = await createTestDirectory(), path = join(directory, '特效.tblink');
     const service = new LinkProjectService(), old = { ...createEmptyLinkProject('舞台'), schemaVersion: previous };
@@ -118,7 +118,7 @@ describe('LinkProjectService', () => {
           actions: [{ kind: 'obs.setProgramScene', id: 's', label: '切换', sceneName: '侧面' }] }] : [],
         referenceMediaClips: [{ id: 'p', assetId: 'image', layerId: 'v', label: '舞台',
           startTimecode: {hours: 0, minutes: 0, seconds: 0, frames: 0}, durationMs: 3000, effects }] }] });
-    await expect(service.olderFormatFile(path, version)).resolves.toMatchObject({ pictureEffects: version === 25 ? 'choreography' : version === 22 ? 'camera' : version === 21 ? 'expanded' : true });
+    await expect(service.olderFormatFile(path, version)).resolves.toMatchObject({ pictureEffects: version === 26 ? 'cards' : version === 25 ? 'choreography' : version === 22 ? 'camera' : version === 21 ? 'expanded' : true });
     await expect(service.save(path, project)).rejects.toThrow('需要确认');
     expect(await readFile(path, 'utf8')).toBe(original);
     await service.save(path, project, { replaceOlderFormat: true });

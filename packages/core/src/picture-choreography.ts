@@ -1,6 +1,9 @@
-import { choreographyKinds, type ChoreographyEffect, type ChoreographyKind, type ChoreographyLayer, type ChoreographyFrame, type ChoreographyPoint } from '@tb/schema';
+import { choreographyKinds, isCardEffect, type ChoreographyEffect, type ChoreographyKind, type ChoreographyLayer, type ChoreographyFrame, type ChoreographyPoint } from '@tb/schema';
 
-export function danceLayer(kind: ChoreographyKind, start = 0, end = 100, power = 82): ChoreographyLayer {
+export function danceLayer(kind: ChoreographyKind, start = 0, end = 100, power = isCardEffect(kind) ? 100 : 82): ChoreographyLayer {
+  // Cards sample the uncropped source. The centre controls the background push-in.
+  if (isCardEffect(kind)) return { kind, start, end, keys: [], x: 50, y: 32, power, speed: 100,
+    angle: 0, size: 100, count: 1, hue: 0, protect: kind === 'floatingCards' ? 65 : 30 };
   const index = choreographyKinds.indexOf(kind);
   const jets = [8,10,11,12,13].includes(index);
   return { kind, start, end, keys: [], x: 50, y: jets ? 96 : index === 14 ? 92 : index === 9 ? 0 : 48,
@@ -22,6 +25,7 @@ export function danceLayers(kind: ChoreographyEffect): ChoreographyLayer[] {
 }
 
 export function recommendedBeats(kind: string) {
+  if (isCardEffect(kind)) return kind === 'beatCards' ? 4 : 8;
   if (['flash','warmFlash','coldFlash','colorFringe','blackout'].includes(kind)) return 0.5;
   if (['impact','shake','shockRing','rackFocus','zoomBlur','speedPush','cameraFlash','freezeTime'].includes(kind)) return 1;
   if (['drumDrop','ripple','shatter','digitalDust','flameJets','smokeJets','speedInk','soulSplit'].includes(kind)) return 2;
@@ -30,6 +34,7 @@ export function recommendedBeats(kind: string) {
 }
 export function peakFraction(kind: string) {
   switch (kind) {
+    case 'beatCards': return 0.25;
     case 'queenEntrance': return 0.375;
     case 'drumDrop': return 0.25;
     case 'cameraFlash': case 'speedPush': return 0.28;

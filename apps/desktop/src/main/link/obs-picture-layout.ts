@@ -3,8 +3,12 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PictureDetail, PictureParticles, PictureTexture, PictureSplit } from '@tb/core/link';
 
-import type { ChoreographyFrame } from '@tb/schema';
+import { choreographyKinds, isCardEffect, type ChoreographyFrame } from '@tb/schema';
 
+export const CARD_FILTER_KIND = 'tblink_floating_cards';
+export function isCardFrame(frame: ChoreographyFrame) {
+  return isCardEffect(choreographyKinds[frame.mode]!);
+}
 export const DANCE_FILTER_KIND = 'tblink_choreography';
 export const SHUTTER_FILTER_KIND = 'tblink_slow_shutter';
 export const PARTICLE_FILTER_KIND = 'tblink_particles';
@@ -18,10 +22,13 @@ const parts = [
   { name: '联动台·动作残影', kind: 'tblink_motion_trail' },
   { name: '联动台·慢门', kind: SHUTTER_FILTER_KIND },
   { name: '联动台·粒子', kind: PARTICLE_FILTER_KIND },
-  ...[1,2,3,4].map(slot => ({ name: '联动台·舞台效果' + slot, kind: DANCE_FILTER_KIND }))
+  ...[1,2,3,4].flatMap(slot => [
+    { name: '联动台·舞台效果' + slot, kind: DANCE_FILTER_KIND },
+    { name: '联动台·悬浮卡片' + slot, kind: CARD_FILTER_KIND }
+  ])
 ] as const;
 export function layoutFilterKind(name: string) {
-  if (parts.some(p => p.kind === DANCE_FILTER_KIND && p.name === name)) return 'dance';
+  if (parts.some(p => (p.kind === DANCE_FILTER_KIND || p.kind === CARD_FILTER_KIND) && p.name === name)) return 'dance';
   if (name === parts[8].name) return 'particles';
   if (name === parts[7].name) return 'shutter';
   if (name === parts[6].name) return 'trail';
@@ -50,7 +57,8 @@ export function planLayout(sourceName: string, current: LayoutState, { split, te
   } : undefined;
   if (choreography && choreography.length > 4) throw new Error('同一画面最多同时使用四层舞台效果，请错开或移除一层');
   const desired = [split && !split.grid ? split.tile : undefined, split?.grid ? split.tile : undefined, split?.repeat, surface,
-    detail?.down, detail?.up, detail?.trails, detail?.shutter, particles, ...(choreography ?? [])];
+    detail?.down, detail?.up, detail?.trails, detail?.shutter, particles,
+    ...(choreography ?? []).flatMap(frame => isCardFrame(frame) ? [undefined, frame] : [frame, undefined])];
   for (const [index, { name: filterName, kind: filterKind }] of parts.entries()) {
     const filterSettings = desired[index];
     const found = after.find(f => f.filterName === filterName);
@@ -93,7 +101,7 @@ export function planLayout(sourceName: string, current: LayoutState, { split, te
     for (const other of after) if (other.filterIndex >= filterIndex && other.filterIndex < filter.filterIndex) other.filterIndex++;
     filter.filterIndex = filterIndex;
   };
-  const order = [0, 1, 2, 4, 5, 6, 7, 3, 8, 9, 10, 11, 12].filter(i => desired[i] !== undefined);
+  const order = [0, 1, 2, 4, 5, 6, 7, 3, 8, ...parts.slice(9).map((_, i) => 9 + i)].filter(i => desired[i] !== undefined);
   let next = colorIndex;
   for (const i of order.reverse()) {
     const part = parts[i]!;

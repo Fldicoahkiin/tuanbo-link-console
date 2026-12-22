@@ -1,4 +1,4 @@
-import { layoutFilterKind, planLayout, type LayoutState, type PictureLayout } from './obs-picture-layout';
+import { isCardFrame, layoutFilterKind, planLayout, type LayoutState, type PictureLayout } from './obs-picture-layout';
 import type { ObsOperationRunner } from './obs-request-scheduler';
 import type { OBSWebSocket } from 'obs-websocket-js';
 import { EXACT_OBS_VIDEO } from './obs-media-collection';
@@ -217,14 +217,17 @@ export class ObsMediaScenes {
   private videoInputKind = 'ffmpeg_source';
   private particleFilterMissing = false;
   private danceMissing = false;
+  private cardsMissing = false;
   private readonly visionChecked = new Map<string, number>();
-  configureParticleFilter(available: boolean, dance = true): void {
+  configureParticleFilter(available: boolean, dance = true, cards = false): void {
+    this.cardsMissing = !cards;
     this.danceMissing = !dance;
     this.particleFilterMissing = !available;
   }
   configureInputKinds(kinds: readonly string[]): void {
     this.particleFilterMissing = false;
     this.danceMissing = false;
+    this.cardsMissing = false;
     this.visionChecked.clear();
     this.videoInputKind = kinds.includes(EXACT_OBS_VIDEO) ? EXACT_OBS_VIDEO : 'ffmpeg_source';
   }
@@ -1789,8 +1792,9 @@ export class ObsMediaScenes {
     let color = this.colorPlan(decoder, state, settings);
     // Keep restoring the base picture even when this installation lacks the
     // plugin. Do not issue a request that OBS already reported as unsupported.
-    if (desired.choreography?.length && (this.danceMissing || desired.choreography.length > 4)) {
-      const reason = this.danceMissing ? '请安装或更新 OBS 视频组件并重开 OBS。' : '同一画面最多同时使用四层舞台效果，请错开或移除一层。';
+    const missing = desired.choreography?.some(frame => isCardFrame(frame) ? this.cardsMissing : this.danceMissing);
+    if (desired.choreography?.length && (missing || desired.choreography.length > 4)) {
+      const reason = missing ? '请安装或更新 OBS 视频组件并重开 OBS。' : '同一画面最多同时使用四层舞台效果，请错开或移除一层。';
       desired = { ...desired };
       delete desired.choreography;
       color = { ...color, filterProblem: color.filterProblem ?? { kind: 'dance', reason } };

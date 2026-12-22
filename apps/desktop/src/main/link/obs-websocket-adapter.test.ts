@@ -1509,7 +1509,14 @@ it('按当前连接实际注册的滤镜判断慢门可用性，断开不沿用�
   client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: ['tblink_slow_shutter', 'tblink_particles'] });
   await adapter.checkShutter();
   expect(adapter.getSnapshot().particles).toBe('ready');
+  client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: ['tblink_choreography'] });
+  await adapter.checkShutter();
+  expect(adapter.getSnapshot()).toMatchObject({ choreography: 'ready', cards: 'missing' });
+  client.responses.set('GetSourceFilterKindList', { sourceFilterKinds: ['tblink_choreography', 'tblink_floating_cards'] });
+  await adapter.checkShutter();
+  expect(adapter.getSnapshot().cards).toBe('ready');
   await adapter.disconnect();
+  expect(adapter.getSnapshot().cards).toBeUndefined();
   expect(adapter.getSnapshot().slowShutter).toBeUndefined();
   expect(adapter.getSnapshot().particles).toBeUndefined();
 });

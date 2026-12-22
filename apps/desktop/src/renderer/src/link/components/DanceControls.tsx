@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { danceLayer, danceLayers, dancePoint, peakFraction, recommendedBeats } from '@tb/core/link';
-import { choreographyKinds, isChoreography, type ChoreographyLayer, type ChoreographyPoint } from '@tb/schema';
+import { cardEffectKinds, isCardEffect, choreographyKinds, isChoreography, type ChoreographyLayer, type ChoreographyPoint } from '@tb/schema';
 import { useIntegrationStore } from '../stores/integration-store';
 import { Button, TextInput, Select, Notice } from '../ui';
 import { danceLengths, saveDance, useDanceLibrary } from './dance-library';
@@ -15,6 +15,10 @@ type Props = { block: Extract<Block,{kind:'effect'}>; panel: PictureRows };
 const fields: [keyof ChoreographyPoint,string,number,number,string][] = [
   ['power','单层强度',0,100,'%'],['size','范围',5,200,'%'],['x','水平位置',0,100,'%'],['y','垂直位置',0,100,'%'],
   ['angle','方向',-180,180,'°'],['hue','色相',0,360,'°'],['speed','速度',25,200,'%'],['count','喷口数量',1,6,''],['protect','中央留白',0,100,'%']
+];
+const cardFields: typeof fields = [
+  ['size','卡片大小',5,200,'%'],['angle','卡片倾角',-180,180,'°'],['speed','飘动速度',25,200,'%'],
+  ['protect','主画面推近',0,100,'%'],['x','水平焦点',0,100,'%'],['y','垂直焦点',0,100,'%'],['power','单层强度',0,100,'%']
 ];
 export function DanceControls({ block, panel }: Props) {
   const [count,setCount] = useState(recommendedBeats(block.effect));
@@ -40,11 +44,15 @@ function Layers({block,panel}: Props) {
   const [material,setMaterial] = useState(false);
   const library = useDanceLibrary();
   const status = useIntegrationStore(s => s.obs.choreography);
+  const cardsStatus = useIntegrationStore(s => s.obs.cards);
   const kind = block.effect;
   if (!isChoreography(kind)) return null;
   const layers = block.tuning?.layers ?? danceLayers(kind);
   const i = Math.min(index,layers.length-1);
   const layer = layers[i]!;
+  const cards = isCardEffect(layer.kind);
+  const cardGroup = isCardEffect(kind);
+  const choices = cardGroup ? cardEffectKinds : choreographyKinds;
   const selected = layer.keys.find(k => k.at === editing);
   const value = selected ?? layer;
   const defaults = danceLayer(layer.kind);
@@ -63,7 +71,10 @@ function Layers({block,panel}: Props) {
   const positioned = mode>=8 && ![18,19,20,26,27].includes(mode);
   const used = library.data.saved.some(s => s.name===name.trim());
   return <>
-    {status==='missing' && <Notice tone="warning">OBS 缺少舞台效果，请在设备设置中安装或更新组件后重开 OBS。</Notice>}
+    {cardsStatus==='missing' && layers.some(l => isCardEffect(l.kind)) &&
+      <Notice tone="warning">OBS 缺少悬浮卡片滤镜。请在设备设置中更新组件后重开 OBS。</Notice>}
+    {status==='missing' && layers.some(l => !isCardEffect(l.kind)) && <Notice tone="warning">OBS 缺少舞台效果，请在设备设置中安装或更新组件后重开 OBS。</Notice>}
+    {cards && <small>卡片显示同一画面的全景。点预览设置推近焦点，推近调到 0% 保留原景。</small>}
     {ai && <small>人物效果会在本机启用 GPU 识别。示例使用模拟人形，实际请看 OBS。识别不到时保留原画。</small>}
     {!panel.hasBeats && <small>识别节拍或手动标出两拍后，可对齐音乐。</small>}
     <DancePreview kind={kind} tuning={block.tuning} duration={block.duration} original={compare} material={material}
@@ -79,10 +90,10 @@ function Layers({block,panel}: Props) {
     </Select></label>
     <div className="dance-line">
       <Select aria-label="更换单层" disabled={block.locked} value={layer.kind} onChange={e=>{
-        const k=choreographyKinds.find(k=>k===e.currentTarget.value);
+        const k=choices.find(k=>k===e.currentTarget.value);
         if(k){patch(danceLayer(k,layer.start,layer.end));setEditing(null);}
-      }}>{choreographyKinds.map(k=><option key={k} value={k}>{effectName(k)}</option>)}</Select>
-      <Button size="sm" disabled={block.locked || layers.length===4} onClick={()=>{update([...layers,danceLayer('bloomLights')]);setIndex(layers.length);setEditing(null);}}>加层</Button>
+      }}>{!choices.some(k => k === layer.kind) && <option value={layer.kind}>{effectName(layer.kind)}</option>}{choices.map(k=><option key={k} value={k}>{effectName(k)}</option>)}</Select>
+      <Button size="sm" disabled={block.locked || layers.length===4} onClick={()=>{update([...layers,danceLayer(cardGroup ? 'flipCards' : 'bloomLights')]);setIndex(layers.length);setEditing(null);}}>加层</Button>
       <Button size="sm" disabled={block.locked || layers.length===1} onClick={()=>{update(layers.filter((_,j)=>j!==i));setIndex(0);setEditing(null);}}>移除</Button>
     </div>
     <div className="dance-line">
@@ -102,12 +113,12 @@ function Layers({block,panel}: Props) {
       <Button size="sm" disabled={block.locked || layer.keys.length>=32 || layer.keys.some(k=>k.at===at)}
         onClick={()=>{patch({keys:[...layer.keys,{...dancePoint(layer,at),at}].sort((a,b)=>a.at-b.at)});setEditing(at);}}>添加关键帧</Button>
     </div>
-    {fields.map(([key,label,min,max,unit]) => {
+    {(cards ? cardFields : fields).map(([key,label,min,max,unit]) => {
       if ((key==='x'||key==='y') && !positioned) return null;
-      if (key==='angle' && ![2,8,9,10,11,12,13,14,15,19,20,25,27,28,29,30,32,33].includes(mode)) return null;
+      if (key==='angle' && !cards && ![2,8,9,10,11,12,13,14,15,19,20,25,27,28,29,30,32,33].includes(mode)) return null;
       if (key==='size' && [0,1,4,5,6,26].includes(mode)) return null;
       if (key==='count' && ![8,10,11,12,13].includes(mode)) return null;
-      if (key==='speed' && !(mode>=8 && mode<16 || mode===29)) return null;
+      if (key==='speed' && !(mode>=8 && mode<16 || mode===29 || (cards && layer.kind!=='beatCards'))) return null;
       if (key==='hue' && ![3,4,6,7,8,9,10,11,12,13,14,15,18,19,20,22,24,30,31].includes(mode)) return null;
       return <Adjustment key={key} label={label} unit={unit} min={min} max={max} reset={defaults[key]} locked={block.locked}
         live integer value={value[key]} make={n=>n} onTransform={(n,gesture)=>set({[key]:n},gesture)} />;

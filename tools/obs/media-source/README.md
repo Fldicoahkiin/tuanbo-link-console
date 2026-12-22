@@ -26,6 +26,8 @@ node tools/obs/media-source/build.mjs
 
 ## 舞台特效和本机人物识别
 
+tblink_floating_cards 和 tblink_choreography 共用舞台着色器。悬浮卡片单独注册，只有发现这个滤镜后才能确认当前 OBS 支持卡片。模式 34 至 37 直接采样已有画面，无需人物模型或额外解码。内部遮罩与定格复制使用负数模式。
+
 tblink_choreography 是独立滤镜。dance-shader.ts 的绘制函数在构建时也会编译到 OBS，编辑器示例和正式图像共用。舞台滤镜和粒子滤镜分开注册，加载失败不会冒充旧粒子。人物检测和姿态估计模型嵌入媒体模块的 Windows 资源，运行时只从本模块读取。配套 tblink-vision.tbdll 来自 ONNX Runtime DirectML 的 Windows x64 库，安装工具按原有流程核对与部署。工作线程只在第一次使用人物效果时启动。程序不调用摄像头和云服务。GPU 需要支持 DirectML，图形设备不可用时记录错误，保留原画。
 
 构建时按 source-lock.json 固定 SHA-256。源码包的 upstream/vision 目录包含原始模型、模型许可、ONNX Runtime 的 NuGet 包、许可证和第三方声明。源码包可离线复用这些输入。模型来自 OpenCV Zoo 的 [人体检测](https://huggingface.co/opencv/person_detection_mediapipe) 和 [姿态估计](https://huggingface.co/opencv/pose_estimation_mediapipe)。推理接口见 [ONNX Runtime DirectML](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)。

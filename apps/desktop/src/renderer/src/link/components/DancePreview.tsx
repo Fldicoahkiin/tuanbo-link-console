@@ -225,6 +225,8 @@ export function DancePreview(props:Props) {
     if(!ctx)return;
     setError('');
     const input=surface(),mask=surface(),old=surface();
+    ctx.canvas.width=width;
+    ctx.canvas.height=height;
     let frame=0,last=0;
     const start=performance.now();
     const render=(now:number)=>{
@@ -245,8 +247,15 @@ export function DancePreview(props:Props) {
           const w=src instanceof HTMLVideoElement?src.videoWidth:src.naturalWidth;
           const h=src instanceof HTMLVideoElement?src.videoHeight:src.naturalHeight;
           if(!w || !h)return;
-          const zoom=Math.max(width/w,height/h);
-          input.drawImage(src,(width-w*zoom)/2,(height-h*zoom)/2,w*zoom,h*zoom);
+          // Keep the same full frame and projection as the OBS filter.
+          const zoom=Math.min(width/w,height/h);
+          const cw=Math.max(1,Math.round(w*zoom)),ch=Math.max(1,Math.round(h*zoom));
+          if(input.canvas.width!==cw || input.canvas.height!==ch) {
+            ctx.canvas.width=input.canvas.width=cw;
+            ctx.canvas.height=input.canvas.height=ch;
+          }
+          input.clearRect(0,0,cw,ch);
+          input.drawImage(src,0,0,cw,ch);
         } else stage(input,time);
         if(!original) {
           const layers=tuning?.layers??danceLayers(kind);
@@ -266,6 +275,7 @@ export function DancePreview(props:Props) {
             input.drawImage(draw(input.canvas,mask.canvas,old.canvas,f),0,0);
           }
         }
+        ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
         ctx.drawImage(input.canvas,0,0);
       } catch (e) {
         cancelAnimationFrame(frame);

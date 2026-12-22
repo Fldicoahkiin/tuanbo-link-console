@@ -92,6 +92,8 @@ WebSocket 预热复用已暂停而且有有效画面的来源。重新启动后�
 
 packages/core/src/picture-choreography.ts 计算拍点、爆发位置、预设和关键帧。沿用 songBeats、画面时间线和 OBS 既有调度。跨片段时延续进度。用户已有的灯光、VJ、P1 和正式播放时间码规则不变。新增的关键帧和拍点映射用工程格式 25。测试见 packages/core/src/picture-choreography.test.ts 和 apps/desktop/src/main/link/link-project-service.test.ts。
 
+2026-12-22，悬浮卡片沿用同一套节拍和关键帧，使用工程格式 26。卡片采样当前滤镜输入，透视、圆角、进出场和主画面推近都在 tools/obs/media-source/dance-shader.ts 计算。编辑器和 OBS 共用这份算法。OBS 使用独立注册的 tblink_floating_cards，只处理自有来源和机位引用。四层上限与已有舞台效果共用。测试见 apps/desktop/src/main/link/obs-media-scenes.test.ts、apps/desktop/src/main/link/obs-media-preload.test.ts 和 apps/desktop/test-e2e/editor-picture.browser.spec.ts。
+
 2026-12-15，粒子效果的形状、运动和密度由 media-obs-transform.ts 给出。时间线只更新区间边界和修改后的参数，OBS 视频组件在自己的画面时钟上绘制雪花等粒子。机位仍只处理自有引用场景，图片和视频只处理自有来源。颜色恢复早于创建新滤镜，组件缺失也不能保留转场的色相。编辑器离线只近似预览。见 content-timeline.test.ts、obs-media-preload.test.ts 和 editor-effects.browser.spec.ts。
 
 2026-12-15，本机启动 OBS 时如已准备原片定位集合副本，在通知编辑器连接完成前先切换、读回核对来源。已经在播、推流或录制时不切换。安装组件后同时核对慢门和粒子滤镜。见 obs-websocket-adapter.test.ts。
