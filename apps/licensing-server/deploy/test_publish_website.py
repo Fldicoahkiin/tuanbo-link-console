@@ -38,6 +38,18 @@ class WebsiteConfigTest(unittest.TestCase):
                     values.update(ast.literal_eval(statement.value))
             self.assertEqual(values, module.STATIC_FILES, script)
 
+    def test_website_assets_and_built_manifest_match_production(self):
+        site = HERE.parent
+        media = json.loads((site / 'web/media.json').read_text(encoding='utf-8'))
+        public_media = {name for name in module.STATIC_FILES if name.startswith('media/')
+                        or (name.startswith('assets/') and name.endswith('.webp') and name != 'assets/studio.webp')}
+        self.assertEqual({entry['path'] for entry in media['files']}, public_media)
+        # CI builds the website before running deployment tests. Check exactly what
+        # the server validates, before deployment can enter maintenance mode.
+        built = site / 'dist/web'
+        if (built / 'website-manifest.json').is_file() or os.environ.get('GITHUB_ACTIONS') == 'true':
+            module.validate_files(built)
+
     def test_other_sites_cannot_change(self):
         with self.assertRaisesRegex(RuntimeError, 'Only the website'):
             module.validate_config(self.previous, self.candidate.replace('root /srv/tblink-updates;', 'root /tmp/other;'))

@@ -26,7 +26,7 @@ for (const [name, html] of Object.entries(pages)) {
 }
 const media = JSON.parse(await readFile(new URL('web/media.json', root), 'utf8'));
 const assets = ['site.css', 'purchase.css', 'assets/studio.webp', 'assets/display.woff2', 'assets/FONT-LICENSE.txt', 'media.json', 'release.json', ...media.files.map(file => file.path)];
-if (new Set(assets).size !== assets.length || assets.some(path => !/^(?:[a-z0-9-]+\.(?:css|json)|(?:assets|media)\/[a-zA-Z0-9.-]+\.(?:png|webp|woff2|txt|mp4|vtt))$/.test(path))) throw new Error('网站素材路径无效或重复');
+if (new Set(assets).size !== assets.length || assets.some(path => !/^(?:[a-z0-9-]+\.(?:css|json)|(?:assets|media)\/[a-zA-Z0-9.-]+\.(?:webp|woff2|txt|mp4|vtt))$/.test(path))) throw new Error('网站素材路径无效或重复');
 for (const name of assets) {
   await mkdir(new URL('./', new URL(name, target)), { recursive: true });
   await copyFile(new URL(`web/${name}`, root), new URL(name, target));

@@ -6,58 +6,16 @@
   "lighting": "offline editing; no hardware output claim",
   "files": [
     {
-      "path": "assets/current-programs.png",
-      "kind": "current-release-workspace-screenshot",
-      "sha256": "bd5b5cedfbf9c92929df03e4c1696f1aa47e720f0b628958a2eb62e0959e8584",
-      "bytes": 113796
-    },
-    {
-      "path": "assets/current-vj.png",
-      "kind": "current-release-workspace-screenshot",
-      "sha256": "3ad285ec59f223d146958b4497ef0e6182e3bd9282221e1db13f62fd9e76b357",
-      "bytes": 323164
-    },
-    {
-      "path": "assets/current-lighting.png",
-      "kind": "current-release-workspace-screenshot",
-      "sha256": "a9e1f1a10eaef0e24fbaa6624d494f1c4cf947fbed20643cd6901b54584b5f38",
-      "bytes": 110153
-    },
-    {
-      "path": "assets/lighting-focus.png",
-      "kind": "current-release-workspace-detail",
-      "sha256": "f40a4544a4bc44b46dd26c0579fcb28e74ec8c3ae75cd76de97670118d5957a1",
-      "bytes": 40536
-    },
-    {
-      "path": "assets/vj-focus.png",
-      "kind": "current-release-workspace-detail",
-      "sha256": "c1e68cf899c5d0a9b573b821551bd195982bbdeb72cf49b5264ad5aec3eacad8",
-      "bytes": 228874
-    },
-    {
-      "path": "assets/editor-focus.png",
-      "kind": "current-release-workspace-detail",
-      "sha256": "eb3f902250308f9beee79e3d2f6692aec754a86a15e9f4b00784834c79e07e4a",
-      "bytes": 178217
-    },
-    {
-      "path": "assets/programs-focus.png",
-      "kind": "current-release-workspace-detail",
-      "sha256": "326a35c96c162a9a97c6955e6e29d1b09f9514faf3f21ca95135ab975655d918",
-      "bytes": 44998
-    },
-    {
       "path": "assets/20261010-programs.webp",
-      "kind": "real-application-screenshot",
-      "sha256": "974e473ea9dac8e3aae2063cc1c7bdf4e31dd09a6e46d5c13f04ec14973f2907",
-      "bytes": 51846
+      "kind": "current-release-workspace-detail",
+      "sha256": "c41c3bb52077722428fecd5dd303d7e512fce33dd7d191583710544a0feace8c",
+      "bytes": 22318
     },
     {
       "path": "assets/20261010-timeline.webp",
-      "kind": "real-application-screenshot",
-      "sha256": "d5999987bfe8b1a3b8e3ddcf2adbaca759aa2fa65645a03937f16f0ca65dd288",
-      "bytes": 45964
+      "kind": "current-release-workspace-detail",
+      "sha256": "6589e18be3160abd2c07d2a17537d0c96a961f2480cf096ecc43804238977cc3",
+      "bytes": 96128
     },
     {
       "path": "assets/20261010-cameras.webp",
@@ -67,9 +25,9 @@
     },
     {
       "path": "assets/20261010-lighting.webp",
-      "kind": "real-application-screenshot",
-      "sha256": "ee1fc73c0eaa0d2ad2c4d59fdfa0c11274417fe960aa436f103c39a61d047061",
-      "bytes": 52116
+      "kind": "current-release-workspace-detail",
+      "sha256": "63ad1e0709d7388ac7718ed3e15305e56a7f071aba59a55ac374672835f0c2c8",
+      "bytes": 13428
     },
     {
       "path": "assets/20261010-connections.webp",
@@ -79,9 +37,9 @@
     },
     {
       "path": "assets/20261010-rehearsal.webp",
-      "kind": "real-application-screenshot",
-      "sha256": "966a935f09ed98c71d982ae0790af59ae4f231f90da920587617cad992810edd",
-      "bytes": 56388
+      "kind": "current-release-workspace-detail",
+      "sha256": "c6d27b1386d2d374adc1b3b88c15c7e551be05d1d8be3fe968e3944e3e3d0e30",
+      "bytes": 150780
     },
     {
       "path": "media/20261010-programs.mp4",
