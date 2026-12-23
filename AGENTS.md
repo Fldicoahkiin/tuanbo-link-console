@@ -220,7 +220,7 @@ docs/                           设计、实施、验收和服务器安装说明
 
 | 机器 | 用途 |
 | --- | --- |
-| Mac（用户本机） | 主力开发机，检出在 `/Users/mac/WorkSpace/Electron_Project/tuanbo-link-console`，凭据在 `~/.config/tblink-remote/` |
+| Mac（用户本机） | 主力开发机，检出在 `/Users/mac/WorkSpace/jinhe/tuanbo/link-console`，凭据在 `~/.config/tblink-remote/` |
 | 服务器 `tblink-server`（腾讯云 Ubuntu） | 授权服务、官网、运营后台和更新源 |
 | 工位电脑 `win`（DESKTOP-2C8JIC2） | 只做开发辅助和发版搬运 |
 | 直播间电脑 | 真实环境，接实体 MA2；只能 ToDesk 远程，不配 SSH 和 Tailscale，测试由用户手动做 |
