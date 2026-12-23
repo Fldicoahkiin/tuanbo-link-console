@@ -24,7 +24,7 @@ if (existing && !existing.draft) throw new Error(`${tag} 已经是正式 release
 // verify-release-version.mjs already refused a version without release notes; reading it again here fails the same way.
 const notes = renderMarkdown(parseReleaseNotes(version, await readFile(join(root, 'release-notes', `${version}.md`), 'utf8')));
 const body = `${notes}\n\n安装后需要用激活码激活（一码一机）。附件与更新源 https://updates.tuanbo-link.jinhefilm.com/windows/x64/latest.yml 提供的文件一致。`;
-const release = existing ?? await github(`/repos/${REPOSITORY}/releases`, { method: 'POST', body: { tag_name: tag, name: `团播联动台 ${version}`, body, draft: true, make_latest: 'false' } });
+const release = existing ?? await github(`/repos/${REPOSITORY}/releases`, { method: 'POST', body: { tag_name: tag, name: `${manifest.productName} ${version}`, body, draft: true, make_latest: 'false' } });
 for (const asset of release.assets ?? []) {
   if (names.includes(asset.name)) await github(`/repos/${REPOSITORY}/releases/assets/${asset.id}`, { method: 'DELETE' });
 }

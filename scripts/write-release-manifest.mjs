@@ -73,7 +73,7 @@ const failed = checks.filter((check) => !check.ok);
 const manifest = {
   schemaVersion: 1,
   generatedAt: new Date().toISOString(),
-  productName: '团播联动台',
+  productName: desktopPackage.productName,
   version: String(desktopPackage.version),
   ...readGitState(),
   platform: process.platform,

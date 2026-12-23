@@ -48,8 +48,10 @@ if ($Credential -eq 'tampered') {
 }
 # Production fuses disable Playwright's debugger. Inspect the shipped app's
 # accessibility tree without changing its security flags.
+$productName = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ExecutablePath).ProductName
+if ([string]::IsNullOrWhiteSpace($productName)) { throw '安装版缺少产品名称。' }
 $process = Start-Process -FilePath $ExecutablePath -ArgumentList "--user-data-dir=`"$testProfile`"", '--force-renderer-accessibility' -WindowStyle Hidden -PassThru
-$expectedTitle = "团播联动台 / Tuanbo Link Console · $($process.Id)"
+$expectedTitle = "$productName · Tuanbo Link Console · $($process.Id)"
 $expectedState = if ($Credential -eq 'tampered') { '验证失败' } else { '未激活' }
 $locked = $false
 $verificationFailed = $false

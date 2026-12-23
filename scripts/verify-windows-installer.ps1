@@ -157,11 +157,13 @@ function Get-TuanboUninstallEntries {
       foreach ($key in Get-ChildItem -LiteralPath $root) {
         $property = Get-ItemProperty -LiteralPath $key.PSPath
         $displayNameProperty = $property.PSObject.Properties['DisplayName']
-        if ($null -ne $displayNameProperty -and $displayNameProperty.Value -eq '团播联动台') {
+        # Protect both a pre-rename installation and the current product from being overwritten.
+        if ($null -ne $displayNameProperty -and $displayNameProperty.Value -in @('团播联动台', $desktopPackage.build.nsis.uninstallDisplayName)) {
           $uninstallProperty = $property.PSObject.Properties['UninstallString']
           $entries += [pscustomobject]@{
             Hive = $root
             Key = $key.PSChildName
+            DisplayName = $displayNameProperty.Value
             UninstallString = if ($null -eq $uninstallProperty) { '' } else { [string]$uninstallProperty.Value }
           }
         }
@@ -175,8 +177,8 @@ if (-not $IsWindows) {
   throw '安装生命周期验收必须在 Windows 原生 PowerShell 环境运行。'
 }
 
+$desktopPackage = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../apps/desktop/package.json') -Raw -Encoding utf8 | ConvertFrom-Json
 if ([string]::IsNullOrWhiteSpace($InstallerPath)) {
-  $desktopPackage = Get-Content -LiteralPath 'apps\desktop\package.json' -Raw | ConvertFrom-Json
   $InstallerPath = "apps\desktop\dist\Tuanbo-Link-Console-$($desktopPackage.version)-x64.exe"
 }
 
@@ -194,11 +196,10 @@ if (Test-Path -LiteralPath $resolvedInstallDirectory) {
 
 $existingEntries = @(Get-TuanboUninstallEntries)
 if ($existingEntries.Count -gt 0) {
-  throw '当前账户已经安装“团播联动台”；验收脚本拒绝覆盖用户现有安装。'
+  throw "已安装「$($existingEntries[0].DisplayName)」，验收脚本拒绝覆盖用户现有安装。"
 }
 
-$desktopPackage = Get-Content -LiteralPath 'apps\desktop\package.json' -Raw | ConvertFrom-Json
-$applicationPath = Join-Path $resolvedInstallDirectory '团播联动台.exe'
+$applicationPath = Join-Path $resolvedInstallDirectory "$($desktopPackage.build.executableName).exe"
 $migration = 'not-requested'
 if (-not [string]::IsNullOrWhiteSpace($PreviousInstallerPath)) {
   if ($PreviousVersion -notmatch '^\d+\.\d+\.\d+$' -or [version]$PreviousVersion -ge [version]$desktopPackage.version) {
@@ -233,6 +234,9 @@ $installedEntries = @(Get-TuanboUninstallEntries)
 if ($installedEntries.Count -ne 1) {
   throw "安装后预期 1 个卸载注册项，实际 $($installedEntries.Count) 个。"
 }
+if ($installedEntries[0].DisplayName -cne $desktopPackage.build.nsis.uninstallDisplayName) {
+  throw "卸载项显示名称不符，实际为 $($installedEntries[0].DisplayName)"
+}
 if ($installedEntries[0].Hive -ne 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall') {
   throw "安装范围不是当前用户：$($installedEntries[0].Hive)"
 }
@@ -241,7 +245,7 @@ if ($installedEntries[0].UninstallString -notmatch '/currentuser') {
 }
 Test-DuplicateInstaller -Installer $resolvedInstaller -UninstallKey $installedEntries[0].Key
 
-$uninstallerPath = Join-Path $resolvedInstallDirectory 'Uninstall 团播联动台.exe'
+$uninstallerPath = Join-Path $resolvedInstallDirectory "Uninstall $($desktopPackage.build.executableName).exe"
 if (-not (Test-Path -LiteralPath $applicationPath)) {
   throw "安装后缺少主程序：$applicationPath"
 }
