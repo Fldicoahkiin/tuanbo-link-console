@@ -74,3 +74,29 @@ it('他人从一个地址反复猜错同一用户名，不锁住管理员从其�
   const owner = await s.send('/console-api/login', undefined, { username: 'owner', password: 'long-test-password' }, { 'x-tblink-client-ip': '198.51.100.9' });
   expect(owner.status).toBe(200);
 });
+it('用当前密码改新密码：其他地方的登录失效，旧密码不能再用', async () => {
+  const s = await setup();
+  const elsewhere = await s.consoleService.auth.login('owner', 'long-test-password', randomUUID());
+  expect((await s.send('/console-api/password', 'owner', { current: 'long-test-password', next: 'short' })).status).toBe(400);
+  expect(await s.send('/console-api/password', 'owner', { current: 'wrong-password', next: 'brand-new-password' })).toMatchObject({ status: 403, body: { code: 'INVALID_PASSWORD' } });
+  expect(await s.send('/console-api/password', 'owner', { current: 'long-test-password', next: 'long-test-password' })).toMatchObject({ status: 400, body: { code: 'PASSWORD_UNCHANGED' } });
+  expect((await s.send('/console-api/password', 'owner', { current: 'long-test-password', next: 'brand-new-password' })).status).toBe(200);
+  expect((await s.send('/console-api/session', 'owner')).status).toBe(200);
+  expect((await s.send('/console-api/session', 'viewer')).status).toBe(200);
+  expect(() => s.consoleService.auth.session(elsewhere.token)).toThrow('重新登录');
+  expect((await s.send('/console-api/login', undefined, { username: 'owner', password: 'long-test-password' })).status).toBe(401);
+  expect((await s.send('/console-api/login', undefined, { username: 'owner', password: 'brand-new-password' })).status).toBe(200);
+});
+it('拿到登录状态的人也不能无限次试当前密码', async () => {
+  const s = await setup();
+  // 格式不对的请求也计数，不用真的算十次密码。
+  for (let index = 0; index < 10; index++) expect((await s.send('/console-api/password', 'owner', {})).status).toBe(400);
+  expect((await s.send('/console-api/password', 'owner', { current: 'long-test-password', next: 'brand-new-password' })).status).toBe(429);
+});
+it('改密码期间账号被重置时，不会把新密码写回去', async () => {
+  const s = await setup(); const { auth } = s.consoleService;
+  const change = auth.changePassword(auth.session(s.users.viewer!.token), 'long-test-password', 'brand-new-password', randomUUID());
+  auth.resetUser(s.users.viewer!.id);
+  await expect(change).rejects.toThrow('重新登录');
+  expect(auth.users().find(user => user.id === s.users.viewer!.id)?.enrolled).toBe(false);
+});

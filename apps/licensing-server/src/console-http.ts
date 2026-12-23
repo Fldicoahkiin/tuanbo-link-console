@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
-import { consolePolicy, enrollmentSchema, loginSchema, pageQuerySchema, sessionSchema } from './console-contract';
+import { consolePolicy, enrollmentSchema, loginSchema, pageQuerySchema, passwordChangeSchema, sessionSchema } from './console-contract';
 import type { ConsoleChannels, ConsoleService } from './console-service';
 import type { UpdateReleases } from './update-releases';
 import type { FeedbackStore } from './feedback';
@@ -35,6 +35,11 @@ export async function dispatchConsole(options: ConsoleHttp, request: IncomingMes
   if (request.method === 'GET' && path === '/console-api/session') return sessionSchema.parse({ ...session, now: options.service.clock() });
   if (request.method === 'POST' && path === '/console-api/logout') {
     auth.logout(session, requestId); response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`); return { message: '已退出' };
+  }
+  if (request.method === 'POST' && path === '/console-api/password') {
+    auth.limit(`password:${session.user.id}`);
+    const input = passwordChangeSchema.parse(await readBody());
+    await auth.changePassword(auth.session(token), input.current, input.next, requestId); return { message: '密码已修改' };
   }
   if (request.method === 'POST' && path === '/console-api/commands') {
     const body = await readBody();

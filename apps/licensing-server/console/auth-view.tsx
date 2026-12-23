@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { CircleAlert, ShieldCheck } from 'lucide-react';
 import { z } from 'zod';
-import { consolePolicy, sessionSchema } from '../src/console-contract';
+import { consolePolicy, passwordMinimum, sessionSchema } from '../src/console-contract';
 import { api, errorMessage } from './api';
 import { PasswordInput, PasswordLength } from './components/auth-parts';
 import { Alert, AlertDescription } from './components/ui/alert';
@@ -10,7 +10,6 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from './components/ui
 import { Input } from './components/ui/input';
 import { Spinner } from './components/ui/spinner';
 
-const passwordMinimum = 12;
 const idleDays = consolePolicy.sessionIdleMs / 86400000;
 const maxDays = consolePolicy.sessionMaxMs / 86400000;
 

@@ -168,6 +168,16 @@ try {
   await publish.getByRole('button', { name: '发布到更新源' }).waitFor();
   await page.screenshot({ path: fileURLToPath(new URL('owner-updates.png', shots)), fullPage: true });
   await publish.getByRole('button', { name: '关闭操作窗口' }).click();
+  // 安全设置：当前密码不对时说明原因；改完后这次登录还在，下次用新密码登录。
+  await publish.waitFor({ state: 'hidden' }); await page.getByRole('button', { name: '安全设置', exact: true }).click();
+  await page.getByLabel('当前密码').fill('wrong-password'); await page.getByLabel('新密码').fill('browser-changed-password'); await page.getByRole('button', { name: '修改密码', exact: true }).click();
+  await page.getByText('当前密码不对').waitFor();
+  await page.screenshot({ path: fileURLToPath(new URL('owner-security.png', shots)), fullPage: true });
+  await page.getByLabel('当前密码').fill('browser-isolated-password'); await page.getByRole('button', { name: '修改密码', exact: true }).click(); await page.getByText('密码已修改').waitFor();
+  assert.equal(await page.getByLabel('当前密码').inputValue(), '');
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await page.getByLabel('用户名', { exact: true }).fill('fixture-owner'); await page.getByLabel('密码', { exact: true }).fill('browser-changed-password'); await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('heading', { name: '安全设置', exact: true }).waitFor();
   await context.close();
   for (const role of ['operations', 'finance', 'viewer']) {
     const { page, context } = await pageFor(role, role === 'viewer' ? 390 : 1440);
