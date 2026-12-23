@@ -49,7 +49,7 @@ export function AuthView({ onLogin }: { onLogin: (session: z.infer<typeof sessio
         <div className="flex items-center gap-2">
           <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary"><ShieldCheck className="size-4" aria-hidden="true" /></span>
           <div className="flex flex-col">
-            <span className="font-medium">团播联动台</span>
+            <span className="font-medium">Luma</span>
             <span className="text-xs text-muted-foreground">运营管理</span>
           </div>
         </div>
