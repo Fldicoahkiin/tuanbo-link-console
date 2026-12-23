@@ -20,4 +20,10 @@
 
 ## 安装结果
 
-待管理端核实和恢复。未执行手工生产变更。
+2026-12-23 18:26（北京时间）由用户确认后完成。本机代理接管了 Tailscale 网段，`tblink-server` 连不上，改走 Hatoba 里保存的同一台服务器的公网地址，主机指纹与 `~/.config/tblink-remote/known_hosts` 一致。
+
+- 失败任务 `a912f139d47844108ca89b3c21c6e7ac`（提交 `14edd483`）：服务程序已更新，`publish-website.py` 报 `Website manifest file list differs from allowlist` 后停止，维护标记没有撤掉。之后的 `cabeea0d` 和 `c2a7716f` 两次部署都因为 `Console maintenance is already active` 被拒绝，没有改动线上文件。
+- 在部署锁内核对：服务程序、官网和后台的全部文件摘要与上次成功的 `6ad74e8e` 一致；Nginx 配置和 `service.env` 未变；回执里数据库备份恢复和旧表核对均通过；没有部署在运行。
+- 备份在 `/var/backups/tblink/console-recovery-20261223T102614Z`（0700），含任务回执、维护标记、当前版本、站点链接目标和定时器状态。
+- 启动了任务记录里原先启用的 `tblink-console-health.timer`（`tblink-console-backup.timer` 原先就没启用），维护标记移进备份目录。数据库、订单、授权和账号没有改动。
+- 核对：未登录的 `/console-api/session` 返回 401，后台首页、官网首页和下载页返回 200，授权服务 `/health` 正常。
