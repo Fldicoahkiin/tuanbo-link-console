@@ -225,69 +225,113 @@ class ReceiverTest(unittest.TestCase):
         manifest.update(runId=500, attempt=2)
         module.verify_policy(manifest, {'nginxSha256': 'c', 'consoleNginxSha256': 'e'}, manifest['tools'], 'c', 'e', previous)
 
-    def test_job_records_only_complete_deployment_and_preserves_partial_evidence(self):
-        for failure in [False, True]:
-            with self.subTest(failure=failure), TemporaryDirectory() as folder:
-                root = Path(folder)
-                job = root / 'job'
-                job.mkdir()
-                data, manifest, files = payload()
-                (job / 'incoming.tar').write_bytes(data)
-                policy = root / 'policy.json'
-                proxy = root / 'nginx.conf'
-                proxy.write_text('existing proxy')
-                console_proxy = root / 'console-nginx.conf'
-                console_proxy.write_text('separate console proxy')
-                policy.write_text(json.dumps({'nginxSha256': module.digest(proxy), 'consoleNginxSha256': module.digest(console_proxy)}))
-                env = root / 'environment'
-                env.write_text('existing environment')
-                bundle = root / 'bundle.js'
-                bundle.write_text('old bundle')
-                website = root / 'website'
-                website.mkdir()
-                console_site = root / 'console-site'
-                console_site.mkdir()
-                tools = {name: root / name for name in manifest['tools']}
-                for tool in tools.values():
-                    tool.write_text('trusted operator-installed tool')
-                data, manifest, files = payload(change=lambda m, f: m.update(tools={name: module.digest(p) for name, p in tools.items()}))
-                (job / 'incoming.tar').write_bytes(data)
+    def run_job(self, fail=None, healthy=True, leftover=None, tamper=None):
+        """Run one deployment against a temporary server; `fail` names the tool that raises before changing anything."""
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        job = root / 'job'
+        job.mkdir()
+        tools = {name: root / name for name in module.TOOLS}
+        for tool in tools.values():
+            tool.write_text('trusted operator-installed tool')
+        data, manifest, files = payload(change=lambda m, f: m.update(tools={name: module.digest(p) for name, p in tools.items()}))
+        (job / 'incoming.tar').write_bytes(data)
+        paths = {'ROOT': root, 'TOOLS': tools, 'POLICY': root / 'policy.json', 'NGINX': root / 'nginx.conf',
+                 'CONSOLE_NGINX': root / 'console-nginx.conf', 'ENVIRONMENT': root / 'environment', 'BUNDLE': root / 'bundle.js',
+                 'WEBSITE': root / 'website', 'CONSOLE': root / 'console-site', 'CONSOLE_MAINTENANCE': root / 'console-maintenance'}
+        for name in ['NGINX', 'CONSOLE_NGINX', 'ENVIRONMENT', 'BUNDLE']:
+            paths[name].write_text('previous ' + name)
+        paths['CONSOLE'].mkdir()
+        for name in module.CONSOLE_FILES:
+            (paths['CONSOLE'] / name).write_text('previous ' + name)
+        paths['POLICY'].write_text(json.dumps({'nginxSha256': module.digest(paths['NGINX']), 'consoleNginxSha256': module.digest(paths['CONSOLE_NGINX'])}))
+        targets = {'activate-release.py': {'dist/index.js': paths['BUNDLE']},
+                   'publish-console.py': {'console/' + name: paths['CONSOLE'] / name for name in module.CONSOLE_FILES},
+                   'publish-website.py': {'web/' + name: paths['WEBSITE'] / name for name in module.STATIC}}
+        if leftover:
+            paths['CONSOLE_MAINTENANCE'].write_text(leftover)
+        closed = {}
+        started = []
 
-                def execute(name, *args):
-                    if name != 'publish-console.py':
-                        with tarfile.open(args[0]) as archive:
-                            self.assertEqual(archive.extractfile('nginx.next.conf').read(), b'existing proxy')
-                    if name == 'activate-release.py':
-                        bundle.write_bytes(files['dist/index.js'])
-                        return {'backup': '/verified/runtime-backup'}
-                    if failure:
-                        raise RuntimeError('website failed')
-                    if name == 'publish-console.py':
-                        for asset in module.CONSOLE_FILES:
-                            (console_site / asset).write_bytes(files['console/' + asset])
-                        return {'backup': '/verified/console-backup'}
-                    for name in module.STATIC:
-                        target = website / name
-                        target.parent.mkdir(exist_ok=True)
-                        target.write_bytes(files['web/' + name])
-                    return {'backup': '/verified/website-backup'}
+        def execute(name, *args):
+            closed[name] = paths['CONSOLE_MAINTENANCE'].exists()
+            if name == 'activate-release.py' and tamper:
+                paths[tamper].write_text('changed by the release')
+            if name == fail:
+                raise RuntimeError(name + ' failed')
+            for artifact, target in targets[name].items():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(files[artifact])
+            return {'backup': '/verified/' + name}
 
-                with patch.multiple(module, ROOT=root, POLICY=policy, NGINX=proxy, ENVIRONMENT=env,
-                                    BUNDLE=bundle, WEBSITE=website, TOOLS=tools, CONSOLE=console_site, CONSOLE_NGINX=console_proxy,
-                                    CONSOLE_MAINTENANCE=root / 'console-maintenance'), patch.object(module, 'execute', side_effect=execute), patch.object(module.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='not-found')):
-                    if failure:
-                        with self.assertRaisesRegex(RuntimeError, 'website failed'):
-                            module.activate_job(job)
-                        self.assertFalse((root / 'last-success.json').exists())
-                        self.assertFalse((job / 'result.json').exists())
-                        self.assertTrue((root / 'console-maintenance').exists())
-                    else:
-                        result = module.activate_job(job)
-                        self.assertEqual(result['files'], manifest['files'])
-                        self.assertEqual(json.loads((root / 'last-success.json').read_text()), result)
-                        self.assertFalse((root / 'console-maintenance').exists())
-                    self.assertTrue((job / 'runtime-result.json').exists())
-                    self.assertEqual(env.read_text(), 'existing environment')
+        def systemctl(command, **kwargs):
+            if command[1] == 'start':
+                started.append(command[2])
+            return SimpleNamespace(returncode=0, stdout='loaded' if command[2] == 'tblink-console-health.service' else 'not-found')
+
+        error = None
+        with patch.multiple(module, **paths), patch.object(module, 'execute', side_effect=execute), \
+                patch.object(module, 'service_healthy', return_value=healthy), patch.object(module.subprocess, 'run', side_effect=systemctl):
+            try:
+                module.activate_job(job)
+            except RuntimeError as raised:
+                error = str(raised)
+        return SimpleNamespace(root=root, job=job, error=error, closed=closed, started=started, manifest=manifest,
+                               maintenance=paths['CONSOLE_MAINTENANCE'].exists())
+
+    def test_complete_deployment_records_success_and_reopens_console_before_the_website(self):
+        run = self.run_job()
+        self.assertIsNone(run.error)
+        self.assertEqual(run.closed, {'activate-release.py': True, 'publish-console.py': True, 'publish-website.py': False})
+        self.assertFalse(run.maintenance)
+        self.assertEqual(run.started, ['tblink-console-health.timer'])
+        result = json.loads((run.job / 'result.json').read_text())
+        self.assertEqual(result['files'], run.manifest['files'])
+        self.assertEqual(json.loads((run.root / 'last-success.json').read_text()), result)
+
+    def test_failed_website_leaves_console_open(self):
+        run = self.run_job(fail='publish-website.py')
+        self.assertEqual(run.error, 'publish-website.py failed')
+        self.assertFalse(run.maintenance)
+        self.assertEqual(run.started, ['tblink-console-health.timer'])
+        self.assertTrue((run.job / 'runtime-result.json').exists())
+        self.assertFalse((run.job / 'result.json').exists())
+        self.assertFalse((run.root / 'last-success.json').exists())
+
+    def test_rolled_back_service_reopens_console(self):
+        run = self.run_job(fail='activate-release.py')
+        self.assertEqual(run.error, 'activate-release.py failed')
+        self.assertFalse(run.maintenance)
+        self.assertEqual(run.started, ['tblink-console-health.timer'])
+        self.assertNotIn('publish-website.py', run.closed)
+
+    def test_unhealthy_service_keeps_console_closed(self):
+        run = self.run_job(fail='activate-release.py', healthy=False)
+        self.assertTrue(run.maintenance)
+        self.assertEqual(run.started, [])
+        self.assertEqual(json.loads((run.job / 'maintenance-kept.json').read_text()), {'reason': 'Licensing service is not healthy'})
+
+    def test_changed_protected_configuration_keeps_console_closed(self):
+        for name in ['NGINX', 'CONSOLE_NGINX', 'ENVIRONMENT']:
+            with self.subTest(name=name):
+                run = self.run_job(tamper=name)
+                self.assertEqual(run.error, 'Protected production configuration changed')
+                self.assertTrue(run.maintenance)
+                self.assertNotIn('publish-website.py', run.closed)
+
+    def test_new_service_with_old_console_pages_stays_closed(self):
+        run = self.run_job(fail='publish-console.py')
+        self.assertTrue(run.maintenance)
+        self.assertEqual(run.started, [])
+        self.assertEqual(json.loads((run.job / 'maintenance-kept.json').read_text()), {'reason': 'Service and console pages come from different releases'})
+        self.assertNotIn('publish-website.py', run.closed)
+
+    def test_leftover_maintenance_refuses_the_next_release(self):
+        run = self.run_job(leftover='b' * 40)
+        self.assertRegex(run.error, 'already active')
+        self.assertEqual(run.closed, {})
+        self.assertEqual((run.root / 'console-maintenance').read_text(), 'b' * 40)
 
 
 if __name__ == '__main__':
