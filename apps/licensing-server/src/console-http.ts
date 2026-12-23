@@ -17,18 +17,17 @@ export async function dispatchConsole(options: ConsoleHttp, request: IncomingMes
   if (request.method !== 'GET' && request.method !== 'POST') throw new ServiceError(405, 'METHOD_NOT_ALLOWED', '不支持此请求方法');
   const url = new URL(request.url ?? '/', options.origin); const path = url.pathname; const auth = options.service.auth;
   if (request.method === 'POST' && request.headers.origin !== options.origin) throw new ServiceError(403, 'ORIGIN_REJECTED', '请求来源不受信任');
-  if (request.method === 'POST' && ['/console-api/login', '/console-api/enrollment-info', '/console-api/enroll'].includes(path)) {
+  if (request.method === 'POST' && ['/console-api/login', '/console-api/enroll'].includes(path)) {
     auth.limit(`public-auth:${address}`, 30);
     const body = await readBody();
     if (path === '/console-api/login') {
-      // 按账号加来源计数：他人刷同一用户名不能锁住本人；每次猜测仍须同时命中密码和验证码。
+      // 按账号加来源计数：他人刷同一用户名不能锁住本人。
       const input = loginSchema.parse(body); auth.limit(`account:${input.username.toLowerCase()}:${address}`);
-      const result = await auth.login(input.username, input.password, input.code, requestId);
+      const result = await auth.login(input.username, input.password, requestId);
       response.setHeader('Set-Cookie', `${cookieName}=${result.token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${consolePolicy.sessionMaxMs / 1000}`);
       return sessionSchema.parse({ ...result.session, now: options.service.clock() });
     }
-    if (path === '/console-api/enrollment-info') return auth.enrollmentInfo(z.object({ token: z.string().min(32).max(128) }).strict().parse(body).token);
-    const input = enrollmentSchema.parse(body); return auth.enroll(input.token, input.password, input.code, requestId);
+    const input = enrollmentSchema.parse(body); return auth.enroll(input.token, input.password, requestId);
   }
   const token = (request.headers.cookie ?? '').split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1) ?? '';
   const session = auth.session(token);
@@ -36,10 +35,6 @@ export async function dispatchConsole(options: ConsoleHttp, request: IncomingMes
   if (request.method === 'GET' && path === '/console-api/session') return sessionSchema.parse({ ...session, now: options.service.clock() });
   if (request.method === 'POST' && path === '/console-api/logout') {
     auth.logout(session, requestId); response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`); return { message: '已退出' };
-  }
-  if (request.method === 'POST' && path === '/console-api/verify') {
-    auth.limit(`verify:${session.user.id}`); const input = z.object({ code: z.string().min(6).max(100) }).strict().parse(await readBody());
-    auth.verify(session, input.code, requestId); return { message: `二次验证完成，${consolePolicy.stepUpMs / 60000} 分钟内有效` };
   }
   if (request.method === 'POST' && path === '/console-api/commands') {
     const body = await readBody();

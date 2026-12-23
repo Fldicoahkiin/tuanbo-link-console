@@ -11,7 +11,7 @@ import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
 import { LicensingService } from './service';
 import { createLicensingServer } from './http';
-import { totpCode, type ConsoleSession } from './console-auth';
+import type { ConsoleSession } from './console-auth';
 import { FEEDBACK_SERVER_LIMITS, type FeedbackServerLimits } from './feedback';
 import { feedbackReceiptSchema, type FeedbackSubmission } from '../../../packages/schema/src/feedback';
 import { FeedbackService } from '../../desktop/src/main/link/feedback-service';
@@ -221,14 +221,13 @@ it('运营后台下载诊断包：只给管理员和运营，文件原样返回�
   expect(s.db.prepare("SELECT reason,result FROM console_audit WHERE action='feedback.diagnostic-downloaded' AND target=?").all(sent.id)).toEqual([{ reason: sent.number, result: 'success' }]);
 });
 
-/** One signed-in console session per role, through the real enrollment and TOTP login. */
+/** One signed-in console session per role, through the real enrollment and login. */
 async function consoleSessions(s: Awaited<ReturnType<typeof setup>>) {
-  const code = (id: string) => totpCode(s.consoleService.auth.open(String(s.db.prepare('SELECT totp FROM console_users WHERE id=?').get(id)?.totp)), Math.floor(s.now() / 30000));
   const sessions: Record<string, ConsoleSession> = {}; const cookies: Record<string, string> = {};
   for (const role of ['owner', 'operations', 'finance', 'viewer'] as const) {
     const user = role === 'owner' ? s.consoleService.auth.bootstrap(role) : s.consoleService.auth.createUser(role, role);
-    await s.consoleService.auth.enroll(user.token, 'long-test-password', code(user.id), randomUUID()); s.advance(30000);
-    const login = await s.consoleService.auth.login(role, 'long-test-password', code(user.id), randomUUID());
+    await s.consoleService.auth.enroll(user.token, 'long-test-password', randomUUID());
+    const login = await s.consoleService.auth.login(role, 'long-test-password', randomUUID());
     sessions[role] = login.session; cookies[role] = login.token;
   }
   return { owner: sessions.owner!, operations: sessions.operations!, finance: sessions.finance!, viewer: sessions.viewer!,

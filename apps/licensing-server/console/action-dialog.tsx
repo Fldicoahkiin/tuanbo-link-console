@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { CircleAlert, TriangleAlert, X } from 'lucide-react';
 import QRCode from 'qrcode';
-import { actionSchema, detailSchema, resultSchema, sensitiveActions, type ConsoleAction, type ConsoleResult, type ConsoleRow } from '../src/console-contract';
+import { actionSchema, detailSchema, resultSchema, type ConsoleAction, type ConsoleResult, type ConsoleRow } from '../src/console-contract';
 import { api, errorMessage, ApiError } from './api';
 import { destructiveActions, forms, initialValues, toActionInput, validateFields } from './forms';
-import { StepUpPrompt, stepUpRemaining } from './step-up';
 import { FormField, fieldId } from './components/forms/form-field';
 import { ResultView } from './components/forms/result-view';
 import { Alert, AlertDescription } from './components/ui/alert';
@@ -22,12 +21,11 @@ function subject(row: ConsoleRow): string {
 }
 
 /**
- * 所有写操作共用的对话框：填表 → （需要时）二次验证 → 提交 → 结果。
- * 同一次操作始终用同一个编号（operationId）：结果未知时只能查询或按原编号重试，二次验证通过后也按原编号继续。
- * syncSession：验证通过或服务端判定验证已过期时重新读取会话，让页头倒计时与服务端一致。
+ * 所有写操作共用的对话框：填表 → 提交 → 结果。
+ * 同一次操作始终用同一个编号（operationId）：结果未知时只能查询或按原编号重试。
  */
-export function ActionDialog({ action, row, csrf, verifiedAt, clockOffset, syncSession, close, changed }: {
-  action: ConsoleAction['action']; row: ConsoleRow | null; csrf: string; verifiedAt: number; clockOffset: number; syncSession: () => void; close: () => void; changed: (result?: ConsoleResult, action?: ConsoleAction['action']) => void;
+export function ActionDialog({ action, row, csrf, clockOffset, close, changed }: {
+  action: ConsoleAction['action']; row: ConsoleRow | null; csrf: string; clockOffset: number; close: () => void; changed: (result?: ConsoleResult, action?: ConsoleAction['action']) => void;
 }) {
   const spec = forms[action];
   const prefix = useId();
@@ -36,8 +34,6 @@ export function ActionDialog({ action, row, csrf, verifiedAt, clockOffset, syncS
   const [result, setResult] = useState<ConsoleResult | null>(null);
   // 结果未知（网络中断或服务端未确认）的原操作：只能先查询，或按原编号重试。
   const [unknown, setUnknown] = useState<Command | null>(null);
-  // 等待二次验证的原操作：验证通过后自动按原编号发出，表单内容不丢。
-  const [awaiting, setAwaiting] = useState<Command | null>(null);
   const [values, setValues] = useState(() => initialValues(action, spec.fields, row));
   // 失去过焦点的字段，和点过提交以后的全部字段，才显示错误。
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
@@ -81,14 +77,12 @@ export function ActionDialog({ action, row, csrf, verifiedAt, clockOffset, syncS
   async function send(command: Command) {
     setBusy(true);
     setError('');
-    setAwaiting(null);
     try {
       const value = await api('commands', resultSchema, command, csrf);
       setResult(value);
       setUnknown(null);
       changed(value, action);
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'STEP_UP_REQUIRED') { setAwaiting(command); syncSession(); return; }
       setError(errorMessage(cause));
       // 已知的拒绝没有副作用，改表单后重新提交即可；未知结果必须先查询原操作。
       setUnknown(cause instanceof ApiError && !['INTERNAL_ERROR', 'OPERATION_PENDING'].includes(cause.code) ? null : command);
@@ -117,10 +111,7 @@ export function ActionDialog({ action, row, csrf, verifiedAt, clockOffset, syncS
       return;
     }
     setSchemaErrors({});
-    const command = { operationId: crypto.randomUUID(), input: parsed.data };
-    // 超过二次验证有效期（consolePolicy.stepUpMs）未验证时先弹验证层，避免往返一次被拒。
-    if (sensitiveActions.has(action) && stepUpRemaining(verifiedAt, clockOffset) <= 0) { setAwaiting(command); return; }
-    void send(command);
+    void send({ operationId: crypto.randomUUID(), input: parsed.data });
   }
   async function query() {
     if (!unknown) return;
@@ -137,7 +128,7 @@ export function ActionDialog({ action, row, csrf, verifiedAt, clockOffset, syncS
     }
   }
 
-  const locked = busy || Boolean(unknown) || Boolean(awaiting);
+  const locked = busy || Boolean(unknown);
   const destructive = destructiveActions.has(action);
   const about = row ? subject(row) : '';
   return <Dialog open disablePointerDismissal onOpenChange={open => { if (!open && !busy) close(); }}>
@@ -147,7 +138,6 @@ export function ActionDialog({ action, row, csrf, verifiedAt, clockOffset, syncS
         {about && <p className="text-xs text-muted-foreground">{about}</p>}
         {!result && spec.note && <DialogDescription className="mt-1">{spec.note}</DialogDescription>}
       </div>
-      {awaiting && <StepUpPrompt csrf={csrf} onVerified={() => { syncSession(); void send(awaiting); }} onCancel={() => setAwaiting(null)} />}
       {error && <Alert variant="destructive" role="alert">
         <CircleAlert aria-hidden="true" />
         <AlertDescription>{error}</AlertDescription>
@@ -174,7 +164,7 @@ export function ActionDialog({ action, row, csrf, verifiedAt, clockOffset, syncS
               </span>
             </AlertDescription>
           </Alert>}
-          {!awaiting && !unknown && <Button type="submit" size="lg" disabled={busy} data-destructive={destructive ? 'true' : undefined}
+          {!unknown && <Button type="submit" size="lg" disabled={busy} data-destructive={destructive ? 'true' : undefined}
             className={destructive ? 'w-full bg-destructive text-white hover:bg-destructive/90 max-sm:h-10' : 'w-full max-sm:h-10'}>
             {busy ? <><Spinner aria-hidden="true" />正在处理…</> : spec.submit}
           </Button>}

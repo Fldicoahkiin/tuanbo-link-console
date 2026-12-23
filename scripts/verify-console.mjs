@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request as httpRequest } from 'node:http';
-import { createHmac } from 'node:crypto';
 import { build } from 'esbuild';
 const require = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const { chromium } = require('@playwright/test');
@@ -20,13 +19,6 @@ const shots = new URL('../apps/licensing-server/dist/console-review/', import.me
 // 页面带上和线上一样的 CSP（从 Nginx 配置里读，不另抄一份）：组件库或页面在运行时插 <style>、内联脚本会被浏览器拦下，这里当作失败。
 const csp = /add_header Content-Security-Policy "([^"]+)"/.exec(await readFile(new URL('../apps/licensing-server/deploy/console-site.conf', import.meta.url), 'utf8'))?.[1];
 assert.ok(csp, 'console-site.conf 里没找到 Content-Security-Policy');
-function totp(secret) {
-  let bits = 0; let value = 0; const bytes = [];
-  for (const char of secret) { value = (value << 5) | 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char); bits += 5; if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 255); bits -= 8; } }
-  const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(Math.floor(fixture.now() / 30000)));
-  const mac = createHmac('sha1', Buffer.from(bytes)).update(counter).digest(); const offset = mac.at(-1) & 15;
-  return ((mac.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
-}
 function forward(request) {
   return new Promise((resolve, reject) => {
     const headers = { ...request.headers(), host: new URL(origin).host }; delete headers['content-length'];
@@ -77,22 +69,16 @@ try {
     page.on('console', message => { if (message.type() === 'error' && /Content Security Policy/i.test(message.text())) errors.push(message.text()); });
     await page.goto(origin); await page.getByRole('button', { name: '使用开通凭据设置账号' }).click();
     const invitation = role === 'owner' ? { token: fixture.invitation } : fixture.invite(role);
-    const secret = role === 'owner' ? fixture.secret : fixture.enrollment(invitation.token).secret;
-    await page.getByLabel('一次性开通凭据').fill(invitation.token); await page.getByRole('button', { name: '准备绑定验证器' }).click();
-    // 验证码输满 6 位且密码已填时自动提交开通。
-    await page.getByLabel('设置密码').fill('browser-isolated-password'); await page.getByLabel('验证器验证码', { exact: true }).fill(totp(secret));
-    await page.getByRole('heading', { name: '保存恢复码' }).waitFor();
-    const recovery = await page.getByTestId('recovery-codes').getByRole('listitem').first().innerText();
-    await page.getByRole('button', { name: '已保存，返回登录' }).click();
-    await page.getByLabel('用户名', { exact: true }).fill(`fixture-${role}`); await page.getByLabel('密码', { exact: true }).fill('browser-isolated-password');
-    if (role === 'operations') {
-      // 下一枚验证码输满 6 位即自动登录，不点按钮。
-      fixture.advance(30000); await page.getByLabel('验证器验证码', { exact: true }).fill(totp(secret));
-    } else {
-      // 恢复码是次要入口：点「改用恢复码」才换成长输入框。
-      await page.getByRole('button', { name: '改用恢复码' }).click(); await page.getByLabel('恢复码', { exact: true }).fill(recovery);
-      await page.getByRole('button', { name: '登录', exact: true }).click();
+    await page.getByLabel('一次性开通凭据').fill(invitation.token); await page.getByLabel('设置密码').fill('browser-isolated-password');
+    await page.getByRole('button', { name: '完成开通' }).click();
+    // 开通后回到登录，用户名已填好，只差密码。
+    await page.getByText('账号已开通').waitFor(); assert.equal(await page.getByLabel('用户名', { exact: true }).inputValue(), `fixture-${role}`);
+    assert.equal(await page.getByText(/验证码|恢复码|验证器/).count(), 0);
+    if (role === 'owner') {
+      await page.screenshot({ path: fileURLToPath(new URL('login.png', shots)) });
+      await page.getByLabel('密码', { exact: true }).fill('wrong-password'); await page.getByRole('button', { name: '登录', exact: true }).click(); await page.getByText('用户名或密码不对').waitFor();
     }
+    await page.getByLabel('密码', { exact: true }).fill('browser-isolated-password'); await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.getByRole('heading', { name: '工作台', exact: true }).waitFor();
     return { page, context };
   }
@@ -114,14 +100,10 @@ try {
   await dialog.getByRole('button', { name: '完成', exact: true }).click(); await page.getByRole('heading', { name: '授权详情' }).waitFor();
   assert.equal((await page.locator('body').innerText()).includes('TBA-'), false);
   await page.getByRole('button', { name: '查看完整激活码' }).click(); await preset(dialog, '原因（选填）', '向客户交付'); await dialog.getByRole('button', { name: '显示激活码' }).click(); await dialog.getByTestId('secret').waitFor(); assert.match(await dialog.getByTestId('secret').innerText(), /^TBA-/); await dialog.getByRole('button', { name: '完成', exact: true }).click();
-  // 超过 30 分钟（二次验证有效期）后再做敏感操作：表单上方弹验证层，输错抖动并清空，输对后自动继续原操作。
-  fixture.advance(30 * 60000 + 1000);
+  // 登录很久以后再看完整激活码，也直接显示。
+  fixture.advance(2 * 3600000);
   await page.getByRole('button', { name: '查看完整激活码' }).click(); await preset(dialog, '原因（选填）', '核对客户提供的激活码'); await dialog.getByRole('button', { name: '显示激活码' }).click();
-  await page.getByText('二次验证：未验证').waitFor();
-  const code = dialog.getByLabel('验证器验证码', { exact: true }); await code.fill('000000'); await dialog.getByText('验证码不对或已用过').waitFor(); assert.equal(await code.inputValue(), '');
-  assert.equal(await dialog.getByRole('textbox', { name: '原因' }).inputValue(), '核对客户提供的激活码');
-  await code.fill(totp(fixture.secret)); await dialog.getByTestId('secret').waitFor(); await dialog.getByRole('button', { name: '完成', exact: true }).click();
-  await page.getByText(/二次验证：有效/).waitFor();
+  await dialog.getByTestId('secret').waitFor(); await dialog.getByRole('button', { name: '完成', exact: true }).click();
   // 第二张线下单生成支付宝付款链接：显示二维码，弹窗每 5 秒读一次订单状态，模拟到账后提示已付款。
   await page.getByRole('button', { name: '订单中心', exact: true }).click(); await page.getByRole('button', { name: '创建线下订单', exact: true }).click();
   await dialog.getByLabel('业务订单编号').fill('BROWSER-ORDER-2'); await dialog.getByLabel('客户名称').fill('放弃付款客户');

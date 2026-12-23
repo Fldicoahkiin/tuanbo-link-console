@@ -11,13 +11,12 @@ import { createLicensingServer } from './http';
 import { AlipayCheckout, AlipayNotifications } from './alipay';
 
 export async function startConsoleFixture() {
-  // 时钟可推进，用于验收二次验证过期和新一枚验证码。
+  // 时钟可推进，用于验收会话过期。
   const keys = generateKeyPairSync('ed25519'); let time = Date.parse('2026-10-06T08:00:00Z'); const now = () => time;
   const service = new LicensingService(':memory:', keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), 'fixture', randomBytes(32), now);
   const consoleService = service.console(randomBytes(32));
-  // Enrollment uses the real TOTP route; the fixture returns only a one-time invitation.
+  // Enrollment uses the real route; the fixture returns only a one-time invitation.
   const first = consoleService.auth.bootstrap('fixture-owner');
-  const info = consoleService.auth.enrollmentInfo(first.token);
   // One staged release, as tblink-update-publish.path would report it.
   const spool = mkdtempSync(join(tmpdir(), 'tblink-console-updates-'));
   for (const name of ['update-requests', 'publisher/results']) mkdirSync(join(spool, name), { recursive: true });
@@ -36,9 +35,8 @@ export async function startConsoleFixture() {
     { service: consoleService, origin: 'https://admin.tuanbo-link.jinhefilm.com', updates: new UpdateReleases(join(spool, 'update-requests'), join(spool, 'publisher')), feedback }, feedback);
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('测试服务未监听');
-  return { port: address.port, invitation: first.token, secret: info.secret, now, advance: (ms: number) => { time += ms; },
+  return { port: address.port, invitation: first.token, now, advance: (ms: number) => { time += ms; },
     invite: (role: 'operations' | 'finance' | 'viewer') => consoleService.auth.createUser(`fixture-${role}`, role),
-    enrollment: (token: string) => consoleService.auth.enrollmentInfo(token),
     // 经公开接口提交一条带诊断包的反馈，与桌面端相同的两步：先文字，再上传包。
     submitFeedback: async (description: string) => {
       const body = gzipSync(JSON.stringify({ fixture: true, description }));

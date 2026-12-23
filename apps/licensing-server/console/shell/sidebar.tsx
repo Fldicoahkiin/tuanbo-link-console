@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { Command, LogOut } from 'lucide-react';
 import type { ConsoleRole } from '../../src/console-contract';
 import { Button } from '../components/ui/button';
@@ -15,15 +14,15 @@ type SidebarProps = {
   busy: boolean;
   navigate: (key: string) => void;
   logout: () => void;
-  /** 只在手机抽屉里有：二次验证状态放在账号上面。 */
-  extra?: ReactNode;
+  /** 放在手机抽屉里：右上角给关闭按钮留出位置。 */
+  drawer?: boolean;
 };
 
 /** 侧栏内容：品牌、分组导航、账号和退出。桌面固定在左边，手机放在抽屉里。 */
-export function SidebarBody({ items, route, username, role, busy, navigate, logout, extra }: SidebarProps) {
+export function SidebarBody({ items, route, username, role, busy, navigate, logout, drawer }: SidebarProps) {
   return <div className="flex h-full min-h-0 flex-col">
     <button type="button" onClick={() => navigate('overview')}
-      className={cn('hover:bg-accent focus-visible:ring-ring/50 mx-3 mt-3 flex items-center gap-2.5 rounded-lg px-2 py-2 text-left outline-none focus-visible:ring-3', extra && 'mr-14')}>
+      className={cn('hover:bg-accent focus-visible:ring-ring/50 mx-3 mt-3 flex items-center gap-2.5 rounded-lg px-2 py-2 text-left outline-none focus-visible:ring-3', drawer && 'mr-14')}>
       <span className="bg-primary text-primary-foreground flex size-8 shrink-0 items-center justify-center rounded-lg"><Command className="size-4" aria-hidden="true" /></span>
       <span className="flex min-w-0 flex-col">
         <span className="text-sm font-medium">团播联动台</span>
@@ -45,7 +44,6 @@ export function SidebarBody({ items, route, username, role, busy, navigate, logo
         </div>;
       })}
     </nav>
-    {extra && <div className="px-5 pb-3 text-xs">{extra}</div>}
     <div className="flex items-center gap-2.5 border-t px-5 py-3">
       <span className="bg-primary/10 text-primary flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-medium" aria-hidden="true">
         {username.slice(0, 1).toUpperCase()}

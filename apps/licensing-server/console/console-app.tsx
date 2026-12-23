@@ -5,7 +5,6 @@ import { api, errorMessage, messageSchema, onSessionExpired } from './api';
 import { defaultFilter, detailRoutes, emptyFilter, readLocation, writeLocation, type Filter } from './location';
 import { navigation, visibleNavigation } from './navigation';
 import { ActionDialog } from './action-dialog';
-import { StepUpBadge, StepUpDialog } from './step-up';
 import { ServerClock } from './table';
 import { cn } from './lib/utils';
 import { AppShell } from './shell/app-shell';
@@ -28,9 +27,7 @@ export function useConsoleState(initial: Session, signedOut: (notice?: string) =
   const [session, setSession] = useState(initial);
   const [route, setRoute] = useState(start.route);
   const [clockOffset, setClockOffset] = useState(() => initial.now - Date.now());
-  const [stepUpOpen, setStepUpOpen] = useState(false);
   const applySession = useCallback((value: Session) => { setSession(value); setClockOffset(value.now - Date.now()); }, []);
-  const reloadSession = () => { api('session', sessionSchema).then(applySession, (cause: unknown) => setError(errorMessage(cause))); };
   const [filters, setFilters] = useState<Record<string, Filter>>({ [start.route]: start.filter });
   const filter = useMemo(() => filters[route] ?? defaultFilter(route), [filters, route]);
   const [page, setPage] = useState(start.page);
@@ -189,7 +186,7 @@ export function useConsoleState(initial: Session, signedOut: (notice?: string) =
   const title = navigation.find(item => item.key === route)?.title ?? '运营后台';
   return {
     session, route, title, filter, query, page, setPage, data, detail, selected, overview, busy, error, dialog, setDialog, clockOffset,
-    stepUpOpen, setStepUpOpen, reloadSession, resource, navigate, afterAction, can, open, logout, applyForm, setLifecycle, openRecord, back,
+    resource, navigate, afterAction, can, open, logout, applyForm, setLifecycle, openRecord, back,
     reload: () => setRefresh(value => value + 1)
   };
 }
@@ -204,7 +201,7 @@ export function ConsoleApp({ initial, signedOut }: { initial: Session; signedOut
   let content: ReactNode = null;
   if (error && !hasContent) content = null;
   else if (route === 'overview') content = overview ? <OverviewPage overview={overview} can={can} open={open} navigate={state.navigate} /> : <OverviewSkeleton />;
-  else if (route === 'security') content = <SecurityPage session={session} reloadSession={state.reloadSession} />;
+  else if (route === 'security') content = <SecurityPage session={session} />;
   else if (route === 'updates') content = detail ? <UpdatesPage detail={detail} can={can} open={open} /> : <DetailSkeleton />;
   else if (selected) {
     content = <RecordDetail route={route} resource={state.resource} selected={selected} detail={detail} can={can} open={open} back={state.back} openRecord={state.openRecord} />;
@@ -212,18 +209,16 @@ export function ConsoleApp({ initial, signedOut }: { initial: Session; signedOut
     content = <RecordList route={route} data={data} filter={state.filter} query={state.query} page={state.page} busy={busy} role={session.user.role}
       setPage={state.setPage} can={can} open={open} applyForm={state.applyForm} setLifecycle={state.setLifecycle} openRecord={state.openRecord} />;
   }
-  const stepUp = <StepUpBadge verifiedAt={session.verifiedAt} clockOffset={clockOffset} onVerify={() => state.setStepUpOpen(true)} />;
   return <ServerClock.Provider value={clockOffset}>
     <AppShell items={visibleNavigation(session.user.role)} route={route} title={title} username={session.user.username} role={session.user.role} busy={busy}
-      navigate={state.navigate} logout={() => { void state.logout(); }} reload={state.reload} stepUp={stepUp}>
+      navigate={state.navigate} logout={() => { void state.logout(); }} reload={state.reload}>
       <p role="status" className="sr-only">{busy ? '正在读取…' : ''}</p>
       <div className="flex flex-col gap-6">
         {error && <LoadError message={error} retry={state.reload} />}
         <div aria-busy={busy || undefined} className={cn('min-w-0', busy && hasContent && 'opacity-60')}>{content}</div>
       </div>
     </AppShell>
-    {state.stepUpOpen && <StepUpDialog csrf={session.csrf} close={() => state.setStepUpOpen(false)} onVerified={() => { state.setStepUpOpen(false); state.reloadSession(); }} />}
-    {dialog && <ActionDialog key={`${dialog.action}:${String(dialog.row?.id ?? '')}`} action={dialog.action} row={dialog.row} csrf={session.csrf} verifiedAt={session.verifiedAt}
-      clockOffset={clockOffset} syncSession={state.reloadSession} close={() => state.setDialog(null)} changed={state.afterAction} />}
+    {dialog && <ActionDialog key={`${dialog.action}:${String(dialog.row?.id ?? '')}`} action={dialog.action} row={dialog.row} csrf={session.csrf}
+      clockOffset={clockOffset} close={() => state.setDialog(null)} changed={state.afterAction} />}
   </ServerClock.Provider>;
 }

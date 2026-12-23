@@ -7,7 +7,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { purchaseCatalogSchema } from '../../../packages/schema/src/purchase';
 import { AlipayCheckout, AlipayNotifications } from './alipay';
-import { totpCode } from './console-auth';
 import { pageQuerySchema, type ConsoleAction } from './console-contract';
 import { LicensingService } from './service';
 
@@ -28,9 +27,8 @@ async function setup() {
   const consoleService = service.console(randomBytes(32));
   const db = new DatabaseSync(path); closing.push(() => db.close());
   const first = consoleService.auth.bootstrap('owner');
-  const code = (step: number) => totpCode(consoleService.auth.open(String(db.prepare('SELECT totp FROM console_users WHERE id=?').get(first.id)?.totp)), Math.floor(time / 30000) + step);
-  await consoleService.auth.enroll(first.token, 'a-secure-test-password', code(0), 'enroll');
-  const { session } = await consoleService.auth.login('owner', 'a-secure-test-password', code(1), 'login');
+  await consoleService.auth.enroll(first.token, 'a-secure-test-password', 'enroll');
+  const { session } = await consoleService.auth.login('owner', 'a-secure-test-password', 'login');
   // 支付宝侧按方法返回脚本化的已签名响应，记录每次退款请求的业务参数。
   const calls: { method: string; business: Record<string, string> }[] = [];
   const answers: Record<string, (business: Record<string, string>) => string | Error> = {};
@@ -114,7 +112,7 @@ it('部分退款与查询未成功：只记录并进入异常队列，运营保�
   expect(order.licenses().every(license => license.revoked)).toBe(true); expect(s.exceptions()).toEqual([]);
 });
 
-it('支付宝后台直接退款只经验签通知记录并标记，不自动撤销；运营一键撤销；续费单不能撤销原授权；权限与二次验证', async () => {
+it('支付宝后台直接退款只经验签通知记录并标记，不自动撤销；运营一键撤销；续费单不能撤销原授权；按角色拒绝越权', async () => {
   const s = await setup(); const order = s.buy(1);
   const receipt = z.object({ payment_reference: z.string() }).parse(s.db.prepare('SELECT payment_reference FROM payment_receipts WHERE order_id=?').get(order.id));
   s.service.alipayNotification({ orderId: order.id, ...identity, status: 'TRADE_CLOSED', amountFen: 80000, refundFen: 80000, paymentReference: receipt.payment_reference });
@@ -127,7 +125,6 @@ it('支付宝后台直接退款只经验签通知记录并标记，不自动撤�
   expect(s.exceptions()).toEqual([order.id]);
   for (const role of ['finance', 'viewer'] as const) await expect(s.execute({ action: 'refund-review', id: order.id, decision: 'revoke', reason: '越权' }, { ...s.session, user: { ...s.session.user, role } })).rejects.toThrow('角色');
   await expect(s.execute({ action: 'alipay-refund', id: order.id, amountFen: 1, reason: '越权' }, { ...s.session, user: { ...s.session.user, role: 'operations' } })).rejects.toThrow('角色');
-  await expect(s.execute({ action: 'refund-review', id: order.id, decision: 'revoke', reason: '未验证' }, { ...s.session, verifiedAt: 0 })).rejects.toThrow('二次验证');
   await s.execute({ action: 'refund-review', id: order.id, decision: 'revoke', reason: '后台退款已核实' });
   expect(order.licenses()[0]!.revoked).toBe(true); expect(s.exceptions()).toEqual([]);
 

@@ -1,7 +1,7 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { afterEach, expect, it } from 'vitest';
 import { LicensingService } from './service';
-import { totpCode, type ConsoleSession } from './console-auth';
+import type { ConsoleSession } from './console-auth';
 import { actionSchema, consolePolicy, pageQuerySchema, permissions, type ConsoleAction, type UpdateOutcome, type UpdateRequest, type UpdateStatus } from './console-contract';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync } from 'node:fs';
@@ -19,36 +19,32 @@ async function setup() {
   const consoleService = service.console(randomBytes(32));
   const db = new DatabaseSync(path); closing.push(() => db.close());
   const first = consoleService.auth.bootstrap('owner');
-  const code = (id: string) => totpCode(consoleService.auth.open(String(db.prepare('SELECT totp FROM console_users WHERE id=?').get(id)?.totp)), Math.floor(time / 30000));
-  const recovery = await consoleService.auth.enroll(first.token, 'a-secure-test-password', code(first.id), 'enroll');
-  time += 30000;
-  const login = await consoleService.auth.login('owner', 'a-secure-test-password', code(first.id), 'login');
+  await consoleService.auth.enroll(first.token, 'a-secure-test-password', 'enroll');
+  const login = await consoleService.auth.login('owner', 'a-secure-test-password', 'login');
   const paymentLink = (id: string) => { const payment = service.prepareAlipayPayment(id, '2026000000000001', '2088000000000001'); return { url: `https://openapi.alipay.com/gateway.do?order=${payment.id}`, expiresAt: payment.expiresAt }; };
   const execute = (input: ConsoleAction, session = login.session, operationId = randomUUID()) => consoleService.execute({ operationId, input }, session, randomUUID(), { reconcile: () => Promise.resolve({}), refund: () => Promise.reject(new Error('测试未接入支付宝')), paymentLink });
-  return { service, consoleService, db, first, login, recovery, code, execute, advance: (n: number) => { time += n; }, now: () => time };
+  return { service, consoleService, db, first, login, execute, advance: (n: number) => { time += n; }, now: () => time };
 }
 const grant = { action: 'grant' as const, customer: '内测客户', customerType: 'company' as const, quantity: 2, useUntil: '2026-11-06T00:00:00Z', purpose: 'test' as const, reason: '现场兼容验收' };
-it('一次性开通、TOTP 防重放、恢复码及会话时限', async () => {
+it('开通凭据只能用一次，用密码登录，会话按空闲和最长时限失效', async () => {
   const s = await setup();
-  expect(() => s.consoleService.auth.enrollmentInfo(s.first.token)).toThrow('无效');
-  await expect(s.consoleService.auth.login('owner', 'a-secure-test-password', s.code(s.first.id), 'repeat')).rejects.toThrow('无效');
-  const recovered = await s.consoleService.auth.login('owner', 'a-secure-test-password', s.recovery.recoveryCodes[0]!, 'recover');
-  expect(recovered.session.user.role).toBe('owner');
-  await expect(s.consoleService.auth.login('owner', 'a-secure-test-password', s.recovery.recoveryCodes[0]!, 'repeat')).rejects.toThrow('无效');
-  s.advance(consolePolicy.sessionIdleMs - 1000); expect(() => s.consoleService.auth.session(recovered.token)).not.toThrow();
-  s.advance(consolePolicy.sessionIdleMs + 1); expect(() => s.consoleService.auth.session(recovered.token)).toThrow('登录');
+  await expect(s.consoleService.auth.enroll(s.first.token, 'another-test-password', 'repeat')).rejects.toThrow('无效');
+  await expect(s.consoleService.auth.login('owner', 'another-test-password', 'wrong')).rejects.toThrow('用户名或密码不对');
+  const idle = await s.consoleService.auth.login('owner', 'a-secure-test-password', 'idle');
+  expect(idle.session.user.role).toBe('owner');
+  s.advance(consolePolicy.sessionIdleMs - 1000); expect(() => s.consoleService.auth.session(idle.token)).not.toThrow();
+  s.advance(consolePolicy.sessionIdleMs + 1); expect(() => s.consoleService.auth.session(idle.token)).toThrow('登录');
   // 一直在用也会在最长时限之后失效。
-  const busy = await s.consoleService.auth.login('owner', 'a-secure-test-password', s.recovery.recoveryCodes[1]!, 'busy');
+  const busy = await s.consoleService.auth.login('owner', 'a-secure-test-password', 'busy');
   for (let used = 0; used < consolePolicy.sessionMaxMs - 1000; used += consolePolicy.sessionIdleMs - 1000) { expect(() => s.consoleService.auth.session(busy.token)).not.toThrow(); s.advance(consolePolicy.sessionIdleMs - 1000); }
   s.advance(1000); expect(() => s.consoleService.auth.session(busy.token)).toThrow('登录');
 });
-it('知道密码也不能跨来源穷举验证码，锁定期间同样返回无效登录', async () => {
-  const s = await setup(); s.advance(30000);
-  const wrong = String((Number(s.code(s.first.id)) + 500000) % 1000000).padStart(6, '0');
-  for (let index = 0; index < 10; index++) await expect(s.consoleService.auth.login('owner', 'a-secure-test-password', wrong, 'guess')).rejects.toThrow('无效');
-  await expect(s.consoleService.auth.login('owner', 'a-secure-test-password', s.code(s.first.id), 'locked')).rejects.toThrow('无效');
-  s.advance(900001);
-  expect((await s.consoleService.auth.login('owner', 'a-secure-test-password', s.code(s.first.id), 'after')).session.user.role).toBe('owner');
+it('绑定过验证器的旧账号只用密码就能登录和签发授权', async () => {
+  const s = await setup();
+  s.db.prepare("UPDATE console_users SET totp='sealed-secret',last_step=58712345,recovery='[\"hash\"]' WHERE id=?").run(s.first.id);
+  const login = await s.consoleService.auth.login('owner', 'a-secure-test-password', 'login');
+  s.advance(86400000);
+  await expect(s.execute(grant, s.consoleService.auth.session(login.token))).resolves.toMatchObject({ message: '特殊授权已签发' });
 });
 it('只签发一份时结果直接带回激活码和授权编号，多份时只返回订单；工单详情带业务订单号', async () => {
   const s = await setup();
@@ -81,7 +77,7 @@ it('特殊授权一码一机，不写入收款，重复提交不重复发码', a
   expect(JSON.stringify(s.consoleService.list('licenses', pageQuerySchema.parse({}), s.login.session))).not.toContain(revealed.secret);
   expect(JSON.stringify(s.db.prepare('SELECT * FROM console_audit').all())).not.toContain(revealed.secret);
 });
-it('服务端角色、近期验证与最后管理员保护', async () => {
+it('服务端角色与最后管理员保护', async () => {
   const s = await setup();
   for (const role of ['operations', 'finance', 'viewer'] as const) {
     const session: ConsoleSession = { ...s.login.session, user: { ...s.login.session.user, role } };
@@ -89,8 +85,6 @@ it('服务端角色、近期验证与最后管理员保护', async () => {
   }
   await expect(s.execute({ action: 'update-user', id: s.first.id, role: 'viewer', enabled: true, reason: '测试' })).rejects.toThrow('最后');
   await expect(s.execute({ action: 'reset-user', id: s.first.id, reason: '测试' })).rejects.toThrow('另一名');
-  s.advance(consolePolicy.stepUpMs - 1000); await expect(s.execute(grant)).resolves.toMatchObject({ message: '特殊授权已签发' });
-  s.advance(1001); await expect(s.execute(grant)).rejects.toThrow('二次验证');
 });
 it('核款、退款上限及财务导出隔离', async () => {
   const s = await setup(); const result = await s.execute({ action: 'create-order', reference: '=1+1', customer: '客户', customerType: 'company', quantity: 1, amountFen: 80000, useUntil: '2026-11-06T00:00:00Z', reason: '线下成交' });
@@ -111,8 +105,7 @@ it('换机沿用旧租约等待并吊销旧码', async () => {
   await s.execute({ action: 'revoke', id, reason: '换机' });
   await expect(s.execute({ action: 'migrate', id, reason: '提前换机' })).rejects.toThrow('等待');
   s.advance(48 * 3600000 + 300001);
-  const fresh = { ...s.login.session, verifiedAt: s.now() };
-  const next = await s.execute({ action: 'migrate', id, reason: '旧租约已结束' }, fresh);
+  const next = await s.execute({ action: 'migrate', id, reason: '旧租约已结束' });
   expect(next.secret).not.toBe(code);
   expect(() => s.service.activate({ product: 'tuanbo-link-console', code, machineCode: `TB1-${'A'.repeat(64)}` })).toThrow('无效');
 });
@@ -124,18 +117,17 @@ it('工单关联、关闭结论与发票登记', async () => {
   await s.execute({ action: 'invoice', id: order.id!, state: 'requested', buyer: '客户抬头', taxId: '', reference: '', reason: '人工咨询记录' });
   expect(s.consoleService.list('finance', pageQuerySchema.parse({}), s.login.session).items).toHaveLength(1);
 });
-it('TOTP 使用标准 SHA1 向量，日期范围拒绝无效日历值', () => {
-  expect(totpCode(Buffer.from('12345678901234567890').toString('hex'), 1)).toBe('287082');
+it('日期范围拒绝无效日历值', () => {
   expect(() => pageQuerySchema.parse({ from: '2026-02-30' })).toThrow();
   expect(() => pageQuerySchema.parse({ from: '2026-10-07', to: '2026-10-06' })).toThrow();
 });
 it('核款事实在交付失败后保留，原操作可查询，不能重复收费', async () => {
   const s = await setup(); const order = await s.execute({ action: 'create-order', reference: 'expired-delivery', customer: '客户', customerType: 'company', quantity: 1, amountFen: 80000, useUntil: '2026-10-07T00:00:00Z', reason: '成交' });
-  s.advance(2 * 86400000); const fresh = { ...s.login.session, verifiedAt: s.now() }; const operationId = randomUUID();
-  await expect(s.execute({ action: 'fulfill', id: order.id!, amountFen: 80000, paymentReference: 'real-confirmed-payment', paymentMethod: '转账', reason: '真实到账' }, fresh, operationId)).rejects.toThrow('期限已过');
+  s.advance(2 * 86400000); const operationId = randomUUID();
+  await expect(s.execute({ action: 'fulfill', id: order.id!, amountFen: 80000, paymentReference: 'real-confirmed-payment', paymentMethod: '转账', reason: '真实到账' }, s.login.session, operationId)).rejects.toThrow('期限已过');
   expect(s.db.prepare('SELECT COUNT(*) AS n FROM payment_receipts').get()?.n).toBe(1);
-  expect(s.consoleService.operation(operationId, fresh).message).toContain('未完成');
-  expect(s.consoleService.list('exceptions', pageQuerySchema.parse({}), fresh).items).toHaveLength(1);
+  expect(s.consoleService.operation(operationId, s.login.session).message).toContain('未完成');
+  expect(s.consoleService.list('exceptions', pageQuerySchema.parse({}), s.login.session).items).toHaveLength(1);
 });
 it('迁移前旧订单和领取凭据保持兼容，重复初始化不改写历史', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'console-migrate-')), 'old.db');
@@ -168,11 +160,10 @@ it('单码期限调整隔离同订单授权、幂等、权限和到期验证', a
   await expect(s.execute({ ...input, useUntil: '2026-01-01T00:00:00Z' })).rejects.toThrow('晚于');
   s.advance(3 * 86400000);
   expect(() => s.service.activate({ product: 'tuanbo-link-console', code, machineCode: `TB1-${'D'.repeat(64)}` })).toThrow('期限');
-  await expect(s.execute(input)).rejects.toThrow('二次验证');
-  await s.execute({ ...input, useUntil: '2026-12-01T00:00:00Z' }, { ...s.login.session, verifiedAt: s.now() });
+  await s.execute({ ...input, useUntil: '2026-12-01T00:00:00Z' });
   expect(s.service.activate({ product: 'tuanbo-link-console', code, machineCode: `TB1-${'D'.repeat(64)}` }).license).toBeTruthy();
-  await s.execute({ action: 'revoke', id, reason: '结束' }, { ...s.login.session, verifiedAt: s.now() });
-  await expect(s.execute(input, { ...s.login.session, verifiedAt: s.now() })).rejects.toThrow('撤销');
+  await s.execute({ action: 'revoke', id, reason: '结束' });
+  await expect(s.execute(input)).rejects.toThrow('撤销');
 });
 
 it('工作台按已交付客户去重并按北京时间汇总实际收款', async () => {
@@ -220,7 +211,7 @@ it('授权生命周期状态由服务端统一计算：列表、页签计数、�
   await s.execute({ action: 'set-expiry', id: ids[1]!, useUntil: '2026-10-08T00:00:00Z', reason: '即将到期' });
   await s.execute({ action: 'revoke', id: ids[2]!, reason: '撤销' });
   await s.execute({ action: 'set-expiry', id: ids[3]!, useUntil: '2026-10-07T00:00:00Z', reason: '稍后过期' });
-  s.advance(86400000 + 1);
+  s.advance(86400000 + 1000);
   const query = (state: string) => pageQuerySchema.parse({ state });
   const all = s.consoleService.list('licenses', query(''), s.login.session);
   expect(all.summary).toEqual({ active: 1, unbound: 0, expiring: 1, expired: 1, revoked: 1, all: 4 });
@@ -334,7 +325,7 @@ it('待办筛选、操作日志对象名称与动作筛选、财务合计与导�
   expect(csv.split('\r\n')).toHaveLength(3); expect(csv).toContain('"refund-old"');
   await expect(Promise.resolve().then(() => s.consoleService.exportCsv('finance', query({}), { ...s.login.session, user: { ...s.login.session.user, role: 'operations' } }, 'export'))).rejects.toThrow('财务');
 });
-it('发布更新只由管理员在二次验证后提交，后台只排队请求，结果以服务器发布脚本为准', async () => {
+it('发布更新只由管理员提交，后台只排队请求，结果以服务器发布脚本为准', async () => {
   const s = await setup();
   const requests: UpdateRequest[] = [];
   let outcome: UpdateOutcome | null = { ok: true, message: '已发布 0.5.0' };
@@ -352,21 +343,17 @@ it('发布更新只由管理员在二次验证后提交，后台只排队请求�
   expect(view.item).toMatchObject({ feedVersion: '0.4.29', rollbackVersion: null, autoPublish: '0.5.0-13f7e625898e 没有自动发布：磁盘已满', autoPublishAt: '2026-10-23T08:01:00Z' });
   expect(view.related[0]).toMatchObject({ id: '0.5.0-13f7e625898e', manifestSha256: 'a'.repeat(64), issue: null });
 
-  s.advance(consolePolicy.stepUpMs + 1);
-  await expect(s.consoleService.execute({ operationId: randomUUID(), input: publish }, s.login.session, randomUUID(), channels)).rejects.toThrow('二次验证');
-  expect(requests).toEqual([]);
-  const verified = { ...s.login.session, verifiedAt: s.now() };
-  await expect(s.consoleService.execute({ operationId: randomUUID(), input: publish }, verified, randomUUID(), channels)).resolves.toMatchObject({ message: '已发布 0.5.0' });
+  await expect(s.consoleService.execute({ operationId: randomUUID(), input: publish }, s.login.session, randomUUID(), channels)).resolves.toMatchObject({ message: '已发布 0.5.0' });
   expect(requests[0]).toMatchObject({ action: 'publish', staged: '0.5.0-13f7e625898e', manifestSha256: 'a'.repeat(64), reason: '0.5.0 安装验收通过' });
   expect(requests[0]!.actor).toContain('owner');
   // 不写原因时，发布器收到固定说法。
-  await expect(s.consoleService.execute({ operationId: randomUUID(), input: { ...publish, reason: '' } }, verified, randomUUID(), channels)).resolves.toMatchObject({ message: '已发布 0.5.0' });
+  await expect(s.consoleService.execute({ operationId: randomUUID(), input: { ...publish, reason: '' } }, s.login.session, randomUUID(), channels)).resolves.toMatchObject({ message: '已发布 0.5.0' });
   expect(requests.at(-1)).toMatchObject({ action: 'publish', reason: '后台发布更新' });
 
   outcome = { ok: false, message: 'Version 0.5.0 is not above the feed (0.5.0)' };
-  await expect(s.consoleService.execute({ operationId: randomUUID(), input: publish }, verified, randomUUID(), channels)).rejects.toThrow('服务器拒绝：Version 0.5.0 is not above the feed');
+  await expect(s.consoleService.execute({ operationId: randomUUID(), input: publish }, s.login.session, randomUUID(), channels)).rejects.toThrow('服务器拒绝：Version 0.5.0 is not above the feed');
   outcome = null;
-  const submitted = await s.consoleService.execute({ operationId: randomUUID(), input: { action: 'rollback-update', id: '0.4.29', reason: '回退' } }, verified, randomUUID(), channels);
+  const submitted = await s.consoleService.execute({ operationId: randomUUID(), input: { action: 'rollback-update', id: '0.4.29', reason: '回退' } }, s.login.session, randomUUID(), channels);
   expect(submitted.message).toContain('尚未返回结果');
   expect(requests.at(-1)).toMatchObject({ action: 'rollback', version: '0.4.29' });
   await expect(s.consoleService.updates(s.login.session, { reconcile: channels.reconcile, refund: channels.refund, paymentLink: channels.paymentLink })).rejects.toThrow('未启用');

@@ -3,7 +3,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
 import { ConsoleAuth, redactConsoleText, type ConsoleSession } from './console-auth';
 import { migrateConsole } from './console-database';
-import { commandSchema, consolePolicy, detailSchema, feedbackRoles, pageSchema, permissions, resultSchema, rowSchema, sensitiveActions, type ConsoleAction, type ConsoleResult, type ConsoleRow, type PageQuery, type UpdateOutcome, type UpdateRequest, type UpdateStatus } from './console-contract';
+import { commandSchema, detailSchema, feedbackRoles, pageSchema, permissions, resultSchema, rowSchema, type ConsoleAction, type ConsoleResult, type ConsoleRow, type PageQuery, type UpdateOutcome, type UpdateRequest, type UpdateStatus } from './console-contract';
 import { ServiceError, type LicensingService } from './service';
 import { feedbackEnvironmentSchema } from '../../../packages/schema/src/feedback';
 
@@ -252,7 +252,6 @@ export class ConsoleService {
   }
   private authorize(input: ConsoleAction, session: ConsoleSession): void {
     if (!permissions[input.action].includes(session.user.role)) throw new ServiceError(403, 'FORBIDDEN', '当前角色不能执行此操作');
-    if (sensitiveActions.has(input.action) && this.now() - session.verifiedAt >= consolePolicy.stepUpMs) throw new ServiceError(403, 'STEP_UP_REQUIRED', '需要二次验证');
   }
   operation(id: string, session: ConsoleSession): ConsoleResult {
     const row = this.db.prepare('SELECT result,state FROM console_operations WHERE id=? AND actor=?').get(id, session.user.id);

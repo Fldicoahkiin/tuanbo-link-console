@@ -70,7 +70,7 @@ export function RecordList(props: ListProps) {
       <span className="text-warning shrink-0"><ShieldAlert className="size-5" aria-hidden="true" /></span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <AlertTitle>只有 1 名可用的管理员</AlertTitle>
-        <AlertDescription>验证器丢失或忘记密码时将无法登录后台，只能上服务器手工处理。再开通一名管理员备用，平时不用。</AlertDescription>
+        <AlertDescription>忘记密码时将无法登录后台，只能上服务器手工处理。再开通一名管理员备用，平时不用。</AlertDescription>
       </div>
       <Button className="max-sm:h-10" onClick={() => open('create-user', { role: 'owner', reason: '备用管理员' })}>开通第二名管理员</Button>
     </Alert>}

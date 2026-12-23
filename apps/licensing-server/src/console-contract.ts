@@ -13,10 +13,10 @@ const stagedRelease = z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*
 const releaseVersion = z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
 export const userSchema = z.object({ id, username: text, role: roleSchema, enabled: z.boolean(), enrolled: z.boolean() });
 export type ConsoleUser = z.infer<typeof userSchema>;
-// now 为服务器当前时间，前端据此校正二次验证倒计时，不依赖运营电脑的时钟。
-export const sessionSchema = z.object({ user: userSchema, csrf: z.string(), verifiedAt: z.number(), now: z.number() });
-export const loginSchema = z.object({ username: text, password: z.string().min(1).max(256), code: z.string().min(6).max(100) }).strict();
-export const enrollmentSchema = z.object({ token: z.string().min(32).max(128), password: z.string().min(12).max(256), code: z.string().regex(/^\d{6}$/) }).strict();
+// now 为服务器当前时间，前端据此校正剩余天数，不依赖运营电脑的时钟。
+export const sessionSchema = z.object({ user: userSchema, csrf: z.string(), now: z.number() });
+export const loginSchema = z.object({ username: text, password: z.string().min(1).max(256) }).strict();
+export const enrollmentSchema = z.object({ token: z.string().min(32).max(128), password: z.string().min(12).max(256) }).strict();
 export const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create-order'), reference: text, customer: text, customerType: z.enum(['personal', 'company']), quantity: z.number().int().min(1).max(100), amountFen: z.number().int().positive().max(100_000_000), useUntil: date, reason: noteSchema }),
   z.object({ action: z.literal('fulfill'), id, amountFen: z.number().int().positive(), paymentReference: text, paymentMethod: text, reason: noteSchema }),
@@ -77,8 +77,7 @@ export const permissions: Record<ConsoleAction['action'], readonly ConsoleRole[]
 /** Who reads problem reports, their contact details and diagnostic packages. */
 export const feedbackRoles: readonly ConsoleRole[] = ['owner', 'operations'];
 /** 后台的时限只在这里定（2026-11-12 用户要求放宽）：服务端的判断、Cookie 有效期和页面上的提示都读它。 */
-export const consolePolicy = { sessionIdleMs: 7 * 86400000, sessionMaxMs: 30 * 86400000, stepUpMs: 30 * 60000 } as const;
-export const sensitiveActions = new Set<ConsoleAction['action']>(['set-expiry', 'fulfill', 'reveal', 'revoke', 'migrate', 'grant', 'create-user', 'update-user', 'reset-user', 'delivery-access', 'alipay-refund', 'refund-review', 'publish-update', 'rollback-update', 'discard-update']);
+export const consolePolicy = { sessionIdleMs: 7 * 86400000, sessionMaxMs: 30 * 86400000 } as const;
 
 /** update-status.json, written by the root publish-update.py; the console only reads it. */
 export const updateStatusSchema = z.object({
