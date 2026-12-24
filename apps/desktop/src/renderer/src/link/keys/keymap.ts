@@ -18,7 +18,7 @@ import type { KeyChord } from './key-chord';
 /**
  * Where a key works:
  * - `global`: the whole window (useInternalPlayer, useDocumentShortcuts);
- * - `editor`: the editor page (ReferenceTimeline's keys there, and LightingTimeline's marker key);
+ * - `editor`: the editor page (ReferenceTimeline's navigation and marker keys);
  * - `lighting`: the lighting workbench (its shortcut keys, useTimelineStamp, which the user can change; the Cue
  *   points' Delete and Escape, WaveformCuePoints);
  * - `timeline`: the timeline of the editor and of the lighting workbench (ReferenceTimeline);

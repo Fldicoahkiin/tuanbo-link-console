@@ -7,10 +7,10 @@ test('两千个素材切换列表与缩略图，键盘、搜索、添加和窄�
     stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
       import React from 'react';
       import { createRoot } from 'react-dom/client';
-      import { ResourceLibrary } from './src/renderer/src/link/components/ResourceLibrary';
       import './src/renderer/src/styles/layers.css';
       import './src/renderer/src/styles/tokens.css';
       import './src/renderer/src/link/ui/ui.css';
+      import { ResourceLibrary } from './src/renderer/src/link/components/ResourceLibrary';
       import './src/renderer/src/link/link.css';
       import './src/renderer/src/link/home-layout.css';
       import './src/renderer/src/link/interface.css';
@@ -21,11 +21,11 @@ test('两千个素材切换列表与缩略图，键盘、搜索、添加和窄�
       const add = id => { document.body.dataset.added = id; };
       createRoot(document.getElementById('root')).render(
         <div className="sidebar-editor" style={{width:208,height:420}}>
-          <ResourceLibrary folders={[]} assets={assets} inventory={null} projectPath={null}
+          <ResourceLibrary section="local" assetAvailability={{}} folders={[]} assets={assets} inventory={null} projectPath={null}
             obsStatus="disconnected" onSelectAsset={() => {}} onAddAssetToTimeline={add} />
         </div>);
     ` },
-    bundle: true, write: false, outdir: 'out', format: 'esm', jsx: 'automatic',
+    bundle: true, write: false, outdir: 'out', format: 'esm', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
     alias: { '@tb/schema': resolve('../../packages/schema/src/index.ts'), '@tb/core/link': resolve('../../packages/core/src/link-public.ts') }
   });
   await page.setViewportSize({ width: 1280, height: 720 });

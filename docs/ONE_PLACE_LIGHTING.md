@@ -231,7 +231,7 @@ onPC 原生轨道的播放箭头读写 `Track.muted`，省略表示参与播放�
 
 选曲执行器属于原生 Show，联动台退出后，外部 MTC 仍可启动它。手动同步当前节目和重建选曲表时都核对实际分配的执行器。若它开了 Chaser 或禁用了 Cmd，`apps/desktop/src/main/link/ma2-selector-executor.ts` 核对 Show、连接会话、时间线和序列的所有权标记、轨道地址和执行器分配。更改前导出原执行器，恢复为普通 Cue 列表并启用命令，随后核对控台导出。用户其他执行器保留自己的追逐设置。回归见 `apps/desktop/src/main/link/ma2-mtc-selection.test.ts`。
 
-2026-11-23，已实测同槽歌曲的结束续跑。选曲、手动同步、起始码输入和保存前复核共用 `packages/core/src/ma2-mtc-selection.ts` 的间隔规则。按接收槽 AfterRoll 加半秒再向上取整秒，操作员须调整间隔不足的时段，正常播放开始时复用最近确认的时段检查。由 `packages/core/src/ma2-mtc-selection.test.ts` 和 `packages/core/src/program-start.test.ts` 核对。
+2026-11-23，已实测同槽歌曲的结束续跑。选曲、手动同步、起始码输入和保存前复核共用 `packages/core/src/ma2-mtc-selection.ts` 的间隔规则。按接收槽 AfterRoll 加半秒再向上取整秒。2026-12-24 更新，联动台开始播放时复用最近确认的时段检查，已知重叠或间隔不足只标黄提醒。仍需检查全部相关时段，读不清的同槽区间或选曲轨循环触发仍停发 MTC。选曲表和 P1 自动选歌的校验保留。由 `packages/core/src/ma2-mtc-selection.test.ts` 和 `packages/core/src/program-start.test.ts` 核对。
 
 播放时读取执行器之前和收到回执以后，都按播放器的当前位置确认本次要核对的灯光点。读取期间已经换步、停发时码或播过控台时间线末尾，上一点的回执不能证明当前的灯光状态。回归见 `apps/desktop/src/renderer/src/link/runtime/console-follow-monitor.test.ts`。
 

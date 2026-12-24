@@ -18,6 +18,30 @@ afterEach(() => { vi.useRealTimers(); });
 const path = 'C:/shows/test.tblink';
 const response = (value: unknown) => workers.instances[0]!.emit('message', value);
 
+it('大工程包导出和恢复超过 30 秒，有复制进度时继续等待，普通保存能独立完成', async () => {
+  const service = new ProjectDocumentService();
+  const bundle = 'C:/shows/transfer.tblinkpack';
+  const inspect = service.inspectPackage(path, '{}');
+  response({ version: 1, id: 1, kind: 'package-inspected', name: '测试', external: [] });
+  await expect(inspect).resolves.toEqual({ name: '测试', external: [] });
+  const packing = service.pack(path, '{}', bundle, []);
+  await vi.advanceTimersByTimeAsync(20_000);
+  response({ version: 1, id: 2, kind: 'copying-video' });
+  const save = service.save(path, '{}');
+  response({ version: 1, id: 3, kind: 'saved' });
+  await expect(save).resolves.toBeNull();
+  await vi.advanceTimersByTimeAsync(20_000);
+  response({ version: 1, id: 2, kind: 'packed' });
+  await expect(packing).resolves.toBeUndefined();
+  const restore = service.unpack(bundle, 'D:/new');
+  await vi.advanceTimersByTimeAsync(20_000);
+  response({ version: 1, id: 4, kind: 'copying-video' });
+  await vi.advanceTimersByTimeAsync(20_000);
+  response({ version: 1, id: 4, kind: 'unpacked', path: 'D:/new/transfer/test.tblink' });
+  await expect(restore).resolves.toBe('D:/new/transfer/test.tblink');
+  expect(service.stalledReason()).toBeNull();
+});
+
 it('单次写盘失败不会确认保存，之后显式请求仍可处理且不会自动重发', async () => {
   const service = new ProjectDocumentService();
   const failed = expect(service.save(path, '{}')).rejects.toThrow('磁盘已满');

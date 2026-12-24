@@ -1,4 +1,4 @@
-import { groupActions, type ClipGroup } from './clip-selection';
+import { groupActions, type bundleActions, type ClipGroup } from './clip-selection';
 import { Paintbrush, ClipboardPaste, Copy, CopyPlus, Scissors, Trash2, SkipBack, SkipForward, Volume2, VolumeX, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { resolveTimelineClipSpan, resolveTimelineCueSpan, timecodeToMilliseconds } from '@tb/core/link';
 import type { LinkCue, MtcFrameRate, ReferenceMediaClip, VisualLayer } from '@tb/schema';
@@ -21,6 +21,18 @@ type Actions = {
   onTrim: (target: TimelineTarget, start: number, duration: number) => void;
   onSetClipEmbeddedAudioEnabled: (id: string, enabled: boolean) => void;
 };
+
+export function TimelineBundleItems({ group, playhead, paste, canPaste, run }: {
+  group: ReturnType<typeof bundleActions>; playhead: EditorPlayhead; paste: () => void; canPaste: boolean; run: (action: () => void) => void;
+}) {
+  return <>
+    <MenuItem icon={Copy} shortcut={commandShortcut('edit.copy', 'timeline')} onSelect={() => run(group.copy)}>复制选中片段</MenuItem>
+    <MenuItem icon={Scissors} shortcut={commandShortcut('edit.cut', 'timeline')} onSelect={() => run(group.cut)}>剪切选中片段</MenuItem>
+    <MenuItem icon={CopyPlus} shortcut={commandShortcut('edit.duplicate', 'timeline')} onSelect={() => run(group.duplicate)}>在后方创建整组副本</MenuItem>
+    <MenuItem icon={ClipboardPaste} shortcut={commandShortcut('edit.paste', 'timeline')} disabled={!canPaste} onSelect={() => run(paste)}>粘贴到播放头</MenuItem>
+    <MenuItem icon={SkipForward} onSelect={() => run(() => group.move(playhead.read()))}>将整组移到播放头</MenuItem>
+  </>;
+}
 
 export function TimelineContextMenu({ look, onCopyLook, context, clipboard, clips, cues, layers, frameRate, playhead, actions, onCopy, onSeek, onClose }: {
   look: ReferenceMediaClip['canvasTransform'] | null; onCopyLook: (look: ReferenceMediaClip['canvasTransform']) => void;
@@ -51,13 +63,10 @@ export function TimelineContextMenu({ look, onCopyLook, context, clipboard, clip
   if (clip && actions.group.selected.has(clip.id) && actions.group.selected.size > 1) {
     const group = groupActions({ group: actions.group, clips, layers, selectedClipId: clip.id, frameRate }, bundle => onCopy({ kind: 'bundle', bundle }));
     return <Menu x={context.x} y={context.y} label="时间线右键菜单" title={`已选 ${actions.group.selected.size} 个素材片段`} onClose={onClose}>
-      <MenuItem icon={Copy} shortcut={commandShortcut('edit.copy', 'timeline')} onSelect={() => run(group.copy)}>复制选中片段</MenuItem>
-      <MenuItem icon={Scissors} shortcut={commandShortcut('edit.cut', 'timeline')} onSelect={() => run(group.cut)}>剪切选中片段</MenuItem>
-      <MenuItem icon={CopyPlus} shortcut={commandShortcut('edit.duplicate', 'timeline')} onSelect={() => run(group.duplicate)}>在后方创建整组副本</MenuItem>
-      <MenuItem icon={ClipboardPaste} shortcut={commandShortcut('edit.paste', 'timeline')} disabled={!canPaste} onSelect={() => { if (clipboard) run(() => pasteClipboard({ ...actions, clips }, clipboard, playheadMs)); }}>粘贴到播放头</MenuItem>
+      <TimelineBundleItems group={group} playhead={playhead} canPaste={canPaste} run={run}
+        paste={() => { if (clipboard) pasteClipboard({ ...actions, clips }, clipboard, playhead.read()); }} />
       {pasteLook([...actions.group.selected])}
       <MenuSeparator />
-      <MenuItem icon={SkipForward} onSelect={() => run(() => group.move(playheadMs))}>将整组移到播放头</MenuItem>
       <MenuItem icon={Scissors} shortcut={commandShortcut('edit.split', 'timeline')} onSelect={() => run(() => group.cutAt(playheadMs, 'split'))}>在播放头分割选中片段</MenuItem>
       <MenuItem icon={ChevronsLeft} shortcut={commandShortcut('edit.trimLeft', 'editor')} onSelect={() => run(() => group.cutAt(playheadMs, 'start'))}>将选中片段的开头修剪至播放头</MenuItem>
       <MenuItem icon={ChevronsRight} shortcut={commandShortcut('edit.trimRight', 'editor')} onSelect={() => run(() => group.cutAt(playheadMs, 'end'))}>将选中片段的结尾修剪至播放头</MenuItem>

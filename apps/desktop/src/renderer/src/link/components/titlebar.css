@@ -75,7 +75,42 @@
   .titlebar-details svg { width: 16px; height: 16px; transition: transform var(--dur-fast) var(--ease-out); }
   .titlebar-details[aria-expanded='true'] { color: var(--color-text-strong); background: var(--color-input-hover); }
   .titlebar-details[aria-expanded='true'] svg { transform: rotate(180deg); }
-  .titlebar-drag { flex: 1 1 60px; align-self: stretch; min-width: 60px; -webkit-app-region: drag; }
+  .titlebar-drag {
+    display: flex; justify-content: flex-end; align-items: center; align-self: stretch;
+    flex: 1 1 0; min-width: calc(var(--space-6) + var(--space-1)); -webkit-app-region: drag;
+  }
+  .titlebar-notices {
+    container: notices / inline-size; width: min(100%, 28rem); min-width: 0;
+    display: flex; justify-content: flex-end;
+  }
+  .notice-preview {
+    display: flex; align-items: center; min-width: 0; max-width: 100%;
+    color: var(--color-text-secondary); border-radius: var(--radius-md);
+  }
+  .notice-preview.info { background: var(--color-accent-soft-strong); color: var(--color-text); }
+  .notice-preview.error { background: var(--color-danger-soft); color: var(--color-danger); }
+  .notice-preview.warning { background: var(--color-warning-soft); color: var(--color-warning); }
+  .notice-preview .ui-button {
+    flex: 1; min-width: 0; justify-content: start; color: inherit;
+    padding-inline: var(--space-half); gap: var(--space-half);
+  }
+  .notice-preview .ui-button > svg { flex: none; }
+  .notice-preview .ui-button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .notice-preview .ui-icon-button { color: inherit; }
+  @container notices (max-width: 7rem) {
+    .notice-preview .ui-button > span { display: none; }
+  }
+  .notice-history.ui-popover { width: min(28rem, calc(100vw - var(--space-2))); overflow-y: auto; }
+  .notice-history header, .notice-entry {
+    display: flex; justify-content: space-between; gap: var(--space-1);
+    padding: var(--space-1); align-items: flex-start;
+  }
+  .notice-history header { position: sticky; top: 0; align-items: center; background: var(--color-surface-raised); font-weight: 500; }
+  .notice-entry { border-top: 1px solid var(--color-separator); }
+  .notice-entry p { margin: 0; padding: var(--space-half) 0; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+  .notice-entry > div { min-width: 0; }
+  .notice-entry.error p { color: var(--color-danger); }
+  .notice-entry.warning p { color: var(--color-warning); }
   @container titlebar-middle (max-width: 44rem) {
     .titlebar-status, .titlebar-overview { gap: var(--space-half); }
     .titlebar-overview .ui-status {

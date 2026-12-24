@@ -84,6 +84,7 @@
   .reference-timeline[data-lighting-timeline=false] .timeline-content .timeline-ruler {
     background: var(--color-surface-raised); border-color: var(--edit-line);
   }
+  .reference-timeline[data-workspace=visual] .music-beat-markers button { cursor: crosshair; touch-action: none; }
   .reference-timeline[data-lighting-timeline=false] .timeline-ruler > span {
     font: 400 var(--type-caption)/1.3 var(--font-numeric); color: var(--color-text-secondary);
   }

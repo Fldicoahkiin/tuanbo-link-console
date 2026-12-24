@@ -354,6 +354,7 @@ const tbLink: Omit<LinkDesktopBridgeApi, keyof WorkbenchAiApi> = {
   openProjectDocument: (path) => invoke('link:open-project', path),
   lastProjectPath: async () => z.string().min(1).nullable().parse(await invoke('link:last-project')),
   saveProjectDocument: (path, content, options) => invoke('link:save-project', path, content, options ?? {}),
+  exportProjectPackage: async (path, content) => z.string().min(1).nullable().parse(await invoke('link:export-project-package', path, content)),
   confirmProjectLocation: async (purpose) => z.boolean().parse(await invoke('link:confirm-project-location', purpose)),
   confirmRevertToSaved: async (payload) => z.boolean().parse(await invoke('link:confirm-revert-to-saved', payload)),
   projectDocumentWorkerState: async () => z.object({ stalled: z.string().nullable() }).strict().parse(await invoke('link:project-document-worker')),

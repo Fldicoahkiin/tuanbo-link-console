@@ -46,6 +46,27 @@ function usePreviewVjEdits(itemId: string | null, stagePreview: 'stage' | 'visua
   }, [itemId, stagePreview, notify, activeRef, dragPosition, cursorRef]);
 }
 
+function useEditorPlaybackNotices({ itemId, status, notice, error }: ProjectPlayer['state'], external: boolean,
+  notify: (message: string, tone?: 'info' | 'error', key?: string) => void): void {
+  const shownError = useRef<{ itemId: string | null; message: string } | null>(null);
+  useEffect(() => {
+    if (!external || !error) { shownError.current = null; return; }
+    if (shownError.current?.itemId === itemId && shownError.current.message === error) return;
+    shownError.current = { itemId, message: error };
+    notify(error, 'error');
+  }, [external, itemId, error, notify]);
+  // Seeking and editing may return to preparing or paused. Do not reopen a dismissed notice
+  // or restart its timer until the player has something new to say.
+  const shownNotice = useRef<{ itemId: string | null; message: string } | null>(null);
+  useEffect(() => {
+    if (external && status === 'preparing' && shownNotice.current?.itemId === itemId) return;
+    const message = external && status !== 'preparing' ? notice ?? '' : '';
+    if (shownNotice.current?.itemId === itemId && shownNotice.current.message === message) return;
+    if (message || shownNotice.current?.message) notify(message, 'info', 'player-notice');
+    shownNotice.current = { itemId, message };
+  }, [external, itemId, notice, status, notify]);
+}
+
 /** The editor owns only its stopped cursor; the formal player owns audio and output.
  * The playhead is an EditorPlayhead, outside React (0.5.9 E2): while 联动台播放 holds this
  * song it follows the player's clock once a frame, otherwise the editor's own cursor. */
@@ -98,8 +119,7 @@ export function useEditorTransport(player: ProjectPlayer, itemId: string | null,
   }, [active, following, playhead, view]);
   const playing = external ? active && player.state.status === 'playing' : localPlaying;
   const clock = player.controller?.clock;
-  useEffect(() => { if (external && player.state.error) notify(player.state.error, 'error'); }, [external, player.state.error, notify]);
-  useEffect(() => { if (external) notify(player.state.status === 'preparing' ? '' : player.state.notice ?? '', 'info', 'player-notice'); }, [external, player.state.notice, player.state.status, notify]);
+  useEditorPlaybackNotices(player.state, external, notify);
   const report = (error: unknown): void => notify(error instanceof Error ? error.message : String(error), 'error');
   usePreviewVjEdits(itemId, stagePreview, notify, activeRef, dragPosition, cursorRef);
   const reset = useCallback((startMs = 0) => {

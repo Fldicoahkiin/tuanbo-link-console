@@ -5,7 +5,7 @@ import { recordErrorNotice } from './error-notice-log';
 import { noticeText } from './notice-text';
 
 export type MtcConflict = { documentId: number; targets: [number, number] };
-type Notice = { id: string; message: string; tone: 'info' | 'error'; key?: string; conflict?: MtcConflict };
+export type Notice = { id: string; expiresAt: number; message: string; tone: 'info' | 'error'; key?: string; conflict?: MtcConflict };
 
 export function useAppNotices() {
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -18,12 +18,15 @@ export function useAppNotices() {
     const conflict = targets ? { targets, documentId: useDocumentStore.getState().documentId } : undefined;
     if (conflict) {
       key = `mtc-overlap-${conflict.documentId}-${[...conflict.targets].sort((a, b) => a - b).join('-')}`;
-      tone = 'error';
     }
-    const displayMessage = conflict ? message.slice(message.indexOf(`Timecode ${conflict.targets[0]} 和 ${conflict.targets[1]}`)).split('，')[0] + '。' : noticeText(message, tone, written);
+    const displayMessage = conflict ? message : noticeText(message, tone, written);
     if (tone === 'error' && message) recordErrorNotice(displayMessage, message);
-    setNotices((current) => [...current.filter(notice => notice.message !== displayMessage && (!key || notice.key !== key)), ...(message ? [{ id, message: displayMessage, tone, ...(conflict ? { conflict } : {}), ...(key ? { key } : {}) }] : [])]);
-    if (tone === 'info') window.setTimeout(() => setNotices((current) => current.filter((notice) => notice.id !== id)), 5_000);
+    const expiresAt = Date.now() + 5_000;
+    setNotices(current => {
+      const retained = current.filter(notice => notice.message !== displayMessage && (!key || notice.key !== key));
+      if (message) retained.push({ id, expiresAt, message: displayMessage, tone, ...(conflict ? { conflict } : {}), ...(key ? { key } : {}) });
+      return retained.slice(-30);
+    });
   }, []);
 
   return { notices, setNotices, notify };

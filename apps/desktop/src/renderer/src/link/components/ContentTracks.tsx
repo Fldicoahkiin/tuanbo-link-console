@@ -1,3 +1,4 @@
+import { useTimelineBox } from './timeline-marquee';
 import { extendClipSelection, type ClipGroup } from './clip-selection';
 import { useCallback, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type MouseEvent, type PointerEvent } from 'react';
 import { TrackWindow } from './track-window';
@@ -143,6 +144,7 @@ function replaceDroppedPicture(event: DragEvent<HTMLElement>, group: ClipGroup, 
  * parts the output shows. The lighting workbench has none of this. */
 export function ContentTracks(props: ContentTracksProps): JSX.Element {
   const { viewport, snap } = props;
+  const box = useTimelineBox();
   const cuts = useClipTransitions(props);
   const select = (ref: ContentRef): void => { if (ref.kind === 'clip') props.onSelectClip(ref.id); else props.onSelectCue(ref.id); };
   const activate = (ref: ContentRef, clientX?: number): void => {
@@ -302,13 +304,13 @@ export function ContentTracks(props: ContentTracksProps): JSX.Element {
         {clipsByLayer.visible(layer.id, rowInView, leftMs, rightMs, pinnedClips).map(clip => {
           const ref = { kind: 'clip', id: clip.id } as const;
           return <TimelineClip key={clip.id} viewLeft={viewport.view.left} viewWidth={viewport.view.width} playing={props.playing} projectPath={props.projectPath} clip={clip} asset={props.assets.get(clip.assetId)} frameRate={props.frameRate}
-            pixelsPerSecond={viewport.pixelsPerSecond} selected={props.group.selected.has(clip.id)} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
+            pixelsPerSecond={viewport.pixelsPerSecond} selected={box?.has('clip:' + clip.id) ?? props.group.selected.has(clip.id)} active={onAir.has(`media:${clip.id}`)} pending={props.pending.has(`media:${clip.id}`) ? props.pendingMark : null}
             locked={layer.locked} onAir={props.airtime.get(`media:${clip.id}`)} held={heldAs(ref)} />;
         })}
         {cuesByLayer.visible(layer.id, rowInView, leftMs, rightMs, pinnedCues).map(cue => {
           const ref = { kind: 'cue', id: cue.id } as const;
           return <TimelineCue key={cue.id} cue={cue} frameRate={props.frameRate} pixelsPerSecond={viewport.pixelsPerSecond}
-            selected={props.selectedCueId === cue.id} active={onAir.has(`cue:${cue.id}`)} pending={props.pending.has(`cue:${cue.id}`) ? props.pendingMark : null} locked={layer.locked}
+            selected={box?.has('cue:' + cue.id) ?? props.selectedCueId === cue.id} active={onAir.has(`cue:${cue.id}`)} pending={props.pending.has(`cue:${cue.id}`) ? props.pendingMark : null} locked={layer.locked}
             onAir={props.airtime.get(`cue:${cue.id}`)} held={heldAs(ref)} />;
         })}
       </div>;

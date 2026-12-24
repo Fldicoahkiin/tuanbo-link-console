@@ -4,7 +4,8 @@ import { projectDocumentRequestSchema, projectDocumentResponseSchema, type Older
 
 type Payload = ProjectDocumentRequest extends infer T ? T extends ProjectDocumentRequest ? Omit<T, 'version' | 'id'> : never : never;
 type Pending = { kind: Payload['kind']; resolve: (result: ProjectDocumentResponse) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
-const resultKinds = { open: 'opened', save: 'saved', copy: 'saved', inspect: 'inspected', 'check-save': 'save-checked' } as const;
+const resultKinds = { open: 'opened', save: 'saved', copy: 'saved', inspect: 'inspected', 'check-save': 'save-checked',
+  'inspect-package': 'package-inspected', pack: 'packed', unpack: 'unpacked' } as const;
 export type ProjectDocumentSaveOptions = { backupOriginal?: boolean; replaceOlderFormat?: boolean };
 
 export class ProjectDocumentService {
@@ -38,6 +39,20 @@ export class ProjectDocumentService {
     const response = await this.request({ kind: 'inspect', content });
     if (response.kind !== 'inspected') throw new Error('工程检查返回类型不正确');
     return response.name;
+  }
+  async inspectPackage(source: string | null, content: string) {
+    const response = await this.request({ kind: 'inspect-package', source, content });
+    if (response.kind !== 'package-inspected') throw new Error('无法确认换机工程包内容');
+    return { name: response.name, external: response.external };
+  }
+  async pack(source: string | null, content: string, path: string, approved: string[]): Promise<void> {
+    const response = await this.request({ kind: 'pack', source, content, path, approved });
+    if (response.kind !== 'packed') throw new Error('无法确认换机工程包已导出');
+  }
+  async unpack(path: string, folder: string): Promise<string> {
+    const response = await this.request({ kind: 'unpack', path, folder });
+    if (response.kind !== 'unpacked') throw new Error('无法确认换机工程包已恢复');
+    return response.path;
   }
   /** Resolves to the backup kept of an older-format file (see `olderFormat`), or null. */
   async save(path: string, content: string, options: ProjectDocumentSaveOptions = {}): Promise<string | null> {
@@ -87,7 +102,7 @@ export class ProjectDocumentService {
         try {
           const response = projectDocumentResponseSchema.parse(value), pending = this.pending.get(response.id);
           if (!pending) throw new Error('工程处理收到未知请求结果');
-          if (response.kind === 'copying-video' && (pending.kind === 'save' || pending.kind === 'copy')) {
+          if (response.kind === 'copying-video' && ['save', 'copy', 'pack', 'unpack'].includes(pending.kind)) {
             pending.timer.refresh(); return;
           }
           if (response.kind !== 'error' && response.kind !== resultKinds[pending.kind]) throw new Error('工程处理返回的结果对不上；保存是否成功需要重新确认');
@@ -102,7 +117,7 @@ export class ProjectDocumentService {
     this.worker.ref();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        const writing = [...this.pending.values()].some(pending => pending.kind === 'save' || pending.kind === 'copy');
+        const writing = [...this.pending.values()].some(pending => ['save', 'copy', 'pack', 'unpack'].includes(pending.kind));
         this.fail(new Error(writing
           ? '工程处理超过 30 秒没有响应。这次保存可能已经写入，请核对后再保存。'
           : '读取工程或检查工程内容超过 30 秒没有响应。可以重新选择「打开工程」以重启工程处理。'));

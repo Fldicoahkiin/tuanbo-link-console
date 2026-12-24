@@ -13,11 +13,17 @@ export function audioSegments(audio: ReferenceAudio): AudioSegment[] {
   return audio.timeline?.segments ?? [{ id: `audio-${audio.assetId}`, startMs: 0, sourceOffsetMs: 0, durationMs: audio.durationMs }];
 }
 
+/** Audio edits land on whole milliseconds, including a click near an existing cut. */
+export function insideAudioSegment(segment: Pick<AudioSegment, 'startMs' | 'durationMs'>, positionMs: number): boolean {
+  const at = Math.round(positionMs);
+  return at > segment.startMs && at < segment.startMs + segment.durationMs;
+}
+
 export function splitAudioSegments(segments: readonly AudioSegment[], pointsMs: readonly number[], createId: () => string = () => crypto.randomUUID()): AudioSegment[] {
   const points = [...new Set(pointsMs.map(Math.round))].filter(Number.isFinite).sort((a, b) => a - b);
   return segments.flatMap((segment) => {
     const end = segment.startMs + segment.durationMs;
-    const cuts = points.filter((point) => point > segment.startMs && point < end);
+    const cuts = points.filter((point) => insideAudioSegment(segment, point));
     const boundaries = [segment.startMs, ...cuts, end];
     return boundaries.slice(0, -1).map((startMs, index) => ({ id: index === 0 ? segment.id : createId(), startMs,
       sourceOffsetMs: segment.sourceOffsetMs + startMs - segment.startMs, durationMs: boundaries[index + 1]! - startMs }));

@@ -633,7 +633,13 @@ async function live(project: LinkProject, obs: FakeObs, answer: (action: LinkAct
     cueReport: report => { cues.push(report); }, state: () => undefined,
     executor: production ? pictureExecutor(adapter(obs, scenes, answer, received), preload, { record: logs, projectId: project.projectId, itemId: 'song' })
       : { id: 'obs', supports: action => action.kind.startsWith('obs.'), execute: answer },
-    ...(production ? { correctMediaDrift: pictureDriftCheck(scenes, preload) } : {}) });
+    ...(production ? {
+      correctMediaDrift: pictureDriftCheck(scenes, preload),
+      relookMedia: event => {
+        const decoder = preload.decoderOf(event.sourceName);
+        return decoder === null ? Promise.resolve(null) : scenes.relook({ ...event, sourceName: decoder });
+      }
+    } : {}) });
   await session.prepare(0);
   /** The music moves from `from` to `to` ms in 100 ms steps. `settle` waits for each step's actions, as when OBS keeps up. */
   const play = async (from: number, to: number, settle: boolean): Promise<void> => {
@@ -2367,6 +2373,35 @@ function withLooks(project: LinkProject, looks: Readonly<Record<string, Referenc
     return look ? { ...clip, canvasTransform: look, obsTransform: 'project' as const } : clip;
   }) }] });
 }
+it('同一个视频切成四段共用解码器，三处转场在切点前后都实际发出变换并恢复', async () => {
+  vi.useFakeTimers();
+  try {
+    let project = cutVideo([[0, 2000, 0], [2000, 2000, 2000], [4000, 2000, 4000], [6000, 2000, 6000]]);
+    for (const id of ['clip-1', 'clip-2', 'clip-3']) {
+      project = editClipPicturesCommand('song', [id], { transition: 'cutZoom', durationMs: 600 }).execute(project);
+    }
+    const obs = fakeObs();
+    const t = await live(project, obs, undefined, true, 'production');
+    const primary = new SceneOutputTimeline(project, 'song').preloadEntries()[0]!.sourceName;
+    await t.run(0, 1500);
+    const base = { ...obs.decoder(primary).look };
+    for (const cut of [2000, 4000, 6000]) {
+      await t.run(cut === 2000 ? 1600 : cut - 1500, cut - 100);
+      expect(obs.decoder(primary).look).not.toEqual(base);
+      const before = { ...obs.decoder(primary).look };
+      await t.run(cut, cut);
+      expect(obs.decoder(primary).look).not.toEqual(before);
+      await t.run(cut + 100, cut + 100);
+      expect(obs.decoder(primary).look).not.toEqual(base);
+      await t.run(cut + 200, cut + 400);
+      expect(obs.decoder(primary).look).toMatchObject(base);
+    }
+    expect(t.failures()).toEqual([]);
+    expect(t.faults).toEqual([]);
+    await t.session.stop();
+  } finally { vi.useRealTimers(); }
+});
+
 const leftLook: ReferenceCanvasTransform = { x: 0.25, y: 0.3, scale: 0.5, scaleX: 1, scaleY: 1, rotation: 0 };
 const rightLook: ReferenceCanvasTransform = { x: 0.75, y: 0.7, scale: 0.8, scaleX: 1.2, scaleY: 1, rotation: 15 };
 /** What OBS gets for a look on the fake's 1080×1920 canvas. */

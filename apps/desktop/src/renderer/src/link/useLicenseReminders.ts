@@ -1,16 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { licenseStatusSchema } from '@tb/schema';
 import { licenseReminders } from './license-reminders';
 
-/** Reminders read once when the workspace opens; each stays until the operator dismisses it. */
-export function useLicenseReminders(): [string[], (index: number) => void] {
-  const [reminders, setReminders] = useState<string[]>([]);
+/** Reminders share the workspace notification history. */
+export function useLicenseReminders(notify: (message: string, tone: 'info' | 'error') => void): void {
   useEffect(() => {
     let alive = true;
-    void window.tbLink.getLicenseStatus().then(
-      (value) => { if (alive) setReminders(licenseReminders(licenseStatusSchema.parse(value), Date.now())); },
-      (failure: unknown) => console.error('读取授权提醒失败', failure));
+    void window.tbLink.getLicenseStatus().then(value => { if (alive) for (const message of licenseReminders(licenseStatusSchema.parse(value), Date.now())) notify(message, 'info'); }).catch((failure: unknown) => { if (alive) notify('读取授权提醒失败，' + String(failure), 'error'); });
     return () => { alive = false; };
-  }, []);
-  return [reminders, (index) => setReminders((current) => current.filter((_, item) => item !== index))];
+  }, [notify]);
 }

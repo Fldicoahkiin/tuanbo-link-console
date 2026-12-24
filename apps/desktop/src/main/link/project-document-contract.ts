@@ -2,7 +2,11 @@ import { z } from 'zod';
 import { linkFilePathSchema, projectDocumentTextSchema, schemaVersion3ReasonSchema } from '@tb/schema';
 
 const envelope = { version: z.literal(1), id: z.number().int().positive() };
+const packageSource = { source: linkFilePathSchema.nullable(), content: projectDocumentTextSchema };
 export const projectDocumentRequestSchema = z.discriminatedUnion('kind', [
+  z.object({ ...envelope, kind: z.literal('inspect-package'), ...packageSource }).strict(),
+  z.object({ ...envelope, kind: z.literal('pack'), ...packageSource, path: linkFilePathSchema, approved: z.array(linkFilePathSchema) }).strict(),
+  z.object({ ...envelope, kind: z.literal('unpack'), path: linkFilePathSchema, folder: linkFilePathSchema }).strict(),
   z.object({ ...envelope, kind: z.literal('open'), path: linkFilePathSchema }).strict(),
   /** `replaceOlderFormat`: the operator agreed to save over a file that only older releases open ('check-save'). */
   z.object({ ...envelope, kind: z.literal('save'), path: linkFilePathSchema, content: projectDocumentTextSchema, backupOriginal: z.boolean(), replaceOlderFormat: z.boolean() }).strict(),
@@ -13,6 +17,9 @@ export const projectDocumentRequestSchema = z.discriminatedUnion('kind', [
   z.object({ ...envelope, kind: z.literal('inspect'), content: projectDocumentTextSchema }).strict()
 ]);
 export const projectDocumentResponseSchema = z.discriminatedUnion('kind', [
+  z.object({ ...envelope, kind: z.literal('package-inspected'), name: z.string().min(1), external: z.array(linkFilePathSchema) }).strict(),
+  z.object({ ...envelope, kind: z.literal('packed') }).strict(),
+  z.object({ ...envelope, kind: z.literal('unpacked'), path: linkFilePathSchema }).strict(),
   z.object({ ...envelope, kind: z.literal('copying-video') }).strict(),
   z.object({ ...envelope, kind: z.literal('opened'), content: projectDocumentTextSchema, upgraded: z.boolean() }).strict(),
   /** `keptOlderFormat`: the backup of the older-format file this save kept beside it. */

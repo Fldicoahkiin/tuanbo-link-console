@@ -2310,10 +2310,19 @@ function registerIpc(
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: '打开团播联动工程',
       properties: ['openFile'],
-      filters: [{ name: '团播联动工程', extensions: ['tblink'] }]
+      filters: [{ name: '团播联动工程或换机工程包', extensions: ['tblink', 'tblinkpack'] }]
     });
-    const path = result.filePaths[0];
+    let path = result.filePaths[0];
     if (result.canceled || !path) return null;
+    if (extname(path).toLowerCase() === '.tblinkpack') {
+      const target = await dialog.showOpenDialog(mainWindow!, {
+        title: '选择恢复位置，联动台会在这里新建工程文件夹', properties: ['openDirectory', 'createDirectory'],
+        buttonLabel: '恢复并打开'
+      });
+      if (target.canceled || !target.filePaths[0]) return null;
+      path = await projectDocuments.unpack(path, target.filePaths[0]);
+      await logger.record({ level: 'info', category: 'system', message: '已从换机工程包恢复工程和素材', details: { path } });
+    }
     const document = await projectDocuments.openSelected(path, async reason => {
       const { response } = await dialog.showMessageBox(mainWindow!, { type: 'warning', title: '工程处理没有响应',
         message: '重启工程处理，并打开选中的工程？', detail: reason,
@@ -2334,6 +2343,29 @@ function registerIpc(
     return { version: 1, path, ...document };
   });
   handle('link:last-project', () => projectAccess.lastProject());
+  handle('link:export-project-package', async (_event, pathValue: unknown, contentValue: unknown) => {
+    const source = linkOptionalFilePathSchema.parse(pathValue);
+    if (source) projectAccess.requireShown(source);
+    const content = projectDocumentTextSchema.parse(contentValue);
+    const { name, external } = await projectDocuments.inspectPackage(source, content);
+    const result = await dialog.showSaveDialog(mainWindow!, {
+      title: '导出换机工程包，含时间线、机位编排与素材，OBS 场景集合请另行导出',
+      defaultPath: safeFileName(name) + '.tblinkpack', filters: [{ name: '换机工程包', extensions: ['tblinkpack'] }]
+    });
+    if (result.canceled || !result.filePath) return null;
+    if (external.length) {
+      const choice = await dialog.showMessageBox(mainWindow!, {
+        type: 'question', title: '确认 VJ 外部素材', message: '把以下 ' + external.length + ' 项 VJ 素材一起放进工程包？',
+        detail: '这些素材由 VJ 单独引用，序列帧会包含全部匹配的图片。请确认都可以随工程带走。\n\n' + external.join('\n'),
+        buttons: ['一起打包', '取消导出'], defaultId: 1, cancelId: 1, noLink: true
+      });
+      if (choice.response !== 0) return null;
+    }
+    if (source) projectAccess.requireShown(source);
+    await projectDocuments.pack(source, content, result.filePath, external);
+    await logger.record({ level: 'info', category: 'system', message: '已导出换机工程包', details: { path: result.filePath } });
+    return result.filePath;
+  });
   handle('link:save-project', async (_event, pathValue: unknown, projectValue: unknown, optionsValue: unknown) => {
     const content = projectDocumentTextSchema.parse(projectValue);
     const options = projectSaveOptionsSchema.parse(optionsValue);

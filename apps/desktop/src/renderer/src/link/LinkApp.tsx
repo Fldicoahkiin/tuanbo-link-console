@@ -2,7 +2,7 @@ import { includesPixelDesk } from '@tb/core/link';
 import { lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { type PixelDeskView, PixelDeskSelector } from './components/PixelDeskSelector';
-import { Button } from './ui';
+import { TitlebarNotices } from './components/TitlebarNotices';
 import { SettingsDocumentContext } from './components/SettingsDocumentContext';
 import { useAudioDeskMode } from './components/AudioDesk';
 import { AppTopbar } from './components/AppTopbar';
@@ -26,8 +26,7 @@ import {
   Lightbulb,
   ListMusic,
   Settings,
-  SlidersHorizontal,
-  X
+  SlidersHorizontal
 } from 'lucide-react';
 import type { SettingsCategory, SettingsLocation } from './components/settings-navigation';
 import { useSettingsLocation } from './useSettingsLocation';
@@ -51,7 +50,7 @@ import { useRecoveryCopyWriter } from './recovery-copy-writer';
 import { confirmReplaceDocument, showOpenedProject, useDocumentCommands, useDocumentStateReport } from './project-document';
 import { useP1AutoFollow } from './useP1AutoFollow';
 import { Ma2TimelineProperties } from './components/Ma2TimelineProperties';
-import { P1OrphanNotice } from './components/P1OrphanNotice';
+import { useP1OrphanNotice } from './components/P1OrphanNotice';
 import { p1FollowClient, setMainErrorsShown } from './stores/p1-follow-store';
 import { useInternalPlayer } from './useInternalPlayer';
 import { useMa2Sync } from './runtime/use-ma2-sync';
@@ -80,6 +79,14 @@ const NAVIGATION: NavigationItem[] = [
   { id: 'desk', label: '软件控台', caption: '配灯、场景和舞台预演', icon: LampCeiling }
 ];
 
+function useNoticeCenter() {
+  const notices = useAppNotices();
+  const [repair, setRepair] = useState<MtcConflict | null>(null);
+  useLicenseReminders(notices.notify);
+  const p1Action = useP1OrphanNotice(notices.notify);
+  return { ...notices, repair, setRepair, p1Action };
+}
+
 export function LinkApp(): JSX.Element {
   useAppearanceTheme();
   const [syncHost, setSyncHost] = useState<HTMLDivElement | null>(null); const [connectHost, setConnectHost] = useState<HTMLDivElement | null>(null); const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
@@ -88,10 +95,8 @@ export function LinkApp(): JSX.Element {
   const [playlistHost, setPlaylistHost] = useState<HTMLDivElement | null>(null);
   const [page, setPage] = useState<Page>(() => window.location.hash === '#lighting-effects' ? 'lighting' : 'project');
   const [coordinator, setCoordinator] = useState<LinkRuntimeCoordinator | null>(null);
-  const { notices, setNotices, notify } = useAppNotices();
+  const { notices, setNotices, notify, repair, setRepair, p1Action } = useNoticeCenter();
   const { active: audioActive, open: openAudio, render: renderAudio, navigate } = useAudioDeskMode(notify);
-  const [repair, setRepair] = useState<MtcConflict | null>(null);
-  const [licenseNotices, dismissLicenseNotice] = useLicenseReminders();
   const { newProjectOpen, setNewProjectOpen, newProjectName, setNewProjectName } = useNewProjectDialog();
   const [newProjectError, setNewProjectError] = useState<string | null>(null);
   const [pixelView, setPixelView] = useState<PixelDeskView>('mix');
@@ -201,7 +206,7 @@ export function LinkApp(): JSX.Element {
     }
   };
 
-  const { save: saveProject, saveAs: saveProjectAs, revert: revertProject } = useDocumentCommands(notify);
+  const { save: saveProject, saveAs: saveProjectAs, revert: revertProject, pack, packing } = useDocumentCommands(notify);
 
 
   const controlWindow = (action: 'minimize' | 'toggleMaximize' | 'close'): void => {
@@ -237,7 +242,8 @@ export function LinkApp(): JSX.Element {
     onUndo: () => useDocumentStore.getState().undo(),
     onRedo: () => useDocumentStore.getState().redo(), onSave: () => void saveProject()
   };
-  const fileCommands = { replaceDisabled: locks.replaceLocked || !project, openDisabled: locks.replaceLocked, onSaveAs: () => void saveProjectAs(), onRevert: () => void revertProject() };
+  const fileCommands = { replaceDisabled: locks.replaceLocked || !project, openDisabled: locks.replaceLocked, onSaveAs: () => void saveProjectAs(), onRevert: () => void revertProject(),
+    packing, onPack: () => void pack() };
   const pageContent = <>{includesPixelDesk && page === 'pixel' && !connectionsOpen && toolbarHost && createPortal(<PixelDeskSelector value={pixelView} change={setPixelView} />, toolbarHost)}<div className="workspace-page" hidden={page !== 'project' || connectionsOpen}>
     {renderAudio(editorSidebarHost, toolbarHost)}<div className="project-programs" hidden={audioActive}><ProjectWorkspace toolbarHost={page === 'project' && !connectionsOpen && !audioActive ? toolbarHost : null} playlistHost={playlistHost} onOpenLighting={openIndependent} onCreate={beginCreateProject} onOpen={() => void openProject()} onImportSongs={() => { setSettingsCategory('songs'); setSettingsLocation({ category: 'songs' }); openSettings(); }} player={internalPlayer} editingLocked={editingLocked} coordinator={coordinator} notify={notify} onOpenCueEditor={() => setPage('cues')} documentActions={documentActions} fileCommands={fileCommands} /></div></div>{standaloneOpen ? <StandaloneLightingWorkspace sidebar={editorSidebarHost} toolbar={toolbarHost} notify={notify}
       /> : page !== 'project' && !connectionsOpen ? <CueWorkspace softwareDesk={page === 'desk' ? <Suspense fallback="正在打开软件控台"><LightingDesk key={documentId} editingLocked={editingLocked} player={internalPlayer} sidebar={editorSidebarHost} create={beginCreateProject} open={() => void openProject()} write={() => void saveProject()} notify={notify} /></Suspense> : null} pixelView={pixelView} resourceMenu={{ section: resourceSection, select: setResourceSection, openPixel: () => { setPixelView('edit'); setPage('pixel'); }, openOutput: () => { setSettingsCategory('pixel'); setSettingsLocation({ category: 'pixel' }); openSettings(); } }} onIndependent={openIndependent} onOpenProject={() => void openProject()} onShowProject={() => setPage('project')} syncHost={syncHost} key={page === 'pixel' ? 'cues' : page === 'desk' ? 'lighting' : page} workspace={page === 'cues' ? 'visual' : page === 'desk' ? 'lighting' : page} player={internalPlayer} playbackProject={internalPlayer.pictureProject} sidebarHost={editorSidebarHost} toolbarHost={page === 'desk' ? null : toolbarHost} coordinator={coordinator} notify={notify} documentActions={documentActions} /> : null}
@@ -246,7 +252,9 @@ export function LinkApp(): JSX.Element {
   return <RendererErrorBoundary><SettingsSaves.Provider value={forms}><TitlebarSaveHost.Provider value={saveHost}>
     <div className="app-shell" data-workspace={connectionsOpen ? 'settings' : page} data-native-lamp={!connectionsOpen && page === 'pixel' && (pixelView === 'qlc' || pixelView === 'original')}>
       <a className="skip-link" href="#workspace-content">跳到工作区</a>
-      <AppTopbar documentContext={connectionsOpen && <SettingsDocumentContext notify={notify} editingLocked={editingLocked} openDisabled={locks.replaceLocked} onOpen={() => void leaveSettings(() => void openProject())} />} saveHostRef={setSaveHost} status={<TitlebarStatus player={internalPlayer} onSettings={(category, focus) => { setSettingsCategory(category); setSettingsLocation({ category, ...(focus ? { focus } : {}) }); openSettings(); }} />} connectHostRef={setConnectHost} toolbarHostRef={setToolbarHost} onWindowAction={controlWindow} />
+      <AppTopbar notices={<TitlebarNotices notices={notices.filter(n => !n.conflict || n.conflict.documentId === documentId)}
+        dismiss={id => setNotices(current => current.filter(n => n.id !== id))} repair={setRepair} p1Action={p1Action} />}
+        documentContext={connectionsOpen && <SettingsDocumentContext notify={notify} editingLocked={editingLocked} openDisabled={locks.replaceLocked} onOpen={() => void leaveSettings(() => void openProject())} />} saveHostRef={setSaveHost} status={<TitlebarStatus player={internalPlayer} onSettings={(category, focus) => { setSettingsCategory(category); setSettingsLocation({ category, ...(focus ? { focus } : {}) }); openSettings(); }} />} connectHostRef={setConnectHost} toolbarHostRef={setToolbarHost} onWindowAction={controlWindow} />
       <AppSidebar editorHostRef={setEditorSidebarHost} syncHostRef={setSyncHost} playlistHostRef={setPlaylistHost} settingsCategory={settingsCategory} onSettingsCategoryChange={category => { setSettingsLocation(null); setSettingsCategory(category); }}
         page={page} audioActive={audioActive} onAudio={() => void leaveSettings(() => openAudio(() => setPage('project')))} internal={project?.playbackSource === 'internal'} editingLocked={editingLocked}
         obsState={obs.status} p1State={processes.p1.status} runtimeState={runtimeState} settingsOpen={connectionsOpen} onPageChange={next => navigate(() => void leaveSettings(() => startTransition(() => { if (next === 'lighting') setIndependentDocument(null); setPage(next); })))} onSettings={openSettings}
@@ -260,7 +268,7 @@ export function LinkApp(): JSX.Element {
           setNotices(old => old.filter(notice => !notice.conflict || notice.conflict.documentId !== documentId || !notice.conflict.targets.every(number => repair.targets.includes(number))));
           setRepair(null); notify(message); if (warning) notify(warning, 'error');
         }} /> : null}
-      <div className="toast-stack" role="region" aria-label="通知"><div role="status" aria-live="polite">{licenseNotices.map((message, index) => <div className="toast info" key={`license-${index}`}><span>{message}</span><button aria-label="关闭授权提醒" onClick={() => dismissLicenseNotice(index)}><X aria-hidden="true" /></button></div>)}{notices.filter(notice => notice.tone === 'info').map((notice) => <div className="toast info" key={notice.id}><span>{notice.message}</span><button aria-label="关闭通知" onClick={() => setNotices((current) => current.filter((item) => item.id !== notice.id))}><X aria-hidden="true" /></button></div>)}</div><P1OrphanNotice notify={notify} /><div role="alert">{notices.filter(notice => notice.tone === 'error' && (!notice.conflict || notice.conflict.documentId === documentId)).map((notice) => <div className="toast error" key={notice.id}><div className="toast-error-copy"><span>{notice.message}</span>{notice.conflict ? <Button variant="secondary" size="sm" onClick={() => setRepair(notice.conflict ?? null)}>修改 MTC</Button> : null}</div><button aria-label="关闭错误通知" onClick={() => setNotices((current) => current.filter((item) => item.id !== notice.id))}><X aria-hidden="true" /></button></div>)}</div></div></div>
+    </div>
         </main>
       </section>
 

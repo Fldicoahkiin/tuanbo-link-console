@@ -67,11 +67,6 @@ button:disabled { opacity: .42; cursor: not-allowed; }
 .p1-sync-note { color: var(--text-primary); font-size: var(--text-caption); line-height: 1.45; }
 .p1-sync-note { margin: 0; }
 
-/* The lighting workbench lifts notices above its timeline through --notice-clearance (useLightingLibrarySplit). */
-.toast-stack { position: fixed; right: 18px; bottom: var(--notice-clearance, 18px); z-index: 50; display: grid; gap: 8px; width: min(420px, calc(100vw - 36px)); }
-.toast { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 12px 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--surface-raised); box-shadow: var(--shadow-2); font-size: var(--text-caption); }
-.toast.error { color: var(--color-danger); border-color: rgba(var(--color-danger-rgb), .32); background: var(--surface-raised); }
-.toast button { display: grid; place-items: center; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .modal-card { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 20px; overflow: auto; border: 1px solid var(--separator); border-radius: 4px; background: var(--surface-raised); box-shadow: var(--shadow-3); }
 .modal-card h2 { margin: 8px 0; }
 .modal-card p { margin: 0 0 20px; color: var(--text-secondary); font-size: var(--text-caption); }
@@ -379,7 +374,6 @@ button:disabled { opacity: .42; cursor: not-allowed; }
 .action-card { border: 0; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--color-hairline); }
 .field input, .field select { border: 0; border-radius: 8px; background: var(--color-input); }
 .modal-card { border: 0; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-4); }
-.toast { border: 0; border-radius: 12px; background: var(--color-surface-raised); }
 
 @media (max-width: 1380px) {
   .main-nav button { padding-inline: 8px; }
@@ -437,7 +431,7 @@ select option:disabled { color: var(--text-secondary); }
 .inspector-hero strong { font-size: var(--text-control); }
 .inspector-hero small, .clip-inspector dt, .inspector-empty p { color: var(--label-secondary); font-size: var(--text-caption); }
 .clip-inspector dd { color: var(--text-primary); font-size: var(--text-caption); }
-.toast, .modal-card p { font-size: var(--text-caption); }
+.modal-card p { font-size: var(--text-caption); }
 
 /* Timeline workstation: fixed headers, one shared time viewport and frame-accurate direct manipulation. */
 .timeline-workbench { grid-template-rows: minmax(160px, 1fr) 6px var(--timeline-height, 360px); }

@@ -5,7 +5,7 @@ import { DancePreview } from './DancePreview';
 import { Star, Trash2, ArrowRightLeft, Blend, Check, GalleryHorizontalEnd, Plus, RefreshCw, ScanLine, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { AssetSearch } from './AssetSearch';
 import { catalog, cuts, effects, isChoice } from './picture-catalog';
-import { useState, type DragEvent } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 import type { ClipEffect } from '@tb/core/link';
 import { isClipTransition, stageEffectKinds, type ClipTransition, type LinkAction } from '@tb/schema';
 import { Button, IconButton, Select, WithUnit } from '../ui';
@@ -208,14 +208,15 @@ export function TransitionLibrary({ tools, transitions, connected, refresh }: {
 }) {
   const { scene, material, transitionLocked: locked } = tools;
   const filter = usePictureFilter('转场', cuts);
+  const materials = useRef<HTMLDivElement>(null);
   const [duration, setDuration] = useState(300);
   const current = scene?.transition;
-  const selected = Boolean(tools.clipName && tools.clipCount);
+  const selected = !scene && Boolean(tools.clipName && tools.clipCount);
   const value = current?.durationMs ?? (tools.clipCount === 1 ? material?.duration : undefined) ?? duration;
   const names = connected ? [...new Set(transitions.filter(name => name.trim()))] : [];
   const message = locked ? '请先解锁所属轨道' : scene ? scene.sceneName : !selected ? '拖到两段素材之间' :
     tools.clipCount > 1 ? '已选 ' + tools.clipCount + ' 个片段' : tools.clipName;
-  const status = !connected ? '连接 OBS 后可选择转场' : !names.length ? '没有读到转场，请刷新' :
+  const status = !connected ? '连接 OBS 后可选择机位转场' : !names.length ? '没有读到机位转场，请刷新' :
     current && !names.includes(current.name) ? 'OBS 中找不到“' + current.name + '”，请重新选择' :
     current?.disabled ? '转场轨已停用' : '';
   const changeDuration = (durationMs: number) => {
@@ -227,38 +228,43 @@ export function TransitionLibrary({ tools, transitions, connected, refresh }: {
   return <section className="picture-library" aria-label={scene ? '机位转场' : '素材转场'}>
     <div className="picture-target">
       <span title={message}>{message}</span>
+      {scene && <Button variant="ghost" size="sm" className="jump-to-cuts" onClick={() => materials.current?.scrollIntoView({ block: 'start' })}>
+        素材转场 {cuts.length}
+      </Button>}
       {scene && <IconButton label="刷新 OBS 转场" size="sm" icon={RefreshCw} disabled={!connected} onClick={refresh} />}
     </div>
-    {!scene && filter.controls}
-    <div className="picture-choices" key={scene ? scene.id : filter.key}>
+    {filter.controls}
+    <div className="picture-choices" key={(scene?.id ?? '') + '/' + filter.key}>
       <label className="transition-duration">时长<WithUnit unit="毫秒"><PropertyNumberInput className="ui-input" label="转场时长"
         key={scene?.id} min={50} max={20000} value={value} disabled={locked} onCommit={changeDuration} /></WithUnit></label>
       <div className="asset-types" role="group" aria-label="常用时长（毫秒）">
         {speeds.map(ms => <Button key={ms} variant="ghost" aria-label={ms + ' 毫秒'} aria-pressed={value === ms}
           disabled={locked} onClick={() => changeDuration(ms)}>{ms}</Button>)}
       </div>
-      {!scene ? <>
+      {scene && !filter.category && !filter.raw && <>
+        <div className="picture-group-label">机位转场 · OBS</div>
+        {status && <p role="status">{status}</p>}
+        <PictureChoice icon={SlidersHorizontal} name="沿用 OBS" help="移除机位转场，沿用 OBS 设置"
+          disabled={locked || !current} active={!current}
+          choose={() => tools.applyTransition(sceneTransition(scene, ''))} />
+        {names.map(name => <PictureChoice key={name} name={name} help={name} icon={transitionIcon(name)}
+          disabled={locked} active={current?.name === name}
+          choose={() => { if (name !== current?.name) tools.applyTransition(sceneTransition(scene, name, value)); }} />)}
+      </>}
+      {scene && <div ref={materials} className="picture-group-label">素材转场 · 拖到两段素材之间</div>}
+      {!scene && <>
         {material?.trackHidden && <p role="status">转场轨已停用</p>}
         <PictureChoice icon={SlidersHorizontal} name="直接切换" help="移除所选素材的转场"
           disabled={!selected || locked || (!material && tools.clipCount === 1)} active={selected && !material && tools.clipCount === 1}
           choose={() => tools.applyMaterial(null, value)} />
-        <PictureGroups matches={filter.matches} render={kind => {
-          const [, name, icon, help] = catalog[kind];
-          return <PictureChoice key={kind} name={name} help={help + ' · 拖到两段素材之间'}
-            drag={kind + '/' + value} icon={icon} disabled={false} active={tools.clipCount === 1 && material?.effect === kind}
-            choose={() => { if (selected && !locked && (tools.clipCount > 1 || kind !== material?.effect)) tools.applyMaterial(kind, value); }} />;
-        }} />
-        <p>拖到同轨两段素材的接缝，或选中后一段再点击添加。</p>
-      </> : <>
-      {status && <p role="status">{status}</p>}
-      <PictureChoice icon={SlidersHorizontal} name="沿用 OBS" help="移除机位转场，沿用 OBS 设置"
-        disabled={!scene || locked || !current} active={Boolean(scene && !current)}
-        choose={() => { if (scene) tools.applyTransition(sceneTransition(scene, '')); }} />
-      {names.map(name => <PictureChoice key={name} name={name} help={name} icon={transitionIcon(name)}
-        disabled={!scene || locked} active={current?.name === name}
-        choose={() => { if (scene && name !== current?.name) tools.applyTransition(sceneTransition(scene, name, value)); }} />)}
-      <p>切换 OBS 场景时生效。固定时长由 OBS 决定。</p>
       </>}
+      <PictureGroups matches={filter.matches} render={kind => {
+        const [, name, icon, help] = catalog[kind];
+        return <PictureChoice key={kind} name={name} help={help + ' · 拖到两段素材之间'}
+          drag={kind + '/' + value} icon={icon} disabled={false} active={selected && tools.clipCount === 1 && material?.effect === kind}
+          choose={() => { if (selected && !locked && (tools.clipCount > 1 || kind !== material?.effect)) tools.applyMaterial(kind, value); }} />;
+      }} />
+      <p>拖到同轨两段素材的接缝，或选中后一段再点击添加。</p>
     </div>
   </section>;
 }

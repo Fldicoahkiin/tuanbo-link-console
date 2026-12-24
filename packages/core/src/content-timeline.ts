@@ -729,35 +729,51 @@ export function cutClipsAtCommand(itemId: string, ids: readonly string[], atMs: 
 }
 
 /** The layers are captured top first. A cut can remove entire layers, so keep their neighbours too. */
-export type ClipBundle = { clips: readonly ReferenceMediaClip[]; layers: readonly string[] };
+export type ClipBundle = { clips: readonly ReferenceMediaClip[]; cues?: readonly LinkCue[]; layers: readonly string[] };
+
+function bundleSpan(entry: ReferenceMediaClip | LinkCue, rate: MtcFrameRate): Span {
+  if ('startTimecode' in entry) return clipSpan(entry, rate);
+  const start = timecodeToFrameNumber(entry.timecode, rate);
+  return cueSpan(entry, rate) ?? { ref: { kind: 'cue', id: entry.id }, layerId: entry.layerId, start, end: start, key: 'cue:' + entry.id };
+}
 
 /** Shift every start by the same frame count. If a destination is busy, lift that whole row
  * together. Gaps in a selection stay gaps and never overwrite the content beneath them. */
 export function placeClipBundleCommand(itemId: string, bundle: ClipBundle, at: number | 'after', operation: 'copy' | 'move' = 'copy') {
-  const ids = bundle.clips.map(clip => operation === 'move' ? clip.id : crypto.randomUUID());
+  // Cue actions have project-wide IDs too. Allocate once so redo reproduces the same group.
+  const snapshot = [...bundle.clips, ...(bundle.cues ?? []).map(cue => operation === 'move' ? cue :
+    { ...cue, actions: cue.actions.map(action => ({ ...action, id: crypto.randomUUID() })) })];
+  const ids = snapshot.map(entry => operation === 'move' ? entry.id : crypto.randomUUID());
   const command = createItemContentCommand(operation === 'move' ? '移动选中片段' : '复制选中片段', itemId, (item, project) => {
     const frameRate = project.timebase.frameRate;
     // Moving always reads the current song. An old selection cannot overwrite an edit or bypass a lock.
-    const existing = operation === 'move' ? new Map(item.referenceMediaClips.map(clip => [clip.id, clip])) : null;
-    const clips = existing ? ids.map(id => existing.get(id) ?? requireClip(item, id)) : bundle.clips;
-    if (!clips.length || new Set(clips.map(clip => clip.id)).size !== clips.length) throw new Error('请重新选择素材片段');
+    const existing = operation === 'move' ? new Map([...item.referenceMediaClips, ...item.cues].map(entry => [entry.id, entry])) : null;
+    const parts = existing ? ids.map(id => {
+      const part = existing.get(id);
+      if (!part) throw new Error('片段已更改，请重新选择');
+      return part;
+    }) : snapshot;
+    if (!parts.length || new Set(parts.map(part => part.id)).size !== parts.length) throw new Error('请重新选择片段');
     const assets = new Set(project.mediaAssets.map(asset => asset.id));
-    const spans = clips.map(clip => clipSpan(clip, frameRate));
+    const vjLayers = vjTrackIds(item.cues);
+    const spans = parts.map(part => bundleSpan(part, frameRate));
     const first = spans.reduce((min, span) => Math.min(min, span.start), Infinity);
     const shift = (at === 'after' ? spans.reduce((max, span) => Math.max(max, span.end), 0) : millisecondsToFrameNumber(at, frameRate)) - first;
     if (operation === 'move') {
       const moving = new Set(ids);
-      const before = item.referenceMediaClips.length;
+      const before = item.referenceMediaClips.length + item.cues.length;
       item.referenceMediaClips = item.referenceMediaClips.filter(clip => !moving.has(clip.id));
-      if (before - item.referenceMediaClips.length !== ids.length) throw new Error('片段已更改，请重新选择');
+      item.cues = item.cues.filter(cue => !moving.has(cue.id));
+      if (before - item.referenceMediaClips.length - item.cues.length !== ids.length) throw new Error('片段已更改，请重新选择');
     }
-    const rows = new Map<string, ReferenceMediaClip[]>();
-    for (const [index, clip] of clips.entries()) {
-      if (!assets.has(clip.assetId)) throw new Error('素材已经不在资源库里了');
-      if (!clip.layerId) throw new Error('片段没有轨道，请重新选择');
-      const row = rows.get(clip.layerId) ?? [];
-      row.push({ ...clip, id: ids[index]!, startTimecode: frameNumberToTimecode(spans[index]!.start + shift, frameRate) });
-      rows.set(clip.layerId, row);
+    const rows = new Map<string, (ReferenceMediaClip | LinkCue)[]>();
+    for (const [index, part] of parts.entries()) {
+      if ('assetId' in part && !assets.has(part.assetId)) throw new Error('素材已经不在资源库里了');
+      if (!part.layerId) throw new Error('片段没有轨道，请重新选择');
+      const row = rows.get(part.layerId) ?? [];
+      const time = frameNumberToTimecode(spans[index]!.start + shift, frameRate);
+      row.push('startTimecode' in part ? { ...part, id: ids[index]!, startTimecode: time } : { ...part, id: ids[index]!, timecode: time });
+      rows.set(part.layerId, row);
     }
     const occupied = new Map<string, Span[]>();
     for (const span of spansOf(item, frameRate)) {
@@ -768,7 +784,6 @@ export function placeClipBundleCommand(itemId: string, bundle: ClipBundle, at: n
     }
     // Rebuild missing rows from bottom to top, directly above the closest surviving lower layer.
     const layers = new Map(item.visualLayers.map(layer => [layer.id, layer]));
-    const vjLayers = vjTrackIds(item.cues);
     let below: string | undefined;
     for (const id of [...bundle.layers].reverse()) {
       const row = rows.get(id);
@@ -776,13 +791,18 @@ export function placeClipBundleCommand(itemId: string, bundle: ClipBundle, at: n
       if (!row) { if (layer) below = id; continue; }
       if (layer?.locked) throw new Error(`轨道“${layer.name}”已锁定，先解锁再改`);
       const index = new IntervalIndex((occupied.get(id) ?? []).map(value => ({ start: value.start, end: value.end, value })));
-      const ranges = row.map(clip => clipSpan(clip, frameRate)).sort((a, b) => a.start - b.start);
+      const stage = row.some(part => 'actions' in part && isVjTrackCue(part));
+      if (stage && !row.every(part => 'actions' in part && isVjTrackCue(part))) throw new Error('请将 VJ 和其他画面分轨放置');
+      const ranges = row.map(part => bundleSpan(part, frameRate)).filter(span => span.end > span.start).sort((a, b) => a.start - b.start);
       if (ranges.some((span, i) => i > 0 && overlaps(ranges[i - 1]!, span))) throw new Error('选中的片段有重叠，请重新选择');
       const taken = ranges.some(span => index.between(span.start, span.end).some(other => overlaps(other, span)));
       const anchor = layer?.id ?? below;
-      const target = layer && !taken && !vjLayers.has(id) ? id : insertTrack(item, ranges[0]!.ref,
-        anchor ? item.visualLayers.findIndex(entry => entry.id === anchor) : item.visualLayers.length, layer);
-      for (const copy of row) item.referenceMediaClips.push({ ...copy, layerId: target });
+      const target = layer && !taken && vjLayers.has(id) === stage ? id : insertTrack(item, bundleSpan(row[0]!, frameRate).ref,
+        anchor ? item.visualLayers.findIndex(entry => entry.id === anchor) : item.visualLayers.length, layer, stage);
+      for (const copy of row) {
+        if ('startTimecode' in copy) item.referenceMediaClips.push({ ...copy, layerId: target });
+        else item.cues.push({ ...copy, layerId: target });
+      }
       rows.delete(id);
       below = target;
     }

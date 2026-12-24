@@ -4,19 +4,23 @@ import type { LinkProject } from '@tb/schema';
 import { parentPort, workerData } from 'node:worker_threads';
 import { assertReadableProjectVersion, parseLinkProject, schemaVersion3Reasons } from '@tb/schema';
 import { LinkProjectService } from './link-project-service';
+import { exportProjectPackage, inspectProjectPackage, restoreProjectPackage } from './project-package';
 import { projectDocumentRequestSchema, projectDocumentResponseSchema, type ProjectDocumentRequest, type ProjectDocumentResponse } from './project-document-contract';
 
 // One service for the lifetime of the app: all manual and automatic document
 // saves share its existing per-path write queue and atomic/upgrade-backup rules.
 const projects = new LinkProjectService();
 const videoOrigins = new Map<string, string>();
-async function videoAssets(project: LinkProject, document: string, id: number): Promise<void> {
-  const seen = new Set<string>();
+function copying(id: number): () => void {
   let lastProgress = 0;
-  function advanced(): void {
+  return () => {
     if (Date.now() - lastProgress < 1000) return;
     lastProgress = Date.now(); parentPort?.postMessage({ version: 1, id, kind: 'copying-video' });
-  }
+  };
+}
+async function videoAssets(project: LinkProject, document: string, id: number): Promise<void> {
+  const seen = new Set<string>();
+  const advanced = copying(id);
   for (const item of project.rundown) for (const cue of item.pixelTrack?.cues ?? []) for (const video of pixelMaterialVideos(cue)) {
     if (seen.has(video.sha256)) continue;
     if (typeof workerData !== 'string') throw new Error('无法访问灯箱视频素材库');
@@ -27,6 +31,18 @@ async function videoAssets(project: LinkProject, document: string, id: number): 
 async function execute(request: ProjectDocumentRequest): Promise<ProjectDocumentResponse> {
   const envelope = { version: 1 as const, id: request.id };
   switch (request.kind) {
+    case 'inspect-package': {
+      const project = parseLinkProject(JSON.parse(request.content));
+      return { ...envelope, kind: 'package-inspected', ...inspectProjectPackage(request.source, project) };
+    }
+    case 'pack': {
+      const project = parseLinkProject(JSON.parse(request.content));
+      if (request.source) await videoAssets(project, request.source, request.id);
+      await exportProjectPackage(request.source, project, request.path, request.approved, copying(request.id));
+      return { ...envelope, kind: 'packed' };
+    }
+    case 'unpack':
+      return { ...envelope, kind: 'unpacked', path: await restoreProjectPackage(request.path, request.folder, copying(request.id)) };
     case 'open': {
       const opened = await projects.openDocument(request.path);
       for (const item of opened.project.rundown) for (const cue of item.pixelTrack?.cues ?? []) {

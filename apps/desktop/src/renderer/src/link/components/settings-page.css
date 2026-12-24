@@ -3,7 +3,6 @@
   .ma2-discovery-list { max-block-size: calc(var(--space-6) * 5); overflow: auto; }
   .app-workspace.settings-workspace { flex-direction: row; background: var(--color-page); }
   .settings-workspace > .app-main { position: relative; flex: 1 1 0; min-width: 0; background: var(--color-page); }
-  .settings-workspace .toast-stack { position: absolute; max-width: calc(100% - 32px); }
   .settings-workspace .content-scroll { padding: 0; scrollbar-gutter: stable; }
   .settings-workspace .connections-dialog { display: block; height: auto; }
   .settings-workspace .connections-content { overflow: visible; }

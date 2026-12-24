@@ -76,6 +76,7 @@ it('同一段音频从同一个起点开始，是控台上的同一首歌，放�
   // A different file from the same start is a real overlap.
   const other = structuredClone(value); other.rundown[1]!.referenceAudio!.sha256 = 'b'.repeat(64);
   expect(detail(other, 'drop')).toContain('和播放列表「正式演出」里的「drop.mp4」的 MTC 范围重叠');
+  expect(detail(other, 'drop')).toContain('节目照常播放');
   // The same audio from a start inside the song is a real overlap too.
   const later = structuredClone(value); later.rundown[1]!.playback!.mtcOffsetMs = 18_060_000;
   expect(detail(later, 'copy')).toContain('和播放列表「暖场」里的「drop.mp4」的 MTC 范围重叠');

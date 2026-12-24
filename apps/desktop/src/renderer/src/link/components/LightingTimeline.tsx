@@ -11,6 +11,7 @@ import { useKeyCommands } from '../keys/useKeyCommands';
 import { commandKeyLabel, useKeyNames } from '../stores/shortcut-store';
 import { removeLightingPoints, timelineClipboard } from './timeline-commands';
 import { usePlayheadValue, type EditorPlayhead } from './editor-playhead';
+import { useTimelineBox } from './timeline-marquee';
 import { LightingEventIndex } from './lighting-event-index';
 
 function groupStackedEvents(index: LightingEventIndex, pixelsPerSecond: number, cueNumbers: ReadonlyMap<string, string> | undefined): Map<string, LightingEvent[]> {
@@ -82,7 +83,7 @@ export function LightingHeadings(props: LightingTimelineProps & { durationMs: nu
   </>;
 }
 /** The document with one more timeline marker at a time, named by how many there are. */
-function withMarker(document: LightingDocument, startMs: number): LightingDocument {
+export function withMarker(document: LightingDocument, startMs: number): LightingDocument {
   return { ...document, markers: [...document.markers, { id: crypto.randomUUID(), name: `标记 ${document.markers.length + 1}`, startMs, endMs: null }] };
 }
 
@@ -109,7 +110,8 @@ function useActiveLightingClip(props: LightingTimelineProps & { playhead: Editor
   return { activeTrack, activeClip: selected ?? playingClip };
 }
 
-export function LightingLanes(props: LightingTimelineProps & { cueNumbers?: ReadonlyMap<string, string> | undefined; cueEndMs?: number; pixelsPerSecond: number; scrollLeft: number; viewportWidth: number; getPlaybackPosition?: () => number; playhead: EditorPlayhead; onSeek: (ms: number) => void; timeAtClientX: (x: number) => number }): JSX.Element {
+export function LightingLanes(props: LightingTimelineProps & { cueNumbers?: ReadonlyMap<string, string> | undefined; cueEndMs?: number; pixelsPerSecond: number; scrollLeft: number; viewportWidth: number; playhead: EditorPlayhead; onSeek: (ms: number) => void; timeAtClientX: (x: number) => number }): JSX.Element {
+  const box = useTimelineBox();
   const map = useMemo(() => new LightingTempoMap(props.document.tempos), [props.document.tempos]);
   const clipboard = useLightingClipboardStore((state) => state.clipboard);
   const [context, setContext] = useState<{ trackId: string; clipId: string; eventId: string | null; ms: number; x: number; y: number } | null>(null);
@@ -190,8 +192,6 @@ export function LightingLanes(props: LightingTimelineProps & { cueNumbers?: Read
     } } : {})
   } : {});
   const stampCaption = useStampCaption(props.onCreateCue !== undefined);
-  // M in the editor adds a marker at the playhead, as in 剪映 (K7; it added a lighting point before 0.5.9).
-  useKeyCommands('editor', !context && !props.detailOpen ? { 'marker.add': () => props.onChange(withMarker(props.document, props.getPlaybackPosition?.() ?? props.playhead.read()), '时间线打标记') } : {});
   return <>
     {!props.document.tracks.length ? <div className="timeline-lane lighting-empty-lane" style={{ order: props.rowOrder ?? 50 + (props.document.laneIndex ?? 0) * 100 }} /> : null}
     {activeTrack ? <div className="timeline-lane lighting-lane lighting-combined-lane" aria-label="灯光时间线" style={{ order: props.rowOrder ?? 50 + (props.document.laneIndex ?? 0) * 100 }} onClick={(event) => { if (event.target === event.currentTarget) { props.onSeek(props.snapTime?.(props.timeAtClientX(event.clientX)) ?? props.timeAtClientX(event.clientX)); props.onSelect(activeTrack.id, null); } }} onDoubleClick={(event) => {
@@ -225,7 +225,8 @@ export function LightingLanes(props: LightingTimelineProps & { cueNumbers?: Read
             const stack = stackedEvents.get(stored.id) ?? [stored];
             if (stack.length > 1 && drag?.event.id !== event.id && stackForeground(stack, stackedEvents, props.selectedEventId) !== event.id) return null;
             const position = { left: (ms - span.startMs) / 1000 * props.pixelsPerSecond };
-            return <button key={event.id} data-lighting-event={event.id} data-cue-id={marker ? stored.id : undefined} className={`lighting-timeline-point ${marker ? 'waveform-cue-point' : 'lighting-flag'} ${selectedIds.has(event.id) ? 'selected' : ''}`} aria-pressed={selectedIds.has(event.id)} aria-label={`灯光点 ${event.kind === 'ma2' ? event.label : event.kind === 'ma2-fader' ? `Master ${Number((event.level * 100).toFixed(6))}%` : event.kind}`} title={`${event.kind === 'ma2' ? `${event.label}${event.action === 'goto' ? ` · Cue ${event.cue}` : ''}` : event.kind === 'ma2-fader' ? `${event.label} · Alt 上下拖动调节百分比` : '灯光事件'} · ${(ms / 1000).toFixed(3)} 秒 · Ctrl 点击多选，拖动调整`} style={position}
+            const selected = box?.has('light:' + event.id) ?? selectedIds.has(event.id);
+            return <button key={event.id} data-box-key={'light:' + event.id} data-box-locked={track.locked} data-lighting-event={event.id} data-cue-id={marker ? stored.id : undefined} className={`lighting-timeline-point ${marker ? 'waveform-cue-point' : 'lighting-flag'} ${selected ? 'selected' : ''}`} aria-pressed={selected} aria-label={`灯光点 ${event.kind === 'ma2' ? event.label : event.kind === 'ma2-fader' ? `Master ${Number((event.level * 100).toFixed(6))}%` : event.kind}`} title={`${event.kind === 'ma2' ? `${event.label}${event.action === 'goto' ? ` · Cue ${event.cue}` : ''}` : event.kind === 'ma2-fader' ? `${event.label} · Alt 上下拖动调节百分比` : '灯光事件'} · ${(ms / 1000).toFixed(3)} 秒 · Ctrl 点击多选，拖动调整`} style={position}
               onClick={(input) => { input.stopPropagation(); if (input.detail === 0) {
                 const additive = input.ctrlKey || input.metaKey || input.shiftKey;
                 selectLightingPoint(props, selectedIds, track, clip, stored, additive);

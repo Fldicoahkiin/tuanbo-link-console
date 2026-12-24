@@ -6,13 +6,15 @@
 
 ## 顶栏和各处显示的状态
 
+0.5.34 起，临时提示和报错经 useAppNotices 汇集到 TitlebarNotices，显示在保存和一键连接的左侧。最新一条显示 5 秒，展开可阅读最近 30 条、逐条关闭或操作。状态栏、需要决定的对话框和表单校验仍保留原位。见 editor-ruler-notices.browser.spec.ts。
+
 2026-12-16，带软件控台的工程在顶栏和开播前检查共用 `status-center.ts` 的 `deskOutputStatus`。窗口只用 `apps/desktop/src/renderer/src/link/stores/desk-status-store.ts` 的命令结果和运行读数，不另开接口或轮询。本机已发送不代表灯具已响应。回归见 `apps/desktop/src/renderer/src/link/stores/desk-status-store.test.ts`。
 
 2026-12-03：工程有视频时，原片定位组件或已有场景集合需要升级，顶栏「视频」和设备连接页显示原因及「检查并修复组件」入口。画面已经在播时优先显示实际跟随状态。
 
 2026-12-16，0.5.31 恢复 VJ。旧工程保留灯箱数据，正式版关闭灯箱入口、设备检查和输出。
 
-2026-11-29 顶栏按播放主控显示 MIDI 状态。P1 以所选输入实际收到的时间码为准；联动台正式播放以控台读回区分灯光未按节目触发和无法确认。
+2026-12-24 顶栏按播放主控显示 MIDI 状态。P1 以所选输入实际收到的时间码为准。联动台正式播放已取得发送位置、暂时读不到控台时显示「时间码已发出」，原因留在运行日志。实际发送失败、断线或控台连续两次未按节目触发照常报错。见 `status-center.test.ts`。
 
 各主页面的标题栏沿侧栏右边线划分名称和编辑操作。四项连接状态完整显示名称和状态，空间较窄时分两行排列。
 
@@ -39,6 +41,12 @@
 素材库批量导入保留成功项，报告失败项。直接拖到时间线先串行准备，任何一项失败就不提交这组片段，以免后面的动作错位。已复制的文件可以在下次导入时校验复用。播放、切换工程或节目、修改工程期间不提交过期的拖入结果。OBS 准备失败保留工程并显示原因。回归见 `project-asset-files.test.ts`、`editor-media-import.test.ts`、`media-metadata-probe.test.ts`、`workspace-action-helpers.test.ts` 和 `media-audio-preparation.test.ts`。
 
 ## 内容时间线的放置、移动、修剪
+
+2026-12-25，编辑器和 VJ 可从任意轨道空白处或轨道下方开始框选。拖到视口边缘会继续滚动，之前选中的内容仍留在框内。按住 Ctrl 或 Shift 可加选，锁定的片段不参与。框选覆盖机位、素材、动作、音频片段、特效、转场、时间线标记、灯光点和软件控台场景。右击选中项保留整组，可以定位起止、取消选择或删除。单项沿用自己的菜单。删除混选内容只执行一条工程命令，音频处理失败时整组保留，Ctrl+Z 一步撤销。播放时音频只读，软件控台直出时不能删除软件控台场景。
+
+机位、素材和动作可成组复制、剪切、粘贴、创建副本或移到播放头。`placeClipBundleCommand` 按同一帧数整体平移，保留每条轨道内的间隔，复制时为 Cue 和动作分配新编号。框选与菜单见 `timeline-marquee.ts`、`useTimelineSelection.tsx`，回归见 `editor-selection.browser.spec.ts`、`editor-effects.browser.spec.ts` 和 `content-timeline.test.ts`。
+
+2026-12-24 播放中机位和素材仍可编辑。音频源被占用时，分割、修剪等操作置灰，悬停说明原因。菜单、工具栏和快捷键按 `insideAudioSegment` 取整到毫秒，播放头位于片段边缘时不重复切割。见 `timeline-commands.test.ts` 和 `useAudioEditor.test.ts`。
 
 2026-12-18，新增[舞台特效与编舞](./PICTURE_CHOREOGRAPHY.md)。自由放置时，新效果用推荐拍数按每拍半秒给初始时长，片尾不够就截短。旧效果沿用原时长。选择按拍放置时，只使用歌曲已有拍点，按最近一拍定位起点或爆发点，前后时长不足则提示。放置时将节拍位置随色块保存，之后不会自行改动已编排的节目。调时长会清掉旧的拍点映射。预设只保存效果层和时长，跨歌使用时重新选拍。右侧属性栏用原来的命令修改参数或关键帧。编辑器浏览器测试见 editor-picture.browser.spec.ts。
 
@@ -69,6 +77,10 @@ VJ 视频循环用同一条内容时间线命令放置。按帧算每次开始�
 `packages/core/src/content-timeline.ts`
 
 ## 拖动、修剪时落在哪
+
+0.5.34 起，编辑器的 BPM 条和标尺共用拖动定位。工具栏和 M 在播放头加标记，右键标尺在点击处加标记，播放中都用播放时钟。TimelineMarkers 的 editorMarkerActions 统一时间和去重，机位、素材和播放头吸附沿用 markerSnapPoints。见 editor-ruler-notices.browser.spec.ts。
+
+转场库只按搜索和分类筛选素材转场。选中机位时另列 OBS 场景转场，避免选中机位或 OBS 断开后素材列表消失。见 editor-resource-sidebar.browser.spec.ts。
 
 2026-12-12 更新。特效色块使用同一时间线吸附和拖动会话。拖动时最多一帧更新一次本地预览，松手执行一次工程命令，取消时清除预览。机位转场的右端调整时长。素材转场在属性栏调整时长。所属轨道锁定时均不能改。
 

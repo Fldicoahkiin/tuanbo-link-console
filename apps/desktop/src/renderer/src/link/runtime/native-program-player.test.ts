@@ -288,6 +288,20 @@ it('时间码短暂中断和 P1 一样按整帧继续，不标红；音频与时
   await f.player.dispose();
 });
 
+it('复制后同一时间段的节目仍由原生播放器按本曲起点发码，拖动定位不会重复提示冲突', async () => {
+  const f = fixture();
+  f.project.rundown[1]!.playback!.mtcOffsetMs = 480_000;
+  f.project.rundown[1]!.referenceAudio!.sha256 = 'b'.repeat(64);
+  await f.player.play('song-1');
+  expect(f.api.prepareNativePlayback.mock.calls[0]?.[0]).toMatchObject({ midiPortName: 'TEST', snapshot: { offsetMs: 480000 } });
+  expect(f.state()).toMatchObject({ status: 'playing', fault: null });
+  expect(f.state().notice).toContain('时间范围重叠');
+  await f.player.seek(3000);
+  expect(f.api.prepareNativePlayback.mock.calls[1]?.[0]).toMatchObject({ midiPortName: 'TEST', snapshot: { offsetMs: 480000, positionMs: 3000 } });
+  expect(f.deps.notice.mock.calls.filter(([message]) => String(message).includes('时间范围重叠'))).toHaveLength(1);
+  await f.player.dispose();
+});
+
 it('随时可播放：开播检查不过的歌照发本曲起始码的时间码，只提示不标红；同曲定位不重复提示；没有灯光工作的歌不提示（2026-10-26）', async () => {
   const f = fixture(), lighting = createLightingDocument();
   lighting.ma2Bindings = [{ id: 'binding', timecode: 2, name: '音频 0', readAt: '2026-10-22T00:00:00.000Z', sourceXml: '<MA/>', baselineTracks: [], mappings: [], playback: 'editable', timeOriginMs: 480000 }];

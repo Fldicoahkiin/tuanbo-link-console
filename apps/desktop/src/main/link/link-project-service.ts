@@ -38,8 +38,8 @@ import {
 export const REFERENCE_AUDIO_CONTAINER_EXTENSIONS: ReadonlySet<string> = MEDIA_EXTENSIONS.video;
 /** The waveform worker's output limit, and room for that many peaks as JSON. */
 const MAX_WAVEFORM_PEAKS = 500_000;
-const MAX_WAVEFORM_CACHE_BYTES = 16 * 1024 * 1024;
-const waveformPeaksSchema = z.array(z.number().finite().min(-1).max(1)).min(1).max(MAX_WAVEFORM_PEAKS);
+export const MAX_WAVEFORM_CACHE_BYTES = 16 * 1024 * 1024;
+export const waveformPeaksSchema = z.array(z.number().finite().min(-1).max(1)).min(1).max(MAX_WAVEFORM_PEAKS);
 /**
  * `<sha>.json` stays a bare array of peaks, the format 0.5.8 reads: it is the rollback installer, and it refuses
  * anything else as 波形缓存结构无效. Before 2026-11-11 a cache could hold another song's peaks (the home player
@@ -232,6 +232,15 @@ export class LinkProjectService {
       if (isErrorWithCode(error, 'ENOENT')) return null;
       throw error;
     }
+  }
+
+  async portableWaveform(projectPath: string, sha256: string): Promise<WaveformCacheEntry | null> {
+    assertSha256(sha256);
+    const path = waveformCachePath(projectPath, sha256);
+    for (const file of [path, waveformSourcePath(path)]) {
+      await assertRealPathInside(dirname(resolve(projectPath)), file, '波形缓存指向工程文件夹之外，无法打包');
+    }
+    return this.loadWaveformCache(projectPath, sha256);
   }
 
   /** Only a caller that checked the decoded file against `sha256` may pass `sourceVerified: true`. */
@@ -566,7 +575,7 @@ export async function resolveProjectAssetFiles(projectPath: string, relativePath
 
 /** Follows symbolic links and junctions. A path that does not exist yet is
  * judged by its nearest existing parent, the folder it would be created in. */
-async function assertRealPathInside(folder: string, path: string, refusal: string): Promise<void> {
+export async function assertRealPathInside(folder: string, path: string, refusal: string): Promise<void> {
   const [realFolder, realPath] = await Promise.all([realpath(folder), realpathOfNearestExisting(path)]);
   if (!isInsideFolder(realFolder, realPath)) throw new Error(refusal);
 }

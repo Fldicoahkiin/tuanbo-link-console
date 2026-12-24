@@ -1,6 +1,6 @@
-import { useEffect, useState, type DragEvent, type PointerEvent } from 'react';
+import { useState, type DragEvent, type PointerEvent } from 'react';
 import { dragLibraryEffect } from './PictureLibrary';
-import { ArrowLeftToLine, ArrowRightToLine, CopyPlus, Eye, EyeOff, MousePointer2, ScissorsLineDashed, Scissors, Trash2 } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, CopyPlus, Eye, EyeOff, MapPinPlus, MousePointer2, ScissorsLineDashed, Scissors, Trash2 } from 'lucide-react';
 import { commandKeyLabel } from '../stores/shortcut-store';
 import type { useBladeTool } from './useBladeTool';
 import { type MtcFrameRate } from '@tb/schema';
@@ -12,9 +12,8 @@ import { DanceControls } from './DanceControls';
 import { PictureParameters, PictureType } from './PictureProperties';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { useFrameValue } from './useFrameValue';
-import { intersects, selectionRectangle, type Point, type Rectangle } from './program-grid-geometry';
-import { useDragEdgeScroll } from './useDragEdgeScroll';
-import { useDragSession, useFramedDrag } from './useDragSession';
+import { useTimelineBox } from './timeline-marquee';
+import { useDragSession } from './useDragSession';
 import { blockTitle, draggedSpan, type Block, type Edge, type PictureRows, type Span } from './picture-tracks';
 import './picture-tracks.css';
 
@@ -60,70 +59,10 @@ type TimelineProps = {
   focus: () => void; seek: (ms: number) => void; snapAt: (ms: number) => number;
 };
 
-type Box = { rect: Rectangle | null; keys: string[]; start: Point };
-
-function useEffectBox({ panel, scale, focus, seek }: TimelineProps) {
-  const box = useFramedDrag<Box, Point>();
-  const { follow, stop } = useDragEdgeScroll(box.move);
-  const active = !!box.drag;
-  useEffect(() => { if (!active) stop(); }, [active, stop]);
-  const pointer = (event: PointerEvent) => ({ x: event.clientX, y: event.clientY });
-  const handlers = {
-    onPointerDown(event: PointerEvent<HTMLDivElement>) {
-      if (event.target !== event.currentTarget || event.button !== 0 || !event.isPrimary) return;
-      const content = event.currentTarget.parentElement;
-      if (!content) return;
-      event.preventDefault();
-      focus();
-      const area = content.getBoundingClientRect();
-      const start = { x: event.clientX - area.left, y: event.clientY - area.top };
-      const base = event.ctrlKey || event.metaKey || event.shiftKey ? [...panel.selectedKeys] : [];
-      const targets = panel.rows.flatMap((row, index) => {
-        if (row.kind !== 'effect' || row.locked) return [];
-        const lane = content.querySelector<HTMLElement>('[data-effect-row="' + index + '"]')?.getBoundingClientRect();
-        if (!lane) return [];
-        return row.blocks.filter(block => !block.locked).map(block => ({
-          key: block.key, top: lane.top - area.top, height: lane.height,
-          left: block.start * scale / 1000, width: Math.max(4, block.duration * scale / 1000)
-        }));
-      });
-      box.begin(event, { start, rect: null, keys: base }, {
-        target(initial, point) {
-          const bounds = content.getBoundingClientRect();
-          const rect = selectionRectangle(start, {
-            x: Math.min(bounds.width, Math.max(0, point.x - bounds.left)),
-            y: Math.min(bounds.height, Math.max(0, point.y - bounds.top))
-          });
-          if (Math.max(rect.width, rect.height) < 3) return initial;
-          const keys = new Set(base);
-          for (const target of targets) if (intersects(rect, target)) keys.add(target.key);
-          return { start, rect, keys: [...keys] };
-        },
-        drawn: frame => JSON.stringify(frame.rect)
-      });
-    },
-    onPointerMove(event: PointerEvent<HTMLDivElement>) {
-      if (!event.isPrimary || !box.current()) return;
-      const viewport = event.currentTarget.closest<HTMLElement>('.timeline-viewport');
-      if (viewport) follow(viewport, pointer(event));
-      box.move(pointer(event));
-    },
-    onPointerUp(event: PointerEvent<HTMLDivElement>) {
-      if (!event.isPrimary || event.button !== 0 || !box.current()) return;
-      stop();
-      const result = box.release(pointer(event));
-      if (!result) return;
-      panel.selectEffects(result.keys);
-      if (!result.rect) seek(result.start.x * 1000 / scale);
-    },
-    onPointerCancel() { if (box.current()) { stop(); box.end(); } }
-  };
-  return { handlers, rect: box.drag?.rect, selection: box.drag?.rect ? new Set(box.drag.keys) : panel.selectedKeys };
-}
 
 export function PictureLanes(props: TimelineProps) {
   const { panel, view, scale } = props;
-  const box = useEffectBox(props);
+  const box = useTimelineBox();
   const drop = (locked: boolean) => (event: DragEvent<HTMLElement>) => {
     dragLibraryEffect(event, panel, scale, locked, props.focus);
   };
@@ -131,17 +70,13 @@ export function PictureLanes(props: TimelineProps) {
     <div key={row.renderKey ?? row.id} data-effect-row={row.kind === 'effect' ? index : undefined} className="timeline-lane picture-lane" data-locked={row.locked} style={{ order: props.positions?.get(row.id) ?? 900000 + index }} data-kind={row.kind}
       onDragOver={row.kind === 'effect' ? drop(row.locked) : undefined} onDrop={row.kind === 'effect' ? drop(row.locked) : undefined}
       onDragLeave={event => event.currentTarget.style.removeProperty('--effect-x')}
-      onContextMenu={event => event.preventDefault()} {...(row.kind === 'effect' ? box.handlers : { onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
-        if (event.button !== 0 || event.target !== event.currentTarget) return;
-        props.focus();
-        props.seek((event.clientX - event.currentTarget.getBoundingClientRect().left) * 1000 / scale);
-      } })}>
+      >
       {row.kind === 'effect' && <span className="clip-effect-preview" aria-hidden="true" />}
       {row.blocks.map(block => (panel.selected?.key === block.key || (block.start * scale / 1000 <= view.left + view.width + 100 &&
-        (block.start + block.duration) * scale / 1000 >= view.left - 100)) ? <PictureBlock key={block.key} {...props} block={block} selected={box.selection.has(block.key)} /> : null)}
+        (block.start + block.duration) * scale / 1000 >= view.left - 100)) ? <PictureBlock key={block.key} {...props} block={block} selected={box?.has('block:' + block.key) ?? panel.selectedKeys.has(block.key)} /> : null)}
     </div>)}
-    {props.newLayer && <TimelineNewLayerDrop {...props.newLayer} selection={panel.rows.some(row => row.kind === 'effect') ? box.handlers : undefined} />}
-    {box.rect && <div className="effect-selection-box" aria-hidden="true" style={box.rect} />}
+    {props.newLayer && <TimelineNewLayerDrop {...props.newLayer} />}
+
   </>;
 }
 
@@ -176,7 +111,7 @@ function PictureBlock({ panel, block, rate, scale, focus, seek, snapAt, selected
     session.end();
     if (next.duration !== block.duration || next.start !== block.start) panel.change(block, next);
   };
-  return <button type="button" className="picture-block" title={title + ' · ' + (span.duration / 1000).toFixed(2) + ' 秒'}
+  return <button type="button" className="picture-block" data-box-key={'block:' + block.key} data-box-locked={block.locked} title={title + ' · ' + (span.duration / 1000).toFixed(2) + ' 秒'}
     aria-label={title} aria-pressed={selected} data-muted={block.disabled || block.trackHidden} data-held={!!draft}
     style={{ left: span.start * scale / 1000, width: span.duration * scale / 1000 }}
     onPointerDown={event => {
@@ -207,17 +142,21 @@ function PictureBlock({ panel, block, rate, scale, focus, seek, snapAt, selected
   </button>;
 }
 
-export function EditButtons({ keys, active, tool }: { keys: KeyHandlers; active: boolean; tool: ReturnType<typeof useBladeTool> }) {
+export function EditButtons({ keys, active, tool, deleteHint }: { keys: KeyHandlers; active: boolean; tool: ReturnType<typeof useBladeTool>; deleteHint?: string | undefined }) {
   return <div className="picture-edit-buttons">
     <IconButton size="sm" icon={MousePointer2} label="选择工具" title={'选择工具 ' + commandKeyLabel('edit.pointer', 'editor')}
       aria-pressed={!tool.blade} onClick={tool.pointer} />
     <IconButton size="sm" icon={ScissorsLineDashed} label="分割工具" title={'分割工具 ' + commandKeyLabel('edit.blade', 'editor') + '，点击素材分割'}
       aria-pressed={tool.blade} onClick={tool.cut} />
+    {keys['marker.add'] && <IconButton size="sm" icon={MapPinPlus} label="打点"
+      title={'在播放头打点 ' + commandKeyLabel('marker.add', 'editor') + '，也可右键点击标尺'}
+      onClick={() => keys['marker.add']?.({ target: null, global: () => undefined })}
+      onContextMenu={event => { event.preventDefault(); keys['marker.add']?.({ target: null, global: () => undefined }); }} />}
     {([
       ['edit.split', '分割', Scissors], ['edit.trimLeft', '向左修剪至播放头', ArrowLeftToLine],
       ['edit.trimRight', '向右修剪至播放头', ArrowRightToLine], ['edit.duplicate', '创建副本', CopyPlus],
       ['edit.delete', '删除所选片段', Trash2]
-    ] as const).map(([id, label, icon]) => <IconButton key={id} label={label} title={id === 'edit.split' ? '在播放头分割 ' + commandKeyLabel(id, 'timeline') : label} size="sm" icon={icon} disabled={!active || !keys[id]}
+    ] as const).map(([id, label, icon]) => <IconButton key={id} label={label} title={id === 'edit.split' ? '在播放头分割 ' + commandKeyLabel(id, 'timeline') : id === 'edit.delete' ? deleteHint ?? label : label} size="sm" icon={icon} disabled={!active || !keys[id]}
       onClick={() => keys[id]?.({ target: null, global: () => undefined })} />)}
   </div>;
 }

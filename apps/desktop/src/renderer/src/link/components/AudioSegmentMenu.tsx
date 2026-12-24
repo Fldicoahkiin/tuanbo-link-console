@@ -1,4 +1,5 @@
 import { Scissors, SlidersHorizontal, Trash2, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { insideAudioSegment } from '@tb/core/link';
 import type { AudioSegment } from '@tb/schema';
 import { Menu, MenuItem, MenuSeparator } from '../ui';
 import { usePlayheadMs, type EditorPlayhead } from './editor-playhead';
@@ -10,7 +11,7 @@ export function AudioSegmentMenu({ x, y, segment, playhead, disabled, onClose, o
 }): JSX.Element {
   // Open for a moment: it follows the playhead every frame, as it did before (0.5.9 E2).
   const playheadMs = usePlayheadMs(playhead);
-  const inside = playheadMs > segment.startMs && playheadMs < segment.startMs + segment.durationMs;
+  const inside = insideAudioSegment(segment, playheadMs);
   const run = (action: () => void): void => { onClose(); action(); };
   return <Menu x={x} y={y} label="音频片段菜单" onClose={onClose}>
     <MenuItem icon={SlidersHorizontal} disabled={disabled} onSelect={() => run(onEdit)}>编辑片段</MenuItem>

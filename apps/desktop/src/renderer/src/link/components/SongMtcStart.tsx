@@ -52,7 +52,7 @@ export function songMtcView(project: LinkProject, item: RundownItem, allocationE
       const origin = `本曲 MTC 起点为 ${code}`;
       const warnings: string[] = [];
       const others = overlapsOf(project).get(item.id);
-      if (others) warnings.push(`和${songMtcOverlapNames(project, item, others).join('、')}的 MTC 范围重叠，控台无法按这段时间码区分两首歌，请改开其中一首的起点`);
+      if (others) warnings.push(`和${songMtcOverlapNames(project, item, others).join('、')}的 MTC 范围重叠。节目照常播放，控台可能同时触发其他灯光。需要分开时请调整其中一首的起点`);
       const own = item.lighting?.consoleSong;
       if (own?.timecode && own.timecode.offset !== consoleFrames(reading.startMs)) warnings.push(`控台 Timecode ${own.timecode.number} 的起点还是 ${formatMtcStart(own.timecode.offset * 1000 / 30, frameRate)}，下次同步改成 ${code}`);
       const status = item.referenceAudio ? statusOf(project, item.id) : { state: 'unmatched' as const, reason: null };

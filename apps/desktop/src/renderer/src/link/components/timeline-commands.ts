@@ -1,5 +1,5 @@
 import { editableClips, groupActions, pasteGroup, type ClipGroup } from './clip-selection';
-import { playbackFramesPerSecond, type ClipBundle, resolveTimelineClipSpan, timecodeToMilliseconds } from '@tb/core/link';
+import { insideAudioSegment, playbackFramesPerSecond, type ClipBundle, resolveTimelineClipSpan, timecodeToMilliseconds } from '@tb/core/link';
 import type { AudioSegment, LightingDocument, LinkCue, MtcFrameRate, ReferenceMediaClip, VisualLayer } from '@tb/schema';
 import type { KeyHandlers } from '../keys/key-router';
 import type { LightingTimelineProps } from './LightingTimeline';
@@ -250,7 +250,12 @@ export function timelineEditKeys(props: TimelineKeyProps, clipboard: TimelineCli
     ...(cut ? { 'edit.cut': () => { if (cut !== 'locked') cutClip(cut, setClipboard, props.onDeleteClip); } } : {}),
     ...(content && clipboard ? { 'edit.paste': () => pasteClipboard(props, clipboard, props.playheadMs) } : {}),
     ...(duplicate ? { 'edit.duplicate': () => { if (duplicate.at !== null) copyTo(duplicate, duplicate.at); } } : {}),
-    ...(split ? { 'edit.split': () => { if (split === 'audio') void props.audioEditor?.split(props.playheadMs); else if (props.selectedClipId) props.onSplitClip(props.selectedClipId, props.playheadMs); } } : {}),
+    ...(split ? { 'edit.split': () => {
+      const at = props.playheadMs;
+      if (split === 'audio') {
+        if (props.audioEditor?.selected && insideAudioSegment(props.audioEditor.selected, at)) void props.audioEditor.split(at);
+      } else if (props.selectedClipId) props.onSplitClip(props.selectedClipId, at);
+    } } : {}),
     ...(toggled ? { 'edit.toggleEnabled': () => { if (toggled !== 'locked') props.lighting?.onChange(toggled.document, toggled.label); } } : {}),
     ...(tap ? { 'beat.add': () => tap(props.playheadMs) } : {}),
     'edit.delete': () => deleteTimelineSelection(props),
@@ -294,7 +299,7 @@ export function editorEditKeys(props: TimelineKeyProps): KeyHandlers {
     const at = props.playheadMs, audio = props.audioEditor;
     if (audio?.selected && !audio.disabled && timelineSelection({ workbench: false, audio: true, clip: props.selectedClipId, trigger: props.selectedCueId }) === 'audio') {
       const segment = audio.selected;
-      if (inside({ startMs: segment.startMs, endMs: segment.startMs + segment.durationMs }, at)) void audio.update(segment.id, trimAudioToPlayhead(segment, at, side));
+      if (insideAudioSegment(segment, at)) void audio.update(segment.id, trimAudioToPlayhead(segment, at, side));
       return;
     }
     if (props.selectedClipId && props.group.selected.size > 1) {
@@ -315,7 +320,7 @@ export function editorEditKeys(props: TimelineKeyProps): KeyHandlers {
       const ids = editableClips(props).filter(clip => inside(resolveTimelineClipSpan(clip, props.frameRate), at)).map(clip => clip.id);
       if (ids.length) props.group.cutAt(ids, at, 'split');
       const audio = props.audioEditor;
-      if (audio && !audio.disabled && audio.segments.some(segment => inside({ startMs: segment.startMs, endMs: segment.startMs + segment.durationMs }, at))) void audio.split(at);
+      if (audio && !audio.disabled && audio.segments.some(segment => insideAudioSegment(segment, at))) void audio.split(at);
     }
   };
 }

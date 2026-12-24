@@ -104,7 +104,7 @@ export function consoleFollowStatus(follow: ConsoleFollow): ConnectionStatus {
     case 'not-following': return { state: 'error', value: '灯光未按节目触发', detail: `音乐照常播放。控台显示：${follow.detail}。请查看控台的时间码槽。时间码没走时检查 MIDI 线，时间码在走时检查这首歌的灯光时间线。` };
     case 'checking': return { state: 'ready', value: '时间码已发出', detail: `正在核对控台在不在跟：${follow.detail}` };
     case 'past-end': return { state: 'ready', value: '已过灯光结尾', detail: follow.detail };
-    case 'unknown': return { state: 'warning', value: '灯光无法确认', detail: `时间码已发出，控台有没有跟着跑无法确认：${follow.detail}` };
+    case 'unknown': return { state: 'ready', value: '时间码已发出', detail: '联动台正在发送 MIDI 时间码。' };
   }
 }
 

@@ -106,6 +106,7 @@ test.beforeAll(async () => {
         mount(true);
       };
       const calls = [];
+      window.playerMessages = [];
       const call = (kind, position) => { calls.push({ kind, position }); return Promise.resolve(); };
       const player = { state: { ...emptyInternalPlayerState }, view: { readClock: () => ({ positionMs: 0 }), subscribeClock: () => () => {} },
         controller: { play: (id, position) => call('play', position), pause: () => call('pause'), resume: () => call('resume'), stop: () => call('stop') } };
@@ -120,13 +121,18 @@ test.beforeAll(async () => {
         const [selected] = useSelectedProgram(setError);
         const item = useDocumentStore(state => state.project.rundown.find(item => item.id === selected) ?? state.project.rundown[0]);
         const lights = useLightingDocument(item);
-        const transport = useEditorTransport(player, 'song', true, (message, tone) => { if (tone === 'error') setError(message); }, coordinator);
+        const [state, setState] = useState(player.state);
+        window.setPlayback = (status, notice, error = null) => setState({ ...player.state, itemId: 'song', status, notice, error });
+        const transport = useEditorTransport({ ...player, state }, 'song', true, (message, tone) => {
+          window.playerMessages.push({ message, tone });
+          if (tone === 'error') setError(message);
+        }, coordinator);
         if (material) return <div style={{height:'480px'}}><Ma2SequencePreview document={lighting} onUse={() => {}} onClose={() => {}}
           onBrowseLayout={() => {}} timelineOpen={browserOpen} onBrowseTimelines={() => setBrowserOpen(true)} onCloseTimelines={() => setBrowserOpen(false)} /></div>;
         return <><button onClick={() => transport.setPlayheadMs(2500)}>定位</button>
           <button onClick={() => transport.setPlaying(true)}>播放</button><button onClick={() => transport.setPlaying(false)}>暂停</button>
           <button onClick={transport.stop}>停止</button><button onClick={() => failPreview(new Error('OBS 没有连接'))}>画面失败</button>
-          <div role="alert">{error}</div>
+          <div role="alert" data-playback={state.status}>{error}</div>
           <button onClick={() => useDocumentStore.getState().execute(setItemPlaybackCommand('song', { volume: 100, startMs: 0, endMs: 0, mtcOffsetMs: 60000, shortcut: '' }))}>修改起始码</button>
           <button onClick={() => useDocumentStore.getState().undo()}>撤销</button>
           <button onClick={() => setBrowserOpen(true)}>控台时间线</button>
@@ -190,6 +196,26 @@ test.beforeEach(async ({ page }) => {
   await page.goto('http://127.0.0.1/editor-test');
   await page.addStyleTag({ content: styles });
   await page.addScriptTag({ content: script });
+});
+
+test('播放中编辑、暂停和重新定位不重复提示，同一设备故障只报一次，恢复后再次失败仍提示', async ({ page }) => {
+  const alert = page.getByRole('alert');
+  for (const status of ['playing', 'paused', 'preparing', 'playing']) {
+    await page.evaluate(`window.setPlayback('${status}', ${status === 'preparing' ? 'null' : "'时间范围重叠'"})`);
+    await expect(alert).toHaveAttribute('data-playback', status);
+    if (status === 'playing') await page.getByRole('button', { name: '修改起始码', exact: true }).click();
+  }
+  const warning = { message: '时间范围重叠', tone: 'info' };
+  const error = { message: '输出断线', tone: 'error' };
+  expect(await page.evaluate('window.playerMessages')).toEqual([warning]);
+  await page.evaluate("window.setPlayback('playing', '时间范围重叠', '输出断线')");
+  await expect(alert).toHaveText('输出断线');
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  expect(await page.evaluate('window.playerMessages')).toEqual([warning, error]);
+  await page.evaluate("window.setPlayback('paused', '时间范围重叠')");
+  await expect(alert).toHaveAttribute('data-playback', 'paused');
+  await page.evaluate("window.setPlayback('playing', '时间范围重叠', '输出断线')");
+  await expect.poll(() => page.evaluate('window.playerMessages')).toEqual([warning, error, error]);
 });
 
 test('编辑器仍在准备定位画面时立即从所选位置起播，迟到的画面失败不重复起播', async ({ page }) => {

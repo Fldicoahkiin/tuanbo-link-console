@@ -127,6 +127,12 @@ describe('剪贴板和编辑键（04 设计 3.3 b）', () => {
     const calls: string[] = [];
     timelineEditKeys(props(calls, { audioEditor: audioEditor(calls), selectedClipId: '片段' }), null, () => undefined)['edit.split']?.({ target: null, global: () => undefined });
     expect(calls).toEqual(['分割音频 在 1000']);
+    for (const playheadMs of [499, 500.4, 2499.8, 2500]) {
+      const input = props(calls, { audioEditor: audioEditor(calls), playheadMs });
+      timelineEditKeys(input, null, () => undefined)['edit.split']?.({ target: null, global: () => undefined });
+      editorEditKeys(input)['edit.trimRight']?.({ target: null, global: () => undefined });
+    }
+    expect(calls).toEqual(['分割音频 在 1000']);
   });
 });
 

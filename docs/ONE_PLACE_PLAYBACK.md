@@ -12,6 +12,8 @@
 
 ## 开一首歌做什么
 
+2026-12-24，`programStart` 把有效的时间线重叠或间隔过短作为黄色提醒。播放和定位继续使用本曲的 MIDI 时间码，定位不重复弹出提醒。由 `program-start.test.ts` 和 `native-program-player.test.ts` 核对。
+
 2026-12-14，首页按当前素材清单查找能恢复原声的视频。关闭原声的片段仍排除，恢复时仍按原片段顺序处理。节目筛选、多选与拖动共用当前列表的顺序。见 workspace-actions.test.ts。
 
 2026-12-14，开播检查只在本次检查内按素材编号和 OBS 名称查找，场景项和滤镜仍分别按所属场景或来源核对。接手预备画面时，每批最多核对四个文件的大小、修改时间、变更时间和文件编号。任一文件改变或节目被取消就不开始下一批。播放中已跳过的 Cue 只在清单变化时生成只读副本。见 link-preflight.test.ts、obs-media-preload.test.ts 和 cue-runtime.test.ts。
@@ -44,7 +46,7 @@
 
 音乐前进时，只有播放器发码计数增加才更新“已发送”的位置。连续两次看到音乐前进、距上次发码或起播已达 250 ms 且计数没变时，提示并记录一次，收到新发送后清除本条提示。这个判断只用于显示，无权重开发码或补发动作。正常播放时同一次声卡读数的时间码和节目位置一起通知，机位和动作 MIDI 仍直接用原生时钟。见 `native-timecode-output.ts` 和 `native-program-player.test.ts`。
 
-2026-11-23，操作员须修正两首时码首尾过近的安排。正常播放按钮从现有工程和最近一次控台核对结果判断，本曲已知间隔不足时停用本次灯光 MTC 并明确提示，音频与画面仍可播放。间隔按 `packages/core/src/ma2-mtc-selection.ts` 的规则计算，由 `packages/core/src/program-start.test.ts` 核对。
+2026-12-24 更新 11 月 23 日的规则。联动台播放从当前工程和最近一次控台核对结果查找同槽时段。区间重叠、首尾过近只提示控台可能同时触发其他灯光。无效起点、跨日、控台时段无法读取、选曲轨循环触发仍停发本曲 MTC，音频与画面可播放。间隔按 `packages/core/src/ma2-mtc-selection.ts` 的规则计算，由 `packages/core/src/program-start.test.ts` 核对。
 
 2026-11-17 用户要求：歌曲及控台时间线的 MTC 起始码输入、显示只保留 `时:分:秒`，解析/格式化统一用 `mtc-timecode.ts` 的 `parseMtcStart` / `formatMtcStart`，允许中文冒号和六位数字。实际 MIDI MTC 和 Cue 定位继续保留工程帧率；29.97 DF 的整分钟使用该秒首个有效帧。既有精确起点不因显示或只改时间线名称而重写。输入草稿复用 `useFieldDraft`，外部起点更新不重建输入框、不丢焦点，换歌才重置；是否可改仍由 `showGate('song.audio.edit')` 决定并显示等待原因。回归：`mtc-timecode.test.ts`、`apps/desktop/test-e2e/mtc-start.browser.spec.ts`。
 
@@ -124,6 +126,8 @@
 主进程 `apps/desktop/src/main/link/native-program-service.ts`（2026-11-11）：一个窗口页面一个长期的节目，页面第一次打开时检查授权，之后每一路输出照旧各自过授权。修改只经 `link:native-program-document` 送新的一版（界面 `runtime/program-document-feed.ts`）：一次只有一个在路上；开歌前先送最新一版，上一次没送进去的也在这时再送一次，别的时候不自己重送。一版只带改过的歌、删掉的歌、顺序和工程自己的字段（`packages/core/src/project-version-change.ts`，按是不是同一个对象来比），主进程只拼在它手里最新的那一版上，对不上就答复重送、界面整份送一次；增量和整份过同一套检查（每首歌和工程字段的 schema、整个工程的关系、和打开节目一样的文件检查）。整份在自己的 worker 里编码（`stores/project-codec.ts` 的 `programDocumentCodec`），不和保存排队。会开歌的控制等它前面的版本，停止和复位不等、并让还在等的开歌作废（主进程 `entry.turn`、界面 `turn`；哪些算开歌只在 `packages/schema/src/native-program.ts` 的 `nativeProgramStartsSong`）。拿着歌时新的一版当场用上，哪些马上生效见下一行。版本按 (sessionId, revision) 认，节目事件带着最新的版本和画面在播的版本（`pictureVersion`），窗口靠它知道在播哪一版（`program-attachment.ts`）；事件序号由服务统一往上数，同一页换了节目也接得上。播放器上的选择不随修改变；声卡按一轮播放固定（`packages/core/src/native-program-player.ts` 的 `runOutput`）。只有换工程或路径、上次打开失败、退出取消以后才重新打开节目，别处不再因为工程变了就关掉重开（`program-session-rules.test.ts` 守着）
 
 ## 拿着歌时改工程
+
+2026-12-24，编辑器只在片段上标记待生效的机位和素材。无法确认在播版本或输出失败仍有提示。同一首歌持续存在的通知不随定位或继续播放重复弹出。暂停后修改源音频时，先停止一次，待播放器和节目状态均释放后再提交，超过两秒仍未释放则提示并保留原片段。见 `PendingPictureNotice.test.ts` 和 `useAudioEditor.test.ts`。
 
 编辑器播放中拖动标尺只改变屏幕上的播放头，松手后按一次落点。使用本地音乐试听时，音频确认新位置后，已有画面会话从这里开始新一遍，略过跳过的点动作。向回定位后，后续机位和点动作照常按时间线执行。联动台主控从声卡确认的采样位置恢复音乐和时间码，OBS 可以同时准备这个位置的画面。暂停定位仍停在所选位置。回归见 `obs-program-session.test.ts`、`native-obs-host.test.ts` 和 `timeline-playhead.spec.ts`。
 

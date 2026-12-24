@@ -9,8 +9,8 @@ import { itemNeedsObs } from './obs-program-snapshot';
  * 2026-10-26: a song plays whenever the operator starts it, finished or not, and nothing holds it
  * back). A song without audio cannot start because there is nothing to play; `nativeProgramSnapshot`
  * throws for it. Everything else is an output that joins or does not:
- * - `allowMtc`: send the song's MTC when its origin is valid and the known ranges allow it.
- *   The audio still plays when lighting is blocked; `warnings` explains how to correct it;
+ * - `allowMtc`: send valid MTC even when song ranges overlap. A bad origin, unreadable range
+ *   or a track triggering the selector itself disables timecode, while audio still plays;
  * - `picture`: an authored picture ('wait') gets its full preparation and reports failure in red.
  *   It can join music already playing. An optional picture gets one second;
  * - `warnings`: the start check, shown with the playing song.
@@ -35,7 +35,8 @@ export function programStart(project: LinkProject, itemId: string, options: {
   const warnings: string[] = [];
   for (const warning of [check, prepared.notice]) if (warning && !warnings.some(shown => shown.includes(warning))) warnings.push(warning);
   const item = project.rundown.find(song => song.id === itemId)!;
-  const gap = prepared.allowMtc && playbackMtcGapProblem(project, item, prepared.snapshot.offsetMs, prepared.snapshot.endMs, options.deskRanges);
-  if (gap) warnings.push(`${gap}。修正前只播放音乐和画面，灯光时间码已停用。`);
-  return { snapshot: prepared.snapshot, allowMtc: prepared.allowMtc && !gap, picture: itemNeedsObs(project, itemId) ? 'wait' : 'optional', warnings };
+  const issue = prepared.allowMtc ? playbackMtcGapProblem(project, item, prepared.snapshot.offsetMs, prepared.snapshot.endMs, options.deskRanges) : null;
+  if (issue?.kind === 'invalid') warnings.push(`${issue.message}。修正前只播放音乐和画面，灯光时间码已停用。`);
+  if (issue?.kind === 'timing' && options.check) warnings.push(`${issue.message}。时间码照常发送，控台可能同时触发其他灯光。`);
+  return { snapshot: prepared.snapshot, allowMtc: prepared.allowMtc && issue?.kind !== 'invalid', picture: itemNeedsObs(project, itemId) ? 'wait' : 'optional', warnings };
 }

@@ -94,6 +94,7 @@
   }
   .picture-library .picture-target { border-bottom: 1px solid var(--color-separator); }
   .picture-library .picture-target > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .picture-target .jump-to-cuts.ui-button { padding-inline: var(--space-half); color: var(--color-accent); font-size: var(--type-caption); }
   .editor-resource-sidebar .picture-search { margin-block: var(--space-half) 0; }
   .picture-search .ui-select select {
     line-height: 1.4; font-size: var(--type-caption); min-height: 0; height: var(--space-3);

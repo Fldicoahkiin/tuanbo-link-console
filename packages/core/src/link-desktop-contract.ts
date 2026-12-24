@@ -46,6 +46,7 @@ export type LinkDesktopBridgeApi = Omit<LinkDesktopApi, 'pickOpenProject' | 'ope
   /** `defaultPath` suggests a location when the save dialog opens (path null); `backupOriginal` keeps the
    * file as it was before the first save after an in-memory upgrade. */
   saveProjectDocument(path: string | null, content: string, options?: { defaultPath?: string; backupOriginal?: boolean }): Promise<string | null>;
+  exportProjectPackage(path: string | null, content: string): Promise<string | null>;
   resolveRecoveryCopyDocument(payload: import('@tb/schema').RecoveryCopyQuery): Promise<{ version: 1; content: string } | null>;
 };
 

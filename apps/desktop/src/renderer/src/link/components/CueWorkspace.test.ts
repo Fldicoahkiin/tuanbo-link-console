@@ -6,10 +6,13 @@ import { emptyInternalPlayerState, moveContentCommand, withContentTimeline } fro
 import { useDocumentStore } from '../stores/document-store';
 import { PlayerViewStore } from '../stores/player-view-store';
 import { CueWorkspace } from './CueWorkspace';
+import { PendingPictureNotice, pictureWarning } from './PendingPictureNotice';
 import type { ProjectPlayer } from './ProjectPlayerControls';
 
 // The editor drawn once on the server, as the window first draws it, from the player that useInternalPlayer
-// hands LinkApp: what reaches the tracks and the line above them (review: the wiring had no test).
+// hands LinkApp: what reaches the tracks and the header notification.
+// Effects do not run on the server. Inspect the props reaching the real, unmodified notifier.
+vi.mock('./PendingPictureNotice', { spy: true });
 vi.hoisted(() => {
   const saved = new Map<string, string>();
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => saved.get(key) ?? null,
@@ -69,21 +72,27 @@ describe('编辑器按联动台播放接回的节目标时间线', () => {
     expect(html).not.toContain('无法确认');
   });
 
-  it('评审场景：界面重新加载后接回的节目是另一版：时间线上哪个都不标正在播出，上方写无法确认和原因', () => {
+  it('界面重新加载后接回的节目是另一版，时间线不标正在播出，原因交给顶栏通知', () => {
+    vi.mocked(PendingPictureNotice).mockClear();
     const { html, parts } = editor(true);
     expect(parts.get('机位 b')).toBeDefined();
     expect([...parts.values()].flat()).not.toContain('is-active');
     expect([...parts.values()].flat()).not.toContain('is-pending');
-    expect(html).toContain('无法确认 OBS 按哪一版时间线在播');
-    expect(html).toContain('原因：界面重新加载过，联动台播放还在按重新加载前的工程播这首歌，和这里打开的不是同一版');
+    expect(html).not.toContain('timeline-pending-notice');
+    const warning = pictureWarning(vi.mocked(PendingPictureNotice).mock.calls[0]![0].notice);
+    expect(warning).toContain('无法确认 OBS 按哪一版时间线在播');
+    expect(warning).toContain('原因：界面重新加载过，联动台播放还在按重新加载前的工程播这首歌，和这里打开的不是同一版');
   });
 
-  it('评审场景：后台已经发来“在播”、还没答复打开：先不标正在播出，上方写正在确认', () => {
+  it('后台已经发来“在播”、还没答复打开，先不标正在播出，确认进度交给顶栏通知', () => {
+    vi.mocked(PendingPictureNotice).mockClear();
     const { html, parts } = editor(null);
     expect(parts.get('机位 b')).toBeDefined();
     expect([...parts.values()].flat()).not.toContain('is-active');
-    expect(html).toContain('无法确认 OBS 按哪一版时间线在播');
-    expect(html).toContain('原因：正在确认联动台播放在播哪一版');
+    expect(html).not.toContain('timeline-pending-notice');
+    const warning = pictureWarning(vi.mocked(PendingPictureNotice).mock.calls[0]![0].notice);
+    expect(warning).toContain('无法确认 OBS 按哪一版时间线在播');
+    expect(warning).toContain('原因：正在确认联动台播放在播哪一版');
   });
 
   it('停止以后（播放器还记着这首歌）：编辑器用自己的播放头，不跟播放器的位置，也没有提示行', () => {

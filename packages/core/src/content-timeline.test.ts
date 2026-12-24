@@ -358,6 +358,29 @@ describe('成组剪辑', () => {
   const bundle = { clips: song(original).referenceMediaClips, layers };
   const ids = bundle.clips.map(entry => entry.id);
 
+  it('框选机位、素材和动作复制到播放头，保持相对位置，操作和片段都换编号，撤销重做可复用', () => {
+    const entries = { ...bundle, cues: song(original).cues };
+    const { command, ids: copies } = placeClipBundleCommand('song', entries, 1000);
+    const after = command.execute(original);
+    const cues = song(after).cues.filter(cue => copies.includes(cue.id));
+    expect(cues.map(cue => cue.timecode)).toEqual([at(30), at(140)]);
+    expect(cues[0]!.layerId).toBe(cues[1]!.layerId);
+    expect(cues[0]!.layerId).not.toBe('controls');
+    expect(cues[0]!.actions[0]!.id).not.toBe('camera-scene');
+    expect(song(after).referenceMediaClips).toHaveLength(6);
+    expect(song(command.execute(original))).toEqual(song(after));
+    expect(command.undo(original)).toEqual(original);
+    const cleared = removeContentCommand('song', [...ids.map(id => ({ id, kind: 'clip' as const })),
+      ...entries.cues.map(cue => ({ id: cue.id, kind: 'cue' as const }))]).execute(original);
+    expect(song(command.execute(cleared)).cues.map(cue => cue.timecode)).toEqual([at(30), at(140)]);
+    const move = placeClipBundleCommand('song', entries, 2000, 'move');
+    const moved = song(move.command.execute(original));
+    expect(moved.cues.map(cue => [cue.id, cue.timecode, cue.actions[0]?.id])).toEqual([
+      ['camera', at(60), 'camera-scene'], ['lights', at(170), 'lights-midi']
+    ]);
+    expect(moved.visualLayers.map(layer => layer.id)).toEqual(layers);
+  });
+
   it('复制到整组之后保留间隔和跨轨关系，不改机位和 MIDI，一次撤销、重做不换编号', () => {
     const { command, ids: copies } = placeClipBundleCommand('song', bundle, 'after');
     const result = command.execute(original);

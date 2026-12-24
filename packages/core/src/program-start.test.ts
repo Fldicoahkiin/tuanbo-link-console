@@ -30,32 +30,41 @@ it('要画面的歌等画面准备，失败也照常播放；同曲定位不再�
   expect(programStart(value, 'song', { ...options, positionMs: 3000, check: false })).toMatchObject({ picture: 'wait', allowMtc: true, warnings: [], snapshot: { positionMs: 3000 } });
 });
 
-it('间隔不足时保留音频并停用 MTC，达到实测间隔后恢复，向前和向后都检查', () => {
+it('时间线间隔不足只提示，前后两首照常发码，达到控台间隔后不再提示', () => {
   const value = project(), first = value.rundown[0]!;
   const second = { ...first, id: 'next', title: '乙', playback: { ...first.playback!, mtcOffsetMs: 490_000 } };
   value.rundown.push(second);
-  for (const id of ['song', 'next']) expect(programStart(value, id, options)).toMatchObject({ allowMtc: false, warnings: [expect.stringContaining('间隔不足 1 秒')] });
+  for (const id of ['song', 'next']) expect(programStart(value, id, options)).toMatchObject({ allowMtc: true, warnings: [expect.stringContaining('间隔不足 1 秒')] });
   second.playback.mtcOffsetMs += 1000;
-  expect(programStart(value, 'song', options).allowMtc).toBe(true);
-  expect(programStart(value, 'song', { ...options, deskRanges: { show: '台', afterRollSeconds: 1, entries: [] } }).allowMtc).toBe(false);
+  expect(programStart(value, 'song', options)).toMatchObject({ allowMtc: true, warnings: [] });
+  expect(programStart(value, 'song', { ...options, deskRanges: { show: '台', afterRollSeconds: 1, entries: [] } }))
+    .toMatchObject({ allowMtc: true, warnings: [expect.stringContaining('间隔不足 2 秒')] });
 });
-it('同槽区间已经交叠时也保护播放，含一首歌完全落入另一条时间线', () => {
+it('同槽区间重叠只提醒，整首落入另一条时间线、复制同首歌和同起点均照常播放发码', () => {
   const value = project();
   const first = value.rundown[0]!;
   const second = { ...first, id: 'next', title: '乙', playback: { ...first.playback!, mtcOffsetMs: 489_900 } };
   value.rundown.push(second);
-  for (const id of ['next', 'song']) expect(programStart(value, id, options)).toMatchObject({ allowMtc: false, warnings: [expect.stringContaining('时间范围重叠')] });
+  for (const id of ['next', 'song']) expect(programStart(value, id, options)).toMatchObject({ allowMtc: true, warnings: [expect.stringMatching(/时间范围重叠.*时间码照常发送/)] });
   second.playback.mtcOffsetMs = first.playback!.mtcOffsetMs;
-  expect(programStart(value, 'next', options).allowMtc).toBe(true);
+  expect(programStart(value, 'next', options)).toMatchObject({ allowMtc: true, warnings: [], snapshot: { offsetMs: 480_000 } });
   value.rundown.pop();
   const row = { target: 2, offset: '14400', length: '300', last: '25', name: '甲', slot: 'TC Slot 2', frame: '30 FPS' };
   const deskRanges = { show: '现场', entries: [row, { ...row, target: 3, offset: '14490', length: '30' }] };
   deskRanges.entries[1]!.offset = 'unreadable';
   expect(programStart(value, 'song', { ...options, deskRanges })).toMatchObject({ allowMtc: false, warnings: [expect.stringContaining('Timecode 3 的时间范围没有读清')], snapshot: { itemId: 'song' } });
   deskRanges.entries[1]!.offset = '14400';
-  expect(programStart(value, 'song', { ...options, deskRanges })).toMatchObject({ allowMtc: false });
+  expect(programStart(value, 'song', { ...options, deskRanges })).toMatchObject({ allowMtc: true, warnings: [expect.stringContaining('时间范围重叠')] });
   deskRanges.entries[1]!.offset = '14490';
-  expect(programStart(value, 'song', { ...options, deskRanges })).toMatchObject({ allowMtc: false, warnings: [expect.stringContaining('Timecode 2 和 3 的时间范围重叠')] });
+  expect(programStart(value, 'song', { ...options, deskRanges })).toMatchObject({ allowMtc: true, warnings: [expect.stringContaining('Timecode 2 和 3 的时间范围重叠')] });
+  expect(programStart(value, 'song', { ...options, deskRanges, check: false, positionMs: 3000 })).toMatchObject({ allowMtc: true, warnings: [] });
+  deskRanges.entries.push({ ...row, target: 4, offset: 'unreadable' });
+  expect(programStart(value, 'song', { ...options, deskRanges })).toMatchObject({ allowMtc: false, warnings: [expect.stringContaining('Timecode 4 的时间范围没有读清')] });
+});
+
+it('时间线触发选曲执行器仍有重复启动风险，禁发 MTC，音乐可播放', () => {
+  const deskRanges = { show: '现场', entries: [], selectorTrackConflict: { timecode: 2, track: 1, executor: '1.1' } };
+  expect(programStart(project(), 'song', { ...options, deskRanges })).toMatchObject({ allowMtc: false, warnings: [expect.stringContaining('可能重复启动灯光')] });
 });
 
 it('没有音频的歌没有东西可放，明确报错', () => {

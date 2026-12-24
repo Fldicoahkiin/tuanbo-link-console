@@ -18,6 +18,7 @@ test.beforeEach(async ({ page }) => {
       import { useKeyCommands } from './src/renderer/src/link/keys/useKeyCommands';
       import { useTimelineViewport } from './src/renderer/src/link/components/useTimelineViewport';
       import { PictureInspector, PictureLanes, pictureEditKeys } from './src/renderer/src/link/components/PictureTracks';
+      import { useTimelineMarquee } from './src/renderer/src/link/components/timeline-marquee';
       import './src/renderer/src/styles/layers.css';
       import './src/renderer/src/styles/tokens.css';
       import './src/renderer/src/link/ui/ui.css';
@@ -58,11 +59,14 @@ test.beforeEach(async ({ page }) => {
           audioEditor:{tracks:[{id:'a', title:'音乐',segments:[{id:'first'}]}]}, pictureRows:panel,
           lighting:{document:lights,onChange:setLights}};
         const {headingStyle,contentStyle,order,positions} = timelineLayout(editor,1000,100,100);
+        const box = useTimelineMarquee(viewport, () => container.current.focus({preventScroll:true}),
+          () => new Set([...panel.selectedKeys].map(id => 'block:' + id)),
+          keys => panel.selectEffects([...keys].map(id => id.slice('block:'.length))), () => {});
         return <><section ref={container} tabIndex={-1} className="reference-timeline" data-lighting-timeline="false" style={{display:'block',height:460}}>
           <div className="timeline-shell" style={{height:440}}>
             <div ref={viewport.headingViewportRef} className="timeline-heading-viewport"><div className="timeline-track-headings" style={headingStyle}>
               <div className="track-heading time-heading"/><EditorTrackHeadings editor={editor} trackScroller={()=>document.querySelector('.timeline-heading-viewport')} order={order} positions={positions}/></div></div>
-            <div className="timeline-viewport" ref={viewport.viewportRef} onScroll={viewport.onScroll}><div className="timeline-content" style={contentStyle}><div className="timeline-ruler"/>
+            <div className="timeline-viewport" ref={viewport.viewportRef} onScroll={viewport.onScroll}><div className="timeline-content" style={contentStyle} {...box.handlers}><div className="timeline-ruler"/>
               {['a:a','lighting','v:v','v:c'].map(id => <div key={id} style={{order:positions.get(id)}}/>)}
               <PictureLanes panel={panel} positions={positions} scale={100} rate="30" view={{left:0,width:1000}}
               focus={()=>container.current.focus({preventScroll:true})} newLayer={{active:false,onDrop:()=>{}}} seek={()=>{}} snapAt={n=>n}/></div></div></div></section>

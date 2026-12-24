@@ -71,10 +71,14 @@ export function isProjectAssetPath(relativePath: string): boolean {
 
 /** Every file a project references, once per relative path, whatever the path:
  * song audio, the sources behind an edited song, and imported media. */
-export function projectFileReferences(project: LinkProject): ProjectAssetFile[] {
+export function projectFileReferences(project: LinkProject, options?: { requireMatchingDigests: true }): ProjectAssetFile[] {
   const files = new Map<string, ProjectAssetFile>();
   const add = (file: { relativePath: string; sha256: string }, label: string): void => {
-    if (!files.has(file.relativePath)) files.set(file.relativePath, { relativePath: file.relativePath, sha256: file.sha256, label });
+    const existing = files.get(file.relativePath);
+    if (!existing) files.set(file.relativePath, { relativePath: file.relativePath, sha256: file.sha256, label });
+    else if (options?.requireMatchingDigests && existing.sha256 !== file.sha256) {
+      throw new Error(`「${existing.label}」与「${label}」使用同一位置，但文件内容不同。请重新导入素材。`);
+    }
   };
   for (const item of project.rundown) {
     const audio = item.referenceAudio;

@@ -47,7 +47,7 @@ const KEY_GRIDS = '.cue-pool-grid';
  * The timeline's own buttons, edited with the timeline's keys: clips, Cues, audio waveforms, and the editor's audio
  * segments (a `role="button"`, which the timeline's keys have always edited: S splits the selected one, ← → step).
  */
-const TIMELINE_ITEMS = '.timeline-clip,.clip-cut,.timeline-cue,.timeline-media-waveform,.audio-timeline-segment';
+const TIMELINE_ITEMS = '.timeline-clip,.clip-cut,.timeline-cue,.timeline-media-waveform,.audio-timeline-segment,.music-tempo-segment,.music-detected-beat,.timeline-marker';
 /** Buttons and the player: they keep Enter and the keys the page leaves to buttons. */
 const BUTTONS = 'button,[role="button"],audio';
 /** The editor's and the lighting workbench's timeline. */

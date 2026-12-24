@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renameProjectCommand } from '@tb/core/link';
 import { createEmptyLinkProject } from '@tb/schema';
 import { useDocumentStore } from './stores/document-store';
-import { reportDocumentStateChanges, requireProjectLocation, requireSavedProjectPath, revertToSaved, saveDocument, saveDocumentWithRecovery } from './project-document';
+import { exportProjectPackage, reportDocumentStateChanges, requireProjectLocation, requireSavedProjectPath, revertToSaved, saveDocument, saveDocumentWithRecovery } from './project-document';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), setDocumentState: vi.fn(), saveProjectDocument: vi.fn(), confirmProjectLocation: vi.fn(), recordLog: vi.fn(), encode: vi.fn(), confirmRevertToSaved: vi.fn(), openProject: vi.fn(), discardRecoveryCopy: vi.fn(),
   workerState: vi.fn(), restartWorker: vi.fn(), codecFailure: vi.fn(), codecRestart: vi.fn() }));
@@ -26,6 +26,19 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); });
 
 describe('saveDocument', () => {
+  it('导出换机工程包带上当前编辑和 VJ，不清除未保存标记，也不把保存位置改成工程包', async () => {
+    const pack = vi.fn().mockResolvedValue('D:/转移.tblinkpack');
+    vi.stubGlobal('window', { tbLink: { exportProjectPackage: pack } });
+    const doc = useDocumentStore.getState();
+    doc.execute(renameProjectCommand('刚刚修改'));
+    const scene = '{"version":1,"layers":[{"id":36}]}';
+    bridge.capture.mockResolvedValue(scene);
+    await expect(exportProjectPackage()).resolves.toEqual({ status: 'saved', path: 'D:/转移.tblinkpack' });
+    expect(pack).toHaveBeenCalledWith(doc.path, expect.any(String));
+    expect(JSON.parse(String(pack.mock.calls[0]![1]))).toMatchObject({ name: '刚刚修改', phosphorScene: scene });
+    expect(useDocumentStore.getState()).toMatchObject({ dirty: true, path: doc.path });
+    expect(bridge.saveProjectDocument).not.toHaveBeenCalled();
+  });
   it('原生编辑标为未保存，随工程保存，撤销节目编辑不回退 VJ 图层', async () => {
     const doc = useDocumentStore.getState();
     doc.markPhosphorEdited('previous');

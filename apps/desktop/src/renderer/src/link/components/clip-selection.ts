@@ -49,7 +49,8 @@ export function extendClipSelection(input: SelectionInput, id: string, range: bo
 
 export function pasteGroup(group: ClipGroup, bundle: ClipBundle, at: number | 'after', operation: 'copy' | 'move' = 'copy'): void {
   const placed = group.place(bundle, at, operation);
-  if (placed) group.select(placed);
+  // The inspector's media group must never receive camera or trigger IDs.
+  if (placed) group.select(bundle.cues?.length ? [] : placed);
 }
 
 /** Buttons and shortcuts share these actions. Only collect the actual clips when an action is invoked. */
@@ -61,12 +62,17 @@ export function groupActions(input: SelectionInput, copy: (bundle: ClipBundle) =
     group.select([]);
     return true;
   };
+  return { ...bundleActions(group, bundle, remove, copy),
+    cutAt: (ms: number, mode: ClipCut) => group.cutAt([...group.selected], ms, mode)
+  };
+}
+
+export function bundleActions(group: ClipGroup, bundle: () => ClipBundle, remove: () => boolean, copy: (bundle: ClipBundle) => void) {
   return {
     copy: () => copy(bundle()),
     cut: () => { const snapshot = bundle(); if (remove()) copy(snapshot); },
     remove,
     move: (ms: number) => pasteGroup(group, bundle(), ms, 'move'),
-    duplicate: () => pasteGroup(group, bundle(), 'after'),
-    cutAt: (ms: number, mode: ClipCut) => group.cutAt([...group.selected], ms, mode)
+    duplicate: () => pasteGroup(group, bundle(), 'after')
   };
 }

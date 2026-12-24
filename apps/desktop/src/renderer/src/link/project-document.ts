@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { setPhosphorSceneCommand, type LinkProjectFile } from '@tb/core/link';
 import type { LinkDocumentState } from '@tb/schema';
 import { useDocumentStore, type DocumentStoreState, type SongMusicOpening } from './stores/document-store';
@@ -21,7 +21,13 @@ export function saveDocument(mode: 'save' | 'save-as' = 'save'): Promise<SaveOut
   return result;
 }
 
-async function writeDocument(mode: 'save' | 'save-as'): Promise<SaveOutcome> {
+/** Freeze the same revision as a save, including VJ edits. A transfer can take minutes, so it
+ * never holds up Ctrl+S, changes the open document's path or clears its unsaved changes. */
+export function exportProjectPackage(): Promise<SaveOutcome> {
+  return writeDocument('package');
+}
+
+async function writeDocument(mode: 'save' | 'save-as' | 'package'): Promise<SaveOutcome> {
   let state = useDocumentStore.getState();
   if (state.project) {
     try {
@@ -39,6 +45,14 @@ async function writeDocument(mode: 'save' | 'save-as'): Promise<SaveOutcome> {
   let content: string;
   try { content = await projectCodec.encode(project); }
   catch (error) { return failed(error, true); }
+  if (mode === 'package') {
+    try {
+      const destination = await window.tbLink.exportProjectPackage(path, content);
+      return destination ? { status: 'saved', path: destination } : { status: 'canceled' };
+    } catch (error) {
+      return { status: 'failed', message: '换机工程包导出失败。' + (error instanceof Error ? error.message : String(error)) };
+    }
+  }
   let saved: string | null;
   // The main process records a failed write with its path.
   const options = mode === 'save-as' ? path ? { defaultPath: path } : {}
@@ -205,7 +219,7 @@ export async function confirmReplaceDocument(reason: 'open' | 'new' | 'restore-a
 }
 
 /** Save, Save As and 恢复到上次保存 for the toolbar and the shortcuts, each reporting its outcome. */
-export function useDocumentCommands(notify: (message: string, tone?: 'info' | 'error') => void): { save: () => Promise<void>; saveAs: () => Promise<void>; revert: () => Promise<void> } {
+export function useDocumentCommands(notify: (message: string, tone?: 'info' | 'error') => void) {
   const run = useCallback(async (mode: 'save' | 'save-as'): Promise<void> => {
     if (!useDocumentStore.getState().project) return;
     const outcome = await saveDocumentWithRecovery(mode);
@@ -214,9 +228,19 @@ export function useDocumentCommands(notify: (message: string, tone?: 'info' | 'e
   }, [notify]);
   const save = useCallback(() => run('save'), [run]);
   const saveAs = useCallback(() => run('save-as'), [run]);
+  const [packing, setPacking] = useState(false);
+  const pack = useCallback(async (): Promise<void> => {
+    if (packing) return;
+    setPacking(true);
+    try {
+      const outcome = await exportProjectPackage();
+      if (outcome.status === 'saved') notify('换机工程包已导出。新电脑点“打开工程”选择这个文件。OBS 场景集合需单独迁移。' + outcome.path);
+      else if (outcome.status === 'failed') notify(outcome.message, 'error');
+    } finally { setPacking(false); }
+  }, [notify, packing]);
   const revert = useCallback(async (): Promise<void> => {
     try { if (await revertToSaved() === 'reverted') notify('已恢复到上次保存'); }
     catch (error) { notify(error instanceof Error ? error.message : String(error), 'error'); }
   }, [notify]);
-  return { save, saveAs, revert };
+  return { save, saveAs, revert, pack, packing };
 }

@@ -6,6 +6,7 @@ import { Button } from '../ui';
 import { blockTitle, CUT_DRAG } from './picture-tracks';
 import { dragLibraryEffect } from './PictureLibrary';
 import type { ContentTracksProps } from './ContentTracks';
+import { useTimelineBox } from './timeline-marquee';
 import './clip-transitions.css';
 
 const MOVE_CUT = 'application/x-tblink-move-transition';
@@ -14,6 +15,7 @@ const CutIcon = createLucideIcon('ClipTransition', [['path', { d: 'M2 5v14L22 5v
 export function useClipTransitions(props: ContentTracksProps) {
   const { clips, frameRate, assets, pictureRows: panel, viewport, group } = props;
   const { pixelsPerSecond: scale, view } = viewport;
+  const box = useTimelineBox();
   const [dropped, setDropped] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (!dropped) return;
@@ -81,7 +83,8 @@ export function useClipTransitions(props: ContentTracksProps) {
       const label = blockTitle(block) + ' · ' + block.duration + ' 毫秒';
       const movable = !block.locked && !block.disabled;
       return <Button key={block.key} className="clip-cut" style={{ left: x, width: Math.min(64, block.duration * scale / 1000) }}
-        aria-pressed={panel.selected?.key === block.key} aria-label={label} data-paused={!block.before || block.disabled}
+        data-box-key={'block:' + block.key} data-box-locked={block.locked}
+        aria-pressed={box?.has('block:' + block.key) ?? panel.selected?.key === block.key} aria-label={label} data-paused={!block.before || block.disabled}
         title={label + (!block.before ? '，素材未相接，转场已暂停' : movable ? '，拖动可换到其他切点' : '')}
         draggable={movable} onDragStart={event => {
           event.dataTransfer.effectAllowed = 'move';

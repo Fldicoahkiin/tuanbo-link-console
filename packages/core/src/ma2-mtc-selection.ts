@@ -52,10 +52,13 @@ export function ma2SelectorTrackProblem(conflict: NonNullable<Ma2TimecodeRanges[
   return `Timecode ${conflict.timecode} 第 ${conflict.track} 轨会触发选曲执行器 ${conflict.executor}，可能重复启动灯光。请关闭这条轨道的播放，或把它改到歌曲执行器，再同步。`;
 }
 
+/** Playback can share timecode ranges. Unreadable data and a recursive selector track still block MTC. */
+type PlaybackMtcIssue = { kind: 'timing' | 'invalid'; message: string };
+
 /** Use the last desk read during playback. Never start a desk read from the Play button. */
-export function playbackMtcGapProblem(project: LinkProject, item: LinkProject['rundown'][number], startMs: number, durationMs: number, desk?: Ma2TimecodeRanges): string | null {
+export function playbackMtcGapProblem(project: LinkProject, item: LinkProject['rundown'][number], startMs: number, durationMs: number, desk?: Ma2TimecodeRanges): PlaybackMtcIssue | null {
   const start = Math.round(startMs * 30 / 1000);
-  if (desk?.selectorTrackConflict) return ma2SelectorTrackProblem(desk.selectorTrackConflict);
+  if (desk?.selectorTrackConflict) return { kind: 'invalid', message: ma2SelectorTrackProblem(desk.selectorTrackConflict) };
   const targetOf = (song: typeof item) => song.lighting?.consoleSong?.timecode?.number ?? song.lighting?.timelineDestination?.timecode ?? song.lighting?.ma2Bindings?.[0]?.timecode;
   const target = targetOf(item);
   const catalog = project.ma2ReadState?.catalog;
@@ -67,22 +70,23 @@ export function playbackMtcGapProblem(project: LinkProject, item: LinkProject['r
   const owner = target ? entries.find(entry => entry.target === target) : entries.find(entry => Number(entry.offset) === start && entry.slot === MA2_SONG_TIMECODE_SLOT);
   if (owner && owner.slot !== MA2_SONG_TIMECODE_SLOT) return null;
   const ownRange = owner && readRange(owner);
-  if (owner && !ownRange) return unreadableRange(owner.target);
+  if (owner && !ownRange) return { kind: 'invalid', message: unreadableRange(owner.target) };
   const interval = { start, end: Math.max(start + Math.ceil(durationMs * 30 / 1000), ownRange?.start === start ? ownRange.end : start) };
   const minimum = ma2MtcGapTicks(desk?.afterRollSeconds ?? catalog?.afterRollSeconds);
+  let timing: PlaybackMtcIssue | null = null;
   for (const entry of entries) {
     if (entry.target === owner?.target || entry.slot !== MA2_SONG_TIMECODE_SLOT || entry.last === '' || ('internal' in entry && entry.internal)) continue;
     const other = readRange(entry);
-    if (!other) return unreadableRange(entry.target);
+    if (!other) return { kind: 'invalid', message: unreadableRange(entry.target) };
+    if (timing) continue;
     const gap = ma2MtcSeparation(interval, other);
     // An unbound song can have several same-origin matches in a saved catalog from
     // a different Show. Pairing reports that ambiguity; only a live read proves both exist.
     if (gap < 0 && !desk && !target && other.start === start) continue;
-    if (gap < 0) return owner ? overlapMessage(owner.target, entry.target) : `本曲与 Timecode ${entry.target} 的时间范围重叠，请调整 MTC 起始码`;
-    if (gap < minimum) {
-      return owner ? gapMessage(owner.target, entry.target, minimum) : `本曲与 Timecode ${entry.target} 的间隔不足 ${minimum / 30} 秒，请调整 MTC 起始码`;
-    }
+    if (gap < 0) timing = { kind: 'timing', message: owner ? overlapMessage(owner.target, entry.target) : `本曲与 Timecode ${entry.target} 的时间范围重叠，请调整 MTC 起始码` };
+    else if (gap < minimum) timing = { kind: 'timing', message: owner ? gapMessage(owner.target, entry.target, minimum) : `本曲与 Timecode ${entry.target} 的间隔不足 ${minimum / 30} 秒，请调整 MTC 起始码` };
   }
+  if (timing) return timing;
   for (const other of project.rundown) {
     if (other === item || !other.referenceAudio || !other.playback && !other.p1Media) continue;
     const bound = entries.find(entry => entry.target === targetOf(other));
@@ -92,8 +96,8 @@ export function playbackMtcGapProblem(project: LinkProject, item: LinkProject['r
     const first = Math.round(origin.startMs * 30 / 1000);
     const gap = ma2MtcSeparation(interval, { start: first, end: first + Math.ceil(songDurationMs(other.referenceAudio) * 30 / 1000) });
     if (gap < 0 && item.referenceAudio && sameMtcRecording(item.referenceAudio.sha256, startMs, other.referenceAudio.sha256, origin.startMs)) continue;
-    if (gap < 0) return `本曲与节目「${other.title}」的时间范围重叠，请调整 MTC 起始码`;
-    if (gap < minimum) return `本曲与节目「${other.title}」的间隔不足 ${minimum / 30} 秒，请调整 MTC 起始码`;
+    if (gap < 0) return { kind: 'timing', message: `本曲与节目「${other.title}」的时间范围重叠，请调整 MTC 起始码` };
+    if (gap < minimum) return { kind: 'timing', message: `本曲与节目「${other.title}」的间隔不足 ${minimum / 30} 秒，请调整 MTC 起始码` };
   }
   return null;
 }

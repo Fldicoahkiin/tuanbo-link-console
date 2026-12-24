@@ -3,6 +3,7 @@ import type { DeskTrack } from '@tb/schema';
 import { useDocumentStore } from '../stores/document-store';
 import { Button } from '../ui';
 import { timeToX } from './timeline-geometry';
+import { useTimelineBox } from './timeline-marquee';
 import './desk-cue-lane.css';
 
 type Props = {
@@ -33,6 +34,7 @@ export function deskCueWindow({ track, view, scale, duration }: Pick<Props, 'tra
 }
 
 export function DeskCueLane(props: Props) {
+  const box = useTimelineBox();
   const scenes = useDocumentStore(s => s.project?.desk?.scenes);
   const draft = props.preview?.draft;
   const names = new Map((draft?.rig.scenes ?? scenes)?.map(s => [s.slot, s.name]));
@@ -44,7 +46,7 @@ export function DeskCueLane(props: Props) {
       const row = index === undefined ? undefined : draft?.rows[index];
       const label = (row ? '草稿 · ' : '软件控台 · ') + name + ' · ' + (ms / 1000).toFixed(3) + ' 秒';
       return <Button key={ms} variant="ghost" aria-label={label} data-draft={row?.at} title={label + (row ? ' · ' + row.reason : '') + ' · 延迟 ' + props.track.delay + ' ms · 渐变 ' + cue.fade + ' ms'}
-        data-at={props.edit ? cue.at : undefined} aria-pressed={props.edit ? props.edit.selected === cue.at : row ? props.preview?.current === index : undefined}
+        data-box-key={'desk:' + cue.at} data-box-locked={props.playing} data-at={props.edit ? cue.at : undefined} aria-pressed={props.edit ? props.edit.selected === cue.at : row ? props.preview?.current === index : box?.has('desk:' + cue.at)}
         style={{ left, width }} disabled={props.playing} onClick={event => {
           if (index !== undefined && props.preview) props.preview.focus(index);
           else if (!props.edit) props.seek(ms);

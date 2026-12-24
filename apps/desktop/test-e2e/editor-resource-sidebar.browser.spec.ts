@@ -11,10 +11,10 @@ test.beforeAll(async () => {
     stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
       import React, { useState } from 'react';
       import { createRoot } from 'react-dom/client';
-      import { ResourceLibrary } from './src/renderer/src/link/components/ResourceLibrary';
       import './src/renderer/src/styles/layers.css';
       import './src/renderer/src/styles/tokens.css';
       import './src/renderer/src/link/ui/ui.css';
+      import { ResourceLibrary } from './src/renderer/src/link/components/ResourceLibrary';
       import './src/renderer/src/link/link.css';
       import './src/renderer/src/link/home-layout.css';
       import './src/renderer/src/link/lighting.css';
@@ -22,11 +22,12 @@ test.beforeAll(async () => {
       const scenes = [${JSON.stringify(scene)}, ...Array.from({length: 60}, (_, index) => '备用场景 ' + index)];
       function Sidebar() {
         const [selected, select] = useState(null), [added, add] = useState('');
+        const [section, setSection] = useState('local');
         const [camera, change] = useState({kind:'obs.setProgramScene',id:'switch',sceneName:'机位二'});
         const [locked, lock] = useState(false), [connected, connect] = useState(true);
         const [material, cut] = useState(undefined);
         return <><div className="sidebar-editor" style={{width: 192, height: 500, display: 'flex'}}>
-          <ResourceLibrary folders={[{ id: 'f', name: '开场素材', parentId: null }]} assets={[{ id: 'test', kind: 'video', name: '舞台.mxf', folderId: null, byteLength: 256 }]} assetAvailability={{}}
+          <ResourceLibrary section={section} onSection={setSection} folders={[{ id: 'f', name: '开场素材', parentId: null }]} assets={[{ id: 'test', kind: 'video', name: '舞台.mxf', folderId: null, byteLength: 256 }]} assetAvailability={{}}
             replaceCount={2} onSelectAsset={() => {}} onAddAssetToTimeline={(id, mode) => add(id + '-' + mode)}
             projectPath={null} pictureTools={{scene:camera, locked, transitionLocked:locked, clipName:'舞台.mxf', clipCount:1, material,
               applyMaterial:(effect,duration)=>{cut(effect ? {effect,duration} : undefined); add(effect+'-'+duration);},
@@ -40,7 +41,7 @@ test.beforeAll(async () => {
       }
       createRoot(document.getElementById('root')).render(<Sidebar />);
     ` },
-    bundle: true, write: false, outdir: 'out', format: 'esm', jsx: 'automatic',
+    bundle: true, write: false, outdir: 'out', format: 'esm', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
     alias: { '@tb/schema': resolve('../../packages/schema/src/index.ts'), '@tb/core/link': resolve('../../packages/core/src/link-public.ts') }
   });
   script = result.outputFiles.find(file => file.path.endsWith('.js'))!.text;
@@ -103,6 +104,9 @@ test('转场和动态特效在窄栏单行显示，锁定和断线时不能误�
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('转场').click();
   await expect(button('滑动')).toHaveCount(1);
+  await expect(page.locator('.picture-choice[draggable=true]')).toHaveCount(30);
+  await button('素材转场 30').click();
+  await expect(button('淡出淡入')).toBeInViewport();
   await expect(button(scene)).toHaveCSS('height', '32px');
   await expect(button(scene)).toHaveAttribute('title', scene);
   await button('滑动').click();
@@ -115,6 +119,10 @@ test('转场和动态特效在窄栏单行显示，锁定和断线时不能误�
   await button('切换锁定').click();
   await button('切换连接').click();
   await expect(button('滑动')).toHaveCount(0);
+  await expect(page.getByLabel('搜索转场')).toBeVisible();
+  await expect(page.locator('.picture-choice[draggable=true]')).toHaveCount(30);
+  await expect(button('快速推近')).toHaveAttribute('draggable', 'true');
+  await expect(button('快速推近')).toBeEnabled();
   await button('沿用 OBS').click();
   await expect(page.getByLabel('已添加场景')).toHaveText('clear');
   await button('选择视频').click();
@@ -132,11 +140,11 @@ test('转场和动态特效在窄栏单行显示，锁定和断线时不能误�
   await button('直接切换').click();
   await expect(button('直接切换')).toBeDisabled();
   await button('特效').click();
-  await expect(page.locator('.picture-choice')).toHaveCount(108);
+  await expect(page.locator('.picture-choice')).toHaveCount(112);
   for (const name of ['轻柔模糊', '强力虚化', '横向拖影', '纵向拖影', '像素化', '大块马赛克', '动作残影', '长曝光拖尾']) {
     await expect(button(name)).toHaveCount(0);
   }
-  await expect(page.locator('.picture-choice').first()).toHaveText('下雪');
+  await expect(page.locator('.picture-choice').first()).toHaveText('悬浮分身');
   await page.getByLabel('特效分类').selectOption('粒子');
   await expect(page.locator('.picture-choice')).toHaveText([
     '下雪', '风吹雪', '暴风雪', '金箔飘落', '樱花飘落', '缤纷彩纸', '斜雨', '飞舞余烬', '萤火虫', '星尘', '气泡', '秋叶'
@@ -148,7 +156,7 @@ test('转场和动态特效在窄栏单行显示，锁定和断线时不能误�
   await expect(page.locator('.picture-choice')).toHaveText(['慢门', '抽帧慢门', '后帘同步', '舞台光轨']);
   await button('清空搜索').click();
   await page.getByLabel('特效分类').selectOption('新增');
-  await expect(page.locator('.picture-choice')).toHaveCount(68);
+  await expect(page.locator('.picture-choice')).toHaveCount(72);
   await page.getByLabel('特效分类').selectOption('裁幅');
   await expect(page.locator('.picture-choice')).toHaveCount(12);
   for (const word of ['16:9', '16：9', '16比9', '16 × 9']) {

@@ -1,9 +1,10 @@
 import { AudioLines, Scissors, Trash2 } from 'lucide-react';
+import { insideAudioSegment } from '@tb/core/link';
 import type { AudioBeatLevel } from '@tb/schema';
 import type { AudioEditor } from './useAudioEditor';
 import { PropertyNumberInput } from './PropertyNumberInput';
 import { Button, Disclosure, WithUnit } from '../ui';
-import type { EditorPlayhead } from './editor-playhead';
+import { usePlayheadValue, type EditorPlayhead } from './editor-playhead';
 import type { SongPadding } from './useSongPadding';
 import './song-padding.css';
 
@@ -15,17 +16,23 @@ import './song-padding.css';
 export function AudioInspector({ editor, playhead, onRecognise }: { editor: AudioEditor; playhead: EditorPlayhead; onRecognise: () => void }): JSX.Element {
   const segment = editor.selected;
   const segmentIndex = editor.segments.findIndex(entry => entry.id === segment?.id);
+  const inside = usePlayheadValue(playhead, at => !!segment && insideAudioSegment(segment, at));
+  const wait = editor.locked ? '音轨已锁定，请先解锁再编辑。' : editor.busy ? '正在处理音频，请稍候…' : editor.disabled ? '停止播放后才能移动、裁剪或删除音频片段。' : undefined;
   return <div className="inspector-body audio-inspector">
     <section className="inspector-section"><h3>片段剪辑</h3>
-      <fieldset disabled={editor.disabled}>
+      <fieldset disabled={editor.disabled} title={wait}>
         {segment ? <div className="audio-segment-fields">
           <label><span>时间线位置</span><WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="音频片段位置" min={0} step={0.001} value={segment.startMs / 1000} onCommit={(value) => { void editor.update(segment.id, { startMs: Math.round(value * 1000) }); }} /></WithUnit></label>
           <label><span>素材入点</span><WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="音频素材入点" min={0} step={0.001} value={segment.sourceOffsetMs / 1000} onCommit={(value) => { void editor.update(segment.id, { sourceOffsetMs: Math.round(value * 1000) }); }} /></WithUnit></label>
           <label><span>片段时长</span><WithUnit unit="秒"><PropertyNumberInput className="ui-input" label="音频片段时长" min={0.001} step={0.001} value={segment.durationMs / 1000} onCommit={(value) => { void editor.update(segment.id, { durationMs: Math.round(value * 1000) }); }} /></WithUnit></label>
         </div> : <p>点击波形定位，拖动片段移动位置，拖动两端调整范围。</p>}
-        <div className="audio-edit-actions"><Button variant="secondary" size="sm" icon={Scissors} onClick={() => void editor.split(playhead.read())}>播放头处分割</Button><Button variant="danger" size="sm" icon={Trash2} disabled={!segment} onClick={() => void editor.remove()}>删除片段</Button></div>
+        <div className="audio-edit-actions">
+          <Button variant="secondary" size="sm" icon={Scissors} disabled={!inside || editor.disabled}
+            title={wait ?? (inside ? undefined : '请把播放头移到选中的音频片段内')} onClick={() => void editor.split(playhead.read())}>播放头处分割</Button>
+          <Button variant="danger" size="sm" icon={Trash2} disabled={!segment || editor.disabled} onClick={() => void editor.remove()}>删除片段</Button>
+        </div>
       </fieldset>
-      {editor.disabled && !editor.busy ? <p>{editor.locked ? '音轨已锁定，请先解锁再编辑。' : '停止播放后才能移动、裁剪或删除音频片段。'}</p> : null}
+      {wait && !editor.busy ? <p>{wait}</p> : null}
     </section>
     <SongPaddingFields padding={editor.padding} />
     <Disclosure title="节拍识别与切分">

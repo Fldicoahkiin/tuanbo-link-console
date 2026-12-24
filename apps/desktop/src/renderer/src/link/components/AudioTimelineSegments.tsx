@@ -4,6 +4,7 @@ import type { WaveformDisplay } from '../view-models/waveform-draw';
 import { dragAudioSegment } from '@tb/core/link';
 import type { AudioEditor } from './useAudioEditor';
 import { AudioSegmentWaveform } from './AudioSegmentWaveform';
+import { audioBoxKey, useTimelineBox } from './timeline-marquee';
 import { AudioSegmentMenu } from './AudioSegmentMenu';
 import { ModalSurface } from '../ui/ModalSurface';
 import { useFramedDrag } from './useDragSession';
@@ -15,13 +16,14 @@ import { segmentNameLeft, useScrollPaint, type ScrollPosition, type TimelineScro
 
 /** A segment held: what it was at the press, the segment's left edge on screen then (seeking), and how far it moved. */
 type Drag = { id: string; edge: 'seek' | 'move' | 'start' | 'end'; clientX: number; left: number; segment: AudioSegment; deltaMs: number };
-export function AudioTimelineSegments({ waveform, display, editor, pixelsPerSecond, onSelect, onSeek, view, scroll, sourceWaveform = false, snapTime, playhead, readOnly = false }: { waveform: LinkWaveform | null; display: WaveformDisplay; editor: Pick<AudioEditor, 'audio' | 'title' | 'segments' | 'selectedId' | 'disabled' | 'busy' | 'select' | 'update' | 'remove' | 'split'>; sourceWaveform?: boolean; snapTime?: (ms: number) => number; pixelsPerSecond: number; onSelect: (id: string) => void; onSeek: (ms: number) => void;
+export function AudioTimelineSegments({ trackId, waveform, display, editor, pixelsPerSecond, onSelect, onSeek, view, scroll, sourceWaveform = false, snapTime, playhead, readOnly = false }: { trackId?: string; waveform: LinkWaveform | null; display: WaveformDisplay; editor: Pick<AudioEditor, 'audio' | 'title' | 'segments' | 'selectedId' | 'disabled' | 'busy' | 'select' | 'update' | 'remove' | 'split'>; sourceWaveform?: boolean; snapTime?: (ms: number) => number; pixelsPerSecond: number; onSelect: (id: string) => void; onSeek: (ms: number) => void;
   /** What is drawn: the scroll block's window (useTimelineViewport `view`). */
   view: { left: number; width: number };
   /** The exact scroll, which the names follow straight into the DOM (0.5.9 E5). */
   scroll: TimelineScroll; playhead: EditorPlayhead; readOnly?:boolean }): JSX.Element {
   // Escape, leaving the window and losing the dragged segment end the drag (DragSession); a move is worked out
   // once a frame, and the segments draw again only when it changed by a millisecond (0.5.9 E3).
+  const box = useTimelineBox();
   const session = useFramedDrag<Drag, number>();
   const drag = session.drag;
   const [context,setContext]=useState<{id:string;x:number;y:number}|null>(null);
@@ -84,10 +86,12 @@ export function AudioTimelineSegments({ waveform, display, editor, pixelsPerSeco
   };
   return <>
     {editor.segments.map((segment, index) => {
+      const key = trackId ? audioBoxKey(trackId, segment.id) : undefined;
+      const chosen = key && box ? box.has(key) : editor.selectedId === segment.id;
       const active = drag?.id === segment.id ? drag : null;
       const start = segment.startMs + (active?.edge === 'move' || active?.edge === 'start' ? active.deltaMs : 0);
       const duration = segment.durationMs + (active?.edge === 'end' ? active.deltaMs : active?.edge === 'start' ? -active.deltaMs : 0);
-      return <div key={segment.id} className={`audio-timeline-segment${!readOnly && editor.selectedId === segment.id ? ' selected' : ''}`} role={readOnly ? undefined : "button"} tabIndex={readOnly ? undefined : 0} aria-label={readOnly ? "歌曲参考波形" : `音频片段 ${index + 1}`} aria-pressed={readOnly ? undefined : editor.selectedId===segment.id} aria-disabled={editor.disabled} aria-busy={editor.busy} title={readOnly ? undefined : `音频片段 ${index + 1} · 单击定位，拖动移动，两端裁剪，右键编辑`} style={{ left: Math.max(0, start) / 1000 * pixelsPerSecond, width: Math.max(2, duration / 1000 * pixelsPerSecond),cursor:readOnly?'crosshair':editor.busy?'progress':editor.disabled?'crosshair':'grab' }}
+      return <div key={segment.id} data-box-key={readOnly ? undefined : key} data-box-locked={editor.disabled} className={`audio-timeline-segment${!readOnly && chosen ? ' selected' : ''}`} role={readOnly ? undefined : "button"} tabIndex={readOnly ? undefined : 0} aria-label={readOnly ? "歌曲参考波形" : `音频片段 ${index + 1}`} aria-pressed={readOnly ? undefined : chosen} aria-disabled={editor.disabled} aria-busy={editor.busy} title={readOnly ? undefined : `音频片段 ${index + 1} · 单击定位，拖动移动，两端裁剪，右键编辑`} style={{ left: Math.max(0, start) / 1000 * pixelsPerSecond, width: Math.max(2, duration / 1000 * pixelsPerSecond),cursor:readOnly?'crosshair':editor.busy?'progress':editor.disabled?'crosshair':'grab' }}
         onPointerDown={(event) => begin(event, segment, 'move')} onPointerMove={move} onPointerUp={end} onPointerCancel={session.end} onLostPointerCapture={session.end}
         onContextMenu={(event) => { if(readOnly)return; event.preventDefault(); event.stopPropagation(); event.currentTarget.focus();editor.select(segment.id); onSelect(segment.id);setContext({id:segment.id,x:event.clientX,y:event.clientY}); }}
         onDoubleClick={event=>{if(readOnly)return;event.stopPropagation();if(!editor.disabled)setEditing(segment.id);}}
