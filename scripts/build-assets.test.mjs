@@ -4,7 +4,23 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { assetTag, checkDescriptor, splitFile } from './build-assets.mjs';
+import { verifyEditorInputs } from '../tools/phosphor-host/release-pin.mjs';
+
+test('只改了 VJ 源码补丁却没更新正式版组件时阻止发布，兼容 Windows 换行', async () => {
+  const source = fileURLToPath(new URL('../tools/phosphor-host/', import.meta.url));
+  const { provenance } = JSON.parse(await readFile(join(source, 'release-pin.json'), 'utf8'));
+  const runtime = await mkdtemp(join(tmpdir(), 'phosphor-inputs-'));
+  for (const file of [provenance.patch, 'build-editor.ps1', 'localize-editor.mjs', 'zh-CN-extra.json', 'luma.glsl']) {
+    const input = await readFile(join(source, file), 'utf8');
+    await writeFile(join(runtime, file), input.replace(/\r?\n/g, '\r\n'));
+  }
+  await verifyEditorInputs(runtime, provenance);
+  await assert.rejects(verifyEditorInputs(runtime, { ...provenance, inputsSha256: '0'.repeat(64) }), /重新构建/);
+  await writeFile(join(runtime, provenance.patch), '+ json!({"panels":1})\n');
+  await assert.rejects(verifyEditorInputs(runtime, provenance), /重新构建/);
+});
 
 test('分卷按上限切开，拼回去与原文件逐字节相同，每卷带自己的 sha256', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'build-assets-'));

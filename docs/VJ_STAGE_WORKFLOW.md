@@ -38,6 +38,10 @@ Phosphor 顶栏的「加入节目时间线」也可以按播放头添加选中�
 
 Windows 拖放版基于官方 [Phosphor v0.5.43](https://github.com/fillinthe/phosphor/tree/v0.5.43)。使用该版本的源码、便携版资源和官方 Windows 构建依赖运行 `tools/phosphor-host/build-editor.ps1 -Source 源码目录 -Portable 便携版目录`，生成供桌面端使用和打包的编辑器。
 
+正式版内置的编辑器还需支持随联动工程保存和恢复画面。0.5.34 安装包的旧组件只声明了面板功能，新电脑可能停在「正在打开 Phosphor」或提示版本不配套。使用该版本的修复包时，先保存工程并退出 Luma，将安装目录 `resources/phosphor-host/Phosphor` 改名留作备份，再把修复包里的整个 Phosphor 文件夹放到原位置。重新打开 Luma，进入工程的 VJ 页面。
+
+更新配套组件时，先用空白配置验证打开、放入素材、保存、恢复和触发。用 `node tools/phosphor-host/release-pin.mjs <组件目录> --write` 记录配套源码和成品指纹，再用 `scripts/build-assets.mjs` 的 pack 和 publish 上传新固定资产。仅修改仓库里的补丁不会更新正式安装包。发版脚本测试、资产打包和安装包校验都会核对构建输入。
+
 ### 效果库预览和拖动
 
 效果卡用「显示在」所选的图层或混合作为输入。先把一个画面从「来源」或「媒体」拖到片段矩阵的空格，再点击播放。选择该图层，回到「效果」点「实时」，可以刷新可见卡片。效果可以拖到已有画面的片段上，也可直接拖到节目时间线。直接拖到时间线时，新片段使用所选图层的来源，保留原来的格子。

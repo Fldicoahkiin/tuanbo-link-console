@@ -2,6 +2,10 @@
 
 本文件由 `pnpm changelog` 根据 [release-notes/](release-notes/) 生成，不要直接修改。写法和发版时的用法见 [release-notes/README.md](release-notes/README.md)。
 
+## 0.5.35（未发布）
+
+- **VJ** 修复新电脑安装后打开 Phosphor 时卡住或提示版本不配套的问题。配套编辑器随 Luma 一起安装，支持保存和恢复工程中的 VJ 画面。
+
 ## 0.5.34
 
 - **转场** 修复选中机位后转场页只剩 OBS 默认选项的问题。完整的 30 种素材转场始终可查找，可拖到相邻视频或图片的接缝处。机位切换仍使用 OBS 场景转场。
