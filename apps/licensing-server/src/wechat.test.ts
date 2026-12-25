@@ -54,6 +54,7 @@ it('Native 请求签名覆盖路径和原始金额，订单号 32 位且响应�
     expect(url).toBe('https://api.mch.weixin.qq.com/v3/pay/transactions/native');
     expect(init?.redirect).toBe('error'); expect(init?.signal).toBeInstanceOf(AbortSignal);
     if (typeof init?.body !== 'string') throw new Error('预期 JSON 字符串');
+    expect(JSON.parse(init.body)).toMatchObject({ description: `Luma 授权 ${order.quantity} 台` });
     const auth = new Headers(init?.headers).get('Authorization')!;
     const fields = Object.fromEntries(Array.from(auth.matchAll(/(\w+)="([^"]+)"/g), match => [match[1]!, match[2]!]));
     expect(fields.mchid).toBe(identity.sellerId); expect(fields.serial_no).toBe(serial);

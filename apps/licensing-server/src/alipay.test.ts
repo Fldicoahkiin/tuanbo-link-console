@@ -52,7 +52,7 @@ it('付款入口签名包含 sign_type，金额和有效期来自订单，链接
   expect(verifySignature('RSA-SHA256', Buffer.from(withoutType), rsa.publicKey, Buffer.from(signature, 'base64'))).toBe(false);
   expect(params.notify_url).toBe('https://api.tuanbo-link.jinhefilm.com/v1/payments/alipay/notify');
   expect(params).not.toHaveProperty('return_url');
-  expect(JSON.parse(params.biz_content!)).toEqual({ out_trade_no: `TB_${order.id.replaceAll('-', '')}`, product_code: 'FAST_INSTANT_TRADE_PAY', total_amount: '123.45', subject: '团播联动台授权 2 台', goods_type: '0', qr_pay_mode: '2', time_expire: '2026-09-28 08:15:00' });
+  expect(JSON.parse(params.biz_content!)).toEqual({ out_trade_no: `TB_${order.id.replaceAll('-', '')}`, product_code: 'FAST_INSTANT_TRADE_PAY', total_amount: '123.45', subject: 'Luma 授权 2 台', goods_type: '0', qr_pay_mode: '2', time_expire: '2026-09-28 08:15:00' });
   expect(url.href).not.toContain('TBD-');
   expect(checkout.createUrl(payment)).not.toContain(encodeURIComponent('测试客户'));
   expect(service.describeOrder(order.id).licenses).toHaveLength(0);

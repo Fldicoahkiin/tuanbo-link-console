@@ -143,7 +143,7 @@ export class AlipayCheckout {
     if (Date.parse(order.expiresAt) - now < 60000) throw new ServiceError(409, 'PAYMENT_LINK_EXPIRED', '付款入口已过期，请先核对原订单是否已付款');
     const params = this.signedParams('alipay.trade.page.pay',
       { out_trade_no: channelOrderId(order.id), product_code: 'FAST_INSTANT_TRADE_PAY',
-        total_amount: (order.amountFen / 100).toFixed(2), subject: `团播联动台授权 ${order.quantity} 台`,
+        total_amount: (order.amountFen / 100).toFixed(2), subject: `Luma 授权 ${order.quantity} 台`,
         goods_type: '0', qr_pay_mode: '2', time_expire: time(Date.parse(order.expiresAt)) },
       { notify_url: this.notifyUrl });
     return `${this.gateway}?${new URLSearchParams(params)}`;

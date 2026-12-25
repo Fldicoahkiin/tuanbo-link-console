@@ -154,7 +154,7 @@ function exportReceipt(): void {
   const receipt = client.receipt;
   if (!receipt) throw new Error('没有可导出的订单凭据');
   const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2)], { type: 'application/json' }));
-  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `团播联动台-订单凭据-${receipt.orderId ?? receipt.createdAt.replaceAll(/[:.]/g, '-')}.json`;
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `Luma-订单凭据-${receipt.orderId ?? receipt.createdAt.replaceAll(/[:.]/g, '-')}.json`;
   anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   saved = true;
   orderState.textContent = '请确认文件已保存到你的电脑，然后创建或恢复原订单。';
