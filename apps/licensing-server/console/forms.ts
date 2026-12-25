@@ -48,7 +48,7 @@ export const forms: Record<ConsoleAction['action'], { title: string; note?: stri
 /** 不可逆或使凭据失效的操作：按钮用红色。 */
 export const destructiveActions = new Set<ConsoleAction['action']>(['revoke', 'revoke-delivery-access', 'delivery-access', 'alipay-refund', 'refund-review', 'reset-user', 'close-order', 'rollback-update', 'discard-update']);
 // 审计中除表单操作外的动作名称；操作日志按动作筛选时与表单标题一起列出。
-const auditActions: Record<string, string> = { 'feedback.diagnostic-downloaded': '下载诊断包', 'auth.login': '登录', 'auth.logout': '退出', 'auth.enrolled': '完成账号开通', 'auth.verify': '二次验证', 'orders.export': '导出订单', 'finance.export': '导出财务记录', 'manual-payment-method': '登记核款方式', 'license.expiry-adjusted': '到期调整明细' };
+const auditActions: Record<string, string> = { 'feedback.diagnostic-downloaded': '下载诊断包', 'auth.login': '登录', 'auth.logout': '退出', 'auth.enrolled': '完成账号开通', 'auth.password-changed': '修改密码', 'auth.verify': '二次验证', 'orders.export': '导出订单', 'finance.export': '导出财务记录', 'manual-payment-method': '登记核款方式', 'license.expiry-adjusted': '到期调整明细' };
 export const actionNames: Record<string, string> = { ...Object.fromEntries(Object.entries(forms).map(([action, form]) => [action, form.title])), ...auditActions };
 export const labels: Record<string, string> = {
   offerName: '商品名称', offerRevision: '商品版本', unitAmountFen: '单份金额',

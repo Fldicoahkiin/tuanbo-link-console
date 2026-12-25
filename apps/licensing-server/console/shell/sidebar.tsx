@@ -25,7 +25,7 @@ export function SidebarBody({ items, route, username, role, busy, navigate, logo
       className={cn('hover:bg-accent focus-visible:ring-ring/50 mx-3 mt-3 flex items-center gap-2.5 rounded-lg px-2 py-2 text-left outline-none focus-visible:ring-3', drawer && 'mr-14')}>
       <span className="bg-primary text-primary-foreground flex size-8 shrink-0 items-center justify-center rounded-lg"><Command className="size-4" aria-hidden="true" /></span>
       <span className="flex min-w-0 flex-col">
-        <span className="text-sm font-medium">团播联动台</span>
+        <span className="text-sm font-medium">Luma</span>
         <span className="text-muted-foreground text-xs">运营管理</span>
       </span>
     </button>

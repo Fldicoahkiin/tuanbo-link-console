@@ -109,7 +109,7 @@ export class WechatPay {
     if (remaining < 60000 || remaining > 7 * 86400000) throw new ServiceError(409, 'PAYMENT_LINK_EXPIRED', '微信付款入口已过期，请查询原订单');
     const response = await this.request('POST', '/v3/pay/transactions/native', {
       appid: this.appId, mchid: this.sellerId, out_trade_no: orderId(order.id),
-      description: `团播联动台授权 ${order.quantity} 台`, time_expire: order.expiresAt.replace(/\.\d{3}Z$/, '+00:00'),
+      description: `Luma 授权 ${order.quantity} 台`, time_expire: order.expiresAt.replace(/\.\d{3}Z$/, '+00:00'),
       notify_url: this.notifyUrl, amount: { total: order.amountFen, currency: 'CNY' }
     });
     const parsed = z.object({ code_url: wechatCodeUrlSchema }).safeParse(response);

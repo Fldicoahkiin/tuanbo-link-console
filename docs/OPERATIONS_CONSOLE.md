@@ -57,7 +57,7 @@ React 管理页面：工作台、订单、授权及绑定设备、交付异常�
 
 Cookie 为 `__Host-tblink-console`，具有 `Secure/HttpOnly/SameSite=Strict/Path=/`；服务端会话空闲 7 天、最长 30 天失效（2026-11-12 起，Cookie `Max-Age=2592000`）。修改人员角色、禁用或重置认证会撤销该账号会话，最后一个已开通管理员不能被降级、禁用或在线重置。
 
-每个操作由服务端按角色判断能不能做。登录和开通按来源限制尝试次数（15 分钟 30 次），同一来源对同一用户名 15 分钟最多 10 次；别人猜错不会锁住本人从其他地址登录。写请求检查精确 Origin 和 CSRF，管理 API 还检查 Host。后台令牌不进入浏览器。
+每个操作由服务端按角色判断能不能做。登录和开通按来源限制尝试次数（15 分钟 30 次），同一来源对同一用户名 15 分钟最多 10 次；别人猜错不会锁住本人从其他地址登录。修改密码时猜当前密码，同一账号 15 分钟最多 10 次。写请求检查精确 Origin 和 CSRF，管理 API 还检查 Host。后台令牌不进入浏览器。
 
 旧 `/admin/*` 仍仅供本机或运维隧道使用。管理域名仅公开以下 `/console-api/*`；购买站和原 API 站不代理它们。
 
@@ -66,6 +66,7 @@ Cookie 为 `__Host-tblink-console`，具有 `Secure/HttpOnly/SameSite=Strict/Pat
 | POST | `/login`、`/enroll` | 登录、用一次性凭据设置密码 |
 | GET | `/session` | 当前人员、角色、CSRF、服务器时间 |
 | POST | `/logout` | 退出并撤销会话 |
+| POST | `/password` | 用当前密码换新密码；这个账号在其他地方的登录全部失效，正在用的这次保留 |
 | GET | `/overview` | 工作台与真实维护回执；缺回执明确显示未知 |
 | GET | `/orders`、`/licenses`、`/exceptions`、`/tickets`、`/finance`、`/audit`、`/users` | 分页查询及角色限制 |
 | GET | `/orders/:id`、`/licenses/:id`、`/tickets/:id` | 脱敏详情、关联记录；运营仅看自己成功处理对象的历史 |

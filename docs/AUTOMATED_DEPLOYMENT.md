@@ -45,7 +45,10 @@ GitHub 已确认存在 `TBLINK_DEPLOY_SSH_KEY`、`TBLINK_DEPLOY_KNOWN_HOSTS`，�
 6. 服务器核对已安装的四项部署工具（`activate-release.py`、`publish-website.py`、`publish-console.py`、`receive-release.py`）与本次源码的摘要逐字节一致，并核对 Nginx 与操作员批准的摘要一致。需要修改部署工具或代理时，必须先单独检查并安装它们，不能借上传包获得任意 root 脚本执行能力。
    - 任何修改 `apps/licensing-server/deploy/` 下这四个文件的提交合入 master 后，运维都要先重装对应工具，否则之后每次部署都会以 `Deployment tools or proxy require an operator-reviewed update` 拒绝。安装内容取 `git show <提交>:apps/licensing-server/deploy/<文件>` 的原始字节；不要从 Windows 工作区复制，CRLF 换行会让摘要不一致（2026-10-13 至 10-19 的部署全部因此被拒）。
    - CI 只部署服务 bundle、官网和后台静态文件。`deploy/` 下的运维脚本（如交付恢复定时任务调用的 `payment-exceptions.py`）和 systemd 单元不随部署更新，改动合入后需人工安装到 `/opt/tblink-licensing/`，取 `git show` 原始字节，保持原属主和权限，先备份，且不得在部署进行中安装。若新脚本依赖新的服务接口，须等对应服务部署成功后再装。
-7. 复用 `activate-release.py` 执行维护、SQLite 备份及恢复校验、既有表比较、服务切换和商品目录比较；随后复用 `publish-website.py` 原子切换官网并核对页面。最后逐文件比较 CI 摘要，保存服务／官网备份路径和部署回执。
+7. 复用 `activate-release.py` 执行维护、SQLite 备份及恢复校验、既有表比较、服务切换和商品目录比较；接着用 `publish-console.py` 切换后台页面，再用 `publish-website.py` 原子切换官网并核对页面。最后逐文件比较 CI 摘要，保存服务／官网备份路径和部署回执。
+   - 更新服务和后台页面期间，`/srv/tblink-console-maintenance` 存在，后台接口返回 503。两样都换好、Nginx 和环境文件没变、本机 `/health` 正常之后，接收器先撤掉这个标记、启动暂停过的定时器，再发布官网。所以官网发布失败不影响后台。
+   - 服务更新失败并已退回旧版本时，同样撤标记、恢复定时器；这次部署仍记为失败。
+   - 服务和后台页面不是同一次发布的、受保护的配置变了，或 `/health` 不正常时，标记留着，原因写在任务目录的 `maintenance-kept.json`，之后的部署都会被拒绝，要由人按[恢复说明](SERVER_INSTALL_CONSOLE_RECOVERY_20261223.md)处理。
 
 ## 服务器身份和文件
 

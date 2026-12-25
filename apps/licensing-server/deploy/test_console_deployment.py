@@ -47,6 +47,19 @@ class ConsoleDeploymentTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'digest'):
                 publish.read_release(path, '0' * 64)
 
+    def test_built_console_passes_the_check_production_runs(self):
+        # CI builds the console before running deployment tests; a refused console would leave the new service without its pages.
+        dist = Path(__file__).parent.parent / 'dist'
+        built = {name: dist / ('console-bootstrap.js' if name == 'console-bootstrap.js' else 'console/' + name) for name in publish.FILES}
+        if not all(path.is_file() for path in built.values()) and os.environ.get('GITHUB_ACTIONS') != 'true':
+            self.skipTest('console is not built')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'bundle.tar'
+            with tarfile.open(path, 'w') as archive:
+                for name, source in built.items():
+                    archive.add(source, name)
+            publish.read_release(path, hashlib.sha256(path.read_bytes()).hexdigest())
+
     def test_reject_extra_path_and_asset_tampering(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'bundle.tar'

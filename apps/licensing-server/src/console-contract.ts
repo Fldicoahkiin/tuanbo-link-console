@@ -15,8 +15,11 @@ export const userSchema = z.object({ id, username: text, role: roleSchema, enabl
 export type ConsoleUser = z.infer<typeof userSchema>;
 // now 为服务器当前时间，前端据此校正剩余天数，不依赖运营电脑的时钟。
 export const sessionSchema = z.object({ user: userSchema, csrf: z.string(), now: z.number() });
+/** 设置和修改密码的最少位数。 */
+export const passwordMinimum = 12;
 export const loginSchema = z.object({ username: text, password: z.string().min(1).max(256) }).strict();
-export const enrollmentSchema = z.object({ token: z.string().min(32).max(128), password: z.string().min(12).max(256) }).strict();
+export const enrollmentSchema = z.object({ token: z.string().min(32).max(128), password: z.string().min(passwordMinimum).max(256) }).strict();
+export const passwordChangeSchema = z.object({ current: z.string().min(1).max(256), next: z.string().min(passwordMinimum).max(256) }).strict();
 export const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create-order'), reference: text, customer: text, customerType: z.enum(['personal', 'company']), quantity: z.number().int().min(1).max(100), amountFen: z.number().int().positive().max(100_000_000), useUntil: date, reason: noteSchema }),
   z.object({ action: z.literal('fulfill'), id, amountFen: z.number().int().positive(), paymentReference: text, paymentMethod: text, reason: noteSchema }),

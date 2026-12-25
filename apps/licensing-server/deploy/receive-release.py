@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.request
 import uuid
 
 ROOT = Path('/var/lib/tblink-deploy')
@@ -135,6 +136,41 @@ def write_json(path, value):
     os.replace(staged, path)
 
 
+def console_state():
+    """Digests of the service and the console pages that must come from the same release."""
+    return {name: digest(installed(name)) if installed(name).is_file() else None
+            for name in ['dist/index.js', *('console/' + name for name in sorted(CONSOLE_FILES))]}
+
+
+def service_healthy():
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=5) as response:
+            return response.status == 200 and json.load(response) == {'status': 'ok'}
+    except (OSError, ValueError):
+        return False
+
+
+def maintenance_blocker(before, manifest, policy, protected_env):
+    """Why the console must stay closed, or None when it can serve requests again."""
+    if digest(NGINX) != policy['nginxSha256'] or digest(CONSOLE_NGINX) != policy['consoleNginxSha256'] or digest(ENVIRONMENT) != protected_env:
+        return 'Protected production configuration changed'
+    current = console_state()
+    if current != before and any(value != manifest['files'][name] for name, value in current.items()):
+        return 'Service and console pages come from different releases'
+    if not service_healthy():
+        return 'Licensing service is not healthy'
+    return None
+
+
+def end_maintenance(job, paused_timers, blocker):
+    if blocker:
+        write_json(job / 'maintenance-kept.json', {'reason': blocker})
+        return
+    CONSOLE_MAINTENANCE.unlink()
+    for timer in paused_timers:
+        subprocess.run(['systemctl', 'start', timer], check=True, capture_output=True, timeout=30)
+
+
 def activate_job(job):
     with (ROOT / 'deployment.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -157,21 +193,32 @@ def activate_job(job):
         # Prevent browser writes during the runtime's snapshot/migration verification.
         if CONSOLE_MAINTENANCE.exists():
             raise RuntimeError('Console maintenance is already active; investigate the previous release')
+        before = console_state()
+        paused_timers = []
         CONSOLE_MAINTENANCE.write_text(manifest['revision'])
         CONSOLE_MAINTENANCE.chmod(0o644)
-        paused_timers = []
-        for unit in ['tblink-console-backup', 'tblink-console-health']:
-            loaded = subprocess.run(['systemctl', 'show', unit + '.service', '--property=LoadState', '--value'], capture_output=True, text=True, timeout=10)
-            if loaded.returncode == 0 and loaded.stdout.strip() == 'loaded':
-                active = subprocess.run(['systemctl', 'is-active', '--quiet', unit + '.timer'], timeout=10)
-                if active.returncode == 0:
-                    paused_timers.append(unit + '.timer')
-                subprocess.run(['systemctl', 'stop', unit + '.timer', unit + '.service'], check=True, capture_output=True, timeout=60)
-        write_json(job / 'paused-console-timers.json', paused_timers)
-        runtime_result = execute('activate-release.py', runtime, digest(runtime), digest(BUNDLE), digest(NGINX), protected_env)
-        write_json(job / 'runtime-result.json', runtime_result)
+        try:
+            for unit in ['tblink-console-backup', 'tblink-console-health']:
+                loaded = subprocess.run(['systemctl', 'show', unit + '.service', '--property=LoadState', '--value'], capture_output=True, text=True, timeout=10)
+                if loaded.returncode == 0 and loaded.stdout.strip() == 'loaded':
+                    active = subprocess.run(['systemctl', 'is-active', '--quiet', unit + '.timer'], timeout=10)
+                    if active.returncode == 0:
+                        paused_timers.append(unit + '.timer')
+                    subprocess.run(['systemctl', 'stop', unit + '.timer', unit + '.service'], check=True, capture_output=True, timeout=60)
+            write_json(job / 'paused-console-timers.json', paused_timers)
+            runtime_result = execute('activate-release.py', runtime, digest(runtime), digest(BUNDLE), digest(NGINX), protected_env)
+            write_json(job / 'runtime-result.json', runtime_result)
+            console_result = execute('publish-console.py', console_archive, digest(console_archive))
+        except Exception:
+            # activate-release.py restores the previous service when it fails; a console that is whole again reopens.
+            end_maintenance(job, paused_timers, maintenance_blocker(before, manifest, policy, protected_env))
+            raise
+        blocker = maintenance_blocker(before, manifest, policy, protected_env)
+        end_maintenance(job, paused_timers, blocker)
+        if blocker:
+            raise RuntimeError(blocker)
+        # The website is independent of the console, so it is published after the console has reopened.
         website_result = execute('publish-website.py', website, digest(website), digest(NGINX), digest(BUNDLE), protected_env)
-        console_result = execute('publish-console.py', console_archive, digest(console_archive))
         if digest(ENVIRONMENT) != protected_env or digest(NGINX) != policy['nginxSha256'] or digest(CONSOLE_NGINX) != policy['consoleNginxSha256']:
             raise RuntimeError('Protected production configuration changed')
         if digest(BUNDLE) != manifest['files']['dist/index.js'] or any(
@@ -182,9 +229,6 @@ def activate_job(job):
                   'runtimeBackup': runtime_result['backup'], 'websiteBackup': website_result['backup'],
                   'consoleBackup': console_result['backup'],
                   'files': manifest['files'], 'status': 'success'}
-        for timer in paused_timers:
-            subprocess.run(['systemctl', 'start', timer], check=True, capture_output=True, timeout=30)
-        CONSOLE_MAINTENANCE.unlink()
         write_json(job / 'result.json', result)
         write_json(previous_path, result)
         return result
