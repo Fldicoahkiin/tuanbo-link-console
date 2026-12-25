@@ -47,7 +47,7 @@ import { useRuntimeStore } from './stores/runtime-store';
 import { linkDesktopViewModel } from './view-models/link-desktop-view-model';
 import { useProjectPersistence } from './useProjectPersistence';
 import { useRecoveryCopyWriter } from './recovery-copy-writer';
-import { confirmReplaceDocument, showOpenedProject, useDocumentCommands, useDocumentStateReport } from './project-document';
+import { confirmReplaceDocument, pickProjectForOpening, showOpenedProject, useDocumentCommands, useDocumentStateReport } from './project-document';
 import { useP1AutoFollow } from './useP1AutoFollow';
 import { Ma2TimelineProperties } from './components/Ma2TimelineProperties';
 import { useP1OrphanNotice } from './components/P1OrphanNotice';
@@ -192,9 +192,9 @@ export function LinkApp(): JSX.Element {
     setNewProjectOpen(true);
   };
 
-  const openProject = async (): Promise<void> => {
+  const openProject = async (mode?: 'package'): Promise<void> => {
     try {
-      const result = await linkDesktopViewModel.pickOpenProject();
+      const result = await pickProjectForOpening(mode);
       if (!result) return;
       const replaced = await confirmReplaceDocument('open');
       if (!replaced) return;
@@ -243,7 +243,7 @@ export function LinkApp(): JSX.Element {
     onRedo: () => useDocumentStore.getState().redo(), onSave: () => void saveProject()
   };
   const fileCommands = { replaceDisabled: locks.replaceLocked || !project, openDisabled: locks.replaceLocked, onSaveAs: () => void saveProjectAs(), onRevert: () => void revertProject(),
-    packing, onPack: () => void pack() };
+    packing, onPack: () => void pack(), onImportPackage: () => void openProject('package') };
   const pageContent = <>{includesPixelDesk && page === 'pixel' && !connectionsOpen && toolbarHost && createPortal(<PixelDeskSelector value={pixelView} change={setPixelView} />, toolbarHost)}<div className="workspace-page" hidden={page !== 'project' || connectionsOpen}>
     {renderAudio(editorSidebarHost, toolbarHost)}<div className="project-programs" hidden={audioActive}><ProjectWorkspace toolbarHost={page === 'project' && !connectionsOpen && !audioActive ? toolbarHost : null} playlistHost={playlistHost} onOpenLighting={openIndependent} onCreate={beginCreateProject} onOpen={() => void openProject()} onImportSongs={() => { setSettingsCategory('songs'); setSettingsLocation({ category: 'songs' }); openSettings(); }} player={internalPlayer} editingLocked={editingLocked} coordinator={coordinator} notify={notify} onOpenCueEditor={() => setPage('cues')} documentActions={documentActions} fileCommands={fileCommands} /></div></div>{standaloneOpen ? <StandaloneLightingWorkspace sidebar={editorSidebarHost} toolbar={toolbarHost} notify={notify}
       /> : page !== 'project' && !connectionsOpen ? <CueWorkspace softwareDesk={page === 'desk' ? <Suspense fallback="正在打开软件控台"><LightingDesk key={documentId} editingLocked={editingLocked} player={internalPlayer} sidebar={editorSidebarHost} create={beginCreateProject} open={() => void openProject()} write={() => void saveProject()} notify={notify} /></Suspense> : null} pixelView={pixelView} resourceMenu={{ section: resourceSection, select: setResourceSection, openPixel: () => { setPixelView('edit'); setPage('pixel'); }, openOutput: () => { setSettingsCategory('pixel'); setSettingsLocation({ category: 'pixel' }); openSettings(); } }} onIndependent={openIndependent} onOpenProject={() => void openProject()} onShowProject={() => setPage('project')} syncHost={syncHost} key={page === 'pixel' ? 'cues' : page === 'desk' ? 'lighting' : page} workspace={page === 'cues' ? 'visual' : page === 'desk' ? 'lighting' : page} player={internalPlayer} playbackProject={internalPlayer.pictureProject} sidebarHost={editorSidebarHost} toolbarHost={page === 'desk' ? null : toolbarHost} coordinator={coordinator} notify={notify} documentActions={documentActions} /> : null}

@@ -21,9 +21,19 @@ export function saveDocument(mode: 'save' | 'save-as' = 'save'): Promise<SaveOut
   return result;
 }
 
+// A running development window can refresh the UI before the main process and preload restart.
+const packageRestart = '当前窗口尚未加载工程包功能。请先保存工程，完全退出 Luma，再重新启动。';
+const canTransferProject = () => typeof window.tbLink.exportProjectPackage === 'function';
+
+export async function pickProjectForOpening(mode?: 'package'): Promise<LinkProjectFile | null> {
+  if (mode === 'package' && !canTransferProject()) throw new Error(packageRestart);
+  return linkDesktopViewModel.pickOpenProject(mode);
+}
+
 /** Freeze the same revision as a save, including VJ edits. A transfer can take minutes, so it
  * never holds up Ctrl+S, changes the open document's path or clears its unsaved changes. */
 export function exportProjectPackage(): Promise<SaveOutcome> {
+  if (!canTransferProject()) return Promise.resolve({ status: 'failed', message: packageRestart });
   return writeDocument('package');
 }
 
@@ -50,7 +60,7 @@ async function writeDocument(mode: 'save' | 'save-as' | 'package'): Promise<Save
       const destination = await window.tbLink.exportProjectPackage(path, content);
       return destination ? { status: 'saved', path: destination } : { status: 'canceled' };
     } catch (error) {
-      return { status: 'failed', message: '换机工程包导出失败。' + (error instanceof Error ? error.message : String(error)) };
+      return { status: 'failed', message: '工程包导出失败。' + (error instanceof Error ? error.message : String(error)) };
     }
   }
   let saved: string | null;
@@ -234,7 +244,7 @@ export function useDocumentCommands(notify: (message: string, tone?: 'info' | 'e
     setPacking(true);
     try {
       const outcome = await exportProjectPackage();
-      if (outcome.status === 'saved') notify('换机工程包已导出。新电脑点“打开工程”选择这个文件。OBS 场景集合需单独迁移。' + outcome.path);
+      if (outcome.status === 'saved') notify('工程包已导出。新电脑点“导入工程包”恢复。OBS 场景集合需单独迁移。文件位置为 ' + outcome.path);
       else if (outcome.status === 'failed') notify(outcome.message, 'error');
     } finally { setPacking(false); }
   }, [notify, packing]);

@@ -69,6 +69,54 @@ async function closeWithoutSaving(app: ElectronApplication, page: Page): Promise
   await app.close();
 }
 
+test('工程包从工程菜单导出，新电脑首页导入，工程菜单可再导入或取消', async ({}, info) => {
+  const file = info.outputPath('原件.tblink'), pack = info.outputPath('换机.tblinkpack');
+  const target = info.outputPath('恢复');
+  await mkdir(target, { recursive: true });
+  await showFile(file, '保留的节目');
+  const close = async (app: ElectronApplication, page: Page) => {
+    await answerDialogs(app, { 工程还没保存: [1] });
+    const closed = app.waitForEvent('close');
+    await page.getByRole('button', { name: '关闭窗口', exact: true }).click();
+    await closed;
+  };
+  const first = await launch(info.outputPath('原电脑'));
+  try {
+    await openFile(first.app, first.page, file);
+    await answerDialogs(first.app, {}, pack);
+    await first.page.getByRole('button', { name: '工程菜单' }).click();
+    await first.page.getByRole('menuitem', { name: '导出工程包' }).click();
+    await expect.poll(async () => (await readdir(info.outputDir)).includes('换机.tblinkpack')).toBe(true);
+    await expect(first.page.getByRole('status').filter({ hasText: '工程包已导出' })).toBeVisible();
+  } finally { await close(first.app, first.page); }
+  const { app, page } = await launch(info.outputPath('新电脑'));
+  try {
+    await app.evaluate(({ dialog }, paths) => {
+      const choices = [paths.pack, paths.target, paths.pack, null];
+      const pickers: { title?: string; filters?: { extensions: string[] }[] }[] = [];
+      Reflect.set(globalThis, '__packagePickers', pickers);
+      Reflect.set(dialog, 'showOpenDialog', (...args: unknown[]) => {
+        pickers.push(args.at(-1) as typeof pickers[number]);
+        const path = choices.shift();
+        return Promise.resolve({ canceled: !path, filePaths: path ? [path] : [] });
+      });
+    }, { pack, target });
+    await page.getByRole('button', { name: '导入工程包', exact: true }).click();
+    await expect(page.getByLabel('当前工程', { exact: true })).toHaveText('保存模型');
+    const [folder] = await readdir(target);
+    expect(await savedTitle(join(target, folder!, '换机.tblink'))).toBe('保留的节目');
+    await page.getByRole('button', { name: '工程菜单' }).click();
+    await page.getByRole('menuitem', { name: '导入工程包' }).click();
+    const choices = () => app.evaluate(() => Reflect.get(globalThis, '__packagePickers') as { title: string }[]);
+    await expect.poll(choices).toHaveLength(4);
+    for (const index of [0, 2]) expect((await choices())[index]).toMatchObject({
+      title: '导入工程包', filters: [{ extensions: ['tblinkpack'] }]
+    });
+    await expect(page.getByLabel('当前工程', { exact: true })).toHaveText('保存模型');
+    expect(await readdir(target)).toEqual([folder]);
+  } finally { await close(app, page); }
+});
+
 test('空节目单与独立灯光文件分别创建、保存和打开', async ({}, info) => {
   const { app, page } = await launch(info.outputPath('profile'));
   const lights = info.outputPath('开场.tblight.json'), show = info.outputPath('空节目单.tblink');

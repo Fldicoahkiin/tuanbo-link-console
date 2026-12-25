@@ -1,7 +1,7 @@
 {
   "name": "@tb/desktop",
   "private": true,
-  "version": "0.5.34",
+  "version": "0.5.35",
   "productName": "Luma",
   "type": "module",
   "main": "out/main/index.cjs",

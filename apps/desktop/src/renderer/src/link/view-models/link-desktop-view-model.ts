@@ -15,8 +15,8 @@ export const linkDesktopViewModel: LinkDesktopApi = {
   ...window.tbLink,
   getObsLiveFrame: maxEdge => previewFrames.read(maxEdge),
   closeObsLivePreview: () => { previewFrames.close(); return window.tbLink.closeObsLivePreview(); },
-  pickOpenProject: async () => {
-    const result = await window.tbLink.pickProjectDocument();
+  pickOpenProject: async mode => {
+    const result = await window.tbLink.pickProjectDocument(mode);
     if (result === null) return null;
     const document = projectDocumentEnvelopeSchema.parse(result);
     const project = await projectCodec.decode(document.content);

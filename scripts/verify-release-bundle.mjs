@@ -20,6 +20,12 @@ for (const [file, marker] of [
 console.log('正式模式构建已包含 MA2 双向 MIDI 主插件和安装向导');
 
 const preload = readFileSync(bundles[1], 'utf8');
+for (const [method, channel] of [['pickProjectDocument', 'link:pick-open-project'], ['exportProjectPackage', 'link:export-project-package']]) {
+  if (!preload.includes(method) || !preload.includes(channel) || !main.includes(channel)) {
+    throw new Error('正式版缺少工程包功能，请核对 ' + method + ' 和 ' + channel);
+  }
+}
+console.log('已核对正式版工程包导入和导出通道');
 for (const channel of ['link:vj-launch', 'link:phosphor-position', 'link:phosphor-panel', 'link:phosphor-drop-accept']) {
   if (!main.includes(channel) || !preload.includes(channel)) throw new Error('缺少 VJ 通道 ' + channel);
 }

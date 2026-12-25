@@ -41,7 +41,7 @@ export type LinkAppInfo = {
 export type LinkDesktopBridgeApi = Omit<LinkDesktopApi, 'pickOpenProject' | 'openProject' | 'resolveRecoveryCopy'> & {
   /** Hand the page a dedicated MessagePort. Binary frames transfer without a contextBridge copy. */
   openObsLiveFramePort(requestId: string): void;
-  pickProjectDocument(): Promise<{ version: 1; path: string; content: string; upgraded: boolean } | null>;
+  pickProjectDocument(mode?: 'package'): Promise<{ version: 1; path: string; content: string; upgraded: boolean } | null>;
   openProjectDocument(path: string): Promise<{ version: 1; path: string; content: string; upgraded: boolean }>;
   /** `defaultPath` suggests a location when the save dialog opens (path null); `backupOriginal` keeps the
    * file as it was before the first save after an in-memory upgrade. */
@@ -396,7 +396,7 @@ export type LinkDesktopApi = {
   createProject(name: string): Promise<LinkProject>;
   openLightingFile(): Promise<{ path: string; document: import('@tb/schema').LightingDocument } | null>;
   saveLightingFile(document: import('@tb/schema').LightingDocument, path: string | null, saveAs: boolean): Promise<string | null>;
-  pickOpenProject(): Promise<LinkProjectFile | null>;
+  pickOpenProject(mode?: 'package'): Promise<LinkProjectFile | null>;
   openProject(path: string): Promise<LinkProjectFile>;
   /** Unsaved edits go to a recovery copy in the program's data folder, never over the project file. */
   writeRecoveryCopy(payload: import('@tb/schema').RecoveryCopyWrite): Promise<void>;

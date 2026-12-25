@@ -2306,17 +2306,20 @@ function registerIpc(
   handle('link:open-lighting-file', () => lightingFile.open());
   handle('link:save-lighting-file', (_event, document: unknown, path: unknown, saveAs: unknown) =>
     lightingFile.save(document, z.string().nullable().parse(path), z.boolean().parse(saveAs)));
-  handle('link:pick-open-project', async () => {
+  handle('link:pick-open-project', async (_event, mode: unknown) => {
+    const packageOnly = z.literal('package').optional().parse(mode) === 'package';
     const result = await dialog.showOpenDialog(mainWindow!, {
-      title: '打开团播联动工程',
+      title: packageOnly ? '导入工程包' : '打开工程',
       properties: ['openFile'],
-      filters: [{ name: '团播联动工程或换机工程包', extensions: ['tblink', 'tblinkpack'] }]
+      filters: packageOnly ? [{ name: 'Luma 工程包', extensions: ['tblinkpack'] }]
+        : [{ name: 'Luma 工程或工程包', extensions: ['tblink', 'tblinkpack'] }]
     });
     let path = result.filePaths[0];
     if (result.canceled || !path) return null;
+    if (packageOnly && extname(path).toLowerCase() !== '.tblinkpack') throw new Error('请选择 .tblinkpack 工程包。普通工程请用“打开工程”。');
     if (extname(path).toLowerCase() === '.tblinkpack') {
       const target = await dialog.showOpenDialog(mainWindow!, {
-        title: '选择恢复位置，联动台会在这里新建工程文件夹', properties: ['openDirectory', 'createDirectory'],
+        title: '选择恢复位置，Luma 会在这里新建工程文件夹', properties: ['openDirectory', 'createDirectory'],
         buttonLabel: '恢复并打开'
       });
       if (target.canceled || !target.filePaths[0]) return null;
@@ -2349,8 +2352,8 @@ function registerIpc(
     const content = projectDocumentTextSchema.parse(contentValue);
     const { name, external } = await projectDocuments.inspectPackage(source, content);
     const result = await dialog.showSaveDialog(mainWindow!, {
-      title: '导出换机工程包，含时间线、机位编排与素材，OBS 场景集合请另行导出',
-      defaultPath: safeFileName(name) + '.tblinkpack', filters: [{ name: '换机工程包', extensions: ['tblinkpack'] }]
+      title: '导出工程包，包含时间线、机位编排和素材。OBS 场景集合需单独导出',
+      defaultPath: safeFileName(name) + '.tblinkpack', filters: [{ name: 'Luma 工程包', extensions: ['tblinkpack'] }]
     });
     if (result.canceled || !result.filePath) return null;
     if (external.length) {

@@ -20,7 +20,7 @@ export type DocumentActionProps = {
 
 /** 另存为 and 恢复到上次保存 replace the path or the document, so they wait while playing. */
 export type DocumentFileCommands = { replaceDisabled: boolean;
-  packing: boolean; onPack: () => void;
+  packing: boolean; onPack: () => void; onImportPackage: () => void;
   /** 打开工程 and 新建 wait for 停止 the same way (0.5.9 S8a: the page itself no longer locks while a song plays). */
   openDisabled: boolean; onSaveAs: () => void; onRevert: () => void };
 

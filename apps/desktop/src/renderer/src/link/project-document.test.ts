@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renameProjectCommand } from '@tb/core/link';
 import { createEmptyLinkProject } from '@tb/schema';
 import { useDocumentStore } from './stores/document-store';
-import { exportProjectPackage, reportDocumentStateChanges, requireProjectLocation, requireSavedProjectPath, revertToSaved, saveDocument, saveDocumentWithRecovery } from './project-document';
+import { exportProjectPackage, pickProjectForOpening, reportDocumentStateChanges, requireProjectLocation, requireSavedProjectPath, revertToSaved, saveDocument, saveDocumentWithRecovery } from './project-document';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), setDocumentState: vi.fn(), saveProjectDocument: vi.fn(), confirmProjectLocation: vi.fn(), recordLog: vi.fn(), encode: vi.fn(), confirmRevertToSaved: vi.fn(), openProject: vi.fn(), discardRecoveryCopy: vi.fn(),
   workerState: vi.fn(), restartWorker: vi.fn(), codecFailure: vi.fn(), codecRestart: vi.fn() }));
@@ -26,6 +26,18 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); });
 
 describe('saveDocument', () => {
+  it('旧窗口只阻止工程包操作并说明如何重启，保留未保存编辑和普通保存功能', async () => {
+    const doc = useDocumentStore.getState();
+    doc.execute(renameProjectCommand('保留这次编辑'));
+    const result = await exportProjectPackage();
+    expect(result.status).toBe('failed');
+    if (result.status === 'failed') expect(result.message).toContain('完全退出 Luma');
+    await expect(pickProjectForOpening('package')).rejects.toThrow('完全退出 Luma');
+    expect(bridge.capture).not.toHaveBeenCalled();
+    expect(useDocumentStore.getState()).toMatchObject({ dirty: true, path: doc.path });
+    bridge.saveProjectDocument.mockResolvedValue(doc.path);
+    await expect(saveDocument()).resolves.toEqual({ status: 'saved', path: doc.path });
+  });
   it('导出换机工程包带上当前编辑和 VJ，不清除未保存标记，也不把保存位置改成工程包', async () => {
     const pack = vi.fn().mockResolvedValue('D:/转移.tblinkpack');
     vi.stubGlobal('window', { tbLink: { exportProjectPackage: pack } });

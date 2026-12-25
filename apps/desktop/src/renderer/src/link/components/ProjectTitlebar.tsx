@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, FilePlus2, FileSearch, FolderOpen, History, Lightbulb, Package, SaveAll } from 'lucide-react';
+import { Download, FilePlus2, FileSearch, FolderOpen, History, Lightbulb, PackageOpen, PackagePlus, SaveAll } from 'lucide-react';
 import { DocumentActions, downloadUnsavedProject, type DocumentActionProps, type DocumentFileCommands } from './DocumentActions';
 import { IconButton, Menu, MenuItem, MenuSeparator } from '../ui';
 
@@ -40,8 +40,9 @@ export function ProjectTitlebar({ name, path, dirty, locked, documentActions, fi
       <MenuItem icon={FilePlus2} disabled={locked || fileCommands.openDisabled} onSelect={() => run(onCreate)}>新建独立工程</MenuItem>
       <MenuItem icon={Lightbulb} onSelect={() => run(onOpenLighting)}>单独编灯</MenuItem>
       <MenuItem icon={SaveAll} disabled={fileCommands.replaceDisabled} onSelect={() => run(fileCommands.onSaveAs)}>另存为…</MenuItem>
-      <MenuItem icon={Package} disabled={fileCommands.replaceDisabled || fileCommands.packing} onSelect={() => run(fileCommands.onPack)}>
-        {fileCommands.packing ? '正在打包工程和素材…' : '导出换机工程包…'}
+      <MenuItem icon={PackageOpen} disabled={locked || fileCommands.openDisabled || fileCommands.packing} onSelect={() => run(fileCommands.onImportPackage)}>导入工程包…</MenuItem>
+      <MenuItem icon={PackagePlus} disabled={fileCommands.replaceDisabled || fileCommands.packing} onSelect={() => run(fileCommands.onPack)}>
+        {fileCommands.packing ? '正在打包工程和素材…' : '导出工程包…'}
       </MenuItem>
       <MenuSeparator />
       <MenuItem icon={History} disabled={fileCommands.replaceDisabled || !path || !dirty} onSelect={() => run(fileCommands.onRevert)}>恢复到上次保存</MenuItem>

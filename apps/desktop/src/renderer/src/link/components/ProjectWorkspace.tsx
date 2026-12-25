@@ -72,7 +72,7 @@ export function ProjectWorkspace({ toolbarHost, playlistHost, onCreate, onOpenLi
     return playlistItems(project, selectedPlaylistId).filter((item) => keyword === '' || item.title.toLocaleLowerCase('zh-CN').includes(keyword));
   }, [project, search, selectedPlaylistId]);
 
-  if (!project) return <ProjectWelcome onOpenLighting={onOpenLighting} onCreate={onCreate} onOpen={onOpen} onImportSongs={onImportSongs} />;
+  if (!project) return <ProjectWelcome onImportPackage={fileCommands.onImportPackage} onOpenLighting={onOpenLighting} onCreate={onCreate} onOpen={onOpen} onImportSongs={onImportSongs} />;
   const selectCurrentItem = (item: RundownItem): void => {
     if (!item.enabled) return;
     if (project.playbackSource === 'internal') coordinator?.selectItem(item.id);

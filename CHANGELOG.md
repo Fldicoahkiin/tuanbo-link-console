@@ -2,9 +2,11 @@
 
 本文件由 `pnpm changelog` 根据 [release-notes/](release-notes/) 生成，不要直接修改。写法和发版时的用法见 [release-notes/README.md](release-notes/README.md)。
 
-## 0.5.35（未发布）
+## 0.5.35
 
 - **VJ** 修复新电脑安装后打开 Phosphor 时卡住或提示版本不配套的问题。配套编辑器随 Luma 一起安装，支持保存和恢复工程中的 VJ 画面。
+
+- **工程包** 首页和工程菜单新增「导入工程包」，工程菜单可直接「导出工程包」。换电脑时选择 .tblinkpack 文件和恢复位置即可。旧窗口未加载工程包功能时会提示先保存工程并重启 Luma，未保存的编辑仍保留。
 
 ## 0.5.34
 
